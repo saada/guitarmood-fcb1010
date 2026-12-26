@@ -192,3 +192,26 @@ pub fn wave_bars(peaks: Vec<i64>, rate: f64, from: f64, to: f64, n: u64) -> Vec<
     }
     out
 }
+
+/// How many lines of bars show whole in `room`, from the first one. The last one may lose `slack`, the empty space under it.
+pub fn whole_lines(high: Vec<f64>, room: f64, slack: f64) -> u64 {
+    let at: f64 = 0.0
+    for i in 0..high.len() {
+        if at + high[i] - slack > room { return i }
+        at += high[i]
+    }
+    high.len()
+}
+/// The empty space after each line, so that a line that isn't whole begins under the fold.
+pub fn folds(high: Vec<f64>, room: f64, slack: f64) -> Vec<f64> {
+    let out = Vec.filled<f64>(high.len(), 0.0)
+    let at: f64 = 0.0
+    for i in 0..high.len() {
+        if at > 0.0 && at + high[i] - slack > room {
+            out[i - 1] = max(0.0, room - at)
+            at = 0.0
+        }
+        at += high[i]
+    }
+    out
+}

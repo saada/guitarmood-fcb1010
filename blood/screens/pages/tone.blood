@@ -109,7 +109,7 @@ priv fn faders(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View<A
     let line = u.caption * kit.LINE
     let cap = std.f64.min(col * 0.62, u.dp(38.0))
     let thick = std.f64.max(9.0, u.dp(13.0))
-    let run = high - thick - 2.0 * line - u.gap_xs
+    let run = high - thick - 3.0 * line - u.gap_xs
     let goal: Vec<applogic.tone_screen.Goal> = []
     for x in s.words { if s.busy != "" && x.word == s.busy { goal = x.to.clone() } }
     v.stack("faders", ui.Box { w: kit.pt(w), h: kit.pt(high) }) { mut v =>
@@ -134,7 +134,12 @@ priv fn faders(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View<A
             let each = col >= kit.ink_width("4 kHz ", u.caption)
             if each || i % 2 == 0 {
                 let room = if each { col } else { std.f64.min(col * 2.0, 2.0 * std.f64.min(mid, w - mid)) }
-                small(t, mut v, f.label, kit.at(mid - room / 2.0, high - 2.0 * line, room, line), u.caption, c.light, .Center, false)
+                // a gate's own word goes under "gate"
+                let names: Vec<str> = if f.col.starts_with("gate_") { ["gate", f.label.clone()] } else { [f.label.clone()] }
+                for k in 0..names.len() {
+                    let wide = std.f64.max(room, kit.ink_width(names[k], u.caption) + 1.0)
+                    small(t, mut v, names[k], kit.at(mid - wide / 2.0, high - (3 - k).to_f64() * line, wide, line), u.caption, c.light, .Center, false)
+                }
                 small(t, mut v, if kit.ink_width(f.text, u.caption) > room { f.text.replace(" ", "").replace("dB", "") } else { f.text }, kit.at(mid - room / 2.0, high - line, room, line), u.caption, if moved { c.bright } else { c.quiet }, .Center, moved)
             }
         }
@@ -162,8 +167,9 @@ priv fn vocabulary(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.Vi
             let inside = each - 2.0 * u.gap_s
             let px = drawing.fit_px(kit.chars(x.word), inside, high - line - u.gap_s, u.title * 1.2, u.label, kit.ADVANCE, kit.LINE)
             kit.text(mut v, x.word, kit.at(u.gap_s, u.gap_xs, inside, high - line - 1.5 * u.gap_s), kit.Ink { px: px, color: if x.ok { c.bright } else { c.quiet }, bold: true, align: .Center })
-            let does = if busy { "one moment" } else if !x.ok { x.reason.clone() } else { std.text.join(x.diff, ", ") }
-            small(t, mut v, does, kit.at(u.gap_s, high - line - u.gap_s, inside, line), u.caption, c.light, .Center, false)
+            let does = if busy { "one moment" } else if !x.ok { x.reason.clone() } else { applogic.tone_screen.lead(x, s.shape) }
+            let said = drawing.fitted(does, inside, line, u.caption, drawing.MIN_FONT, kit.ADVANCE, kit.LINE)
+            small(t, mut v, said.lines[0], kit.at(u.gap_s, high - line - u.gap_s, inside, line), said.px, c.light, .Center, false)
             if can { kit.over(mut v, t, "${x.word}: ${x.why}", each, high, u.radius_m, .Say { word: x.word.clone() }) }
         }
     }

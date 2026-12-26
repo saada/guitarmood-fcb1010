@@ -28,7 +28,7 @@ pub fn BoardRoom.new(w: f64, h: f64, line: f64, art: bool = false, rec: bool = f
     let foot_h = round(clamp(h * 0.35, 150.0, 460.0))
     let foot = Rect { x: m, y: h - ui.gap_m - foot_h, w: inside, h: foot_h }
     let head = Rect { x: m, y: ui.gap_m, w: main, h: max(ui.touch, round(ui.title * line)) }
-    let chain_h = if h >= 620.0 { round(clamp(h * 0.165, ui.dp(62.0), ui.dp(170.0))) } else { 0.0 }
+    let chain_h = if h >= 620.0 { round(clamp(h * 0.28 - 65.0, ui.dp(140.0), ui.dp(230.0))) } else { 0.0 }
     let chain = Rect { x: m, y: foot.y - ui.gap_l - chain_h, w: main, h: chain_h }
     let rec_h = if rec && h >= 620.0 { round(ui.label * line * 1.5) } else { 0.0 }
     let record = Rect { x: m, y: (if chain_h > 0.0 { chain.y - ui.gap_m } else { foot.y - ui.gap_m }) - rec_h, w: main, h: rec_h }
@@ -36,11 +36,11 @@ pub fn BoardRoom.new(w: f64, h: f64, line: f64, art: bool = false, rec: bool = f
     let by = Rect { x: m, y: record.y - (if rec_h > 0.0 { ui.gap_xs } else { 0.0 }) - by_h, w: main, h: by_h }
     let top = head.y + head.h + ui.gap_xs
     let size = if art && main >= 620.0 && h >= 560.0 { round(min(by.y - top - ui.gap_xs, main * 0.24)) } else { 0.0 }
-    let cover = Rect { x: m + main - size, y: top + (by.y - top - size) / 2.0, w: size, h: size }
+    let cover = Rect { x: m, y: top + (by.y - top - size) / 2.0, w: size, h: size }
     let steps_w = if w >= 700.0 { round(clamp(w * 0.12, 96.0, ui.dp(220.0))) } else { 0.0 }
     let treadles_w = if w >= 1000.0 { round(clamp(w * 0.13, 110.0, ui.dp(210.0))) } else { 0.0 }
     let switches = inside - (if steps_w > 0.0 { steps_w + ui.gap_s } else { 0.0 }) - (if treadles_w > 0.0 { treadles_w + ui.gap_s } else { 0.0 })
-    BoardRoom { ui: ui, head: head, name: Rect { x: m, y: top, w: main - (if size > 0.0 { size + ui.gap_l } else { 0.0 }), h: by.y - top }, by: by, cover: cover, record: record, chain: chain,
+    BoardRoom { ui: ui, head: head, name: Rect { x: m + (if size > 0.0 { size + ui.gap_l } else { 0.0 }), y: top, w: main - (if size > 0.0 { size + ui.gap_l } else { 0.0 }), h: by.y - top }, by: by, cover: cover, record: record, chain: chain,
         setlist: Rect { x: w - m - side, y: ui.gap_m, w: side, h: foot.y - ui.gap_l - ui.gap_m }, foot: foot,
         cell_w: (switches - 4.0 * ui.gap_s) / 5.0, cell_h: (foot_h - ui.gap_s) / 2.0, steps_w: steps_w, treadles_w: treadles_w }
 }
@@ -147,6 +147,12 @@ pub fn short(words: str, n: u64, most: u64) -> Vec<str> {
     [cut(x, n) for x in out]
 }
 
+/// A name on the strip's low switches: its own size on one line, else two close lines or smaller words, and cut only when neither helps.
+pub const SLIM_LINE: f64 = 1.14
+/// Where the name starts on switch `sw` of the line, after its number.
+pub fn slim_from(u: Tokens, sw: u64) -> f64 { 2.0 * u.gap_s + (if sw > 9 { 2.0 } else { 1.0 }) * u.label * 0.6 }
+pub fn slim_name(words: str, w: f64, h: f64, most: f64, advance: f64) -> Fitted { fitted(words, w, h, most, MIN_FONT, advance, SLIM_LINE) }
+
 pub fn fitted(words: str, w: f64, h: f64, most: f64, least: f64, advance: f64, line: f64) -> Fitted {
     let one = fit_px(letters(words), w, h, most, least, advance, line)
     let best = Fitted { lines: [words.clone()], px: one }
@@ -164,7 +170,7 @@ pub fn fitted(words: str, w: f64, h: f64, most: f64, least: f64, advance: f64, l
             longest = long
         }
     }
-    let room = std.num.max(1, (w / (best.px * advance)).floor().to_u64())
+    let room = std.num.max(1, (w / (best.px * advance) + 1.0e-6).floor().to_u64())
     let out: Vec<str> = []
     for l in best.lines { out.push(cut(l, room)) }
     Fitted { lines: out, px: best.px }

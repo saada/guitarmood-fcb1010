@@ -25,6 +25,12 @@
    **Paint first, then open children:** what a group paints after one of its children never shows. `kit.faults` finds it.
 9. **Mix see-through colors yourself:** `c.alpha(0.3).on(behind)`. `ui` blends in linear light and Qt in sRGB.
 10. **Call `kit.fonts(mut sh)` once** after opening the window.
+11. **Icons are drawn, never letters:** `kit.icon` and `kit.icon_at`, from one set with one stroke (`icon.blood`). A button's icon comes from
+   its words, in `icon_for`: add the word there.
+12. **A picture is a `kit.Pic`,** drawn with `kit.picture`. `ui` has no mipmaps, so a `Pic` holds up to four sizes and draws the one nearest
+   to what the screen needs (`Theme.at(dots)` knows the scale). `kit.guitar(v, t, key, r, pic)` draws the owner's guitar anywhere;
+   the board has it in `Board.guitar`. Without a photo, `drawing.guitar_picture` draws one: a headless shape or a headed one.
+   Covers and guitar photos are read from the owner's own folder and never go in the repo.
 
 ## Build, look, time
 From `blood/`, with `BLOOD_CC` set to the `clang-wgpu` wrapper beside wgpu-native (its flags stay on):
@@ -53,7 +59,7 @@ state, hands `draw` the theme, and does what comes back:
 
 | Screen (`screens.pages`) | State | Draw | Messages |
 |---|---|---|---|
-| Board | `Board { snap: applogic.rig.Snapshot, since, unset, covers, record, turned }` | `b.draw(t, mut v)`; under other pages `b.draw_strip(strip, t, mut v)`, `drawing.strip_for` says which | `Ask` |
+| Board | `Board { snap: applogic.rig.Snapshot, since, unset, covers, guitar, guitar_name, record, turned }` | `b.draw(t, mut v)`; under other pages `b.draw_strip(strip, t, mut v)`, `drawing.strip_for` says which | `Ask` |
 | History | `history.Panel` (`history.on` in `blood/window` fills it) | `draw_history(p, t, mut v)` | `Ask` |
 | Doctor | `Doctor { verdict: applogic.doctor.diagnose(facts), drops, now, latency_ms, busy, said }` | `d.draw(t, mut v)` | `Ask` |
 | Setup | `Start { data: onboarding.look(phones) }` | `s.draw(t, mut v)` | `StartMsg`; `s.on(msg)` gives the `Ask`s |
@@ -159,7 +165,7 @@ does a word, Before, a knob and their undos with the mouse (25 s).
 
 **Practice, for other screens.** `.Practice { section, bars }` as an `Act` makes that library Section the one that's practiced, opens
 Learn's stage and starts it: Studio's "Save and practice", Gig's "Practice these bars" (`bars` from 0, or none for the whole Section). It
-never moves the rig's pitch shift. `.StopPractice` stops it. The loop itself is `guitarmood practice REPO serve QUANTUM SOCKET` (`blood/practice`), which `app/learn.blood`
+never moves the rig's pitch shift. What starts stops whatever played, on any page: `app/one_plays.blood`, and a new page that plays goes in its lists. The loop itself is `guitarmood practice REPO serve QUANTUM SOCKET` (`blood/practice`), which `app/learn.blood`
 starts and talks to in lines: a press in, what it says and where it is out, as JSON. The metronome is `.Open { name: "metronome" }`, and it follows Practice's
 player. "Wait for me" sends it `pause` and `resume`.
 
@@ -221,6 +227,10 @@ to a thing), `picture`, `big`, and `file_box` with `paths` (a pasted file path).
 `kit.cuts(scene, w, h)` finds words and buttons cut by the window or their group, or closer than 4 px to its edge. `ui.lint_layout` can't:
 it reads layout nodes, and text at a place (`kit.text`) isn't one. The picture programs fail on either, and the tests run both on every
 page in both looks at five sizes, and check that each Tab stop has the bright edge. Add a new screen to `faults` in `pages/tests.blood`.
+
+A place that scrolls says so: after each frame `kit.fold` finds the ones with more below what shows, and `Screen.draw` lays "More" and a fade over
+their foot (`kit.more_below`). A page needs nothing for it, but its content has to be `.Hug`: a `.Fill` row in a scroll can't be scrolled to its end.
+The tab goes further: `drawing.folds` leaves space so that no line of bars is cut at the foot, and `Notes.fit` draws a little smaller when that shows one more.
 
 ## Today's QML in `ui`
 | QML | Here |
@@ -317,7 +327,7 @@ Read from each file's signals, buttons and calls to the rig on December 26, 2026
 | MiniGameCard | play `games` |
 | MiniGamesView | play `games` |
 | NotesPanel | songs `notes` |
-| Pedalboard | pages Board, with "Add pedal" at the chain's end; play `gear` |
+| Pedalboard | pages Board, with "Add pedal" at the chain's end; play `gear`; both draw each piece with `screens.gear`, whose places, rows and cable are pure numbers in `drawing/gear.blood` |
 | PipelinePanel | film `songs` |
 | PlanCard | learn `plan` |
 | ProgressChart | `kit.chart` |

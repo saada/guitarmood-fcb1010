@@ -51,45 +51,48 @@ pub fn Home.draw(s: Home, t: drawing.Theme, mut v: ui.View<HomeMsg>) {
     let p = s.plan.plan
     let going = s.plan.state == "running" || s.plan.state == "paused"
     let back = v.style(ui.Style { bg: .Some(kit.color(c.background)), pad: kit.pad(kit.margin(t), u.gap_l) })
-    v.col("home", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v => v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: u.gap_l.to_f32() }) { mut v =>
-        v.col("today", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
-            kit.say(mut v, t, "head", if going { "Today's plan, ${s.left()}" } else { "Today's plan" }, .Large, c.light)
-            kit.big(mut v, t, "line", s.today(), w, u.stage, c.bright)
-            // the stops: done ones ticked, the one that plays lit and named, the rest numbered
-            let dot = drawing.round(u.dp(30.0))
-            let gap = std.f64.min(u.dp(60.0), (w - dot * p.steps.len().to_f64()) / std.num.max(1, p.steps.len()).to_f64())
-            if !p.steps.is_empty() { v.stack("stops", ui.Box { w: .Fill, h: kit.pt(dot) }) { mut v =>
-                kit.fill(mut v, kit.at(0.0, dot / 2.0 - 1.0, (dot + gap) * (p.steps.len() - 1).to_f64(), 2.0), c.quiet)
-                for i in 0..p.steps.len() {
-                    let state = if i < s.plan.states.len() { s.plan.states[i].clone() } else { "todo" }
-                    kit.framed(mut v, kit.at((dot + gap) * i.to_f64(), 0.0, dot, dot), if state == "now" { c.accent } else { c.background }, dot / 2.0, 2.0, if state == "done" { c.green } else if state == "now" { c.accent } else { c.quiet })
-                }
-                for i in 0..p.steps.len() {
-                    let state = if i < s.plan.states.len() { s.plan.states[i].clone() } else { "todo" }
-                    kit.text(mut v, if state == "done" { "✓" } else { "${i + 1}" }, kit.at((dot + gap) * i.to_f64(), 0.0, dot, dot), kit.Ink { px: u.label, color: if state == "now" { c.ink } else if state == "done" { c.green } else { c.bright }, bold: true, align: .Center })
-                }
-            } }
-            let all: Vec<kit.Choice<HomeMsg>> = []
-            if s.sections.is_empty() { all.push(open("Add a song", "studio", true)) }
-            else if s.plan.state == "running" { all.push(kit.Choice { label: "Next step", look: kit.Btn { primary: true }, msg: HomeMsg.Plan { what: "next" } }) }
-            else if s.plan.state == "paused" { all.push(kit.Choice { label: "Resume", look: kit.Btn { primary: true }, msg: HomeMsg.Plan { what: "resume" } }) }
-            else if !p.steps.is_empty() { all.push(kit.Choice { label: if s.plan.state == "done" || s.plan.state == "stopped" { "New plan" } else { "Start" }, look: kit.Btn { primary: true }, msg: HomeMsg.Plan { what: "start" } }) }
-            else { all.push(kit.Choice { label: "Practice", look: kit.Btn { primary: true }, msg: HomeMsg.Practice }) }
-            if !p.steps.is_empty() { all.push(open("See the plan", "plan", false)) }
-            kit.buttons(mut v, t, "go", all, w)
-        }
-        if w >= 880.0 {
-            let half = (w - u.gap_xl) / 2.0
-            v.row("both", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32() }) { mut v =>
-                v.col("sections", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.parts(t, mut v, half) }
-                v.col("songs", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.to_do(t, mut v, half) }
+    v.col("home", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), style: back }) { mut v =>
+        v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: u.gap_l.to_f32() }) { mut v =>
+            v.col("today", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+                kit.say(mut v, t, "head", if going { "Today's plan, ${s.left()}" } else { "Today's plan" }, .Large, c.light)
+                kit.big(mut v, t, "line", s.today(), w, u.stage, c.bright)
+                // the stops: done ones ticked, the one that plays lit and named, the rest numbered
+                let dot = drawing.round(u.dp(30.0))
+                let gap = std.f64.min(u.dp(60.0), (w - dot * p.steps.len().to_f64()) / std.num.max(1, p.steps.len()).to_f64())
+                if !p.steps.is_empty() { v.stack("stops", ui.Box { w: .Fill, h: kit.pt(dot) }) { mut v =>
+                    kit.fill(mut v, kit.at(0.0, dot / 2.0 - 1.0, (dot + gap) * (p.steps.len() - 1).to_f64(), 2.0), c.quiet)
+                    for i in 0..p.steps.len() {
+                        let state = if i < s.plan.states.len() { s.plan.states[i].clone() } else { "todo" }
+                        kit.framed(mut v, kit.at((dot + gap) * i.to_f64(), 0.0, dot, dot), if state == "now" { c.accent } else { c.background }, dot / 2.0, 2.0, if state == "done" { c.green } else if state == "now" { c.accent } else { c.quiet })
+                    }
+                    for i in 0..p.steps.len() {
+                        let state = if i < s.plan.states.len() { s.plan.states[i].clone() } else { "todo" }
+                        kit.text(mut v, if state == "done" { "✓" } else { "${i + 1}" }, kit.at((dot + gap) * i.to_f64(), 0.0, dot, dot), kit.Ink { px: u.label, color: if state == "now" { c.ink } else if state == "done" { c.green } else { c.bright }, bold: true, align: .Center })
+                    }
+                } }
+                let all: Vec<kit.Choice<HomeMsg>> = []
+                if s.sections.is_empty() { all.push(open("Add a song", "studio", true)) }
+                else if s.plan.state == "running" { all.push(kit.Choice { label: "Next step", look: kit.Btn { primary: true }, msg: HomeMsg.Plan { what: "next" } }) }
+                else if s.plan.state == "paused" { all.push(kit.Choice { label: "Resume", look: kit.Btn { primary: true }, msg: HomeMsg.Plan { what: "resume" } }) }
+                else if !p.steps.is_empty() { all.push(kit.Choice { label: if s.plan.state == "done" || s.plan.state == "stopped" { "New plan" } else { "Start" }, look: kit.Btn { primary: true }, msg: HomeMsg.Plan { what: "start" } }) }
+                else { all.push(kit.Choice { label: "Practice", look: kit.Btn { primary: true }, msg: HomeMsg.Practice }) }
+                if !p.steps.is_empty() { all.push(open("See the plan", "plan", false)) }
+                all.push(open(if s.week_minutes > 0.0 { "Progress: ${screens.pages.minutes(s.week_minutes)} this week" } else { "Progress" }, "progress", false))
+                all.push(open(if s.phone { "Phone remote is on" } else { "Phone remote" }, "phone", false))
+                kit.buttons(mut v, t, "go", all, w)
             }
-        } else {
-            v.col("sections", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.parts(t, mut v, w) }
-            v.col("songs", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.to_do(t, mut v, w) }
+            if w >= 880.0 {
+                let half = (w - u.gap_xl) / 2.0
+                v.row("both", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32() }) { mut v =>
+                    v.col("sections", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.parts(t, mut v, half) }
+                    v.col("songs", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.to_do(t, mut v, half) }
+                }
+            } else {
+                v.col("sections", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.parts(t, mut v, w) }
+                v.col("songs", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.to_do(t, mut v, w) }
+            }
         }
-        kit.buttons(mut v, t, "more", [open(if s.week_minutes > 0.0 { "Progress: ${screens.pages.minutes(s.week_minutes)} this week" } else { "Progress" }, "progress", false), open(if s.phone { "Phone remote is on" } else { "Phone remote" }, "phone", false)], w)
-    } }
+    }
 }
 priv fn open(label: str, panel: str, primary: bool) -> kit.Choice<HomeMsg> { kit.Choice { label: label.clone(), look: kit.Btn { primary: primary }, msg: HomeMsg.Open { panel: panel.clone() } } }
 

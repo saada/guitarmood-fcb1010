@@ -212,5 +212,12 @@ pub fn button_at<Msg>(w: ui.Scene<Msg>, words: str) -> Option<drawing.Rect> {
         let r = s.presented[i]
         return .Some(at(r.x.to_f64(), r.y.to_f64(), r.w.to_f64(), r.h.to_f64()))
     }
+    // a button with an icon is a box that is pressed, and its words are what it tells a screen reader
+    for m in d.marks {
+        let i = m.node.to_u64()
+        if d.msg[i].is_none() || s.alpha[i] <= 0.02 || letters(d.bytes.view_of(), m.value_at.to_u64(), m.value_len.to_u64()) != words { continue }
+        let r = s.presented[i]
+        return .Some(at(r.x.to_f64(), r.y.to_f64(), r.w.to_f64(), r.h.to_f64()))
+    }
     .None
 }

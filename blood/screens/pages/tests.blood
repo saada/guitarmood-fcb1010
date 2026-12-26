@@ -78,7 +78,7 @@ test "words" {
 
 // ---- every page, in both looks, small and large: nothing cut, and the keyboard's place always shows
 
-priv fn fake_art() -> Vec<Cover> { [Cover { name: "a", image: ui.ImageId.external(ui.ExternalSlot { raw: 1 }) }, Cover { name: "b", image: ui.ImageId.external(ui.ExternalSlot { raw: 2 }) }] }
+priv fn fake_art() -> Vec<Cover> { [Cover { name: "a", image: kit.Pic.one(ui.ImageId.external(ui.ExternalSlot { raw: 1 })) }, Cover { name: "b", image: kit.Pic.one(ui.ImageId.external(ui.ExternalSlot { raw: 2 })) }] }
 
 priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
     let out: Vec<str> = []
@@ -401,14 +401,47 @@ test "Tone's asks move its state, and its line says what happened" {
 
 test "a knob on the board turns its effect" {
     let b = made_board("")
+    b.show = .Some(8)
     let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
     let sh = ui.FakeShell {}
     let asked: Vec<Ask> = []
     let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
-    let id = ui.key("board").child("gear8").child("in").child("knob0").child("in").child("turn").child("knob")
+    let id = ui.key("board").child("chain").child("in").child("gear8").child("in").child("knob0").child("in").child("turn").child("knob")
     w.input_with(mut asked, .Focus { id: id }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     w.input_with(mut asked, .Key { key: .Home }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     assert asked.len() == 1 && asked[0] is .Turn { knob, done, .. } && knob == "delay.time" && done
+    // its footswitch is SW8, and a press on the rest of it opens the gear's page
+    for x in ["stomp", "open"] { w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("gear8").child("in").child(x).child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) }
+    assert asked.len() == 3 && asked[1] == Ask.Press { sw: 8 } && asked[2] == Ask.Open { panel: "gear" }
+}
+
+test "the wheel moves a long chain and nothing else, an arrow too, and a press brings its pedal into sight" {
+    let b = made_board("")
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
+    let r = drawing.BoardRoom.new(1200.0, 700.0, kit.LINE)
+    for y in [r.chain.y + r.chain.h / 2.0, r.name.y + 20.0] { w.input_with(mut asked, .Wheel { x: (r.chain.x + 60.0).to_f32(), y: y.to_f32(), dy: 24.0 }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) }
+    assert asked == [Ask.Along { to: 1.0 }]
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("on").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked.len() == 2 && asked[1] is .Along { to } && to >= 1.0
+    // with the keyboard on it, the arrows move it
+    w.input_with(mut asked, .Focus { id: ui.key("board").child("chain").child("in") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    for k in [ui.KeyIn.Right, .Left] { w.input_with(mut asked, .Key { key: k }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) }
+    assert asked.len() == 3 && asked[2] == Ask.Along { to: 1.0 }
+    let path = b.laid(look(), r.chain)
+    assert path.row.first == 0 && path.row.n < 9
+    let next = made_board("")
+    next.snap.presses = b.snap.presses + 1
+    next.snap.last_sw = 8
+    let after = next.after(b)
+    let now = after.laid(look(), r.chain).row
+    assert now.first <= 8 && now.first + now.n > 8
+    let other = made_board("")
+    other.snap.playing = "solo"
+    b.along = 3.0
+    assert made_board("").after(b).along == 3.0 && other.after(b).along == 0.0
 }
 
 test "the record's rig says what's a guess" {
@@ -466,11 +499,12 @@ test "the pedal's strip fits its room and its switches press, and the chain ends
     } } }
     assert out == none
     let b = made_board("")
+    b.along = 99.0
     let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
     let sh = ui.FakeShell {}
     let asked: Vec<Ask> = []
     let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
-    w.input_with(mut asked, .Activate { id: ui.key("board").child("add").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("add").child("in").child("hit").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     assert asked == [Ask.AddPedal]
 }
 
@@ -483,4 +517,38 @@ test "the strip says what SW1 and SW4 do while the metronome has them, and what 
     assert b.at_foot(1).label == "Stop click" && b.at_foot(1).on
     b.click = .None
     assert [b.at_foot(1).label, b.at_foot(4).label] == was
+}
+
+test "the Doctor says one thing: a mixer without the input is no warning beside All good, and is one when the guitar isn't linked" {
+    let v = made_doctor().verdict
+    v.top.level = "ok"
+    v.checks = [applogic.doctor.Check { name: "Guitar into the rig", level: "ok", words: "linked" }, applogic.doctor.Check { name: "Input in the mixer", level: "warn", words: "not found in PipeWire" }]
+    assert checked(v)[1].level == "off" && checked(v)[0].level == "ok"
+    v.checks[0].level = "bad"
+    assert checked(v)[1].level == "warn"
+    v.checks[0].level = "ok"
+    v.top.level = "bad"
+    assert checked(v)[1].level == "warn"
+}
+
+test "Setup knows a pedal that's connected, and a press ends its step" {
+    let a = applogic.onboarding.Step { id: "pedal", group: "play", group_title: "TO PLAY", title: "Set up the FCB1010", why: "", how: "", action: "fcb", label: "", required: true, next: true, detail: "not set up yet" }
+    let d = onboarding.Shown { steps: [a, applogic.onboarding.Step { id: "guitar", next: false, ..a.clone() }], total: 2 }
+    assert with_pedal(d, false).steps[0].detail == "not set up yet" && with_pedal(d, true).steps[0].detail == PEDAL_THERE && !with_pedal(d, true).steps[0].done
+    assert pedal_open(d)
+    pedal_done(mut d)
+    assert !pedal_open(d) && d.done == 1 && !d.steps[0].next && d.steps[1].next
+}
+
+test "under the song's name goes whose record it is, never the name again" {
+    let s = made_board("").snap
+    assert record_of(s) == "Example Band, Sample Album (1984)"
+    s.reference = "Night Lead: Example Band (1978, Sample Studios, recorded Sep 8 1977 in two"
+    assert record_of(s) == "Example Band (1978)"
+    s.reference = "Night Lead: Example Band"
+    assert record_of(s) == "Example Band, 1984"
+    assert screens.gear.whole("1959HW Plexi on a 4x12", 22) == "1959HW Plexi" && screens.gear.whole("JCM800", 22) == "JCM800" && screens.gear.whole("Quad Preamp + 2:90 pow", 22) == "Quad Preamp + 2:90"
+    s.reference = "Night Lead (Example Band, 1992, Sample Studios): the solo"
+    let .Some(x) = playing(s) else { assert false; return }
+    assert record_of(s) == x.detail.replace(" · ", ", ") && x.detail != "" && !record_of(s).contains("·") && !x.detail.contains("Night Lead")
 }

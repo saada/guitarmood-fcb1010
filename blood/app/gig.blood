@@ -28,6 +28,8 @@ pub struct GigRoom {
     writes: str = "", unwritten: str = ""
     /// The rig stopped in this run.
     gone: bool = false
+    /// The songs' pictures, read once.
+    stream: SleeveStream = SleeveStream {}, pictured: bool = false
     ears: str = "", listens: bool = false
     player: Player = .None
     speed: f64 = 1.0, opened: f64 = 0.0
@@ -64,6 +66,12 @@ priv fn GigRoom.player_key(r: GigRoom) -> str { "player${r.plays}" }
 priv fn GigRoom.zone(r: GigRoom) -> i64 { if r.packet is .Some(p) { p.zone_s } else { 0 } }
 /// The player's socket, beside rigd's.
 priv fn GigRoom.socket(r: GigRoom, here: Here) -> str { "${std.path.parent(here.state) ?? "/tmp"}/fcb-gig-${r.plays}.sock" }
+
+/// A song is on, or about to be. One that's paused is silent.
+fn GigRoom.sounds(r: GigRoom) -> bool { if r.page is .Some(g) { g.s.phase is .Loading | .CountIn | .Playing } else { false } }
+
+/// Something else plays now: the song waits, and one that hasn't begun won't.
+fn GigRoom.hush(mut r: GigRoom, here: Here) -> Vec<Act> { r.say_to(if r.page is .Some(g) && g.s.phase is .Loading { .Quit } else { .Pause }, here) }
 
 // ---------------------------------------------------------------- what's kept
 
@@ -140,7 +148,8 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
             if r.page is .Some(g) { r.keep_records(g.s.records.clone()) }
             r.save(here)
         }
-        .StopLearn => [.StopPractice],
+        // one_plays.blood has stopped it
+        .StopLearn => [],
         .Load { song, .. } => {
             r.writes = ""
             r.unwritten = ""
@@ -521,7 +530,12 @@ priv fn GigRoom.listed(mut r: GigRoom, text: str, here: Here) -> Vec<Act> {
         for f in all.facts { g.facts.push(screens.play.Facts { id: f.id.clone(), seconds: f.seconds, pitch: f.pitch }) }
         r.page = .Some(move g)
     }
-    r.say_to(.Songs(all.songs.clone()), here)
+    let out = r.say_to(.Songs(all.songs.clone()), here)
+    if !r.pictured && here.repo != "" && here.me != "" {
+        r.pictured = true
+        out.push(.Keep { key: "covers", argv: [here.me.clone(), "covers", "kept", here.repo.clone(), "$SLEEVE"], how: runner.How { raw: true, quiet: true } })
+    }
+    out
 }
 
 priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
@@ -567,6 +581,16 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
             if here.rig { out.push(.Read { key: "state", path: here.state.clone() }) }
             if r.read { out.push(.Read { key: "games", path: "${here.config}/minigames.json" }) }
             out
+        }
+        .Bytes { key: "covers", bytes } => r.stream.bytes(bytes),
+        .Pictured { key, image } => {
+            let held = std.mem.replace(mut r.page, .None)
+            if move held is .Some(g) {
+                g.covers.retain { c => c.0 != key }
+                g.covers.push((key.clone(), image))
+                r.page = .Some(move g)
+            }
+            []
         }
         .Text { key: "games", text, .. } => {
             let held = std.mem.replace(mut r.page, .None)

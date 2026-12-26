@@ -227,3 +227,9 @@ Blood keeps two rules of its own, and 5 of the 64,508 golden checks differ by th
 
 - **A cover whose download breaks off ends the whole fetch** (seen in golden/app/covers_fetch.py): `http.client.IncompleteRead` isn't an
   `OSError`, so `fetch_missing` doesn't catch it, and the records after it wait for the next launch. In Blood it's one cover that didn't come.
+
+## `doctor.py` and `onboarding.py`, on the page
+
+- **"All good" with a warning under it**: a mixer without the input warns even when the guitar is linked straight into the rig and nothing is
+  wrong. The ported logic still says so (its golden files are Python's), and Blood's Doctor page shows it as not needed.
+- **SETUP says "not set up yet" for a pedal that's connected and routed.** Blood's page says so, and that a press ends the step.

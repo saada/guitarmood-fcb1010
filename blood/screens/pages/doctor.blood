@@ -13,6 +13,13 @@ pub fn since(s: f64) -> str {
     if n < 60 { "$n s" } else if n < 3600 { "${n / 60} min" } else if n < 86400 { "${n / 3600} h" } else { "${n / 86400} d" }
 }
 
+/// What was checked, without a warning that the verdict doesn't share: with all good and the guitar linked, a mixer that has no input of its
+/// own is no fault, because the rig takes the guitar straight from the interface.
+pub fn checked(v: applogic.doctor.Verdict) -> Vec<applogic.doctor.Check> {
+    let linked = v.checks.any { x => x.name == "Guitar into the rig" && x.level == "ok" }
+    [if x.name == "Input in the mixer" && x.level == "warn" && v.top.level == "ok" && linked { applogic.doctor.Check { level: "off", words: "none, and not needed", ..x.clone() } } else { x.clone() } for x in v.checks]
+}
+
 pub fn Doctor.draw(s: Doctor, t: drawing.Theme, mut v: ui.View<Ask>) {
     let c = t.c
     let u = t.ui
@@ -60,12 +67,13 @@ pub fn Doctor.draw(s: Doctor, t: drawing.Theme, mut v: ui.View<Ask>) {
                 if !kit.narrow(t) && a.action != "" { kit.button(mut v, t, "do", drawing.calm(a.action_label), kit.Btn { off: s.busy != "" }, .Fix { action: a.action.clone() }) }
             }
         }
+        let checks = checked(s.verdict)
         kit.heading(mut v, t, "checked", "What I checked")
-        kit.grid(mut v, "checks", s.verdict.checks.len(), drawing.columns(w, 420.0, u.gap_l, 2), u.gap_s) { mut v, i =>
+        kit.grid(mut v, "checks", checks.len(), drawing.columns(w, 420.0, u.gap_l, 2), u.gap_s) { mut v, i =>
             v.row("check", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
-                kit.mark(mut v, t, "mark", level_tone(s.verdict.checks[i].level), u.body_large)
-                v.col("name", ui.Box { w: kit.pt(u.dp(200.0)), h: .Hug }) { mut v => kit.say(mut v, t, "words", s.verdict.checks[i].name, .Body, c.bright) }
-                kit.say(mut v, t, "words", s.verdict.checks[i].words, .Body, c.light)
+                kit.mark(mut v, t, "mark", level_tone(checks[i].level), u.body_large)
+                v.col("name", ui.Box { w: kit.pt(u.dp(200.0)), h: .Hug }) { mut v => kit.say(mut v, t, "words", checks[i].name, .Body, c.bright) }
+                kit.say(mut v, t, "words", checks[i].words, .Body, c.light)
             }
         }
         v.row("last", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>

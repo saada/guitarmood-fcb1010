@@ -121,11 +121,16 @@ fn albums_of(repo: str) -> Vec<(str, rigapp.covers.Record)> needs { std.sys.Fs }
     out
 }
 
-/// The pictures of `covers pictures`, `size` pixels a side: one a record, for all its presets.
+/// The pictures of `covers pictures`, `size` pixels a side: one a record, for all its presets. `high` is for those that aren't square.
 @derive(std.Json)
 struct Sleeve { key: str, presets: Vec<str> }
 @derive(std.Json)
-struct Sleeves { size: u64, all: Vec<Sleeve> }
+struct Sleeves { size: u64, all: Vec<Sleeve>, high: u64 = 0 }
+
+priv fn cover_file(folder: str, slug: str) -> Option<str> needs { std.sys.Fs } {
+    for end in ["jpg", "png"] { if std.sys.Fs.exists("$folder/$slug.$end") ?? false { return .Some("$folder/$slug.$end") } }
+    .None
+}
 
 /// The covers on this disk for the window: a line of JSON (Sleeves), then each picture's RGBA. ffmpeg reads the files, and one it can't
 /// read is left out.
@@ -141,13 +146,9 @@ priv fn sleeves(repo: str, size: u64) needs { std.sys.Host } fails { std.sys.IoE
             out.all[i].presets.push(x.0.clone())
             continue
         }
-        for end in ["jpg", "png"] {
-            let f = "$folder/$slug.$end"
-            if std.sys.Fs.exists(f)? {
-                files.push(f)
-                out.all.push(Sleeve { key: slug.clone(), presets: [x.0.clone()] })
-                break
-            }
+        if cover_file(folder, slug) is .Some(f) {
+            files.push(f.clone())
+            out.all.push(Sleeve { key: slug.clone(), presets: [x.0.clone()] })
         }
     }
     show_sleeves(files, out.all, size)?
@@ -172,11 +173,11 @@ priv fn show_sleeves(files: Vec<str>, all: Vec<Sleeve>, size: u64) needs { std.s
 
 /// The picture in a song's own file, as `covers.py`'s `extract_song_cover` keeps it: once for each version of the file, 320 pixels wide. One
 /// without a picture leaves a mark, so it isn't tried again.
-priv fn song_cover(file: str, id: str) -> Option<str> needs { std.sys.Host } {
+priv fn song_cover(file: str, id: str, kept: bool) -> Option<str> needs { std.sys.Host } {
     let st = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(file))).ok() ?? return .None
     let key = "${covers_folder()}/songs/$id-${st.len}-${st.modified.ns}"
     if std.sys.Fs.exists("$key.jpg") ?? false { return .Some("$key.jpg") }
-    if std.sys.Fs.exists("$key.none") ?? false { return .None }
+    if kept || (std.sys.Fs.exists("$key.none") ?? false) { return .None }
     std.sys.Fs.make_dir_all("${covers_folder()}/songs") ?? return .None
     let part = "$key.part.jpg"
     let c = std.sys.argv_command(["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", file.clone(), "-an", "-frames:v", "1", "-vf", "scale=320:-2", part.clone()])
@@ -193,15 +194,28 @@ priv fn song_cover(file: str, id: str) -> Option<str> needs { std.sys.Host } {
 }
 
 /// The songs' own covers for the window, by each song's id, in the same form as `pictures`.
-priv fn song_sleeves(size: u64) needs { std.sys.Host } fails { std.sys.IoError } {
+/// `kept`: only those read out already, and for a song without one its preset's record, when that's by the same artist (gig.py `_cover`).
+priv fn song_sleeves(repo: str, size: u64, kept: bool) needs { std.sys.Host } fails { std.sys.IoError } {
     let at = listen.studio().records
     let files: Vec<str> = []
     let all: Vec<Sleeve> = []
+    let albums = if kept { albums_of(repo) } else { [] }
     for f in filming.files.names_in(at, filming.files.audio()) {
         let id = listen.stem_name(f)
-        if song_cover("$at/$f", id) is .Some(picture) {
+        if song_cover("$at/$f", id, kept) is .Some(picture) {
             files.push(picture.clone())
             all.push(Sleeve { key: id, presets: [] })
+            continue
+        }
+        if !kept { continue }
+        let (artist, preset) = playing.whose(playing.place(repo), id)
+        for x in albums {
+            if x.0 != preset || artist == "" || x.1.artist.lower() != artist.lower() { continue }
+            if cover_file(covers_folder(), rigapp.covers.slug(x.1)) is .Some(file) {
+                files.push(file.clone())
+                all.push(Sleeve { key: id, presets: [] })
+            }
+            break
         }
     }
     show_sleeves(files, all, size)?
@@ -268,12 +282,12 @@ priv fn fetch_covers(repo: str) -> u8 needs { std.sys.Host } {
     if still == 0 { 0 } else { 1 }
 }
 
-/// `covers` fetches what's missing, and `covers missing` only says it. `pictures REPO SIZE`, `songs REPO SIZE` and `fetch REPO` are the window's.
+/// `covers` fetches what's missing, and `covers missing` only says it. `pictures REPO SIZE`, `songs REPO SIZE`, `kept REPO SIZE` (the songs' that were read out before) and `fetch REPO` are the window's.
 fn covers_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
-    let size = if args.len() == 3 && (args[0] == "pictures" || args[0] == "songs") { std.text.parse_u64(args[2]) ?? 0 } else { 0 }
+    let size = if args.len() == 3 && (args[0] == "pictures" || args[0] == "songs" || args[0] == "kept") { std.text.parse_u64(args[2]) ?? 0 } else { 0 }
     if size > 0 && size <= 512 {
         try {
-            if args[0] == "songs" { song_sleeves(size)? } else { sleeves(args[1], size)? }
+            if args[0] != "pictures" { song_sleeves(args[1], size, args[0] == "kept")? } else { sleeves(args[1], size)? }
             return 0
         } catch { std.sys.IoError { path, kind } => {
             std.sys.Stdio.eprintln("$path: $kind")

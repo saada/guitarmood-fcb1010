@@ -109,7 +109,7 @@ fn Show.bytes(mut s: Show, more: Vec<u8>) -> Vec<Act> {
     out
 }
 
-fn Show.pictured(mut s: Show, key: str, image: ui.ImageId) {
+fn Show.pictured(mut s: Show, key: str, image: kit.Pic) {
     s.pictures.retain { p => p.name != key }
     s.pictures.push(screens.film.Picture { name: key.clone(), image })
 }
@@ -215,9 +215,19 @@ priv fn FilmingRoom.hear_last(mut r: FilmingRoom, here: Here) -> Vec<Act> {
         return [.End { key: LAST.clone() }, .Say("Stopped hearing the Take")]
     }
     r.hearing = true
-    // the song Practice plays would be over it
-    [.Shorts { action: "stop", arg: "" }, hands_on(here, LAST, "hear-last", player_of(here, ""))]
+    [hands_on(here, LAST, "hear-last", player_of(here, ""))]
 }
+
+/// A Take records, or its count-in runs: nothing may play over it.
+fn FilmingRoom.records(r: FilmingRoom) -> bool {
+    if r.one.state == "starting" || r.one.state == "recording" { return true }
+    if !r.running { return false }
+    let state = r.session.text_at("state")
+    state == "" || state == "armed" || state == "starting" || state == "recording"
+}
+
+/// Something else plays now: the last Take isn't heard any more.
+fn FilmingRoom.hush(mut r: FilmingRoom, here: Here) -> Vec<Act> { if r.hearing { r.hear_last(here) } else { [] } }
 
 /// The next Section, here and in Practice.
 priv fn FilmingRoom.next_section(mut r: FilmingRoom, here: Here) -> Vec<Act> {
