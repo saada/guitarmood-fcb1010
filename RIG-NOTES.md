@@ -1,15 +1,15 @@
-# FCB1010 rig for BIAS FX 2
+# The FCB1010: setting it up, and checking it
 
 Everything the FCB1010 needs is uploaded over MIDI — no front-panel programming.
 
 **Since the router (October 2026) the pedal is flashed once, with the universal address map,
 and never again.** Every switch sends only its own address on MIDI channel 16; `blood/router/`
-turns each address into the messages `blood/pedal/tables.blood`'s layout defines, live. Edit the layout
-(`SONGS` / `TOGGLES` / banks in `blood/pedal/tables.blood`, `rigs/`), build the app if the tables changed, and it plays: no upload.
+turns each address into the messages the layout defines, live. Edit the board (`rigs/board.csv`) or a
+preset (`rigs/*.json`), and it plays within a second: no upload, no build.
 
 | Switch | The FCB sends (ch 16) | The router sends |
 |---|---|---|
-| bank b, SW1–5 | Program Change `b*10 + sw-1` (0–99) | `guitarmood rig layout` for (b, sw): what `build()` puts on the switch, then the song's chorus CCs 89–91 after a ch-1 PC |
+| bank b, SW1–5 | Program Change `b*10 + sw-1` (0–99) | `guitarmood rig layout` for (b, sw): what the board puts on the switch, then the song's chorus CCs 89–91 after a ch-1 PC |
 | bank b, SW6–10 | CC 102–106 (SW6..SW10), value `b` | the same, e.g. CC 20 = 127 (wah) |
 | EXP A / EXP B | CC 27 / CC 7 on ch 1 | EXP A passed straight through; EXP B through the volume taper (`volume_cc`, D22) |
 
@@ -19,7 +19,7 @@ is exact even on a toggle. Anything not on channel 16 passes through unchanged, 
 per-layout flash keeps working through the router until the one-time flash.
 
 The one-time flash is the upload below with `guitarmood rig send --port "USB Midi"` (it sends
-the universal map; `--legacy` sends the old per-layout config). The same bytes are in
+the universal map, and asks first). The same bytes are in
 `~/Music/fcb-rig/fcb1010-universal.syx` (`guitarmood rig syx`). After it,
 `guitarmood rig pull` says "Device holds the universal address map", and `monitor` prints
 `= bank b SWs` next to each press.
@@ -56,9 +56,8 @@ Cable from **FCB1010 MIDI OUT → interface MIDI IN**, then:
 guitarmood rig monitor
 ```
 
-Press pedals and watch: song switches print `Program Change 0–10`, the toggle
-row prints `CC 20–24 = 127`, the pedals sweep `CC 27` / `CC 7`. That output is
-exactly what BIAS FX 2 receives.
+Press pedals and watch: a pedal with the universal map prints its address and `= bank b SWs`
+for every switch, and the pedals sweep `CC 27` / `CC 7`.
 
 ## Check what's actually on the pedal
 
@@ -78,7 +77,7 @@ transfer; anything less means the MIDI-USB cable drops long sysex), saves
 `monitor` only proves short messages pass — `pull`'s byte count is the real
 cable test.
 
-## BIAS FX 2 side (also automated)
+## BIAS FX 2 side (history: `biasfx2.py` left the repo in December 2026)
 
 `biasfx2.py` builds a dedicated **FCB1010 bank** in the app containing all 15
 rig sounds in PC order (copies — your originals stay untouched in their
@@ -100,10 +99,10 @@ Preset choices live in the `TARGETS` table. A timestamped
 ## Other commands
 
 - `guitarmood rig show` — print the board layout
-- `guitarmood rig syx` — write `rig.syx` (2352 bytes, self-verified round-trip);
+- `guitarmood rig syx` — write `fcb1010-universal.syx` (2352 bytes, self-verified round-trip);
   loadable in FCB/UnO Control Center or any sysex sender as a fallback
 
-## Layout
+## Layout (history: the BIAS FX 2 board; today's is `guitarmood rig show`)
 
 | | SW1 | SW2 | SW3 | SW4 | SW5 |
 |---|---|---|---|---|---|
@@ -119,4 +118,4 @@ All on MIDI channel 1. Hitting a song switch again reloads its preset (that's th
 If anything goes sideways: factory reset = hold **switches 1+7** while powering on.
 
 The sysex encoding comes from [riban-bw/fcb1010](https://github.com/riban-bw/fcb1010)
-(MIT, verified against real V2.5 hardware), vendored in `lib/`.
+(MIT, verified against real V2.5 hardware); it's in `blood/pedal/` now.
