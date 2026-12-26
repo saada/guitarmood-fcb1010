@@ -35,6 +35,8 @@ pub struct Place {
     silent_ok: bool = false
 }
 
+const NO_RIG: str = "GuitarMood can't play a Section and record the rig by itself yet"
+
 pub fn Place.studio(p: Place) -> filming.files.Studio { filming.files.Studio { records: p.records.clone(), shorts: p.shorts.clone() } }
 
 /// The owner's own folders, with no camera, no rig and no YouTube.
@@ -923,6 +925,30 @@ priv fn session(at: Place, from: str, id: str) needs { std.sys.Fs, std.sys.Proce
     }
 }
 
+priv fn one_is(n: i64, state: str, name: str) needs { std.sys.Stdio } { tell([p("one", .Obj([p("n", .Int(n)), p("state", t(state)), p("name", t(name))]))]) }
+
+/// One Take, as Practice's Record starts it (`practice.py`'s `_record_press`): to the Section's end, or until a word ends it. One that
+/// ran to the end waits for its word: "stop" or "next" keeps it, and "redo" throws it away, into the trash.
+priv fn one(at: Place, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { No, filming.files.Broken, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${at.shorts}/film")?  // where the words come
+    let _ = heard(at)
+    if at.rig.is_empty() { fail No { why: NO_RIG } }
+    let section = match section_of(at, id) { .Ok(x) => x.clone(), .Err(_) => fail No { why: "Choose a Section first" } }
+    let s = filming.session.Session { section: id.clone(), name: section.text_at("name"), of: 1, state: "starting" }
+    let got = take(at, mut s, 1, section)?
+    if got.failed { fail No { why: "The rig stopped, so this Take wasn't kept" } }
+    let n = s.takes[0].take.to_i64()
+    let then = got.then.clone()
+    if then == "" { one_is(n, "pending", s.name) }
+    while then == "" {
+        std.sys.Clock.sleep(std.time.millis(100))
+        then = match heard(at) { "stop" | "next" => "keep", "redo" => "discard", _ => "" }
+        if then == "discard" { let _ = delete(at, got.dir, stamp("%Y-%m-%dT%H:%M:%S")?)? }
+    }
+    if then == "keep" { keep(got.dir)? }
+    one_is(n, if then == "keep" { "kept" } else { "discarded" }, s.name)
+}
+
 // ---------------------------------------------------------------- publishing, to a stand-in
 
 /// Writes down what would have gone to YouTube. It has no way to reach it: the order never says send.
@@ -1106,6 +1132,7 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sy
         let rest = args.slice(2, args.len()).clone()
         match args[1] {
             "session" => session(at, args[0], if rest.is_empty() { "" } else { rest[0].clone() })?,
+            "one" => one(at, if rest.is_empty() { "" } else { rest[0].clone() })?,
             "renders" => work(at, args[0])?,
             "renders-now" => renders(at)?,
             "preflight" => preflight(at, if rest.is_empty() { "" } else { rest[0].clone() }),

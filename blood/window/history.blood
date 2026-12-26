@@ -181,7 +181,8 @@ priv fn last_redoable(all: Vec<std.json.Value>) -> Option<std.json.Value> fails 
 
 // ---- the panel's rows
 
-priv fn ago(t: f64, now: f64) -> str {
+/// How long ago `t` was, as History says it.
+pub fn ago(t: f64, now: f64) -> str {
     let d = now - t
     let s: i64 = if d > 0.0 { d.to_i64() } else { 0 }
     if s < 60 { "just now" } else if s < 3600 { "${s / 60} min ago" } else if s < 86400 { "${s / 3600} h ago" } else { "${s / 86400} d ago" }

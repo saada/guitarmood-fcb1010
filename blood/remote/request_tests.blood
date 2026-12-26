@@ -82,3 +82,34 @@ test "the phone's cookie among others" {
     let r = parse_head("GET /?c=x HTTP/1.1\r\nCookie: a=1; guitarmood=abc; b=2\r\nSec-Purpose: prefetch;prerender\r") ?? Request { method: "", path: "", query: "" }
     assert r.cookie == "abc" && r.ahead && in_query(r, "c") == "x" && given_token(r) == ""
 }
+
+priv fn ours(address: str, head: str) -> bool { try { is_ours(parse_head(head)?, address, 4100) } catch { Refused { .. } => false } }
+
+test "only this server's own address and its own page are answered" {
+    let me = "Host: 192.0.2.7:4100"
+    assert ours("192.0.2.7", "POST /api/action HTTP/1.1\n$me\nOrigin: http://192.0.2.7:4100")
+    assert ours("192.0.2.7", "POST /api/action HTTP/1.1\n$me") && ours("127.0.0.1", "GET / HTTP/1.1\nHost: LOCALHOST:4100")
+    // the phone's camera opens the address from an app of its own
+    assert ours("192.0.2.7", "GET /?c=x HTTP/1.1\n$me\nSec-Fetch-Site: cross-site")
+    for bad in ["Host: 192.0.2.7", "Host: example.com:4100", "Host: localhost:4100", "Host:", "X: y", "$me\n$me", "$me\nOrigin: null", "$me\nOrigin: http://192.0.2.7:4101", "$me\nOrigin: https://192.0.2.7:4100", "$me\nSec-Fetch-Site: same-site"] {
+        assert !ours("192.0.2.7", "POST /api/action HTTP/1.1\n$bad")
+    }
+}
+
+test "the page may run its one script, and a page with another number of them runs none" {
+    assert own_script("<b></b><script>alert(1)</script>") == "'sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI='"
+    for bad in ["", "<script>x", "<script>a</script><script>b</script>", "<script src=x></script>"] { assert own_script(bad) == "'none'" }
+}
+
+test "a burst, then so many a second" {
+    let a = Allowance.new(3.0, 2.0)
+    for i in 0..3u64 { assert a.take(1000) }
+    assert !a.take(1000) && !a.take(1400) && a.empty(1400) && a.take(1600) && !a.take(1600) && a.take(2100)
+    // a rest fills it up, but not past the burst
+    for i in 0..3u64 { assert a.take(90000) }
+    assert !a.take(90000)
+}
+
+test "a line end between an action's words stays off the line" {
+    assert action_line(std.bytes.of_str("{\"action\": \"a\", \"arg\": [1,\n2\r]}").view_of()) is .Some(l) && !l.contains("\n") && !l.contains("\r")
+}

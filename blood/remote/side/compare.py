@@ -66,7 +66,7 @@ class Phone:
 def talk(port, data, half_close=True):
     """Sends data, reads to the end."""
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
-        s.sendall(data)
+        s.sendall(data.replace(b"Host: x", b"Host: 127.0.0.1:%d" % port))  # the Blood server answers only to its own address
         if half_close:
             s.shutdown(socket.SHUT_WR)
         out = b""
@@ -89,6 +89,8 @@ def answers(raw, state_head=False):
         headers = {k.lower(): v.strip() for k, _, v in (x.partition(":") for x in lines[1:])}
         if "date" in headers:
             headers["date"] = re.sub(r"\d", "0", headers["date"][3:5]) + str(len(headers["date"]))
+        for k in ("x-content-type-options", "content-security-policy"):
+            headers.pop(k, None)  # stricter in Blood (attack.py)
         n = 0 if lines[0].split()[1] == "100" else int(headers.get("content-length", len(rest)))
         body = rest[:n]
         if b'"now": ' in body or state_head:
@@ -222,16 +224,22 @@ def main():
                 known, a = known + 1, b
             if data in broken and a != b and [x[0] for x in b] in ([], ["HTTP/1.1 400"]) and not phones[1].calls:
                 strict, a = strict + 1, b
+            # a request that names no address, or another one: the new server goes no further
+            if data in broken and b and b"answers only to its own address" in b[-1][2] and a[:len(b) - 1] == b[:-1] and not phones[1].calls[len(b) - 1:]:
+                strict, a, phones[0].calls[:] = strict + 1, b, phones[1].calls
             check(data, (a, phones[0].calls), (b, phones[1].calls))
         # the stream: the first state, each change, and its end when the server stops
         got = []
         for p, port in zip(phones, ports):
             s = socket.create_connection(("127.0.0.1", port), timeout=5)
-            s.sendall(get(f"/api/events?t={TOKEN}"))
+            s.sendall(get(f"/api/events?t={TOKEN}").replace(b"Host: x", b"Host: 127.0.0.1:%d" % port))
             text = b""
             for i in range(4):
                 while text.count(b"data: ") < i + 1:
-                    text += s.recv(65536)
+                    more = s.recv(65536)
+                    if not more:
+                        sys.exit(f"the stream ended early: {text[:200]}")
+                    text += more
                 p.publish(f"change {i} ▸") if i < 3 else None
             check("one stream counted", p.streams, 1)
             began = time.monotonic()

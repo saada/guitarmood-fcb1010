@@ -18,6 +18,11 @@ pub struct Request {
     pub chunked: bool = false
     pub keep: bool = false
     pub expects: bool = false
+    /// The name the browser asked for, and the page it asks from: "" when it doesn't say.
+    pub host: str = ""
+    pub origin: str = ""
+    /// The browser says another site's page asks.
+    pub foreign: bool = false
 }
 
 /// A head that gets no further, and the status that says so.
@@ -98,12 +103,19 @@ pub fn parse_head(head: str) -> Request fails { Refused } {
             fail Refused { code: 400, why: "Bad header" }
         }
         let name = std.text.ascii_lower_str(line[0..colon].clone())
-        if seen.contains(name) { continue }
+        if seen.contains(name) {
+            // two names, or two lengths, can be read in two ways
+            if name == "host" || name == "content-length" { fail Refused { code: 400, why: "Bad header" } }
+            continue
+        }
         seen.push(name.clone())
         let from = std.text.skip_bytes(line, colon + 1, |b| b == ' ' || b == '\t')
         let value = line[from..line.len()].clone()
         match name {
             "x-token" => { r.token = value }
+            "host" => { r.host = std.text.ascii_lower_str(value.trim()) }
+            "origin" => { r.origin = std.text.ascii_lower_str(value.trim()) }
+            "sec-fetch-site" => { r.foreign = value == "cross-site" || value == "same-site" }
             "cookie" => { r.cookie = cookie_named(value, COOKIE) }
             "sec-purpose" | "purpose" | "x-moz" => { r.ahead = std.text.ascii_lower_str(value).contains("prefetch") }
             "range" => { r.range = .Some(value) }
@@ -137,6 +149,16 @@ priv fn cookie_named(header: str, name: str) -> str {
 pub fn given_token(r: Request) -> str {
     let t = in_query(r, "t")
     if t.is_empty() { r.token.clone() } else { t }
+}
+
+/// Whether a request is meant for this server, which listens on `address`:`port`, and comes from its own page. A name that somebody's DNS
+/// points here is refused, and so is another site's page, or another port's: the phone's cookie would come along with both.
+pub fn is_ours(r: Request, address: str, port: u64) -> bool {
+    let names: Vec<str> = if address.contains(":") { ["[$address]"] } else if address.starts_with("127.") { [address.clone(), "localhost"] } else { [address.clone()] }
+    let named = false
+    for n in names { if r.host == "$n:$port" || (port == 80 && r.host == n) { named = true } }
+    if !named || (r.origin != "" && r.origin != "http://${r.host}") { return false }
+    !r.foreign || (r.method == "GET" && r.path == "/")
 }
 
 /// The address's first `wanted` that isn't empty.
@@ -201,7 +223,35 @@ pub fn action_line(body: [u8]) -> Option<str> {
         if f.key_eq("action") { action = f.value.encode() }
         if f.key_eq("arg") { arg = f.value.encode() }
     }
-    .Some("{\"action\": $action, \"arg\": $arg}")
+    // a line end between two JSON words would start a line of its own
+    .Some("{\"action\": $action, \"arg\": $arg}".replace("\r", " ").replace("\n", " "))
+}
+
+/// Which script the page may run: its own, by its hash. A name with HTML in it can then run nothing, whatever the page does with it.
+/// "'none'" for a page that hasn't exactly one.
+pub fn own_script(page: str) -> str {
+    let open = "<script>"
+    let from = page.find(open) ?? return "'none'"
+    let end = std.text.find_from(page, "</script>", from) ?? return "'none'"
+    if (std.text.find_from(page, "<script", end) ?? page.len()) != page.len() { return "'none'" }
+    let sum = std.crypto.sha256(std.bytes.of_str(page[from + open.len()..end]).view_of())
+    let text = Vec.filled<u8>(std.enc.base64_encoded_len(sum.len(), .Standard), 0)
+    let _ = std.enc.base64_encode_into(sum, .Standard, mut text)
+    "'sha256-${std.text.from_utf8_lossy(text.view_of())}'"
+}
+
+/// So much at once, and then so many a second: what a crowd or a phone gone wild may cost.
+pub struct Allowance { pub most: f64, pub each_s: f64, left: f64, at: u64 = 0 }
+
+pub fn Allowance.new(most: f64, each_s: f64) -> Allowance { Allowance { most, each_s, left: most } }
+
+/// Whether there's one left at `now` (ms), and takes it.
+pub fn Allowance.take(mut a: Allowance, now: u64) -> bool {
+    a.left = std.num.min(a.most, a.left + (now - std.num.min(a.at, now)).to_f64() / 1000.0 * a.each_s)
+    a.at = now
+    if a.left < 1.0 { return false }
+    a.left -= 1.0
+    true
 }
 
 /// A Take's id: twelve hex digits. Nothing else is ever asked for by name.
@@ -210,3 +260,6 @@ pub fn is_take_id(s: str) -> bool {
     for i in 0..12 { let b = s.byte(i); if !is_digit(b) && !(b >= 'a' && b <= 'f') { return false } }
     true
 }
+
+/// Whether none is left at `now`.
+pub fn Allowance.empty(a: Allowance, now: u64) -> bool { a.left + (now - std.num.min(a.at, now)).to_f64() / 1000.0 * a.each_s < 1.0 }

@@ -31,7 +31,7 @@ def start():
 
 def send(port, text):
     s = socket.create_connection(("127.0.0.1", port), timeout=40)
-    s.sendall(text.encode())
+    s.sendall(text.replace(" HTTP/1.1\r\n", f" HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n").encode())
     return s
 
 
@@ -47,9 +47,9 @@ s = send(port, 'POST /api/action?t=right HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}
 got = s.recv(9999)
 check("an action GuitarMood doesn't answer", b"didn't answer in time" in got, f"{time.monotonic() - began:.1f} s")
 p.stdin.write(b'answer 1 {"ok": true}\n'), p.stdin.flush()  # too late: nobody waits for it
-s.sendall(b"GET /api/state?t=right HTTP/1.1\r\n\r\n")
+s.sendall(b"GET /api/state?t=right HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % port)
 check("the late answer goes nowhere", b'"v": 1' in s.recv(9999))
-s.sendall(b'POST /api/action?t=right HTTP/1.1\r\nContent-Length: -5\r\n\r\n')
+s.sendall(b'POST /api/action?t=right HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Length: -5\r\n\r\n' % port)
 check("a negative length is refused", b"400 Bad Request" in s.recv(9999))
 crowd = [send(port, "GET / HT") for _ in range(200)]
 time.sleep(0.3)

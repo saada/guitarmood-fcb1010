@@ -20,8 +20,8 @@ Who: *owner* means that only a try on the real thing is left. The other names ar
 | `qtractor_rig.py build` | Session and rigd's config | `guitarmood rig build`, the live one (golden/app/rig_commands.py) | No preset has a tail today, so the live build's WAVs are only covered by pedal/golden | done |
 | systemd unit `rigd` | The audio host, Rust, started by `systemd-run` | `rigd/`, chosen with `host blood` (rigd/check/live.sh) | The owner's trial by ear | blood-rigd |
 | `fcb_router.py`, inside the app | The pedal's addresses to the rig's messages | `router/` (golden/router/make.py); the window's reads `guitarmood rig layout` | The owner's trial | owner |
-| `practice.py` in the router, `coach_worker.py`, `live_judge.py` | Learn's player, capture and scoring | `learning/`, `listen/` (golden/learning/check_session.py, golden/listen/check_listen.py) | The room | blood-live-learn |
-| `metronome.py` | The click | `listen/metronome.blood` (golden/listen/make.py), rigd's own | The room | blood-live-learn |
+| `practice.py` in the router, `coach_worker.py`, `live_judge.py` | Learn's player, capture and scoring | `learning/`, `listen/` (golden/learning/check_session.py, golden/listen/check_listen.py) | A real guitar; its room is golden/app/learn.py | done |
+| `metronome.py` | The click | `listen/metronome.blood` (golden/listen/make.py), rigd's own | By ear; its room is golden/app/learn.py alone | done |
 | `gig.py`, `minigames.py` | Gig and the mini-games | `applogic/`, `playing/` (golden/app/gig.py, golden/app/games.py) | Adding a tab file from Gig | blood-live-play |
 | `filming.py`, `render.py`, `qc.py`, `angles.py`, `cues.py`, `pipeline.py` | Film, render, check, queue | `filming/`, run as `guitarmood-film` (golden/filming/make.py) | Real cameras | blood-live-film |
 | `youtube.py` | Sign-in, status, upload | `guitarmood youtube auth`, `status`, `setup-help`, `publish`, `finish` against a made-up Google (golden/app/youtube_signin.py, youtube_publish.py, window.py published). `publish` is a dry run without `--send`, and private; only the installed app, in its user's own home, can reach the real site (`app/outside.blood`) | The owner's own sign-in and first upload | owner |
@@ -29,9 +29,9 @@ Who: *owner* means that only a try on the real thing is left. The other names ar
 | `tone_bridge`, `turns`, `gear`, `knobs.py` | Knobs and words | `guitarmood tone serve`, `guitarmood knobs` (golden/app/tone.py, golden/presets/cli.py) | Turning them on the real rig | blood-all |
 | `calibrate`, `silence`, `tuner`, `guitar_match` | Listening to the guitar | `rigapp/` (golden/rigapp/make.py), `guitarmood guitar` (golden/app/guitar.py) | A real guitar | done |
 | `health`, `drops`, `doctor` | `pw-top`, the journal, causes and fixes | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the doctor's room (`app/doctor.blood`) | A real laptop's faults | done |
-| `vibe.py`, `retune.py`, `guitars.py` | Vibe, pitch shift, guitars | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the rooms | The owner's own connection to TONE3000, from Vibe | blood-live-rig |
+| `vibe.py`, `retune.py`, `guitars.py` | Vibe, pitch shift, guitars | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the rooms | Connect has only met a made-up TONE3000 (golden/app/window.py connect) | done |
 | `fcb_setup.py` | Sets up a new pedal through `rig.py ports`, `send`, `monitor` | `rigapp/setup.blood`, its screen, on the commands below: `send` asks first and names the port (golden/app/window.py pedal_guide) | A real pedal | owner |
-| `remote.py`, `remote.html` | The phone page | the server and pairing, `remote/` (remote/side/compare.py), and its room, on this laptop's own address only | Opening it to the Wi-Fi | blood-live-rig |
+| `remote.py`, `remote.html` | The phone page | the server and pairing, `remote/` (remote/side/compare.py), and its room (golden/app/phone_acts.py, golden/app/window.py phone) | A real phone on the Wi-Fi | owner |
 | `history.py` | Undo | files and cells (pedal/golden/make_files.py); an installed tone, `guitarmood vibe revert` (golden/app/taken_back.py with real git, golden/app/window.py taken_back) | GitHub itself: `gh` is a stand-in in both | done |
 | `covers.py` | Downloads album art once at the start | names and folders, `rigapp/covers.blood`; each missing one is fetched once, from a stand-in so far (golden/app/covers_fetch.py, window.py covers and cover_comes) | The real sites. A song's own cover comes from its file (golden/app/window.py paying) | owner |
 | `theme.py` | The desktop's colors, followed live | `shell/theme.blood` (golden/shell/make_shell.py) | Nothing reads it: the window has its own two palettes | owner |
@@ -76,7 +76,7 @@ Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `bia
 
 1. **The doctor's last sources:** the kernel's and PipeWire's journal (USB cuts), silence while the guitar plays, and writing the drop log
    itself. Nobody has them yet.
-2. **The phone page** beyond this laptop: opening it to the Wi-Fi (blood-live-rig).
+2. **The phone page** on a real phone: every check keeps it on 127.0.0.1.
 3. **The owner's evenings** with `host blood`, then `router blood`, then `guitarmood install`: the real rig, pedal, guitar, cameras,
    sign-ins and covers have only had stand-ins. Each goes back with one command (`host rigd`, `router python`, `install --python`).
 4. **The switch** (the coordinator): the tag `old-python`, `bootstrap-blood.sh` in `bootstrap.sh`'s place, then the files under "Can go" and
