@@ -8358,3 +8358,14 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Conclusion.** Blood's follower is on purpose not the Python's here. `State.as_python` keeps the old rule for the golden cases (43,582 checks, 0
   wrong), and that rule fails this bench.
 - **Not measured.** The player is made up: the click beside real mpv, above all at a loop's seam, a sound card, and any of it by ear.
+
+## D144 — The metronome left out the first beat of most rounds of a loop, and struck some beats twice at a new speed
+
+- **Question.** Does every beat click once, round a loop and at a new speed?
+- **Hypothesis.** No. mpv stands at a loop's start for the last 0.2 s of a round, which the metronome takes for a pause, so it takes the first click back. And it
+  forgets that a hit is struck earlier than its beat by mpv's lag, so at a new speed it asks again for one that was just struck.
+- **Method.** `test_metronome.py`'s MadeUpRig: `Metronome._click` itself for five minutes on a clock of its own, with a made-up mpv that lags and stands still as the real one.
+- **Result** (d144/clicks.csv). Before: 14 of 599 and 27 of 434 beats lost, all at a loop's start; with 59 new speeds 15 clicks too many, up to 22 ms off. After: 0 lost, 0 too
+  many, at most 3.8 ms off. A song without loops or new speeds clicks as before.
+- **Conclusion.** The next round's first beats are asked for before the player is back at the start, and standing there isn't a pause.
+- **Not measured.** This Python beside a real mpv, a sound card, and any of it by ear.

@@ -133,6 +133,7 @@ class Follower:
         self.clock = lj.SongClock(speed)
         self.asked = {}      # beat -> the monotonic time it was asked for: never struck twice in one lap
         self.polls = 0
+        self.behind = 0.0    # a hit is struck this long before its time here (position_lag)
 
     def moved(self, speed=None, at=0.0):
         """A new speed, or another song or loop: start over."""
@@ -140,9 +141,14 @@ class Follower:
             self.clock.set_speed(speed, at)
         self._forget(at)
 
+    def set_off(self, at):
+        """The position moves again after it stood at a loop's start: only polls from here on count. What was asked for stands."""
+        self.clock.set_speed(self.clock.speed, at)
+        self.polls = 0
+
     def _forget(self, at):
         """The hits not struck yet are asked for again (the caller clears them); the ones just struck are not."""
-        self.asked = {b: t for b, t in self.asked.items() if at - 0.2 < t <= at + 0.005}
+        self.asked = {b: t for b, t in self.asked.items() if at - 0.2 < t - self.behind <= at + (0 if self.behind else 0.005)}
         self.polls = 0
 
     def poll(self, at, pos, beats, loop=None, ahead=AHEAD_S):
@@ -153,7 +159,8 @@ class Follower:
         if jumped and loop is not None and was is not None and pos < was and loop[1] - was < WRAP_S * speed:
             # round the loop: its last beats are still to be heard, on the line it was on (nothing to clear)
             self.polls = 0
-            return False, self._ask(at, was, speed, self._between(beats, was - 0.005, loop[1] - 1e-6))
+            hits = self._ask(at, was, speed, self._between(beats, was - 0.005, loop[1] - 1e-6))
+            return False, hits + self._next_round(at, was, speed, beats, loop, loop[1] + ahead * speed)
         if jumped:
             self._forget(at)
         if pos is None or not beats:
@@ -163,9 +170,17 @@ class Follower:
         if here is None:
             return jumped, []
         # a fresh stretch: only what can't wait for a better estimate
-        reach = (ahead if self.polls >= SETTLE_POLLS else 1.5 * POLL_S) * speed
+        reach = (ahead if self.polls >= SETTLE_POLLS else 1.5 * POLL_S + self.behind) * speed
         near = self._between(beats, here - 0.005, here + reach)
-        return jumped, self._ask(at, here, speed, near if loop is None else [b for b in near if b < loop[1]])
+        if loop is None:
+            return jumped, self._ask(at, here, speed, near)
+        hits = self._ask(at, here, speed, [b for b in near if b < loop[1]])
+        return jumped, hits + (self._next_round(at, here, speed, beats, loop, here + reach) if here < loop[1] else [])
+
+    def _next_round(self, at, here, speed, beats, loop, to):
+        """The next round's beats up to `to`, asked for before the player is back at the start: it says nothing useful until that's heard."""
+        lap = loop[1] - loop[0]
+        return self._ask(at, here - lap, speed, self._between(beats, loop[0] - 1e-6, to - lap))
 
     def _ask(self, at, here, speed, beats):
         out = []
@@ -335,7 +350,7 @@ class Metronome(QObject):
             sound = speed = key = None
             beats, downs, loop, lag = [], set(), None, 0.0
             f = Follower()
-            held, still = None, 0
+            held, still, resting = None, 0, None
             while not self._stop.is_set() and self._mode != "off":
                 cur, pl = self._now_playing()
                 if cur is None:
@@ -357,8 +372,17 @@ class Metronome(QObject):
                     if speed is not None:
                         out.clear()
                     f.moved(sp, at)
+                    f.behind = position_lag(sp)
+                    resting = at if k != key else resting
                     key, speed = k, sp
                     held, still = None, 0
+                if resting is not None and at - resting < WRAP_S:  # mpv stands at a loop's start until it's heard: no pause
+                    if pos is None or held is None or held == pos:
+                        held = pos if held is None else held
+                        self._stop.wait(POLL_S)
+                        continue
+                    f.set_off(at)
+                resting = None
                 if pos is not None and held == pos:
                     still += 1
                     if still == HELD_POLLS:  # paused (GIG's pause, wait mode): what was asked for is taken back
@@ -366,14 +390,15 @@ class Metronome(QObject):
                         f.moved(sp, at)
                     self._stop.wait(POLL_S)
                     continue
+                if loop is not None and None not in (held, pos) and pos < held and loop[1] - held < 2 * WRAP_S * sp:
+                    resting = at
                 held, still = pos, 0
                 jumped, hits = f.poll(at, None if pos is None else pos - lag, beats, loop)
                 if jumped:
                     out.clear()
-                behind = position_lag(sp)
                 gain = 10 ** (metronome.LEVELS[self._level] / 20)
                 for t, b in hits:
-                    out.hit(t - behind, round(b, 3) in downs, gain)
+                    out.hit(t - f.behind, round(b, 3) in downs, gain)
                 self._stop.wait(POLL_S)
         finally:
             out.close()
