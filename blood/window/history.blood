@@ -3,75 +3,24 @@
 namespace window
 
 pub const history.DESCRIBE: str = """
-    {"name":"undoHistory","bridge":"history","props":{"entries":[],"busy":"","message":"","undoTitle":"","redoTitle":""},"signals":{"said":1},"slots":{"refresh":0,"undo":1,"undoLast":0,"redoLast":0,"done":1}}
+    {"name":"undoHistory","bridge":"history","props":{"entries":[],"busy":"","message":"","undoTitle":"","redoTitle":""},"signals":{"said":1},"slots":{"start":0,"refresh":0,"undo":1,"undoLast":0,"redoLast":0,"done":1}}
     """
 
 priv const KEEP: u64 = 300
 priv const SHOWN: u64 = 100
 priv const UNDO: str = "Undo: "
 
-/// Where Python would raise: a request or an entry without a field it must have.
-pub struct history.Broken { what: str }
-
 /// An undo that can't be done, with the words the panel shows.
 struct Refused { why: str }
 
-struct Ctx { store: str, now: std.json.Value, ns: u64, hex: str, message: str, busy: str, signals: Vec<std.json.Value>, effects: Vec<std.json.Value> }
+@derive(std.Json)
+struct history.State { message: str = "", busy: str = "" }
 
-// ---- JSON
-
-priv fn text(v: std.json.Value, key: str) -> str fails { history.Broken } {
-    let .Some(x) = v.get_view(key) else { fail history.Broken { what: "no $key" } }
-    x.as_str() ?? fail history.Broken { what: "$key isn't text" }
-}
-
-/// Python's truth of `m.get(key)`.
-priv fn truthy(v: std.json.Value, key: str) -> bool {
-    let .Some(x) = v.get_view(key) else { return false }
-    match x {
-        .Null => false,
-        .Bool { value } => value,
-        .Number { .. } => (x.as_f64() ?? 1.0) != 0.0,
-        .Str { value } => value.len() > 0,
-        .List { .. } => x.len() > 0,
-        .Object { .. } => x.len() > 0,
-    }
-}
-
-priv fn string(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
-priv fn flag(b: bool) -> std.json.Value { std.json.Value.Bool { value: b } }
-
-priv fn list(xs: Vec<std.json.Value>) -> std.json.Value {
-    let items: buf<std.json.Value> = std.buf.new()
-    for x in xs { items.push(x.clone()) }
-    std.json.Value.List { items: items }
-}
-
-/// `v` with `key` set, in place when it's there, else at the end, as a dict does.
-priv fn with(v: std.json.Value, key: str, to: std.json.Value) -> std.json.Value {
-    let o = std.json.object()
-    let seen = false
-    if v is .Object { keys, values } {
-        for i in 0..keys.len() {
-            if keys[i] == key {
-                o.push(key, to)
-                seen = true
-            } else { o.push(keys[i], values[i]) }
-        }
-    }
-    if !seen { o.push(key, to) }
-    o.finish()
-}
+struct Ctx { store: str, now: std.json.Value, ns: u64, hex: str, message: str, busy: str, signals: Vec<str>, effects: Vec<(str, str)> }
 
 // ---- the store
 
-priv fn read_meta(store: str, id: str) -> Option<std.json.Value> needs { std.sys.Fs } {
-    try { Option.Some(std.json.Value.parse(std.sys.Fs.read_text("$store/$id/meta.json")?)?) } catch {
-        std.sys.IoError { .. } => .None,
-        std.Malformed { .. } => .None,
-        std.json.Bad { .. } => .None,
-    }
-}
+priv fn read_meta(store: str, id: str) -> Option<std.json.Value> needs { std.sys.Fs } { read_json("$store/$id/meta.json") }
 
 /// The entries' folders, oldest first.
 priv fn folders(store: str) -> Vec<str> needs { std.sys.Fs } {
@@ -92,18 +41,8 @@ priv fn entries(store: str) -> Vec<std.json.Value> needs { std.sys.Fs } {
     out
 }
 
-/// Text into a new or emptied file, with the mode Python's open() gives (0666 less the umask).
-priv fn write_file(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(path, .Truncate)?
-    defer std.sys.Fs.close_quiet(move fd)
-    std.sys.Fs.write_all(fd, bytes)?
-}
-
 priv fn write_meta(dir: str, meta: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let raw = std.json.format_pretty_with(meta.encode(), std.json.PrettyOptions { indent: 1, escape_non_ascii: true }) catch {
-        std.json.Bad { .. } => meta.encode()
-    }
-    write_file("$dir/meta.json.tmp", std.bytes.of_str("$raw\n"))?
+    write_file("$dir/meta.json.tmp", std.bytes.of_str("${pretty(meta)}\n"))?
     std.sys.Fs.rename("$dir/meta.json.tmp", "$dir/meta.json")?
 }
 
@@ -179,7 +118,7 @@ priv fn words(e: std.sys.IoError) -> str {
 }
 
 /// Put a file entry's saved copies back, after recording the files as they are now.
-priv fn undo_files(c: Ctx, m: std.json.Value) needs { std.sys.Fs, Libc } fails { Refused, history.Broken } {
+priv fn undo_files(c: Ctx, m: std.json.Value) needs { std.sys.Fs, Libc } fails { Refused, Broken } {
     let id = text(m, "id")?
     if truthy(m, "undone_by") { fail Refused { why: "already undone" } }
     let is_undo = !truthy(m, "is_undo")
@@ -198,7 +137,7 @@ priv fn undo_files(c: Ctx, m: std.json.Value) needs { std.sys.Fs, Libc } fails {
     // An edit never fails because its history couldn't be kept.
     let made = record(c, text(m, "kind")?, title, paths, id, is_undo) catch {
         std.sys.IoError { .. } => "",
-        history.Broken { what } => fail history.Broken { what: what },
+        Broken { what } => fail Broken { what: what },
     }
     try {
         for i in 0..paths.len() {
@@ -222,10 +161,10 @@ priv fn undo_files(c: Ctx, m: std.json.Value) needs { std.sys.Fs, Libc } fails {
 priv fn undoable(kind: str) -> bool { kind == "section" || kind == "guitar" || kind == "tab" || kind == "knob" || kind == "tone" }
 
 /// Undone by putting files or cells back: every kind but a VIBE install, a "tone" entry with no cells.
-priv fn cell_or_file(m: std.json.Value) -> bool fails { history.Broken } { text(m, "kind")? != "tone" || truthy(m, "cells") }
+priv fn cell_or_file(m: std.json.Value) -> bool fails { Broken } { text(m, "kind")? != "tone" || truthy(m, "cells") }
 
 /// The newest edit (or redo) not yet undone.
-priv fn last_undoable(all: Vec<std.json.Value>) -> Option<std.json.Value> fails { history.Broken } {
+priv fn last_undoable(all: Vec<std.json.Value>) -> Option<std.json.Value> fails { Broken } {
     for m in all {
         if undoable(text(m, "kind")?) && cell_or_file(m)? && !truthy(m, "undone_by") && !truthy(m, "is_undo") { return .Some(m.clone()) }
     }
@@ -233,7 +172,7 @@ priv fn last_undoable(all: Vec<std.json.Value>) -> Option<std.json.Value> fails 
 }
 
 /// The newest undo not yet redone, walking back over redos. A fresh edit after the undos ends redo.
-priv fn last_redoable(all: Vec<std.json.Value>) -> Option<std.json.Value> fails { history.Broken } {
+priv fn last_redoable(all: Vec<std.json.Value>) -> Option<std.json.Value> fails { Broken } {
     for m in all {
         if !undoable(text(m, "kind")?) || !cell_or_file(m)? { continue }
         if truthy(m, "is_undo") {
@@ -270,8 +209,8 @@ priv fn label(kind: str) -> str {
     b.to_str() catch { std.Malformed { .. } => kind.clone() }
 }
 
-priv fn row(m: std.json.Value, now: f64) -> std.json.Value needs { Libc } fails { history.Broken } {
-    let .Some(t) = (m.get_view("t") ?? std.json.Value.Null).as_f64() else { fail history.Broken { what: "no t" } }
+priv fn row(m: std.json.Value, now: f64) -> std.json.Value needs { Libc } fails { Broken } {
+    let .Some(t) = (m.get_view("t") ?? std.json.Value.Null).as_f64() else { fail Broken { what: "no t" } }
     let kind = text(m, "kind")?
     let undone = truthy(m, "undone_by")
     let is_undo = truthy(m, "is_undo")
@@ -300,14 +239,14 @@ priv fn say(mut c: Ctx, message: str, busy: str = "") {
     c.message = message.clone()
     c.busy = busy.clone()
     let said = if message != "" { message } else { busy }
-    if said != "" { c.signals.push(list([string("said"), string(said)])) }
+    if said != "" { c.signals.push(said.clone()) }
 }
 
-priv fn effect(mut c: Ctx, name: str, arg: str) { c.effects.push(list([string(name), string(arg)])) }
+priv fn effect(mut c: Ctx, name: str, arg: str) { c.effects.push((name.clone(), arg.clone())) }
 
 priv fn without_undo(title: str) -> str { if title.starts_with(UNDO) { title[UNDO.len()..].clone() } else { title.clone() } }
 
-priv fn undo(mut c: Ctx, id: str) needs { std.sys.Fs, Libc } fails { history.Broken } {
+priv fn undo(mut c: Ctx, id: str) needs { std.sys.Fs, Libc } fails { Broken } {
     if c.busy != "" { return }
     let .Some(m) = read_meta(c.store, id) else {
         say(mut c, "That entry is gone.")
@@ -326,13 +265,13 @@ priv fn undo(mut c: Ctx, id: str) needs { std.sys.Fs, Libc } fails { history.Bro
     undo_files(c, m) catch { Refused { why } => {
         say(mut c, "Couldn't undo: $why")
         return
-    }, history.Broken { what } => fail history.Broken { what: what } }
+    }, Broken { what } => fail Broken { what: what } }
     if kind == "section" || kind == "guitar" { effect(mut c, "after", kind) }
     let verb = if truthy(m, "is_undo") { "Redone" } else { "Undone" }
     say(mut c, "$verb: ${without_undo(text(m, "title")?)}")
 }
 
-priv fn done(mut c: Ctx, r: std.json.Value) fails { history.Broken } {
+priv fn done(mut c: Ctx, r: std.json.Value) fails { Broken } {
     if truthy(r, "error") {
         say(mut c, "Couldn't undo the install: ${text(r, "error")?}")
         return
@@ -341,45 +280,34 @@ priv fn done(mut c: Ctx, r: std.json.Value) fails { history.Broken } {
     effect(mut c, "restart", "")
 }
 
-pub fn history.call(q: std.json.Value) -> str needs { std.sys.Fs, Libc } fails { history.Broken } {
-    let .Some(state) = q.get_view("state") else { fail history.Broken { what: "no state" } }
-    let .Some(now) = q.get_view("now") else { fail history.Broken { what: "no now" } }
-    let ns = std.num.parse_u64(text(q, "ns")?) catch { _ => fail history.Broken { what: "ns isn't a number" } }
-    let c = Ctx { store: text(q, "store")?, now: now.to_owned(), ns: ns, hex: text(q, "hex")?,
-        message: text(state, "message")?, busy: text(state, "busy")?, signals: [], effects: [] }
-    let arg = std.json.Value.Null
-    if q.get_view("args") is .Some(a) {
-        if a.at_view(0) is .Some(x) { arg = x.to_owned() }
-    }
-    let slot = text(q, "slot")?
-    if slot == "undo" {
-        undo(mut c, arg.as_str() ?? "")?
-    } else if slot == "undoLast" {
-        match last_undoable(entries(c.store))? {
+fn history.turn(mut t: Turn, before: str) needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } {
+    let s = if before == "" { history.State {} } else { std.json.decode<history.State>(before) catch { std.json.Bad { .. } => fail Broken { what: "history's state" } } }
+    let c = Ctx { store: env_path("GUITARMOOD_HISTORY", "~/.local/state/guitarmood/history", true), now: t.now.clone(), ns: t.ns,
+        hex: t.hex.clone(), message: s.message.clone(), busy: s.busy.clone(), signals: [], effects: [] }
+    match t.slot.clone() {
+        "start" => {},
+        "refresh" => {},
+        "undo" => undo(mut c, t.arg_str(0))?,
+        "undoLast" => match last_undoable(entries(c.store))? {
             .Some(m) => undo(mut c, text(m, "id")?)?,
             .None => say(mut c, "Nothing to undo."),
-        }
-    } else if slot == "redoLast" {
-        match last_redoable(entries(c.store))? {
+        },
+        "redoLast" => match last_redoable(entries(c.store))? {
             .Some(m) => undo(mut c, text(m, "id")?)?,
             .None => say(mut c, "Nothing to redo."),
-        }
-    } else if slot == "done" {
-        done(mut c, arg)?
-    } else if slot != "refresh" { fail history.Broken { what: "no slot $slot" } }
-
+        },
+        "done" => done(mut c, t.arg(0))?,
+        _ => fail Broken { what: "no slot ${t.slot}" },
+    }
     let all = entries(c.store)
     let rows: Vec<std.json.Value> = []
-    for m in all { rows.push(row(m, now.as_f64() ?? 0.0)?) }
-    let props = std.json.object()
-    props.push("entries", list(rows))
-    props.push("busy", string(c.busy))
-    props.push("message", string(c.message))
-    props.push("undoTitle", string(match last_undoable(all)? { .Some(m) => text(m, "title")?, .None => "" }))
-    props.push("redoTitle", string(match last_redoable(all)? { .Some(m) => without_undo(text(m, "title")?), .None => "" }))
-    let reply = std.json.object()
-    reply.push("props", props.finish())
-    reply.push("signals", list(c.signals))
-    reply.push("effects", list(c.effects))
-    reply.finish().encode()
+    for m in all { rows.push(row(m, t.time())?) }
+    t.set("entries", list(rows))
+    t.set("busy", string(c.busy))
+    t.set("message", string(c.message))
+    t.set("undoTitle", string(match last_undoable(all)? { .Some(m) => text(m, "title")?, .None => "" }))
+    t.set("redoTitle", string(match last_redoable(all)? { .Some(m) => without_undo(text(m, "title")?), .None => "" }))
+    for x in c.signals { t.emit("said", [string(x)]) }
+    for e in c.effects { t.ask("app.${e.0}", [string(e.1)]) }
+    t.state = std.json.encode(history.State { message: c.message, busy: c.busy })
 }

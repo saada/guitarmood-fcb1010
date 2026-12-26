@@ -1,50 +1,20 @@
-/// GuitarMood's QML bridges as one shared library, for the Qt host in guitarmood-host/. Text in, text out: the host asks
-/// `gm_describe` once for each bridge's properties, signals and slots, then calls `gm_call` for every slot. A bridge keeps no
-/// state here: what must survive a call (`busy`, `message`) travels in the request, and the host sends it back.
-///
-/// Request: {"bridge", "slot", "args", "state", "store", "now" (seconds), "ns" (the same instant, whole nanoseconds), "hex" (4 random digits)}
-/// Reply:   {"props": {..}, "signals": [[name, args..]..], "effects": [[name, args..]..]}, or {"error": ".."}
+/// GuitarMood's QML bridges as one shared library, for the Qt host in guitarmood-host/. Text in, text out. The contract, and
+/// how to add a bridge: docs/blood-bridges.md. Turn (turn.blood) is what a bridge sees of it.
 namespace window
 
+/// What the host gives a job, as addresses of its C functions: a line to the Qt thread, and a sleep that the end of the program cuts short.
 @repr(C) @derive(Copy)
-struct Tm {
-    sec: i32 = 0
-    min: i32 = 0
-    hour: i32 = 0
-    mday: i32 = 0
-    mon: i32 = 0
-    year: i32 = 0
-    wday: i32 = 0
-    yday: i32 = 0
-    isdst: i32 = 0
-    pad: i32 = 0
-    gmtoff: i64 = 0
-    zone: u64 = 0
+pub struct JobHost {
+    ctx: u64
+    post: u64
+    wait: u64
 }
 
-extern service Libc {
-    fn localtime_r(@ptr t: [i64], mut out: Tm) -> u64 = "localtime_r"
-    fn chmod(@ptr path: [u8], mode: u32) -> i32 = "chmod"
-}
-
-/// Local clock parts of a Unix time.
-fn local(t: i64) -> Tm needs { Libc } {
-    let tm = Tm {}
-    let _ = Libc.localtime_r([t], mut tm)
-    tm
-}
-
-/// `s` as C wants a path: ending in a zero byte.
-fn c_path(s: str) -> Vec<u8> {
-    let b = std.bytes.of_str(s)
-    b.push(0)
-    b
-}
-
-fn pad(mut out: str, n: i64, width: u64) {
-    let s = "$n"
-    for _ in s.len()..std.num.max(width, s.len()) { out.push("0") }
-    out.push(s)
+extern service HostCalls {
+    @indirect
+    fn post(fp: u64, ctx: u64, text: [u8]) -> i32
+    @indirect
+    fn wait(fp: u64, ctx: u64, ms: u32) -> i32
 }
 
 /// `text` into `out`. -> its length, or minus the length when `out` is too small (nothing is written then).
@@ -58,17 +28,49 @@ priv fn put(text: str, mut out: [u8]) -> i64 {
 /// Every bridge this library has. -> bytes written, negative if `out` is too small, 0 after a trap.
 @export("gm_describe")
 pub fn gm_describe(mut out: [u8]) -> i64 {
-    put("[${history.DESCRIBE}]", mut out)
+    put("[${std.text.join([history.DESCRIBE, highway.DESCRIBE, onboarding.DESCRIBE, fake.DESCRIBE], ",")}]", mut out)
 }
 
-/// One slot call. -> bytes written, negative if `out` is too small, 0 after a trap.
+/// One slot call: the reply into `out`, the bridge's state for the next call into `state_out`, their lengths into `lens`.
+/// -> 1, or 0 after a trap or when a buffer is too small (its length is negative then). The host keeps the old state after a 0.
 @export("gm_call")
-pub fn gm_call(request: [u8], mut out: [u8]) -> i64 {
-    let reply = provide { std.sys.SystemFs, Libc } {
-        try { history.call(std.json.Value.parse_bytes(request)?)? } catch {
-            std.json.Bad { .. } => "{\"error\":\"bad JSON\"}",
-            history.Broken { what } => "{\"error\":${std.json.encode(what)}}",
-        }
+pub fn gm_call(request: [u8], state: [u8], mut out: [u8], mut state_out: [u8], mut lens: [i64]) -> i32 {
+    let answer = try { provide { std.sys.SystemFs, std.sys.SystemEnv, Libc } { route(request, state)? } } catch {
+        Broken { what } => Answer { reply: "{\"error\":${std.json.encode(what)}}", state: "" },
     }
-    put(reply, mut out)
+    lens[0] = put(answer.reply, mut out)
+    lens[1] = put(answer.state, mut state_out)
+    if lens[0] < 0 || lens[1] < 0 { 0 } else { 1 }
+}
+
+/// One job, on a thread of the host's. -> 1, or 0 after a trap.
+@export("gm_job")
+pub fn gm_job(request: [u8], host: JobHost) -> i32 {
+    try { provide { std.Unsafe } { provide { HostCalls, Libc } { run_job(request, host)? } } } catch { Broken { .. } => return 0 }
+    1
+}
+
+priv fn route(request: [u8], state: [u8]) -> Answer needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } {
+    let q = std.json.Value.parse_bytes(request) catch { std.json.Bad { .. } => fail Broken { what: "bad JSON" } }
+    let before = std.text.from_utf8_slice(state) catch { std.Malformed { .. } => fail Broken { what: "the state isn't text" } }
+    let bridge = text(q, "bridge")?
+    let t = Turn.new(q, bridge)?
+    match bridge {
+        "history" => history.turn(mut t, before)?,
+        "highway" => highway.turn(mut t, before)?,
+        "onboarding" => onboarding.turn(mut t, before)?,
+        "fake" => fake.turn(mut t, before)?,
+        _ => fail Broken { what: "no bridge $bridge" },
+    }
+    t.answer()
+}
+
+priv fn run_job(request: [u8], host: JobHost) needs { HostCalls, Libc } fails { Broken } {
+    let q = std.json.Value.parse_bytes(request) catch { std.json.Bad { .. } => fail Broken { what: "bad JSON" } }
+    let bridge = text(q, "bridge")?
+    let job = text(q, "job")?
+    match bridge {
+        "fake" => fake.job(job, list_of(q, "args"), host)?,
+        _ => fail Broken { what: "$bridge has no job $job" },
+    }
 }
