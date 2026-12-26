@@ -1,0 +1,340 @@
+/// The live judge's onset detector (rig-host/src/detect.rs, experiments D112): the flux of 128 mel bands, librosa's peak
+/// picking with a gate and a floor, and a YIN pitch on 10-70 ms after each onset.
+namespace dsp
+
+priv const N_FFT: u64 = 2048
+priv const BINS: u64 = 1025
+priv const STEP: i64 = 256
+priv const CENTER: i64 = 1024 // half a window: the centring pad, as librosa's stft
+priv const MELS: u64 = 128
+priv const FMAX: f64 = 11025.0
+priv const ENV_SHIFT: f64 = 4.0 * 128.0 / 22050.0
+priv const TOP_DB: f64 = 80.0
+priv const DELTA: f64 = 0.10
+priv const POST_MAX: i64 = 2
+priv const GATE_UNDER: f64 = 45.0
+priv const FLOOR_DBFS: f64 = -60.0
+priv const JUDGE_THRESHOLD: f64 = 0.25
+priv const NEVER: i64 = -1000000000
+
+/// The longest block, in samples, and the most frames one can finish.
+priv const LONGEST_FEED: u64 = 8192
+priv const FRAMES: u64 = 34
+
+priv const TAPE_MASK: i64 = 262143
+priv const FLUX_MASK: i64 = 8191
+priv const LEVEL_MASK: i64 = 1023
+priv const LOUD_MASK: u64 = 16383
+priv const WAITING: u64 = 256
+
+/// One onset: its sample number, its pitch (midi, when `read` is 1), its level over the next 60 ms (dBFS) and its strength
+/// over the local mean.
+@repr(C) @derive(Copy)
+pub struct Onset { pub i: i64, pub read: u64, pub midi: f64, pub db: f64, pub env: f64 }
+
+/// A frame and its level.
+@repr(C) @derive(Copy)
+pub struct Loud { k: i64, db: f64 }
+
+/// The detector. The caller holds the memory.
+@repr(C)
+pub struct Detector {
+    sr: f64
+    /// A test's request: trap in the next call.
+    trip: u64
+    pre_avg: i64
+    post_avg: i64
+    after: i64
+    norm_n: i64
+    loud_n: i64
+    wait: i64
+    pre_max: i64
+    plan: Plan
+    yin: Yin
+    /// Each band's first bin, how many it has, and where its weights start in `weights`.
+    first: [u64; 128]
+    width: [u64; 128]
+    start: [u64; 128]
+    weights: [f64; 2304]
+    win: [f64; 2048]
+    frame: [f64; 2048]
+    work: Work
+    power: [f64; 1025]
+    /// The frames of this block: 34 rows of 128 bands, and each one's level.
+    batch: [f64; 4352]
+    batch_rms: [f64; 34]
+    prev: [f64; 128]
+    has_prev: u64
+    diff: [f64; 128]
+    tape: [f32; 262144]
+    base: i64
+    processed: i64
+    /// The next frame.
+    k: i64
+    origin: i64
+    /// The flux of the last frames, by frame number, and their levels. `kept` is the first the picker still looks at.
+    flux: [f64; 8192]
+    level: [f64; 1024]
+    kept: i64
+    /// The loudest frames so far, each quieter than the one before.
+    loud: [Loud; 16384]
+    loud_a: u64
+    loud_z: u64
+    scale: f64
+    scale_at: i64
+    top: f64
+    last_peak: i64
+    next_pick: i64
+    waiting: [Onset; 256]
+    waits: u64
+    sorted: [f64; 8192]
+    vals: [f64; 256]
+    ywin: [f64; 8192]
+}
+
+priv fn hz_to_mel(f: f64) -> f64 needs { M } {
+    if f >= 1000.0 { 15.0 + M.ln(f / 1000.0) / (M.ln(6.4) / 27.0) } else { f / (200.0 / 3.0) }
+}
+
+priv fn mel_to_hz(m: f64) -> f64 needs { M } {
+    if m >= 15.0 { 1000.0 * M.exp((M.ln(6.4) / 27.0) * (m - 15.0)) } else { m * (200.0 / 3.0) }
+}
+
+/// The `k`th of `n` points from 0 to `b`, as np.linspace.
+priv fn point(b: f64, n: u64, k: u64) -> f64 {
+    if k == n - 1 { b } else { k.to_f64() * (b / (n - 1).to_f64()) }
+}
+
+/// librosa's default (Slaney) mel filterbank, kept sparse.
+priv fn mel_init(mut d: Detector) needs { M } {
+    let top = hz_to_mel(FMAX)
+    let at: u64 = 0
+    for m in 0..MELS {
+        let a = mel_to_hz(point(top, MELS + 2, m))
+        let b = mel_to_hz(point(top, MELS + 2, m + 1))
+        let c = mel_to_hz(point(top, MELS + 2, m + 2))
+        let enorm = 2.0 / (c - a)
+        d.first[m] = 0
+        d.width[m] = 0
+        d.start[m] = at
+        for bin in 0..BINS {
+            let f = point(d.sr / 2.0, BINS, bin)
+            let lower = -(a - f) / (b - a)
+            let upper = (c - f) / (c - b)
+            let w = most(0.0, least(lower, upper)) * enorm
+            if w > 0.0 {
+                if d.width[m] == 0 { d.first[m] = bin }
+                d.width[m] += 1
+                d.weights[at] = w
+                at += 1
+            }
+        }
+    }
+}
+
+priv fn detect_init(mut d: Detector, sr: f64, speed: f64) needs { M } {
+    assert sr >= 8000.0 && sr <= 96000.0
+    let fps = sr / STEP.to_f64()
+    d.sr = sr
+    d.pre_avg = (0.10 * fps).to_i64()
+    d.post_avg = (0.05 * fps).to_i64() + 1
+    d.after = (0.06 * fps).to_i64() + 1
+    d.norm_n = (20.0 * fps).to_i64()
+    d.loud_n = (30.0 * fps).to_i64()
+    plan_init(mut d.plan)
+    mel_init(mut d)
+    for k in 0..N_FFT { d.win[k] = 0.5 - 0.5 * M.cos(2.0 * PI * k.to_f64() / N_FFT.to_f64()) }
+    detect_speed(mut d, speed)
+    detect_reset(mut d, 0)
+}
+
+/// The song's speed: the least gap between onsets is in song time.
+priv fn detect_speed(mut d: Detector, speed: f64) {
+    let gap = std.f64.round_ties_even(0.030 / most(speed, 0.25) * d.sr / STEP.to_f64()).to_i64()
+    d.wait = std.num.max(gap, 1)
+    d.pre_max = std.num.max(d.wait / 2, 1)
+}
+
+/// Start again at sample `start` (a gap in the stream).
+priv fn detect_reset(mut d: Detector, start: i64) {
+    d.base = start - CENTER
+    for i in 0..CENTER { d.tape[((d.base + i) & TAPE_MASK).to_u64()] = 0.0 }
+    d.processed = start
+    d.k = 0
+    d.origin = start
+    d.has_prev = 0
+    d.kept = 0
+    d.loud_a = 0
+    d.loud_z = 0
+    d.scale = 0.0
+    d.scale_at = NEVER
+    d.top = -200.0
+    d.last_peak = NEVER
+    d.next_pick = 1
+    d.waits = 0
+}
+
+/// The samples from number `start` on. -> how many onsets they decided, in `out`.
+priv fn detect_feed(mut d: Detector, start: i64, x: [f32], mut out: [Onset]) -> u64 needs { M } {
+    assert x.len() <= LONGEST_FEED
+    if start != d.processed { detect_reset(mut d, start) }
+    for j in 0..x.len() { d.tape[((d.processed + j.to_i64()) & TAPE_MASK).to_u64()] = x[j] }
+    d.processed += x.len().to_i64()
+    frames(mut d)
+    assert d.trip == 0
+    pick(mut d)
+    let count = pitches(mut d, mut out)
+    // keep what later frames and pitch windows still need
+    let from = std.num.min(d.origin + d.k * STEP - CENTER, d.processed - (0.25 * d.sr).to_i64())
+    for w in 0..d.waits { from = std.num.min(from, d.waiting[w].i - (0.02 * d.sr).to_i64()) }
+    d.base = std.num.max(d.base, from)
+    count
+}
+
+/// Frame `kk`'s level into batch_rms and its mel bands (dB) into batch, both at row `j`.
+@overflow(wrap)
+priv fn frame(mut d: Detector, kk: i64, j: u64) needs { M } {
+    let off = d.origin + kk * STEP - CENTER
+    for t in 0..N_FFT { d.frame[t] = d.tape[((off + t.to_i64()) & TAPE_MASK).to_u64()].to_f64() }
+    for t in 0..N_FFT / 2 {
+        let to = place(d.plan, N_FFT / 2, t)
+        d.work.re[to] = d.frame[2 * t] * d.win[2 * t]
+        d.work.im[to] = d.frame[2 * t + 1] * d.win[2 * t + 1]
+    }
+    for t in 0..N_FFT { d.frame[t] = d.frame[t] * d.frame[t] }
+    d.batch_rms[j] = 10.0 * M.log10(mean(d.frame) + 1e-18)
+    forward(d.plan, mut d.work, N_FFT / 2)
+    for b in 0..BINS { d.power[b] = d.work.re[b] * d.work.re[b] + d.work.im[b] * d.work.im[b] }
+    for m in 0..MELS {
+        let s: f64 = 0.0
+        for w in 0..d.width[m] { s += d.weights[d.start[m] + w] * d.power[d.first[m] + w] }
+        let db = 10.0 * M.log10(most(1e-10, s))
+        d.top = most(d.top, db)
+        d.batch[j * MELS + m] = db
+    }
+}
+
+/// Every frame whose window is in: its mel flux and level.
+priv fn frames(mut d: Detector) needs { M } {
+    let first = d.k
+    let last = (d.processed - CENTER - d.origin) >> 8 // rounds down, below 0 too
+    if last < first { return }
+    let count = (last - first + 1).to_u64()
+    assert count <= FRAMES
+    for j in 0..count { frame(mut d, first + j.to_i64(), j) }
+    let floor = d.top - TOP_DB
+    for j in 0..count {
+        let kk = first + j.to_i64()
+        for b in 0..MELS {
+            let v = most(d.batch[j * MELS + b], floor)
+            d.diff[b] = most(0.0, v - d.prev[b])
+            d.prev[b] = v
+        }
+        d.flux[(kk & FLUX_MASK).to_u64()] = if d.has_prev == 1 { mean(d.diff) } else { 0.0 }
+        d.has_prev = 1
+        let db = d.batch_rms[j]
+        d.level[(kk & LEVEL_MASK).to_u64()] = db
+        while d.loud_z > d.loud_a && d.loud[(d.loud_z - 1) & LOUD_MASK].db <= db { d.loud_z -= 1 }
+        d.loud[d.loud_z & LOUD_MASK] = Loud { k: kk, db }
+        d.loud_z += 1
+        while d.loud_z > d.loud_a && d.loud[d.loud_a & LOUD_MASK].k < kk - d.loud_n { d.loud_a += 1 }
+    }
+    d.k = last + 1
+    d.kept = std.num.max(d.kept, d.k - d.pre_avg - d.post_avg - d.after - 8)
+}
+
+/// The 98th percentile of the last 20 s of flux, worked out again every 32 frames.
+priv fn norm(mut d: Detector) -> f64 {
+    if d.k - d.scale_at >= 32 || d.scale <= 0.0 {
+        let n = std.num.min(d.k, d.norm_n)
+        for j in 0..n { d.sorted[j.to_u64()] = d.flux[((d.k - n + j) & FLUX_MASK).to_u64()] }
+        d.scale = percentile(mut d.sorted[0..n.to_u64()], 98.0)
+        d.scale_at = d.k
+    }
+    d.scale
+}
+
+/// np.percentile (linear), sorting `v` in place.
+priv fn percentile(mut v: [f64], q: f64) -> f64 {
+    std.slice.sort_f64(mut v)
+    let at = q / 100.0 * (v.len() - 1).to_f64()
+    let lo = at.floor().to_u64()
+    let hi = std.num.min(lo + 1, v.len() - 1)
+    let t = at - lo.to_f64()
+    let gap = v[hi] - v[lo]
+    if t >= 0.5 { v[hi] - gap * (1.0 - t) } else { v[lo] + gap * t }
+}
+
+/// The largest of frames a..b (within what is kept) of `d.vals`.
+priv fn largest(v: [f64], a: i64, b: i64) -> f64 {
+    let top = std.f64.NEG_INFINITY
+    for i in std.num.max(a, 0)..std.num.min(b, v.len().to_i64()) { top = most(top, v[i.to_u64()]) }
+    top
+}
+
+/// librosa.util.peak_pick on the normalised flux, for every frame whose look-ahead is in.
+priv fn pick(mut d: Detector) {
+    if d.k == 0 { return }
+    let k0 = d.kept
+    let len = d.k - k0
+    for j in 0..len { d.vals[j.to_u64()] = d.flux[((k0 + j) & FLUX_MASK).to_u64()] }
+    let upto = d.k - 1 - std.num.max(std.num.max(d.post_avg, POST_MAX), d.after)
+    let scale = norm(mut d)
+    let from = std.num.max(d.next_pick, k0 + 1)
+    d.next_pick = std.num.max(d.next_pick, upto + 1)
+    if scale <= 0.0 { return }
+    let loud = d.loud[d.loud_a & LOUD_MASK].db
+    for peak in from..upto + 1 {
+        let j = peak - k0
+        let v = d.vals[j.to_u64()]
+        if v <= 0.0 || v < largest(d.vals[0..len.to_u64()], j - d.pre_max, j + POST_MAX) { continue }
+        let a = std.num.max(j - d.pre_avg, 0).to_u64()
+        let b = std.num.min(j + d.post_avg, len).to_u64()
+        let m = mean(d.vals[a..b])
+        if v / scale < m / scale + DELTA || peak - d.last_peak <= d.wait { continue }
+        d.last_peak = peak // librosa's wait counts every peak, gated or not
+        let after = std.f64.NEG_INFINITY
+        for q in peak..std.num.min(peak + d.after, d.k) { after = most(after, d.level[(q & LEVEL_MASK).to_u64()]) }
+        if after <= loud - GATE_UNDER || after <= FLOOR_DBFS { continue }
+        let i = d.origin + peak * STEP + std.f64.round_ties_even(ENV_SHIFT * d.sr).to_i64()
+        assert d.waits < WAITING
+        d.waiting[d.waits] = Onset { i, read: 0, midi: 0.0, db: round_to(after, 10.0), env: round_to((v - m) / scale, 1000.0) }
+        d.waits += 1
+    }
+}
+
+/// Each waiting onset once its pitch window is in. -> how many went to `out`.
+priv fn pitches(mut d: Detector, mut out: [Onset]) -> u64 needs { M } {
+    let a = (0.010 * d.sr).to_i64()
+    let z = (0.070 * d.sr).to_i64()
+    let least_end = (0.035 * d.sr).to_i64()
+    let cut = (0.005 * d.sr).to_i64()
+    let count: u64 = 0
+    let still: u64 = 0
+    let waits = d.waits
+    for w in 0..waits {
+        let o = d.waiting[w]
+        let end = o.i + z
+        // the next onset ends this one's window, wherever that onset itself goes
+        if w + 1 < waits { end = std.num.min(end, std.num.max(o.i + least_end, d.waiting[w + 1].i - cut)) }
+        if end > d.processed {
+            d.waiting[still] = o
+            still += 1
+            continue
+        }
+        let lo = std.num.max(o.i + a, d.base)
+        if end > lo {
+            let n = (end - lo).to_u64()
+            for s in 0..n { d.ywin[s] = d.tape[((lo + s.to_i64()) & TAPE_MASK).to_u64()].to_f64() }
+            let tau = yin(d.plan, mut d.yin, d.ywin[0..n], d.sr, JUDGE_THRESHOLD, true)
+            if tau != 0.0 {
+                o.read = 1
+                o.midi = round_to(69.0 + 12.0 * M.log2(d.sr / tau / 440.0), 100.0)
+            }
+        }
+        out[count] = o
+        count += 1
+    }
+    d.waits = still
+    count
+}

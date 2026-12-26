@@ -1,0 +1,209 @@
+/// JSON as Python holds and writes it, so a file read and written here is the same bytes as before: members keep
+/// their order, whole numbers stay whole, and floats print as Python's `repr`. NaN and Infinity are refused.
+namespace learning.json
+
+@derive(Eq)
+pub enum Value { Null, Bool(bool), Int(str), Float(f64), Str(str), List(Vec<Value>), Dict(Vec<Member>) }
+
+@derive(Eq)
+pub struct Member { key: str, value: Value }
+
+pub fn dict() -> Value { .Dict([]) }
+
+pub fn str_of(s: str) -> Value { .Str(s.clone()) }
+
+pub fn int_of(n: i64) -> Value { .Int("$n") }
+
+/// The value, or null for none.
+pub fn text_or_null(s: Option<str>) -> Value { if s is .Some(x) { .Str(x.clone()) } else { .Null } }
+
+pub fn float_or_null(x: Option<f64>) -> Value { if x is .Some(f) { .Float(f) } else { .Null } }
+
+pub fn parse(text: str) -> Value fails { std.json.Bad } { of_std(std.json.Value.parse(text)?) }
+
+priv fn of_std(v: std.json.Value) -> Value {
+    match v {
+        .Null => .Null,
+        .Bool(b) => .Bool(b),
+        .Number(n) => number(n.text),
+        .Str(s) => .Str(s.clone()),
+        .List(items) => {
+            let out: Vec<Value> = []
+            for i in 0..items.len() { out.push(of_std(items[i])) }
+            .List(out)
+        },
+        .Object { keys, values } => {
+            let out = dict()
+            for i in 0..keys.len() { out.set(keys[i], of_std(values[i])) }
+            out
+        },
+    }
+}
+
+priv fn number(text: str) -> Value {
+    if text.contains(".") || text.contains("e") || text.contains("E") { return .Float(std.num.parse_f64(text) ?? 0.0) }
+    if text == "-0" { .Int("0") } else { .Int(text.clone()) }
+}
+
+/// A member of a dict, or none.
+pub fn Value.get(v: Value, key: str) -> Option<view Value> {
+    if v is .Dict(members) {
+        for i in 0..members.len() { if members[i].key == key { return .Some(members[i].value) } }
+    }
+    .None
+}
+
+/// Sets a member of a dict: an old one keeps its place, a new one goes last.
+pub fn Value.set(mut v: Value, key: str, move value: Value) {
+    let members = v.take_members()
+    let at = members.find_index({ m => m.key == key }) ?? members.len()
+    if at == members.len() { members.push(Member { key: key.clone(), value }) } else { members[at].value = move value }
+    v = .Dict(members)
+}
+
+/// Removes a member and gives it back, or null.
+pub fn Value.remove(mut v: Value, key: str) -> Value {
+    let kept: Vec<Member> = []
+    let out: Value = .Null
+    for m in move v.take_members() { if m.key == key { out = m.value.clone() } else { kept.push(move m) } }
+    v = .Dict(kept)
+    out
+}
+
+/// A dict's members, leaving it empty.
+priv fn Value.take_members(mut v: Value) -> Vec<Member> {
+    let old = std.mem.replace(mut v, dict())
+    match move old { .Dict(m) => m, _ => [] }
+}
+
+/// A member's text, when it's a string.
+pub fn Value.text_at(v: Value, key: str) -> Option<str> {
+    if v.get(key) is .Some(x) && x is .Str(s) { .Some(s.clone()) } else { .None }
+}
+
+/// A member's number, whole or not. True and false aren't numbers.
+pub fn Value.number_at(v: Value, key: str) -> Option<f64> { if v.get(key) is .Some(x) { x.as_number() } else { .None } }
+
+pub fn Value.int_at(v: Value, key: str) -> Option<i64> {
+    if v.get(key) is .Some(x) && x is .Int(t) { (try std.num.parse_i64(t)).ok() } else { .None }
+}
+
+pub fn Value.as_number(v: Value) -> Option<f64> {
+    match v { .Int(t) => (try std.num.parse_f64(t)).ok(), .Float(f) => .Some(f), _ => .None }
+}
+
+/// Whether a member is there and Python counts it as true.
+pub fn Value.truthy_at(v: Value, key: str) -> bool { if v.get(key) is .Some(x) { x.truthy() } else { false } }
+
+pub fn Value.truthy(v: Value) -> bool {
+    match v {
+        .Null => false,
+        .Bool(b) => b,
+        .Int(t) => t != "0",
+        .Float(f) => f != 0.0,
+        .Str(s) => !s.is_empty(),
+        .List(xs) => !xs.is_empty(),
+        .Dict(ms) => !ms.is_empty(),
+    }
+}
+
+/// A list of two whole numbers, as bars are kept.
+pub fn Value.pair(v: Value) -> Option<learning.progress.LoopBars> {
+    if v is .List(xs) && xs.len() == 2 && xs[0].as_number() is .Some(a) && xs[1].as_number() is .Some(b) {
+        return .Some(learning.progress.LoopBars { first: a.to_i64(), last: b.to_i64() })
+    }
+    .None
+}
+
+pub fn pair_of(b: learning.progress.LoopBars) -> Value { .List([int_of(b.first), int_of(b.last)]) }
+
+/// Python's `repr` of a float.
+pub fn float_text(x: f64) -> str {
+    let s = "$x"
+    let e = s.find("e") ?? s.len()
+    if e == s.len() { return s }
+    let negative = s.byte(e + 1) == '-'
+    let digits = s[(if negative { e + 2 } else { e + 1 })..s.len()].clone()
+    let zero = if digits.len() < 2 { "0" } else { "" }
+    let sign = if negative { "-" } else { "+" }
+    "${s[0..e]}e$sign$zero$digits"
+}
+
+/// Python's `str(x)`, but a list or dict is written as JSON.
+pub fn Value.to_text(v: Value) -> str {
+    match v {
+        .Null => "None",
+        .Bool(b) => if b { "True" } else { "False" },
+        .Str(s) => s.clone(),
+        _ => v.dumps(),
+    }
+}
+
+/// Python's `repr(x)` for a scalar. A string's characters outside ASCII are taken as printable.
+pub fn Value.to_repr(v: Value) -> str {
+    let .Str(s) = v else { return v.to_text() }
+    let quote = if s.contains("'") && !s.contains("\"") { "\"" } else { "'" }
+    let out = s.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    if quote == "'" { out = out.replace("'", "\\'") }
+    "$quote$out$quote"
+}
+
+/// `json.dumps(x)`.
+pub fn Value.dumps(v: Value) -> str { v.write(", ", ": ", .None) }
+
+/// `json.dumps(x, separators=(",", ":"))`.
+pub fn Value.compact(v: Value) -> str { v.write(",", ":", .None) }
+
+/// `json.dumps(x, indent=1)`.
+pub fn Value.indented(v: Value) -> str { v.write(",", ": ", .Some(1)) }
+
+priv fn Value.write(v: Value, comma: str, colon: str, depth: Option<u64>) -> str {
+    let out = std.bytes.Bytes.new()
+    push(mut out, v, comma, colon, depth)
+    out.to_str() ?? ""
+}
+
+priv fn new_line(mut out: std.bytes.Bytes, depth: Option<u64>) {
+    if depth is .Some(n) {
+        out.push_byte('\n')
+        for _ in 0..n { out.push_byte(' ') }
+    }
+}
+
+priv fn push(mut out: std.bytes.Bytes, v: Value, comma: str, colon: str, depth: Option<u64>) {
+    let inner: Option<u64> = if depth is .Some(n) { .Some(n + 1) } else { .None }
+    let outer: Option<u64> = if depth is .Some(n) { .Some(n - 1) } else { .None }
+    match v {
+        .Null => { out.push_str("null") },
+        .Bool(b) => { out.push_str(if b { "true" } else { "false" }) },
+        .Int(t) => { out.push_str(t) },
+        .Float(f) => { out.push_str(float_text(f)) },
+        .Str(s) => { push_text(mut out, s) },
+        .List(xs) => {
+            out.push_byte('[')
+            for i in 0..xs.len() {
+                if i > 0 { out.push_str(comma) }
+                new_line(mut out, depth)
+                push(mut out, xs[i], comma, colon, inner)
+            }
+            if !xs.is_empty() { new_line(mut out, outer) }
+            out.push_byte(']')
+        },
+        .Dict(ms) => {
+            out.push_byte('{')
+            for i in 0..ms.len() {
+                if i > 0 { out.push_str(comma) }
+                new_line(mut out, depth)
+                push_text(mut out, ms[i].key)
+                out.push_str(colon)
+                push(mut out, ms[i].value, comma, colon, inner)
+            }
+            if !ms.is_empty() { new_line(mut out, outer) }
+            out.push_byte('}')
+        },
+    }
+}
+
+priv fn push_text(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions { escape_del: true, escape_non_ascii: true })
+}

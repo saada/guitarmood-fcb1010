@@ -1,0 +1,225 @@
+/// Any supported file to a score: MusicXML, and Guitar Pro 3 to 8 in their three containers.
+namespace tabs
+
+const MAX_FILE: u64 = 67_108_864
+
+priv fn le(d: [u8], at: u64, bytes: u64) -> u64 fails { Error } {
+    if at + bytes > d.len() { fail .NotATab("the file stops early") }
+    let v: u64 = 0
+    for i in 0..bytes { v = v * 256 + d[at + bytes - 1 - i].to_u64() }
+    v
+}
+
+pub struct ZipEntry { name: str, data: Vec<u8> }
+
+/// The first file in a zip whose name `wanted` takes, unpacked.
+pub fn unzip(d: [u8], wanted: str -> bool) -> Option<Vec<u8>> fails { Error } {
+    if d.len() < 22 { fail .NotATab("not a zip file") }
+    let end = d.len() - 22
+    while le(d, end, 4)? != 0x06054B50 {
+        if end == 0 { fail .NotATab("not a zip file") }
+        end -= 1
+    }
+    let at = le(d, end + 16, 4)?
+    for _ in 0..le(d, end + 10, 2)? {
+        if le(d, at, 4)? != 0x02014B50 { fail .NotATab("a zip file with a broken list") }
+        let size = le(d, at + 20, 4)?
+        let name_len = le(d, at + 28, 2)?
+        if at + 46 + name_len > d.len() { fail .NotATab("the file stops early") }
+        let name = std.text.from_utf8_slice(d[at + 46..at + 46 + name_len]) ?? ""
+        if wanted(name) {
+            let local = le(d, at + 42, 4)?
+            let from = local + 30 + le(d, local + 26, 2)? + le(d, local + 28, 2)?
+            if from + size > d.len() { fail .NotATab("the file stops early") }
+            let method = le(d, at + 10, 2)?
+            if method == 0 { return .Some(d[from..from + size].to_vec()) }
+            if method != 8 { fail .NotATab("a zip file packed a way we don't read") }
+            let options = std.compress.deflate.Options { max_out: MAX_FILE, ..std.compress.deflate.Options.default() }
+            return .Some(std.compress.deflate.inflate(d[from..from + size], options) catch { _ => fail .NotATab("a zip file that doesn't unpack") })
+        }
+        at += 46 + name_len + le(d, at + 30, 2)? + le(d, at + 32, 2)?
+    }
+    .None
+}
+
+priv struct Bits { at: u64, left: u64 }
+
+priv fn Bits.take(mut b: Bits, d: [u8]) -> u64 {
+    if b.left == 0 { return 0 }
+    b.left -= 1
+    let v = (d[b.at / 8] >> (7 - b.at % 8).to_u8()).to_u64() % 2
+    b.at += 1
+    v
+}
+
+/// `n` bits, the first the highest, or the lowest when `low_first`.
+priv fn Bits.number(mut b: Bits, d: [u8], n: u64, low_first: bool) -> u64 {
+    let v: u64 = 0
+    let unit: u64 = 1
+    for _ in 0..n {
+        let x = b.take(d)
+        if low_first { v += x * unit } else { v = v * 2 + x }
+        unit *= 2
+    }
+    v
+}
+
+/// Unpacks Guitar Pro 6's BCFZ container. A stream that stops early gives what it had.
+pub fn bcfz(d: [u8]) -> Vec<u8> fails { Error } {
+    if d.len() >= 4 && le(d, 0, 4)? == 0x53464342 { return d.to_vec() } // BCFS
+    if d.len() < 8 || le(d, 0, 4)? != 0x5A464342 { fail .NotATab("not a BCFZ container") }
+    let want = le(d, 4, 4)?
+    if want > MAX_FILE { fail .NotATab("a BCFZ container too large to read") }
+    let b = Bits { at: 64, left: (d.len() - 8) * 8 }
+    let out: Vec<u8> = []
+    while out.len() < want && b.left > 0 {
+        if b.take(d) == 1 {
+            let word = b.number(d, 4, false)
+            if b.left < 2 * word { break }
+            let offset = b.number(d, word, true)
+            let size = b.number(d, word, true)
+            if offset > out.len() { fail .NotATab("a BCFZ container that points before its start") }
+            let from = out.len() - offset
+            for i in 0..std.num.min(offset, size) { out.push(out[from + i]) }
+        } else {
+            if b.left < 2 { break }
+            for _ in 0..b.number(d, 2, true) {
+                if b.left < 8 { break }
+                out.push(b.number(d, 8, false).to_u8())
+            }
+        }
+    }
+    if out.len() > want { out.truncate(want) }
+    out
+}
+
+/// A file from Guitar Pro 6's BCFS file system.
+pub fn gpx_file(data: [u8], name: str) -> Vec<u8> fails { Error } {
+    let fs = bcfz(data)?
+    if fs.len() < 4 || le(fs, 0, 4)? != 0x53464342 { fail .NotATab("not a Guitar Pro 6 file") }
+    let sector: u64 = 4096
+    let n = fs.len() - 4
+    let offset = sector
+    while offset + 3 < n {
+        let entry = offset + 4
+        if le(fs, entry, 4)? == 2 {
+            let same = true
+            for i in 0..name.len() { same = same && entry + 4 + i < fs.len() && fs[entry + 4 + i] == name.byte(i) }
+            same = same && entry + 4 + name.len() < fs.len() && fs[entry + 4 + name.len()] == 0
+            let size = le(fs, entry + 0x8C, 4)?
+            let out: Vec<u8> = []
+            let k: u64 = 0
+            loop {
+                let s = if entry + 0x94 + 4 * k + 4 <= fs.len() { le(fs, entry + 0x94 + 4 * k, 4)? } else { 0 }
+                k += 1
+                if s == 0 { break }
+                if k > n / sector + 1 { fail .NotATab("a Guitar Pro 6 file that goes in circles") }
+                offset = s * sector
+                for i in offset..offset + sector { if i < n { out.push(fs[i + 4]) } }
+            }
+            if same {
+                if out.len() > size { out.truncate(size) }
+                return out
+            }
+        }
+        offset += sector
+    }
+    fail .NotATab("no $name in the Guitar Pro 6 file")
+}
+
+/// Any supported file. `name` gives the kind, by its ending.
+pub fn read(name: str, data: [u8]) -> Score fails { Error } {
+    let low = lower(name)
+    if low.ends_with(".gp3") || low.ends_with(".gp4") || low.ends_with(".gp5") { return read_gp345(data)? }
+    let zipped = data.len() >= 2 && data[0] == 'P' && data[1] == 'K'
+    if low.ends_with(".gp") || zipped && !low.ends_with(".mxl") {
+        let found = unzip(data, { n => lower(n).ends_with("score.gpif") })?
+        let .Some(xml) = found else { fail .NotATab("$name: no score.gpif inside (not a Guitar Pro 7 file?)") }
+        return read_gpif(xml)?
+    }
+    if low.ends_with(".gpx") || data.len() >= 4 && (le(data, 0, 4)? == 0x5A464342 || le(data, 0, 4)? == 0x53464342) {
+        return read_gpif(gpx_file(data, "score.gpif")?)?
+    }
+    if low.ends_with(".mxl") {
+        let found = unzip(data, { n => !n.starts_with("META-INF") && (lower(n).ends_with(".xml") || lower(n).ends_with(".musicxml")) })?
+        let .Some(xml) = found else { fail .NotATab("$name: no MusicXML inside") }
+        return read_musicxml(xml)?
+    }
+    if low.ends_with(".musicxml") || low.ends_with(".xml") { return read_musicxml(data)? }
+    fail .NotATab("$name: not a tab file GuitarMood reads (.gp3, .gp4, .gp5, .gpx, .gp, .musicxml, .xml, .mxl)")
+}
+
+// ---- what every reader shares
+
+/// How long a written value lasts, in quarters.
+pub fn length_of(value: i64, dots: i64, tup: Option<Vec<i64>>) -> f64 {
+    let half: f64 = 1.0
+    for _ in 0..dots { half = half * 0.5 }
+    let d = 4.0 / value.to_f64() * (2.0 - half)
+    if tup is .Some(t) { d * (t[1].to_f64() / t[0].to_f64()) } else { d }
+}
+
+/// Sorted, each once.
+priv fn tidy(techs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in techs { if !out.contains(t) { out.push(t.clone()) } }
+    out.sort()
+    out
+}
+
+/// A second voice's notes join voice 1's beat at the same place, else stand as beats of their own.
+priv fn voices(beats: Vec<Beat>) -> Vec<Beat> {
+    let one: Vec<Beat> = []
+    for b in beats { if b.voice == .Some(1) { one.push(b.clone()) } }
+    let first = one.len()
+    for b in beats {
+        if b.voice == .Some(1) || b.notes.is_empty() { continue }
+        let hit: Option<u64> = .None
+        for i in 0..first { if round_to(one[i].q, 4) == round_to(b.q, 4) { hit = .Some(i) } }
+        if hit is .Some(i) {
+            let had = one[i].notes.len()
+            for n in b.notes {
+                let taken = false
+                for j in 0..had { taken = taken || one[i].notes[j].s == n.s }
+                if !taken { one[i].notes.push(n.clone()) }
+            }
+            one[i].rest = one[i].notes.is_empty()
+        } else { one.push(b.clone()) }
+    }
+    for b in mut one { if b.voice == .Some(1) { b.voice = .None } }
+    // by place, then voice 1 first; the order they came in otherwise
+    let order: Vec<u64> = []
+    for i in 0..one.len() { order.push(i) }
+    order.sort_by { a, b =>
+        if one[a].q != one[b].q { by_value(one[a].q, one[b].q) }
+        else if one[a].voice.is_some() != one[b].voice.is_some() { if one[b].voice.is_some() { .Less } else { .Greater } }
+        else { a.cmp(b) }
+    }
+    let out: Vec<Beat> = []
+    for i in order { out.push(one[i].clone()) }
+    out
+}
+
+priv fn int(s: str) -> i64 fails { Error } {
+    let t = trimmed(s)
+    let digits = if t.starts_with("+") { t[1..t.len()].clone() } else { t }
+    std.num.parse_i64(digits) catch { _ => fail .NotATab("'$s' isn't a whole number") }
+}
+
+/// A whole number, or `none` for no text at all.
+priv fn int_or(s: str, none: i64) -> i64 fails { Error } { if s.is_empty() { none } else { int(s)? } }
+
+priv fn float(s: str) -> f64 fails { Error } {
+    std.num.parse_f64(trimmed(s)) catch { _ => fail .NotATab("'$s' isn't a number") }
+}
+priv fn float_or(s: str, none: f64) -> f64 fails { Error } { if s.is_empty() { none } else { float(s)? } }
+
+priv fn ints(s: str) -> Vec<i64> fails { Error } {
+    let out: Vec<i64> = []
+    for w in words(s) { out.push(int(w)?) }
+    out
+}
+
+priv fn tree_of(d: [u8]) -> xml.Tree fails { Error } {
+    xml.parse(d) catch { xml.Error.Bad { at, why } => fail .NotATab("the XML is broken at byte $at: $why") }
+}

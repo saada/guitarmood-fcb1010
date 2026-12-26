@@ -1,0 +1,53 @@
+namespace remote
+
+priv fn asks(target: str) -> str {
+    try { given_token(parse_head("GET $target HTTP/1.1\r\nHost: x\r\nX-Token: h")?) } catch { Refused { .. } => "refused" }
+}
+
+priv fn code(head: str) -> u64 { try { let _ = parse_head(head)?; 200 } catch { Refused { code, .. } => code } }
+
+test "the token comes from the address first, then from the header" {
+    assert asks("/?t=abc") == "abc"
+    assert asks("/?t=&t=a%62c") == "abc"
+    assert asks("/?x=1&t=a+b") == "a b"
+    assert asks("/?T=abc") == "h"
+    assert asks("/#?t=abc") == "h"
+}
+
+test "only the whole token gets in, and no token means nobody" {
+    assert allowed("secret", "secret")
+    for bad in ["", "secre", "secretx", "Secret", "secrex"] { assert !allowed("secret", bad) }
+    assert !allowed("", "")
+}
+
+test "a head that is wrong says why" {
+    assert code("GET / HTTP/1.1") == 200
+    assert code("GET /") == 400
+    assert code("GET / HTTP/1.1\r\nno colon") == 400
+    assert code("GET / HTTP/1.1\r\nX-Token : x") == 400
+    assert code("GET / HTTP/x") == 400
+    assert code("GET / HTTP/2.0") == 505
+    assert code("PUT / HTTP/1.1") == 501
+}
+
+test "byte ranges" {
+    assert byte_range("bytes=0-9", 100) == .Some((0, 9))
+    assert byte_range("bytes=90-", 100) == .Some((90, 99))
+    assert byte_range("bytes=-10", 100) == .Some((90, 99))
+    assert byte_range("bytes=50-99999999999999999999999", 100) == .Some((50, 99))
+    for bad in ["bytes=100-", "bytes=5-1", "items=0-1", "bytes=-", "bytes=-0", "bytes=1-2,4-5", "bytes=+1-2"] {
+        assert byte_range(bad, 100) == .None
+    }
+    assert byte_range("bytes=0-", 0) == .None
+}
+
+test "an action is a JSON object and its last word counts" {
+    assert action_line(std.bytes.of_str("{\"action\": \"loop\", \"arg\": \"1-2\"}").view_of()) == .Some("{\"action\": \"loop\", \"arg\": \"1-2\"}")
+    assert action_line(std.bytes.of_str("{\"action\":\"a\",\"action\":\"b\"}").view_of()) == .Some("{\"action\": \"b\", \"arg\": \"\"}")
+    for bad in ["[]", "5", "{not json", " "] { assert action_line(std.bytes.of_str(bad).view_of()) == .None }
+}
+
+test "a Take's id can't be a path" {
+    assert is_take_id("0123456789ab")
+    for bad in ["", "nope", "0123456789AB", "../../../etc", "0123456789abc"] { assert !is_take_id(bad) }
+}

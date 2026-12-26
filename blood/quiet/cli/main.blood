@@ -1,0 +1,22 @@
+/// The quiet rule for scripts:
+///
+///     quiet refuse WHAT      ends with 1, saying why, while the owner's rig runs
+///     quiet hold WHAT        waits until it is down
+namespace quiet.cli
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let a = std.os.args()
+    if a.len() == 2 && a[0] == "refuse" {
+        quiet.refuse(a[1]) catch { quiet.Busy { why } => {
+            std.sys.Stdio.eprintln(why)
+            return 1
+        } }
+        return 0
+    }
+    if a.len() == 2 && a[0] == "hold" {
+        let _ = quiet.hold(a[1])
+        return 0
+    }
+    std.sys.Stdio.eprintln("usage: quiet refuse|hold WHAT")
+    2
+}

@@ -1,0 +1,642 @@
+/// A JSON reader that takes and refuses the same text as serde_json, with the same message at the same line and
+/// column: those messages are what the owner sees when the exported config is wrong.
+namespace host
+
+pub struct Bad { code: str, line: u64, column: u64 }
+
+pub fn Bad.text(e: Bad) -> str { "${e.code} at line ${e.line} column ${e.column}" }
+
+pub enum Value {
+    Null
+    Flag(bool)
+    Whole(u64)
+    Minus(i64)
+    Float(f64)
+    Text(str)
+    List(Vec<Value>)
+    Dict(Vec<Entry>)
+}
+
+/// A dict keeps its entries sorted by key.
+pub struct Entry { key: str, value: Value }
+
+@derive(Copy)
+priv enum Num { U(u64), I(i64), F(f64) }
+
+/// How deep the text may nest, plus one.
+priv const DEPTH: u64 = 128
+/// What `peek` and `next` give past the end.
+priv const END: u32 = 256
+
+priv struct Scan { d: Vec<u8>, at: u64 = 0, depth: u64 = DEPTH }
+
+priv fn scan(text: str) -> Scan { Scan { d: std.bytes.of_str(text) } }
+
+priv fn at_index(s: Scan, code: str, index: u64) -> Bad {
+    let line: u64 = 1
+    let start: u64 = 0
+    for i in 0..index {
+        if s.d[i] == '\n' {
+            line += 1
+            start = i + 1
+        }
+    }
+    Bad { code: code.clone(), line, column: index - start }
+}
+
+/// An error at the last byte taken.
+priv fn here(s: Scan, code: str) -> Bad { at_index(s, code, s.at) }
+
+/// An error at the next byte.
+priv fn ahead(s: Scan, code: str) -> Bad { at_index(s, code, std.num.min(s.at + 1, s.d.len())) }
+
+/// An error whose place is filled in by the value it's in.
+priv fn loose(code: str) -> Bad { Bad { code: code.clone(), line: 0, column: 0 } }
+
+priv fn place(s: Scan, move e: Bad) -> Bad { if e.line == 0 { here(s, e.code) } else { e } }
+
+priv fn peek(s: Scan) -> u32 { if s.at < s.d.len() { s.d[s.at].to_u32() } else { END } }
+
+priv fn next(mut s: Scan) -> u32 {
+    let c = peek(s)
+    if c != END { s.at += 1 }
+    c
+}
+
+/// The next byte that isn't white space, not taken.
+priv fn gap(mut s: Scan) -> u32 {
+    while s.at < s.d.len() && (s.d[s.at] == ' ' || s.d[s.at] == '\n' || s.d[s.at] == '\t' || s.d[s.at] == '\r') { s.at += 1 }
+    peek(s)
+}
+
+/// `gap` where a value has to start.
+priv fn start(mut s: Scan) -> u32 fails { Bad } {
+    let c = gap(mut s)
+    if c == END { fail ahead(s, "EOF while parsing a value") }
+    c
+}
+
+/// The rest of `null`, `true` or `false`, after its first letter.
+priv fn ident(mut s: Scan, rest: str) fails { Bad } {
+    for i in 0..rest.len() {
+        let c = next(mut s)
+        if c == END { fail here(s, "EOF while parsing a value") }
+        if c != rest.byte(i).to_u32() { fail here(s, "expected ident") }
+    }
+}
+
+priv fn is_digit(c: u32) -> bool { c >= '0' && c <= '9' }
+
+// ---------------------------------------------------------------- strings
+
+priv fn hex4(mut s: Scan) -> u32 fails { Bad } {
+    if s.at + 4 > s.d.len() {
+        s.at = s.d.len()
+        fail here(s, "EOF while parsing a string")
+    }
+    let n: u32 = 0
+    let good = true
+    for i in 0..4u64 {
+        let c = s.d[s.at + i].to_u32()
+        let v: u32 = if is_digit(c) { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { 16 }
+        if v == 16 { good = false } else { n = n * 16 + v }
+    }
+    s.at += 4
+    if !good { fail here(s, "invalid escape") }
+    n
+}
+
+priv fn escape(mut s: Scan, mut out: Vec<u8>) fails { Bad } {
+    let c = next(mut s)
+    if c == END { fail here(s, "EOF while parsing a string") }
+    if c == '"' || c == '\\' || c == '/' { out.push(c.to_u8()) }
+    else if c == 'b' { out.push(8) }
+    else if c == 'f' { out.push(12) }
+    else if c == 'n' { out.push(10) }
+    else if c == 'r' { out.push(13) }
+    else if c == 't' { out.push(9) }
+    else if c == 'u' {
+        let n = hex4(mut s)?
+        if n >= 0xDC00 && n <= 0xDFFF { fail here(s, "lone leading surrogate in hex escape") }
+        if n >= 0xD800 && n <= 0xDBFF {
+            let pair: [u32; 2] = ['\\', 'u']
+            for want in pair {
+                let got = next(mut s)
+                if got == END { fail here(s, "EOF while parsing a string") }
+                if got != want { fail here(s, "unexpected end of hex escape") }
+            }
+            let low = hex4(mut s)?
+            if low < 0xDC00 || low > 0xDFFF { fail here(s, "lone leading surrogate in hex escape") }
+            n = (((n - 0xD800) << 10) | (low - 0xDC00)) + 0x10000
+        }
+        push_utf8(mut out, n)
+    } else { fail here(s, "invalid escape") }
+}
+
+/// A string's rest, after its opening quote.
+priv fn string(mut s: Scan) -> str fails { Bad } {
+    let out: Vec<u8> = []
+    loop {
+        let c = next(mut s)
+        if c == END { fail here(s, "EOF while parsing a string") }
+        if c == '"' { break }
+        if c == '\\' { escape(mut s, mut out)? }
+        else if c < 32 { fail here(s, "control character (\\u0000-\\u001F) found while parsing a string") }
+        else { out.push(c.to_u8()) }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+// ---------------------------------------------------------------- numbers
+
+/// serde_json's quick conversion, which isn't always the nearest double.
+priv fn from_parts(s: Scan, positive: bool, digits: u64, exponent: i64) -> f64 fails { Bad } {
+    let f = digits.to_f64()
+    let e = exponent
+    loop {
+        let size = if e < 0 { -e } else { e }
+        if size <= 308 {
+            let pow = std.num.parse_f64("1e$size") ?? 1.0
+            if e >= 0 {
+                f *= pow
+                if std.f64.is_infinite(f) { fail here(s, "number out of range") }
+            } else { f /= pow }
+            break
+        }
+        if f == 0.0 { break }
+        if e >= 0 { fail here(s, "number out of range") }
+        f /= 1e308
+        e += 308
+    }
+    if positive { f } else { -f }
+}
+
+priv fn overflows(n: u64, digit: u64) -> bool { n > std.u64.MAX / 10 || (n == std.u64.MAX / 10 && digit > std.u64.MAX % 10) }
+
+priv fn skip_digits(mut s: Scan) -> i64 {
+    let n: i64 = 0
+    while is_digit(peek(s)) {
+        s.at += 1
+        n += 1
+    }
+    n
+}
+
+priv fn exponent(mut s: Scan, positive: bool, digits: u64, from: i64) -> f64 fails { Bad } {
+    s.at += 1
+    let up = peek(s) != '-'
+    if peek(s) == '+' || peek(s) == '-' { s.at += 1 }
+    let c = next(mut s)
+    if c == END { fail here(s, "EOF while parsing a value") }
+    if !is_digit(c) { fail here(s, "invalid number") }
+    let exp: i64 = (c - '0').to_i64()
+    while is_digit(peek(s)) {
+        exp = exp * 10 + (next(mut s) - '0').to_i64()
+        if exp > 2147483647 {
+            if digits != 0 && up { fail here(s, "number out of range") }
+            let _ = skip_digits(mut s)
+            return if positive { 0.0 } else { -0.0 }
+        }
+    }
+    from_parts(s, positive, digits, if up { from + exp } else { from - exp })?
+}
+
+priv fn is_e(c: u32) -> bool { c == 'e' || c == 'E' }
+
+priv fn decimal(mut s: Scan, positive: bool, whole: u64, from: i64) -> f64 fails { Bad } {
+    s.at += 1
+    let n = whole
+    let after: i64 = 0
+    while is_digit(peek(s)) {
+        let digit = (peek(s) - '0').to_u64()
+        if overflows(n, digit) {
+            let _ = skip_digits(mut s)
+            return if is_e(peek(s)) { exponent(mut s, positive, n, from + after)? } else { from_parts(s, positive, n, from + after)? }
+        }
+        s.at += 1
+        n = n * 10 + digit
+        after -= 1
+    }
+    if after == 0 { fail ahead(s, if peek(s) == END { "EOF while parsing a value" } else { "invalid number" }) }
+    if is_e(peek(s)) { exponent(mut s, positive, n, from + after)? } else { from_parts(s, positive, n, from + after)? }
+}
+
+/// A number, after its minus sign.
+priv fn number(mut s: Scan, positive: bool) -> Num fails { Bad } {
+    let c = next(mut s)
+    if c == END { fail here(s, "EOF while parsing a value") }
+    if !is_digit(c) { fail here(s, "invalid number") }
+    let n = (c - '0').to_u64()
+    if n == 0 && is_digit(peek(s)) { fail ahead(s, "invalid number") }
+    while is_digit(peek(s)) {
+        let digit = (peek(s) - '0').to_u64()
+        if overflows(n, digit) {
+            let more = skip_digits(mut s)
+            if peek(s) == '.' { return .F(decimal_after_long(mut s, positive, n, more)?) }
+            return .F(if is_e(peek(s)) { exponent(mut s, positive, n, more)? } else { from_parts(s, positive, n, more)? })
+        }
+        s.at += 1
+        n = n * 10 + digit
+    }
+    if peek(s) == '.' { return .F(decimal(mut s, positive, n, 0)?) }
+    if is_e(peek(s)) { return .F(exponent(mut s, positive, n, 0)?) }
+    if positive { return .U(n) }
+    if n == 0 || n > 9223372036854775808 { return .F(-(n.to_f64())) }
+    .I(if n == 9223372036854775808 { std.i64.MIN } else { -(n.to_i64()) })
+}
+
+priv fn decimal_after_long(mut s: Scan, positive: bool, n: u64, more: i64) -> f64 fails { Bad } { decimal(mut s, positive, n, more)? }
+
+/// A number that starts here, or its minus sign does.
+priv fn signed(mut s: Scan) -> Num fails { Bad } {
+    if peek(s) == '-' {
+        s.at += 1
+        return number(mut s, false)?
+    }
+    number(mut s, true)?
+}
+
+// ---------------------------------------------------------------- what a value must be
+
+/// What stands here instead of `want`.
+priv fn invalid(mut s: Scan, want: str) -> Bad fails { Bad } {
+    let c = peek(s)
+    let got = if c == 'n' {
+        s.at += 1
+        ident(mut s, "ull")?
+        "null"
+    } else if c == 't' {
+        s.at += 1
+        ident(mut s, "rue")?
+        "boolean `true`"
+    } else if c == 'f' {
+        s.at += 1
+        ident(mut s, "alse")?
+        "boolean `false`"
+    } else if c == '-' || is_digit(c) {
+        named(signed(mut s)?)
+    } else if c == '"' {
+        s.at += 1
+        "string ${debug_str(string(mut s)?)}"
+    } else if c == '[' { "sequence" } else if c == '{' { "map" } else { fail ahead(s, "expected value") }
+    here(s, "invalid type: $got, expected $want")
+}
+
+priv fn named(n: Num) -> str {
+    match n {
+        .U(v) => "integer `$v`",
+        .I(v) => "integer `$v`",
+        .F(v) => "floating point `${float_text(v)}`",
+    }
+}
+
+priv fn text(mut s: Scan) -> str fails { Bad } {
+    if start(mut s)? != '"' { fail invalid(mut s, "a string")? }
+    s.at += 1
+    string(mut s)?
+}
+
+priv fn flag(mut s: Scan) -> bool fails { Bad } {
+    let c = start(mut s)?
+    if c != 't' && c != 'f' { fail invalid(mut s, "a boolean")? }
+    s.at += 1
+    ident(mut s, if c == 't' { "rue" } else { "alse" })?
+    c == 't'
+}
+
+priv fn num(mut s: Scan, want: str) -> Num fails { Bad } {
+    let c = start(mut s)?
+    if c != '-' && !is_digit(c) { fail invalid(mut s, want)? }
+    signed(mut s)?
+}
+
+priv fn byte(mut s: Scan) -> u8 fails { Bad } {
+    let n = num(mut s, "u8")?
+    if n is .U(v) && v <= 255 { return v.to_u8() }
+    fail here(s, "invalid ${if n is .F(_) { "type" } else { "value" }}: ${named(n)}, expected u8")
+}
+
+priv fn single(mut s: Scan) -> f32 fails { Bad } {
+    match num(mut s, "f32")? {
+        .U(v) => v.to_f32(),
+        .I(v) => v.to_f32(),
+        .F(v) => v.to_f32(),
+    }
+}
+
+/// Takes a `null`, if that's what stands here.
+priv fn nothing(mut s: Scan) -> bool fails { Bad } {
+    if gap(mut s) != 'n' { return false }
+    s.at += 1
+    ident(mut s, "ull")?
+    true
+}
+
+/// One of `names`, by its place. serde_json also reads `{"name": null}`, which export.py never writes: refused here, with
+/// serde_json's words for anything else that isn't a string.
+priv fn choice(mut s: Scan, names: Vec<str>) -> u64 fails { Bad } {
+    if start(mut s)? != '"' { fail ahead(s, "expected value") }
+    s.at += 1
+    let got = string(mut s)?
+    for i in 0..names.len() { if names[i] == got { return i } }
+    let all: Vec<str> = []
+    for n in names { all.push("`$n`") }
+    let list = if all.len() == 2 { std.text.join(all, " or ") } else { "one of ${std.text.join(all, ", ")}" }
+    fail here(s, "unknown variant `$got`, expected $list")
+}
+
+// ---------------------------------------------------------------- lists and objects
+
+priv fn enter(mut s: Scan) fails { Bad } {
+    s.depth -= 1
+    if s.depth == 0 { fail ahead(s, "recursion limit exceeded") }
+    s.at += 1
+}
+
+priv fn open_list(mut s: Scan, want: str) fails { Bad } {
+    if start(mut s)? != '[' { fail invalid(mut s, want)? }
+    enter(mut s)?
+}
+
+priv fn open_dict(mut s: Scan, want: str) fails { Bad } {
+    if start(mut s)? != '{' { fail invalid(mut s, want)? }
+    enter(mut s)?
+}
+
+/// A struct with `fields` fields. serde_json also reads one from a list in field order, which export.py never writes:
+/// here every list is refused, and only the empty one with serde_json's message.
+priv fn open_struct(mut s: Scan, name: str, fields: u64) fails { Bad } {
+    let want = "struct $name"
+    if start(mut s)? == '[' {
+        enter(mut s)?
+        if gap(mut s) == ']' {
+            s.at += 1
+            fail here(s, "invalid length 0, expected $want with $fields elements")
+        }
+        fail ahead(s, "a list where $want belongs")
+    }
+    open_dict(mut s, want)?
+}
+
+/// Is there another element? `first` until the first one.
+priv fn more(mut s: Scan, mut first: bool) -> bool fails { Bad } {
+    let c = gap(mut s)
+    if c == END { fail ahead(s, "EOF while parsing a list") }
+    if c == ']' { return false }
+    if first {
+        first = false
+        return true
+    }
+    if c != ',' { fail ahead(s, "expected `,` or `]`") }
+    s.at += 1
+    let after = gap(mut s)
+    if after == ']' { fail ahead(s, "trailing comma") }
+    if after == END { fail ahead(s, "EOF while parsing a value") }
+    true
+}
+
+/// The next key, if there is one. The colon after it is `colon`'s.
+priv fn key(mut s: Scan, mut first: bool) -> Option<str> fails { Bad } {
+    let c = gap(mut s)
+    if c == END { fail ahead(s, "EOF while parsing an object") }
+    if c == '}' { return .None }
+    if !first {
+        if c != ',' { fail ahead(s, "expected `,` or `}`") }
+        s.at += 1
+        c = gap(mut s)
+        if c == '}' { fail ahead(s, "trailing comma") }
+        if c == END { fail ahead(s, "EOF while parsing a value") }
+    }
+    first = false
+    if c != '"' { fail ahead(s, "key must be a string") }
+    s.at += 1
+    .Some(string(mut s)?)
+}
+
+priv fn colon(mut s: Scan) fails { Bad } {
+    let c = gap(mut s)
+    if c == END { fail ahead(s, "EOF while parsing an object") }
+    if c != ':' { fail ahead(s, "expected `:`") }
+    s.at += 1
+}
+
+priv fn end_list(mut s: Scan) fails { Bad } {
+    let c = gap(mut s)
+    if c == END { fail ahead(s, "EOF while parsing a list") }
+    if c == ',' {
+        s.at += 1
+        fail ahead(s, if gap(mut s) == ']' { "trailing comma" } else { "trailing characters" })
+    }
+    if c != ']' { fail ahead(s, "trailing characters") }
+    s.at += 1
+}
+
+priv fn end_dict(mut s: Scan) fails { Bad } {
+    let c = gap(mut s)
+    if c == END { fail ahead(s, "EOF while parsing an object") }
+    if c != '}' { fail ahead(s, if c == ',' { "trailing comma" } else { "trailing characters" }) }
+    s.at += 1
+}
+
+/// Leaves a list or an object. serde_json looks for its end even after a fault inside, and an error without a place
+/// gets the one where that left off.
+priv fn leave<T>(mut s: Scan, move inside: Result<T, Bad>, list: bool) -> T fails { Bad } {
+    let end: Result<(), Bad> = if list { try end_list(mut s) } else { try end_dict(mut s) }
+    s.depth += 1
+    match move inside {
+        .Err(e) => { fail place(s, e) },
+        .Ok(v) => {
+            if end is .Err(e) { fail e.clone() }
+            v
+        },
+    }
+}
+
+// ---------------------------------------------------------------- any value
+
+priv fn elements(mut s: Scan) -> Vec<Value> fails { Bad } {
+    let out: Vec<Value> = []
+    let first = true
+    while more(mut s, mut first)? { out.push(value(mut s)?) }
+    out
+}
+
+priv fn put(mut d: Vec<Entry>, move k: str, move v: Value) {
+    let at: u64 = 0
+    while at < d.len() && d[at].key.cmp(k) == Ordering.Less { at += 1 }
+    if at < d.len() && d[at].key == k {
+        d[at].value = v
+        return
+    }
+    d.insert(at, Entry { key: k, value: v }) ?? () // `at` is never past the end
+}
+
+priv fn entries(mut s: Scan) -> Vec<Entry> fails { Bad } {
+    let out: Vec<Entry> = []
+    let first = true
+    while key(mut s, mut first)? is .Some(k) {
+        colon(mut s)?
+        let v = value(mut s)?
+        put(mut out, k.clone(), move v)
+    }
+    out
+}
+
+priv fn value(mut s: Scan) -> Value fails { Bad } {
+    let c = start(mut s)?
+    if c == 'n' {
+        s.at += 1
+        ident(mut s, "ull")?
+        return .Null
+    }
+    if c == 't' || c == 'f' { return .Flag(flag(mut s)?) }
+    if c == '-' || is_digit(c) {
+        return match signed(mut s)? {
+            .U(v) => .Whole(v),
+            .I(v) => .Minus(v),
+            .F(v) => .Float(v),
+        }
+    }
+    if c == '"' {
+        s.at += 1
+        return .Text(string(mut s)?)
+    }
+    if c == '[' {
+        enter(mut s)?
+        let inside = try elements(mut s)
+        return .List(leave(mut s, move inside, true)?)
+    }
+    if c == '{' {
+        enter(mut s)?
+        let inside = try entries(mut s)
+        return .Dict(leave(mut s, move inside, false)?)
+    }
+    fail ahead(s, "expected value")
+}
+
+// ---------------------------------------------------------------- a field nobody reads
+
+priv fn skip_number(mut s: Scan) fails { Bad } {
+    let c = next(mut s)
+    if !is_digit(c) { fail here(s, "invalid number") }
+    if c == '0' { if is_digit(peek(s)) { fail ahead(s, "invalid number") } } else { let _ = skip_digits(mut s) }
+    if peek(s) == '.' {
+        s.at += 1
+        if skip_digits(mut s) == 0 { fail ahead(s, "invalid number") }
+    }
+    if is_e(peek(s)) {
+        s.at += 1
+        if peek(s) == '+' || peek(s) == '-' { s.at += 1 }
+        if !is_digit(next(mut s)) { fail here(s, "invalid number") }
+        let _ = skip_digits(mut s)
+    }
+}
+
+/// Reads past one value, however deep, checking less than `value` does and refusing in other words.
+priv fn skip(mut s: Scan) fails { Bad } {
+    let open: Vec<u8> = []
+    loop {
+        let c = start(mut s)?
+        let entered = false
+        if c == '-' || is_digit(c) {
+            if c == '-' { s.at += 1 }
+            skip_number(mut s)?
+        } else if c == 'n' || c == 't' || c == 'f' {
+            s.at += 1
+            ident(mut s, if c == 'n' { "ull" } else if c == 't' { "rue" } else { "alse" })?
+        } else if c == '"' {
+            s.at += 1
+            skip_string(mut s)?
+        } else if c == '[' || c == '{' {
+            s.at += 1
+            open.push(c.to_u8())
+            entered = true
+        } else { fail ahead(s, "expected value") }
+        // close what ends here, then stand before the next value
+        while !open.is_empty() {
+            let list = open[open.len() - 1] == '['
+            let after = gap(mut s)
+            if after == END { fail ahead(s, if list { "EOF while parsing a list" } else { "EOF while parsing an object" }) }
+            if after == (if list { ']' } else { '}' }) {
+                s.at += 1
+                let _ = open.pop() ?? 0
+                entered = false
+                continue
+            }
+            if !entered {
+                if after != ',' { fail ahead(s, if list { "expected `,` or `]`" } else { "expected `,` or `}`" }) }
+                s.at += 1
+            }
+            break
+        }
+        if open.is_empty() { return }
+        if open[open.len() - 1] == '{' {
+            let quote = gap(mut s)
+            if quote == END { fail ahead(s, "EOF while parsing an object") }
+            if quote != '"' { fail ahead(s, "key must be a string") }
+            s.at += 1
+            skip_string(mut s)?
+            colon(mut s)?
+        }
+    }
+}
+
+/// Past a string, whose surrogates may be unpaired.
+priv fn skip_string(mut s: Scan) fails { Bad } {
+    loop {
+        let c = next(mut s)
+        if c == END { fail here(s, "EOF while parsing a string") }
+        if c == '"' { return }
+        if c < 32 { fail here(s, "control character (\\u0000-\\u001F) found while parsing a string") }
+        if c == '\\' {
+            let e = next(mut s)
+            if e == END { fail here(s, "EOF while parsing a string") }
+            if e == 'u' { let _ = hex4(mut s)? }
+            else if !(e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't') { fail here(s, "invalid escape") }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- writing
+
+pub fn quote(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        if c == '"' { out.push("\\\"") }
+        else if c == '\\' { out.push("\\\\") }
+        else if c == '\n' { out.push("\\n") }
+        else if c == '\r' { out.push("\\r") }
+        else if c == '\t' { out.push("\\t") }
+        else if c == 8 { out.push("\\b") }
+        else if c == 12 { out.push("\\f") }
+        else if c < 32 {
+            let lo = (c & 15).to_u64()
+            out.push(if c < 16 { "\\u000" } else { "\\u001" })
+            out.push(HEX[lo..lo + 1])
+        } else { push_char(mut out, c) }
+    }
+    out.push("\"")
+    out
+}
+
+/// Compact JSON, as serde_json prints it.
+pub fn Value.text(v: Value) -> str {
+    match v {
+        .Null => "null",
+        .Flag(b) => "$b",
+        .Whole(n) => "$n",
+        .Minus(n) => "$n",
+        .Float(x) => float_text(x),
+        .Text(t) => quote(t),
+        .List(xs) => {
+            let parts: Vec<str> = []
+            for x in xs { parts.push(x.text()) }
+            "[${std.text.join(parts, ",")}]"
+        },
+        .Dict(es) => {
+            let parts: Vec<str> = []
+            for e in es { parts.push("${quote(e.key)}:${e.value.text()}") }
+            "{${std.text.join(parts, ",")}}"
+        },
+    }
+}

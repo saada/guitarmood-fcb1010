@@ -1,0 +1,467 @@
+/// The Python and numpy arithmetic the filming code leans on, digit for digit: its rounding, its number formats,
+/// its sums and its JSON text.
+namespace filming.py
+
+/// A value as Python's `json.dumps` tells it: an int isn't a float.
+pub enum Val {
+    Null
+    Bool(bool)
+    Int(i64)
+    Num(f64)
+    Str(str)
+    List(Vec<Val>)
+    Obj(Vec<Pair>)
+}
+
+pub struct Pair { key: str, val: Val }
+
+pub fn pair(key: str, move val: Val) -> Pair { Pair { key: key.clone(), val } }
+
+pub fn text(s: str) -> Val { .Str(s.clone()) }
+
+pub fn texts(xs: Vec<str>) -> Val {
+    let out: Vec<Val> = []
+    for x in xs { out.push(text(x)) }
+    .List(out)
+}
+
+pub fn opt_num(x: Option<f64>) -> Val {
+    match x { .Some(v) => .Num(v), .None => .Null }
+}
+
+priv fn push_quoted(mut out: str, s: str) {
+    let b = std.bytes.Bytes.new()
+    std.json.push_str_with(mut b, s, std.json.PutStrOptions {})
+    out.push(b.to_str() ?? "")
+}
+
+priv fn push_val(mut out: str, v: Val) {
+    match v {
+        .Null => out.push("null"),
+        .Bool(b) => out.push(if b { "true" } else { "false" }),
+        .Int(i) => std.text.push_i64(mut out, i),
+        .Num(x) => out.push(repr(x)),
+        .Str(s) => push_quoted(mut out, s),
+        .List(xs) => {
+            out.push("[")
+            for i in 0..xs.len() {
+                if i > 0 { out.push(",") }
+                push_val(mut out, xs[i])
+            }
+            out.push("]")
+        },
+        .Obj(ps) => {
+            out.push("{")
+            for i in 0..ps.len() {
+                if i > 0 { out.push(",") }
+                push_quoted(mut out, ps[i].key)
+                out.push(":")
+                push_val(mut out, ps[i].val)
+            }
+            out.push("}")
+        },
+    }
+}
+
+/// `json.dumps(v, separators=(",", ":"), ensure_ascii=False)`
+pub fn dumps(v: Val) -> str {
+    let out = ""
+    push_val(mut out, v)
+    out
+}
+
+/// `repr` of a float. Python writes two exponent digits at least.
+pub fn repr(x: f64) -> str {
+    let s = ""
+    std.text.push_f64_shortest(mut s, x)
+    let e = s.find("e") catch { NotFound => return s }
+    let sign = if s.byte(e + 1) == '-' { "-" } else { "+" }
+    let from = if s.byte(e + 1) == '-' || s.byte(e + 1) == '+' { e + 2 } else { e + 1 }
+    let digits = s[from..s.len()]
+    let zero = if digits.len() < 2 { "0" } else { "" }
+    let head = s[0..e]
+    "${head}e$sign$zero$digits"
+}
+
+/// `f"{x:.{d}f}"`
+pub fn fx(x: f64, d: u8) -> str {
+    let s = ""
+    std.text.push_f64_ties_even(mut s, x, d)
+    s
+}
+
+/// `f"{x:+.{d}f}"`
+pub fn signed(x: f64, d: u8) -> str {
+    let s = fx(x, d)
+    if s.starts_with("-") { s } else { "+$s" }
+}
+
+/// `f"{x:g}"` for the sizes a score or a percentage has: six figures, no zeros at the end.
+pub fn general(x: f64) -> str {
+    if x == 0.0 { return "0" }
+    let whole = std.f64.floor(std.f64.log10(x.abs())).to_i64() + 1
+    let s = fx(x, std.num.clamp(6 - whole, 0, 18).to_u8())
+    if !s.contains(".") { return s }
+    let n = s.len()
+    while s.byte(n - 1) == '0' { n -= 1 }
+    if s.byte(n - 1) == '.' { n -= 1 }
+    s[0..n].clone()
+}
+
+/// `round(x, d)` of a Python float: the exact value to `d` places, ties to even.
+pub fn round_to(x: f64, d: u8) -> f64 { std.num.parse_f64(fx(x, d)) ?? x }
+
+/// `round(x, d)` of a numpy float: scaled, rounded, scaled back.
+pub fn np_round(x: f64, d: u64) -> f64 {
+    let k: f64 = 1.0
+    for _ in 0..d { k *= 10.0 }
+    std.f64.round_ties_even(x * k) / k
+}
+
+/// `round(x)`
+pub fn whole(x: f64) -> i64 { std.f64.round_ties_even(x).to_i64() }
+
+pub fn two(n: i64) -> str {
+    let s = ""
+    std.text.push_u64_pad_start(mut s, n.to_u64(), 2, std.text.Char(48))
+    s
+}
+
+pub fn by_value(a: f64, b: f64) -> Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+pub fn sorted(xs: Vec<f64>) -> Vec<f64> {
+    let out = xs.clone()
+    out.sort_by { a, b => by_value(a, b) }
+    out
+}
+
+/// numpy's pairwise sum of `xs[from..from + n]`.
+priv fn pairwise(xs: Vec<f64>, from: u64, n: u64) -> f64 {
+    if n < 8 {
+        let s = 0.0
+        for i in from..from + n { s += xs[i] }
+        return s
+    }
+    if n <= 128 {
+        let r = Vec.filled<f64>(8, 0.0)
+        for j in 0..8u64 { r[j] = xs[from + j] }
+        let i: u64 = 8
+        while i < n - n % 8 {
+            for j in 0..8u64 { r[j] += xs[from + i + j] }
+            i += 8
+        }
+        let s = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]))
+        while i < n {
+            s += xs[from + i]
+            i += 1
+        }
+        return s
+    }
+    let half = n / 2 - n / 2 % 8
+    pairwise(xs, from, half) + pairwise(xs, from + half, n - half)
+}
+
+/// Python's `sum` of floats, which carries the lost digits along (Neumaier).
+pub fn sum(xs: Vec<f64>) -> f64 {
+    let total = 0.0
+    let lost = 0.0
+    for x in xs {
+        let t = total + x
+        lost += if total.abs() >= x.abs() { (total - t) + x } else { (x - t) + total }
+        total = t
+    }
+    total + lost
+}
+
+pub fn mean(xs: Vec<f64>) -> f64 { pairwise(xs, 0, xs.len()) / xs.len().to_f64() }
+
+pub fn std_dev(xs: Vec<f64>) -> f64 {
+    let m = mean(xs)
+    let sq: Vec<f64> = []
+    for x in xs { sq.push((x - m) * (x - m)) }
+    mean(sq).sqrt()
+}
+
+pub fn median(xs: Vec<f64>) -> f64 {
+    let s = sorted(xs)
+    let n = s.len()
+    if n % 2 == 1 { s[n / 2] } else { (s[n / 2 - 1] + s[n / 2]) / 2.0 }
+}
+
+/// `np.percentile(xs, q)`, straight lines between the values.
+pub fn percentile(xs: Vec<f64>, q: f64) -> f64 {
+    let s = sorted(xs)
+    let at = (s.len() - 1).to_f64() * (q / 100.0)
+    let i = std.f64.floor(at).to_u64()
+    if i + 1 >= s.len() { return s[s.len() - 1] }
+    let t = at - i.to_f64()
+    let d = s[i + 1] - s[i]
+    if t >= 0.5 { s[i + 1] - d * (1.0 - t) } else { s[i] + d * t }
+}
+
+pub fn diffs(xs: Vec<f64>) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 1..xs.len() { out.push(xs[i] - xs[i - 1]) }
+    out
+}
+
+/// Where the value nearest `x` is, the first of equals.
+pub fn nearest(xs: Vec<f64>, x: f64) -> u64 {
+    let best: u64 = 0
+    for i in 1..xs.len() {
+        if (xs[i] - x).abs() < (xs[best] - x).abs() { best = i }
+    }
+    best
+}
+
+pub fn plural(n: u64) -> str { if n == 1 { "" } else { "s" } }
+
+/// Where each character of `s` starts, and its end.
+priv fn char_starts(s: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.len() { if s.is_char_boundary(i) { out.push(i) } }
+    out.push(s.len())
+    out
+}
+
+/// `s[:n]`, counted in characters.
+pub fn first_chars(s: str, n: u64) -> str {
+    let at = char_starts(s)
+    if n + 1 >= at.len() { s.clone() } else { s[0..at[n]].clone() }
+}
+
+/// `s[-n:]`, counted in characters.
+pub fn last_chars(s: str, n: u64) -> str {
+    let at = char_starts(s)
+    if n + 1 >= at.len() { s.clone() } else { s[at[at.len() - 1 - n]..s.len()].clone() }
+}
+
+/// A letter's capital as it starts a word: "SS", what ß makes, is "Ss" there.
+priv fn capital(up: str) -> str {
+    let at = char_starts(up)
+    let out = ""
+    let done = false
+    for i in 1..at.len() {
+        let c = up[at[i - 1]..at[i]].clone()
+        let low = lower(c)
+        out.push(if done { low } else { c })
+        if c != low { done = true }
+    }
+    out
+}
+
+/// How many characters.
+pub fn chars(s: str) -> u64 { char_starts(s).len() - 1 }
+
+/// `s[n:]`, counted in characters.
+pub fn after(s: str, n: u64) -> str {
+    let all = chars(s)
+    if n >= all { "" } else { last_chars(s, all - n) }
+}
+
+/// `s.title()` (`every`) or `s.capitalize()`: a letter is a capital at the start of a word, small inside it.
+priv fn cased(s: str, every: bool) -> str {
+    let at = char_starts(s)
+    let out = ""
+    let inside = false
+    for i in 1..at.len() {
+        let c = s[at[i - 1]..at[i]].clone()
+        let up = upper(c)
+        let low = lower(c)
+        let first = if every { !inside } else { i == 1 }
+        out.push(if first { capital(up) } else { low })
+        inside = up != low
+    }
+    out
+}
+
+pub fn title(s: str) -> str { cased(s, true) }
+
+pub fn capitalize(s: str) -> str { cased(s, false) }
+
+/// The last of `s.splitlines()`, whose lines also end at the rarer line breaks. `s` doesn't end in one.
+pub fn last_line(s: str) -> str {
+    let at = char_starts(s)
+    let from: u64 = 0
+    for i in 1..at.len() {
+        let c = s[at[i - 1]..at[i]].clone()
+        for b in ["\n", "\r", "\u{b}", "\u{c}", "\u{1c}", "\u{1d}", "\u{1e}", "\u{85}", "\u{2028}", "\u{2029}"] { if c == b { from = at[i] } }
+    }
+    s[from..s.len()].clone()
+}
+
+/// `repr` of a printable string: single quotes, or double ones around a single one.
+pub fn quoted(s: str) -> str {
+    let body = s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
+    if s.contains("'") && !s.contains("\"") { "\"$body\"" } else { "'${body.replace("'", "\\'")}'" }
+}
+
+// ---------------------------------------------------------------- JSON files
+
+/// The value a JSON text holds. A number with no point or exponent is an int.
+pub fn parse(src: str) -> Option<Val> {
+    let bytes = std.bytes.of_str(src)
+    let v = try { read_val(std.json.Cursor.new(bytes))? }
+    v.ok()
+}
+
+priv fn read_val(c: std.json.Cursor) -> Val fails { std.json.Bad } {
+    match c.kind()? {
+        .Null => .Null,
+        .Bool => .Bool(c.as_bool()?),
+        .Str => .Str(c.as_str()?),
+        .Number => {
+            let raw = c.raw()?
+            let whole = true
+            for b in raw { if b == '.' || b == 'e' || b == 'E' { whole = false } }
+            if whole { .Int(c.as_i64()?) } else { .Num(c.as_f64()?) }
+        },
+        .Array => {
+            let out: Vec<Val> = []
+            let at = c
+            while at.next_elem()? is .Some(x) { out.push(read_val(x)?) }
+            .List(out)
+        },
+        .Object => {
+            let out: Vec<Pair> = []
+            let at = c
+            while at.next_field()? is .Some(f) {
+                let key = std.text.from_utf8_slice(f.key_raw) catch { std.Malformed { .. } => "" }
+                out.push(Pair { key, val: read_val(f.value)? })
+            }
+            .Obj(out)
+        },
+    }
+}
+
+/// `json.dumps(v, indent=1)`, which writes everything outside ASCII as `\u` escapes.
+pub fn pretty(v: Val) -> str {
+    let out = ""
+    push_pretty(mut out, v, 1, true)
+    out
+}
+
+/// `json.dumps(v, indent=1, ensure_ascii=False)`
+pub fn pretty_plain(v: Val) -> str {
+    let out = ""
+    push_pretty(mut out, v, 1, false)
+    out
+}
+
+priv fn push_text(mut out: str, s: str, ascii: bool) {
+    let b = std.bytes.Bytes.new()
+    std.json.push_str_with(mut b, s, std.json.PutStrOptions { escape_non_ascii: ascii })
+    out.push(b.to_str() ?? "")
+}
+
+priv fn new_line(mut out: str, depth: u64) {
+    out.push("\n")
+    for _ in 0..depth { out.push(" ") }
+}
+
+priv fn push_pretty(mut out: str, v: Val, depth: u64, ascii: bool) {
+    match v {
+        .Str(s) => push_text(mut out, s, ascii),
+        .List(xs) => {
+            if xs.is_empty() {
+                out.push("[]")
+                return
+            }
+            out.push("[")
+            for i in 0..xs.len() {
+                if i > 0 { out.push(",") }
+                new_line(mut out, depth)
+                push_pretty(mut out, xs[i], depth + 1, ascii)
+            }
+            new_line(mut out, depth - 1)
+            out.push("]")
+        },
+        .Obj(ps) => {
+            if ps.is_empty() {
+                out.push("{}")
+                return
+            }
+            out.push("{")
+            for i in 0..ps.len() {
+                if i > 0 { out.push(",") }
+                new_line(mut out, depth)
+                push_text(mut out, ps[i].key, ascii)
+                out.push(": ")
+                push_pretty(mut out, ps[i].val, depth + 1, ascii)
+            }
+            new_line(mut out, depth - 1)
+            out.push("}")
+        },
+        _ => push_val(mut out, v),
+    }
+}
+
+/// `v.get(key)`; `None` and a missing key are both none.
+pub fn Val.at(v: Val, key: str) -> Option<Val> {
+    if v is .Obj(ps) { for p in ps { if p.key == key { return if p.val is .Null { .None } else { .Some(p.val.clone()) } } } }
+    .None
+}
+
+/// `v.get(key) or ""` for a text.
+pub fn Val.text_at(v: Val, key: str) -> str { if v.at(key) is .Some(x) && x is .Str(s) { s.clone() } else { "" } }
+
+pub fn Val.num_at(v: Val, key: str) -> Option<f64> {
+    match v.at(key) { .Some(.Num(x)) => .Some(x), .Some(.Int(i)) => .Some(i.to_f64()), _ => .None }
+}
+
+pub fn Val.int_at(v: Val, key: str) -> Option<i64> {
+    match v.at(key) { .Some(.Num(x)) => .Some(x.to_i64()), .Some(.Int(i)) => .Some(i), _ => .None }
+}
+
+/// Whether Python takes `v.get(key)` for true.
+pub fn Val.truth_at(v: Val, key: str) -> bool {
+    match v.at(key) {
+        .None => false,
+        .Some(x) => match x { .Null => false, .Bool(b) => b, .Int(i) => i != 0, .Num(n) => n != 0.0, .Str(s) => !s.is_empty(), .List(l) => !l.is_empty(), .Obj(o) => !o.is_empty() },
+    }
+}
+
+/// `ps[key] = val`: in its old place, or at the end.
+pub fn put(mut ps: Vec<Pair>, key: str, move val: Val) {
+    for i in 0..ps.len() {
+        if ps[i].key == key {
+            ps[i].val = val
+            return
+        }
+    }
+    ps.push(Pair { key: key.clone(), val })
+}
+
+pub fn without(ps: Vec<Pair>, key: str) -> Vec<Pair> { ps.filter { p => p.key != key } }
+
+pub fn fields(v: Val) -> Vec<Pair> { if v is .Obj(ps) { ps.clone() } else { [] } }
+
+/// `int(v)` for what JSON holds, or why Python refuses it.
+pub fn whole_of(v: Val) -> i64 fails { NotWhole } {
+    match v {
+        .Int(i) => i,
+        .Num(x) => x.to_i64(),
+        .Bool(b) => if b { 1 } else { 0 },
+        .Str(s) => std.num.parse_i64(s.trim()) catch { _ => fail NotWhole { why: "invalid literal for int() with base 10: ${quoted(s)}" } },
+        .Null => fail NotWhole { why: "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'" },
+        .List(_) => fail NotWhole { why: "int() argument must be a string, a bytes-like object or a real number, not 'list'" },
+        .Obj(_) => fail NotWhole { why: "int() argument must be a string, a bytes-like object or a real number, not 'dict'" },
+    }
+}
+
+pub struct NotWhole { why: str }
+
+/// Letters whose capital is several letters; the standard library maps one letter to one.
+const LONG_CAPITALS: [(str, str); 23] = [("ß", "SS"), ("ŉ", "ʼN"), ("ǰ", "J̌"), ("ΐ", "Ϊ́"), ("ΰ", "Ϋ́"), ("և", "ԵՒ"), ("ẖ", "H̱"), ("ẗ", "T̈"), ("ẘ", "W̊"), ("ẙ", "Y̊"), ("ẚ", "Aʾ"), ("ﬀ", "FF"), ("ﬁ", "FI"), ("ﬂ", "FL"), ("ﬃ", "FFI"), ("ﬄ", "FFL"), ("ﬅ", "ST"), ("ﬆ", "ST"), ("ﬓ", "ՄՆ"), ("ﬔ", "ՄԵ"), ("ﬕ", "ՄԻ"), ("ﬖ", "ՎՆ"), ("ﬗ", "ՄԽ")]
+
+/// `s.upper()`.
+pub fn upper(s: str) -> str {
+    let out = std.text.upper(s)
+    for c in LONG_CAPITALS { if out.contains(c.0) { out = out.replace(c.0, c.1) } }
+    out
+}
+
+/// `s.lower()`: İ keeps its dot as a letter of its own.
+pub fn lower(s: str) -> str { std.text.lower(s.replace("İ", "i̇")) }

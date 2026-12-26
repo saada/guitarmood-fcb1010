@@ -1,0 +1,96 @@
+/// The guitar for a machine with no recorded take: rigsim.py's plucked riff, sample for sample. numpy's generator is here for its noise.
+namespace presets.sim
+
+/// numpy's PCG64: 128 bits of state, as two halves.
+priv struct Noise { high: u64, low: u64, add_high: u64, add_low: u64 }
+
+const HASH_A: u32 = 0x931e8875
+
+/// One word hashed into numpy's seed pool.
+priv fn stirred(value: u32, mut by: u32) -> u32 {
+    let v = value ^ by
+    by = by.wrapping_mul(HASH_A)
+    v = v.wrapping_mul(by)
+    v ^ (v >> 16)
+}
+
+priv fn joined(x: u32, y: u32) -> u32 {
+    let r = x.wrapping_mul(0xca01f9dd).wrapping_sub(y.wrapping_mul(0x4973f715))
+    r ^ (r >> 16)
+}
+
+/// `np.random.default_rng(seed)`.
+priv fn Noise.new(seed: u32) -> Noise {
+    let by: u32 = 0x43b0d7e5
+    let pool: Vec<u32> = []
+    for i in 0..4u64 { pool.push(stirred(if i == 0 { seed } else { 0 }, mut by)) }
+    for from in 0..4u64 { for to in 0..4u64 {
+        if from != to { pool[to] = joined(pool[to], stirred(pool[from], mut by)) }
+    } }
+    let words: Vec<u64> = []
+    let mix: u32 = 0x8b51f9dd
+    for i in 0..8u64 {
+        let v = pool[i % 4] ^ mix
+        mix = mix.wrapping_mul(0x58f38ded)
+        v = v.wrapping_mul(mix)
+        words.push((v ^ (v >> 16)).to_u64())
+    }
+    let s: Vec<u64> = []
+    for i in 0..4u64 { s.push(words[2 * i] | words[2 * i + 1] << 32) }
+    let r = Noise { high: 0, low: 0, add_high: s[2] << 1 | s[3] >> 63, add_low: s[3] << 1 | 1 }
+    r.step()
+    let low = r.low.wrapping_add(s[1])
+    r.high = r.high.wrapping_add(s[0]).wrapping_add(if low < s[1] { 1 } else { 0 })
+    r.low = low
+    r.step()
+    r
+}
+
+priv fn Noise.step(mut r: Noise) {
+    let by_high: u64 = 0x2360ed051fc65da4
+    let by_low: u64 = 0x4385df649fccf645
+    let high = r.low.mul_hi(by_low).wrapping_add(r.low.wrapping_mul(by_high)).wrapping_add(r.high.wrapping_mul(by_low))
+    let low = r.low.wrapping_mul(by_low).wrapping_add(r.add_low)
+    r.high = high.wrapping_add(r.add_high).wrapping_add(if low < r.add_low { 1 } else { 0 })
+    r.low = low
+}
+
+/// The next number from -1 up to 1.
+priv fn Noise.next(mut r: Noise) -> f64 {
+    r.step()
+    let bits = (r.high ^ r.low).rotate_right(r.high >> 58)
+    -1.0 + 2.0 * ((bits >> 11).to_f64() / 9007199254740992.0)
+}
+
+/// Fifteen seconds of palm-muted low E and power chords, peaks at -1.4 dBFS, as 32-bit floats.
+pub fn riff() -> Vec<f64> {
+    let noise = Noise.new(1)
+    let out = Vec.filled<f64>(720000, 0.0)
+    let notes = [82.4f64, 82.4, 82.4, 110.0, 82.4, 82.4, 123.5, 82.4]
+    let t: f64 = 0.0
+    let k: u64 = 0
+    while t < 14.0 {
+        let f0 = notes[k % 8]
+        let muted = f0 == 82.4
+        let strings: Vec<f64> = if muted { [f0] } else { [f0, f0 * 1.5, f0 * 2.0] }
+        for f in strings {
+            let n: u64 = if muted { 7200 } else { 57600 }
+            let p = (48000.0 / f).to_u64()
+            let ring: Vec<f64> = []
+            for _ in 0..p { ring.push(noise.next()) }
+            let from = (t * 48000.0).to_u64()
+            for i in 0..n {
+                let y = ring[i % p]
+                ring[i % p] = (if muted { 0.94 } else { 0.996 }) * 0.5 * (y + ring[(i + 1) % p])
+                if from + i < out.len() { out[from + i] += y * (if muted { 0.6 } else { 0.35 }) }
+            }
+        }
+        t += 60.0 / 140.0 / 2.0
+        k += 1
+    }
+    let peak = 0.0
+    for v in out { peak = std.f64.max(peak, v.abs()) }
+    let level = std.f64.pow(10.0, -1.4 / 20.0)
+    for i in 0..out.len() { out[i] = (out[i] / peak * level).to_f32().to_f64() }
+    out
+}

@@ -1,0 +1,291 @@
+/// The pipeline board read from disk (`pipeline.py`'s `snapshot`): every song, its Sections, its Takes and its jobs.
+namespace filming.board
+
+/// The songs' folder, and the one that holds sections/, takes/ and backing-queue/.
+pub struct Paths { records: str, shorts: str }
+
+/// A Section as the library lists it.
+pub struct Listed { id: str, name: str, record: str, order: i64 }
+
+/// A Take, and the Record it was played to.
+pub struct Found { take: filming.pipeline.Take, record: str }
+
+/// A song file's tags.
+@derive(std.Json)
+pub struct Tags { id: str, title: str = "", artist: str = "" }
+
+priv struct Song { id: str, record: str, title: str, artist: str, card: filming.pipeline.Card, kept: u64, lane: u64, next: Vec<filming.py.Pair> }
+
+priv fn modified(path: str) -> Option<i64> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
+    .Some(st.modified.ns)
+}
+
+priv fn linked(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind == .Symlink
+}
+
+priv fn is_kind(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind == kind
+}
+
+/// Where a path leads, links followed; as it is when nothing's there.
+priv fn real(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => std.path.normalize(path) }
+}
+
+priv fn or(a: str, b: str) -> str { if a.is_empty() { b.clone() } else { a.clone() } }
+
+/// The first text of a problem that isn't just a line of text.
+priv fn problem(v: filming.py.Val) -> str {
+    match v {
+        .Str(s) => s.clone(),
+        _ => {
+            for k in ["text", "message", "what"] { if v.truth_at(k) { return v.text_at(k) } }
+            filming.py.dumps(v)
+        },
+    }
+}
+
+priv fn verdict(dir: str, short: Option<i64>) -> Option<filming.pipeline.Verdict> needs { std.sys.Fs } {
+    let .Some(rendered) = short else { return .None }
+    let .Some(checked) = modified("$dir/qc.json") else { return .None }
+    if checked < rendered { return .None }
+    let .Some(raw) = filming.files.read_json("$dir/qc.json") else { return .None }
+    let known = false
+    for p in filming.py.fields(raw) { if p.key == "ok" { known = true } }
+    if !known { return .None }
+    let problems: Vec<str> = []
+    if raw.truth_at("problems") && raw.at("problems") is .Some(l) {
+        if l is .List(xs) { for x in xs { problems.push(problem(x)) } } else { problems.push(problem(l)) }
+    }
+    .Some(filming.pipeline.Verdict { ok: raw.truth_at("ok"), problems })
+}
+
+priv fn upload(dir: str) -> Option<filming.pipeline.Video> needs { std.sys.Fs } {
+    if !is_kind("$dir/youtube.json", .File) { return .None }
+    let v = filming.files.read_json("$dir/youtube.json") ?? .Null
+    if v is .Obj(ps) && ps.is_empty() { return .None }
+    .Some(filming.pipeline.Video { url: v.text_at("url"), privacy: or(v.text_at("privacy"), "private") })
+}
+
+/// A Take's folder as the pipeline needs it. `linked_` says the Section's keeper points here.
+pub fn describe_take(dir: str, folder: str, name: str, info: filming.py.Val, linked_: bool) -> Found needs { std.sys.Fs } {
+    let s = info.at("section") ?? .Null
+    let short = modified("$dir/short.mp4")
+    Found {
+        record: s.text_at("record"),
+        take: filming.pipeline.Take {
+            name: name.clone(), dir: dir.clone(), folder: folder.clone(), section: or(s.text_at("id"), folder), section_name: or(s.text_at("name"), folder),
+            recorded: or(info.text_at("recorded"), name), kept: info.truth_at("keeper") || linked_, short: if short is .None { "" } else { "$dir/short.mp4" },
+            qc: verdict(dir, short), youtube: upload(dir),
+        },
+    }
+}
+
+priv fn folders(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let all = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return out }
+    for e in all { if !linked("$dir/${e.name}") && is_kind("$dir/${e.name}", .Dir) { out.push(e.name.clone()) } }
+    out.sort()
+    out
+}
+
+/// Every Take there is.
+pub fn takes(at: Paths) -> Vec<Found> needs { std.sys.Fs } {
+    let out: Vec<Found> = []
+    let root = "${at.shorts}/takes"
+    for sec in folders(root) {
+        let target = std.sys.Fs.read_link("$root/$sec/keeper") catch { std.sys.IoError { .. } => "" }
+        for d in folders("$root/$sec") {
+            let dir = "$root/$sec/$d"
+            if filming.files.read_json("$dir/take.json") is .Some(info) { out.push(describe_take(dir, sec, d, info, target == d)) }
+        }
+    }
+    out
+}
+
+/// A queued job; a running one whose worker died waits again.
+pub fn job(at: Paths, id: str, alive: bool) -> Option<filming.pipeline.Job> needs { std.sys.Fs } {
+    let .Some(j) = filming.files.read_json("${at.shorts}/backing-queue/$id.json") else { return .None }
+    if !(j is .Obj(_)) { return .None }
+    let state = j.text_at("state")
+    if (state == "running" || state == "paused") && !alive { state = "waiting" }
+    .Some(filming.pipeline.Job { state, progress: j.num_at("progress") ?? 0.0, note: j.text_at("note"), error: filming.py.last_chars(j.text_at("error"), 200) })
+}
+
+/// The Sections, in the library's order.
+pub fn library(at: Paths) -> Vec<Listed> needs { std.sys.Fs } {
+    let out: Vec<Listed> = []
+    let dir = "${at.shorts}/sections"
+    for n in filming.files.names_in(dir, [".json"]) {
+        let .Some(v) = filming.files.read_json("$dir/$n") else { continue }
+        if v.truth_at("record") && v.truth_at("name") { out.push(Listed { id: filming.files.stem(n), name: v.text_at("name"), record: v.text_at("record"), order: v.int_at("order") ?? 999 }) }
+    }
+    out.sort_by { a, b => if a.order != b.order { a.order.cmp(b.order) } else { std.text.cmp(a.id, b.id) } }
+    out
+}
+
+priv fn job_val(j: Option<filming.pipeline.Job>) -> filming.py.Val {
+    match j {
+        .Some(x) => .Obj([filming.py.pair("state", filming.py.text(x.state)), filming.py.pair("progress", .Num(x.progress)), filming.py.pair("note", filming.py.text(x.note)), filming.py.pair("error", filming.py.text(x.error))]),
+        .None => .Null,
+    }
+}
+
+pub fn found_val(f: Found) -> filming.py.Val {
+    let t = f.take.clone()
+    let qc: filming.py.Val = match t.qc { .Some(q) => .Obj([filming.py.pair("ok", .Bool(q.ok)), filming.py.pair("problems", filming.py.texts(q.problems))]), .None => .Null }
+    let yt: filming.py.Val = match t.youtube { .Some(y) => .Obj([filming.py.pair("url", filming.py.text(y.url)), filming.py.pair("privacy", filming.py.text(y.privacy))]), .None => .Null }
+    .Obj([
+        filming.py.pair("dir", filming.py.text(t.dir)), filming.py.pair("folder", filming.py.text(t.folder)), filming.py.pair("name", filming.py.text(t.name)),
+        filming.py.pair("section", filming.py.text(t.section)), filming.py.pair("section_name", filming.py.text(t.section_name)), filming.py.pair("record", filming.py.text(f.record)),
+        filming.py.pair("recorded", filming.py.text(t.recorded)), filming.py.pair("kept", .Bool(t.kept)), filming.py.pair("short", filming.py.text(t.short)),
+        filming.py.pair("qc", qc), filming.py.pair("youtube", yt), filming.py.pair("job", job_val(t.job)),
+    ])
+}
+
+/// A song's title as one of its Sections spells it, else its id.
+pub fn title_from(id: str, names: Vec<str>) -> str {
+    let words = id.replace("-", " ").trim().clone()
+    for n in names {
+        if !filming.py.lower(n).starts_with(words) { continue }
+        let rest = filming.py.after(n, filming.py.chars(words))
+        let c = filming.py.first_chars(rest, 1)
+        let letter = filming.py.upper(c) != filming.py.lower(c) || (!c.is_empty() && c.byte(0) >= '0' && c.byte(0) <= '9')
+        if !letter { return filming.py.first_chars(n, filming.py.chars(words)) }
+    }
+    id.clone()
+}
+
+priv fn yes(b: bool) -> i64 { if b { 1 } else { 0 } }
+
+/// What can be done here first, then the furthest along, then the nearest the gate; then what waits on YouTube; the done last.
+priv fn before(a: Song, b: Song) -> Ordering {
+    let x = place(a)
+    let y = place(b)
+    for i in 0..x.len() { if x[i] != y[i] { return x[i].cmp(y[i]) } }
+    if a.card.gate.progress != b.card.gate.progress { return filming.py.by_value(b.card.gate.progress, a.card.gate.progress) }
+    std.text.cmp(filming.py.lower(a.title), filming.py.lower(b.title))
+}
+
+priv fn place(s: Song) -> Vec<i64> {
+    let v: filming.py.Val = .Obj(s.next.clone())
+    [yes(s.lane == 9), yes(v.text_at("kind") == "url"), yes(!v.truth_at("enabled")), -s.lane.to_i64()]
+}
+
+/// The board: the songs in order, how many are at each stage, and the first thing to do.
+pub fn snapshot(at: Paths, tags: Vec<Tags>, passes: Vec<filming.pipeline.Pass>, plan: filming.pipeline.Plan, alive: bool) -> filming.py.Val needs { std.sys.Fs } {
+    let lib = library(at)
+    let all = takes(at)
+    for f in mut all { f.take.job = job(at, "render--${f.take.folder}--${f.take.name}", alive) }
+    let songs: Vec<Song> = []
+    for n in filming.files.names_in(at.records, filming.files.audio()) {
+        let path = "${at.records}/$n"
+        if n.starts_with(".") || !is_kind(path, .File) { continue }
+        let id = filming.files.stem(n)
+        let rec = real(path)
+        let secs: Vec<filming.pipeline.Section> = []
+        let names: Vec<str> = []
+        for s in lib {
+            if real(s.record) == rec {
+                secs.push(filming.pipeline.Section { id: s.id.clone(), name: s.name.clone() })
+                names.push(s.name.clone())
+            }
+        }
+        let mine: Vec<filming.pipeline.Take> = []
+        let kept: u64 = 0
+        for f in all {
+            if !f.record.is_empty() && real(f.record) == rec {
+                mine.push(f.take.clone())
+                if f.take.kept { kept += 1 }
+            }
+        }
+        let title = ""
+        let artist = ""
+        for t in tags {
+            if t.id == id {
+                title = t.title.clone()
+                artist = t.artist.clone()
+            }
+        }
+        title = or(title, title_from(id, names))
+        let ready = is_kind("${at.records}/backing/$id.no-guitar.flac", .File) && is_kind("${at.records}/backing/$id.no-guitar-no-vocals.flac", .File)
+        let card = filming.pipeline.Card { id: id.clone(), gate: filming.pipeline.gate(secs, passes, title), backing_ready: ready, backing_job: job(at, id, alive), take: filming.pipeline.song_take(mine) }
+        let lane: u64 = 0
+        let steps = filming.pipeline.stages(card)
+        for i in 0..steps.len() { if steps[i].done { lane = i } }
+        let next = filming.py.fields(filming.pipeline.next_action(card, plan))
+        songs.push(Song { id, record: path, title, artist, card, kept, lane, next })
+    }
+    let order: Vec<u64> = []
+    for i in 0..songs.len() { order.push(i) }
+    order.sort_by { a, b =>
+        let c = before(songs[a], songs[b])
+        if c == .Equal { a.cmp(b) } else { c }
+    }
+    let cards: Vec<filming.py.Val> = []
+    let first: filming.py.Val = .Null
+    let public: u64 = 0
+    let through: u64 = 0
+    let lanes = Vec.filled<u64>(10, 0)
+    for i in order {
+        let s = songs[i].clone()
+        cards.push(song_val(s, all, plan))
+        lanes[s.lane] += 1
+        if s.lane == 9 { public += 1 }
+        if s.card.gate.met { through += 1 }
+        let v: filming.py.Val = .Obj(s.next.clone())
+        if first is .Null && v.truth_at("enabled") && s.lane != 9 {
+            let out: Vec<filming.py.Pair> = [filming.py.pair("song", filming.py.text(s.id)), filming.py.pair("title", filming.py.text(s.title))]
+            for p in s.next { filming.py.put(mut out, p.key, p.val.clone()) }
+            first = .Obj(out)
+        }
+    }
+    let shown: Vec<filming.py.Val> = []
+    let steps = filming.pipeline.stage_names()
+    for i in 0..steps.len() { shown.push(.Obj([filming.py.pair("key", filming.py.text(steps[i].0)), filming.py.pair("title", filming.py.text(steps[i].1)), filming.py.pair("count", .Int(lanes[i].to_i64()))])) }
+    .Obj([
+        filming.py.pair("songs", .List(cards)), filming.py.pair("lanes", .List(shown)), filming.py.pair("next", first),
+        filming.py.pair("counts", .Obj([filming.py.pair("songs", .Int(songs.len().to_i64())), filming.py.pair("public", .Int(public.to_i64())), filming.py.pair("ready", .Int(through.to_i64()))])),
+    ])
+}
+
+priv fn song_val(s: Song, all: Vec<Found>, plan: filming.pipeline.Plan) -> filming.py.Val {
+    let v = filming.pipeline.card_val(s.card, plan)
+    let take: filming.py.Val = .Null
+    if s.card.take is .Some(t) { for f in all { if f.take.dir == t.dir { take = found_val(f) } } }
+    let step = filming.pipeline.stage_names()[s.lane].clone()
+    .Obj([
+        filming.py.pair("id", filming.py.text(s.id)), filming.py.pair("record", filming.py.text(s.record)), filming.py.pair("title", filming.py.text(s.title)), filming.py.pair("artist", filming.py.text(s.artist)),
+        filming.py.pair("gate", v.at("gate") ?? .Null), filming.py.pair("backing", .Obj([filming.py.pair("ready", .Bool(s.card.backing_ready)), filming.py.pair("job", job_val(s.card.backing_job))])),
+        filming.py.pair("take", take), filming.py.pair("takes", .Int(s.kept.to_i64())), filming.py.pair("stages", v.at("stages") ?? .Null), filming.py.pair("lane", .Int(s.lane.to_i64())),
+        filming.py.pair("stage", filming.py.text(step.0)), filming.py.pair("stage_title", filming.py.text(step.1)), filming.py.pair("next", .Obj(s.next.clone())), filming.py.pair("done", .Bool(s.lane == 9)),
+    ])
+}
+
+/// What today's plan takes from here: each Section's song's progress toward the gate, and the Sections of songs filmed.
+pub fn hints(lib: Vec<Listed>, passes: Vec<filming.pipeline.Pass>, kept: Vec<str>) -> filming.py.Val needs { std.sys.Fs } {
+    let records: Vec<str> = []
+    for s in lib {
+        let r = real(s.record)
+        if !records.contains(r) { records.push(r) }
+    }
+    let done: Vec<str> = []
+    for k in kept { if !k.is_empty() { done.push(real(k)) } }
+    let priority: Vec<filming.py.Pair> = []
+    let filmed: Vec<str> = []
+    for r in records {
+        let secs: Vec<filming.pipeline.Section> = []
+        for s in lib { if real(s.record) == r { secs.push(filming.pipeline.Section { id: s.id.clone(), name: s.name.clone() }) } }
+        let g = filming.pipeline.gate(secs, passes, "")
+        for s in secs {
+            filming.py.put(mut priority, s.id, .Num(g.progress))
+            if done.contains(r) { filmed.push(s.id.clone()) }
+        }
+    }
+    filmed.sort()
+    .Obj([filming.py.pair("priority", .Obj(priority)), filming.py.pair("filmed", filming.py.texts(filmed))])
+}

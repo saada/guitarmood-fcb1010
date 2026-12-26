@@ -1,0 +1,18 @@
+/// How far each preset's bar dives, and what the app shows of it. The bar itself (`whammy.py`) is the router's: router/whammy.blood.
+namespace pedal
+
+pub const DIVE_ST: f64 = router.DIVE_ST
+
+pub fn st_from_pitchbend(value: u64) -> f64 { router.st_from_pitchbend(value) }
+
+@derive(Copy)
+pub struct Dive { pub pc: u8, pub st: f64 }
+
+/// The bar's whole range on every preset (D49).
+pub fn ranges(pcs: Vec<u8>) -> Vec<Dive> { [Dive { pc, st: DIVE_ST } for pc in pcs] }
+
+/// What a display shows.
+@derive(Copy)
+pub struct WhammyStatus { pub mode: bool, pub armed: bool, pub st: f64, pub dive: f64, pub raw: i64 }
+
+priv fn on_off(on: bool) -> u8 { if on { 127 } else { 0 } }

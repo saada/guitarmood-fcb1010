@@ -2,13 +2,13 @@
 ///
 ///     blood build presets.sim.main -o rigsim
 ///     rigsim [PRESET ...] [--exact] [--before auto|none|last|undo|worktree|REV] [--di WAV] [--sheet CSV] [--csv OUT]
-///            [--wav FOLDER] [--volume] [--no-cache] [--load-timeout S]
+///            [--wav FOLDER] [--jobs N] [--volume] [--no-cache] [--jobs N] [--load-timeout S]
 ///
 /// Sounds rigsim.py has rendered come from its cache. A new one needs a host for TONE3000, a program that RIGSIM_HOST names
 /// (render.blood says how it's called); without it, rigsim.py renders.
 namespace presets.sim
 
-const USAGE: str = "usage: rigsim [PRESET ...] [--exact] [--before auto|none|last|undo|worktree|REV] [--di WAV] [--sheet CSV] [--csv OUT] [--wav FOLDER] [--volume] [--no-cache] [--load-timeout S]"
+const USAGE: str = "usage: rigsim [PRESET ...] [--exact] [--before auto|none|last|undo|worktree|REV] [--di WAV] [--sheet CSV] [--csv OUT] [--wav FOLDER] [--volume] [--no-cache] [--jobs N] [--load-timeout S]"
 
 const COLUMNS: str = "LUFS lufs,low<250 low,250-800 lowmid,2-5k presence,centroid centroid_hz,crest crest_db"
 
@@ -110,7 +110,7 @@ priv fn volume_table(j: presets.Json, rows: Vec<Row>) -> str {
     std.text.join(out, "\n")
 }
 
-priv struct Asked { select: Vec<str>, exact: bool = false, before: str = "auto", di: str, csv: str = "", wav: str = "", load_timeout: str = "20.0", sheet: str = "", cache: bool = true, volume: bool = false }
+priv struct Asked { select: Vec<str>, exact: bool = false, before: str = "auto", di: str, csv: str = "", wav: str = "", load_timeout: str = "20.0", sheet: str = "", jobs: u64 = 1, cache: bool = true, volume: bool = false }
 
 priv fn asked(args: Vec<str>, p: presets.cli.Places) -> Asked needs { std.sys.Env } fails { presets.cli.Quit } {
     let a = Asked { select: [], di: if presets.cli.env("RIGSIM_DI").is_empty() { "${p.home}/Music/fcb-rig/di-ref.wav" } else { presets.cli.env("RIGSIM_DI") } }
@@ -135,6 +135,7 @@ priv fn asked(args: Vec<str>, p: presets.cli.Places) -> Asked needs { std.sys.En
                 "--csv" => { a.csv = value }
                 "--wav" => { a.wav = value }
                 "--sheet" => { a.sheet = value }
+                "--jobs" => { a.jobs = std.num.max(1, std.num.parse_u64(value) catch { _ => fail presets.cli.Quit { text: USAGE, code: 2 } }) }
                 "--load-timeout" => { a.load_timeout = value }
                 _ => fail presets.cli.Quit { text: USAGE, code: 2 }
             }
@@ -153,6 +154,76 @@ priv fn place(sounds: Vec<str>, key: str) -> u64 {
     0
 }
 
+priv struct Guitar { x: Vec<f64>, name: str }
+
+/// The take to play. Without one, the made-up riff, kept in the cache under rigsim.py's own name for it.
+priv fn guitar(path: str, cache: str) -> Guitar needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, presets.cli.Quit } {
+    let x: Vec<f64> = []
+    if std.sys.Fs.exists(path)? {
+        let raw = std.sys.Fs.read(path)?
+        let wav = presets.wav_read(raw) catch { presets.NoBuild { why } => fail presets.cli.Quit { text: "$path: $why" } }
+        if wav.rate != 48000 { fail presets.cli.Quit { text: "$path: ${wav.rate} Hz, need 48000" } }
+        for v in wav.channels[0] { x.push(v.to_f32().to_f64()) }
+        return Guitar { x, name: path.clone() }
+    }
+    std.sys.Stdio.eprintln("(no DI at $path: using a synthetic riff, so levels won't match the DI bench)")
+    let kept = "$cache/synth-di-v1.f32"
+    if std.sys.Fs.exists(kept)? {
+        let raw = std.sys.Fs.read(kept)?
+        for i in 0..raw.len() / 4 { x.push(float_at(raw, i * 4)) }
+    } else {
+        x = riff()
+        std.sys.Fs.make_dir_all(cache)?
+        std.sys.Fs.write_atomic(kept, f32_bytes(x))?
+    }
+    Guitar { x, name: "synthetic riff (seed 1)" }
+}
+
+/// A sound to render: its preset, its name, and its place among the results.
+priv struct Todo { rig: u64, place: u64, key: str }
+
+/// Renders a few sounds at once. Each host has its own files, and the results go to their places in order, so how many
+/// run at once changes no answer.
+priv fn render_group(mut j: presets.Json, mut results: Vec<u64>, group: Vec<Todo>, p: presets.cli.Places, studio: Studio, take: Take, wav: str, cache: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.BadPreset } {
+    let jobs: Vec<Job> = []
+    let ready: Vec<Todo> = []
+    let plays: Vec<std.sys.Command> = []
+    for t in group {
+        let wrong = ""
+        try {
+            let job = prepare(mut j, t.rig, p, studio, take.exact, t.place)?
+            plays.push(job.play.clone())
+            jobs.push(job)
+            ready.push(t.clone())
+        } catch {
+            presets.cli.Quit { text, .. } => { wrong = text.clone() }
+            _ => ?
+        }
+        if !wrong.is_empty() { results[t.place] = failed(mut j, wrong) }
+    }
+    let outs = std.sys.run_batch(plays, std.num.max(1, plays.len()))?
+    for i in 0..jobs.len() {
+        let t = ready[i].clone()
+        let file = if wav.is_empty() { "" } else { "$wav/${j.text(t.rig, "name").replace("/", "_")}-${t.key[0..8]}.wav" }
+        let wrong = ""
+        let res = finish(mut j, jobs[i], outs[i], take, file) catch {
+            NoRender { why } => {
+                wrong = why.clone()
+                0
+            }
+            _ => ?
+        }
+        if wrong.is_empty() { std.sys.Fs.write_atomic("$cache/results/${t.key}.json", std.bytes.of_str(j.dumps(res, presets.Style {})))? } else { res = failed(mut j, wrong) }
+        results[t.place] = res
+    }
+}
+
+priv fn failed(mut j: presets.Json, why: str) -> u64 {
+    let o = j.obj()
+    j.set_str(o, "error", why)
+    o
+}
+
 priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, presets.cli.Quit, presets.BadPreset } {
     let t0 = std.sys.Clock.now()
     let p = presets.cli.find_places()?
@@ -161,12 +232,8 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
     for x in args { if x != "--count-ids" { plain.push(x.clone()) } }
     let a = asked(plain, p)?
     let cache = if presets.cli.env("RIGSIM_CACHE").is_empty() { "${p.cache()}/sim" } else { presets.cli.env("RIGSIM_CACHE") }
-    if !std.sys.Fs.exists(a.di)? { fail presets.cli.Quit { text: "no DI at ${a.di}: the made-up riff that stands in for one is rigsim.py's" } }
-    let raw = std.sys.Fs.read(a.di)?
-    let wav = presets.wav_read(raw) catch { presets.NoBuild { why } => fail presets.cli.Quit { text: "${a.di}: $why" } }
-    if wav.rate != 48000 { fail presets.cli.Quit { text: "${a.di}: ${wav.rate} Hz, need 48000" } }
-    let di: Vec<f64> = []
-    for v in wav.channels[0] { di.push(v.to_f32().to_f64()) }
+    let heard = guitar(a.di, cache)?
+    let di = heard.x
     let base = presets.cli.state_bytes(p)?
     let works = presets.cli.works(p, counted)?
     // rigd isn't in a render, so TONE3000 plays the whole shift
@@ -229,7 +296,7 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
         take.from = 36000
         take.to = take.x.len()
     }
-    if take.to < take.from + 19200 { fail presets.cli.Quit { text: "${a.di}: too short to measure" } }
+    if take.to < take.from + 19200 { fail presets.cli.Quit { text: "${heard.name}: too short to measure" } }
     let parts: Vec<u64> = [j.str(word), window, j.num(.I(256)), j.float(-1.0), j.float(0.01)]
     let mode = j.list(parts)
     let common = shared(mut j, p, mode, di, base, works.tails)?
@@ -256,8 +323,7 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
     let keys: Vec<str> = []
     let sounds: Vec<str> = []
     let results: Vec<u64> = []
-    let todo: Vec<u64> = []
-    let studio = Studio { host: presets.cli.env("RIGSIM_HOST"), folder: cache.clone(), base, load_timeout: a.load_timeout.clone(), works }
+    let todo: Vec<Todo> = []
     for r in want {
         absolute(mut j, r, p)
         let key = rig_key(mut j, r, common)?
@@ -269,28 +335,25 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
             results.push(j.parse(std.sys.Fs.read_text(kept)?)?)
             continue
         }
-        todo.push(results.len())
-        if studio.host.is_empty() { fail presets.cli.Quit { text: "${j.text(r, "name")} isn't in the cache, and rendering needs a host for TONE3000 (RIGSIM_HOST): uv run rigsim.py renders it", code: 2 } }
+        todo.push(Todo { rig: r, place: results.len(), key })
+        results.push(0)
+    }
+    if !todo.is_empty() {
+        let studio = Studio { host: presets.cli.env("RIGSIM_HOST"), folder: cache.clone(), base, load_timeout: a.load_timeout.clone(), works }
+        if studio.host.is_empty() { fail presets.cli.Quit { text: "${j.text(todo[0].rig, "name")} isn't in the cache, and rendering needs a host for TONE3000 (RIGSIM_HOST): uv run rigsim.py renders it", code: 2 } }
+        quiet.refuse("rigsim") catch { quiet.Busy { why } => fail presets.cli.Quit { text: why.clone() } }
         std.sys.Fs.make_dir_all("$cache/results")?
         if !a.wav.is_empty() { std.sys.Fs.make_dir_all(a.wav)? }
-        let to = if a.wav.is_empty() { "" } else { "${a.wav}/${j.text(r, "name").replace("/", "_")}-${key[0..8]}.wav" }
-        let wrong = ""
-        let res = render(mut j, r, p, studio, take, to) catch {
-            NoRender { why } => {
-                wrong = why.clone()
-                0
-            }
-            presets.cli.Quit { text, .. } => {
-                wrong = text.clone()
-                0
-            }
-            _ => ?
+        std.sys.Fs.write(studio.input(), f32_bytes(take.x))?
+        let from: u64 = 0
+        while from < todo.len() {
+            // the owner may have started playing meanwhile
+            if from > 0 { let _ = quiet.hold("rigsim") }
+            let to = std.num.min(todo.len(), from + a.jobs)
+            render_group(mut j, mut results, todo.slice(from, to), p, studio, take, a.wav, cache)?
+            from = to
         }
-        if wrong.is_empty() { std.sys.Fs.write_atomic(kept, std.bytes.of_str(j.dumps(res, presets.Style {})))? } else {
-            res = j.obj()
-            j.set_str(res, "error", wrong)
-        }
-        results.push(res)
+        std.sys.Fs.remove(studio.input())?
     }
     for i in 0..rows.len() {
         rows[i].after = results[place(sounds, keys[rows[i].now])]
@@ -303,11 +366,11 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
 
     let what = if a.exact { "4.0-14.5 s of the whole DI" } else { "${presets.repr(length)} s clip at ${presets.repr(start)} s (+0.75 s pre-roll)" }
     let against = if a.before == "none" { "" } else if a.before == "last" { ", before = last run" } else { ", before = ${then.label}" }
-    presets.cli.say("DI: ${a.di}, $what; limiter -1.0 dBFS; bands in dB of 40 Hz-10 kHz energy$against")?
+    presets.cli.say("DI: ${heard.name}, $what; limiter -1.0 dBFS; bands in dB of 40 Hz-10 kHz energy$against")?
     presets.cli.say(table(j, rows))?
     if a.volume { presets.cli.say(volume_table(j, rows))? }
     let slowest = 0.0
-    for t in todo { slowest = std.f64.max(slowest, j.number(results[t], "t_total", .F(0.0)).f()) }
+    for t in todo { slowest = std.f64.max(slowest, j.number(results[t.place], "t_total", .F(0.0)).f()) }
     let end = std.sys.Clock.now()
     presets.cli.say("\n${rows.len()} presets, ${todo.len()} rendered, ${results.len() - todo.len()} from cache in ${fixed((end - t0).to_f64() / 1e9, 2)} s wall (${fixed((ready - t0).to_f64() / 1e9, 2)} s setup)${if todo.is_empty() { "" } else { "; per render: max ${fixed(slowest, 2)} s" }}")?
     if !a.csv.is_empty() { presets.cli.replace_text(a.csv, spreadsheet(j, rows, a.volume))? }

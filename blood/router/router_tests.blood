@@ -1,0 +1,44 @@
+namespace router
+
+const TINY: str = r#"{"layout": [[0, 1, [["pc", 0, 5]]], [0, 7, [["fx", "delay"]]], [0, 8, [["fx", "lead"]]]],
+    "fx": {"5": {"scenes": [{"delay": true, "mod": false}, {"delay": false, "mod": false}], "boost": true}}}"#
+
+test "a fast second stomp turns back what the first one did" {
+    let t = Translator.new(Layout.parse(TINY)?)
+    let one: Address = Address { bank: 0, sw: 1 }
+    let delay: Address = Address { bank: 0, sw: 7 }
+    assert t.translate(one.message(), 0.0).events == [Event.Pc { ch: 0, program: 5 }]
+    assert t.translate(delay.message(), 0.0).events == [Event.Cc { ch: 11, cc: 40, value: 0 }]
+    assert t.translate(delay.message(), 0.0).events == [Event.Cc { ch: 11, cc: 40, value: 127 }]
+}
+
+test "the lead pedal goes on before the lead scene" {
+    let t = Translator.new(Layout.parse(TINY)?)
+    t.translate(Address { bank: 0, sw: 1 }.message(), 0.0)
+    let got = t.translate(Address { bank: 0, sw: 8 }.message(), 0.0).events
+    assert got == [Event.Cc { ch: 0, cc: 22, value: 127 }, Event.Cc { ch: 11, cc: 110, value: 127 }]
+}
+
+test "a new router goes on from the volume the last one left" {
+    let t = Translator.new(Layout.parse(TINY)?)
+    t.apply(parse_command("volume 0 0")?, 1.0)
+    assert !t.gliding() && t.tick(1.1).is_empty()
+    t.apply(parse_command("volume 127 200")?, 2.0)
+    let last: u64 = 200
+    for i in 1..100u64 {
+        for e in t.tick(2.0 + 0.004 * i.to_f64()) {
+            if e is .Cc14 { value, .. } {
+                assert value > last
+                last = value
+            }
+        }
+    }
+    assert last == 16383 && !t.gliding()
+}
+
+test "two decimals round from the exact value" {
+    assert round2(-0.125) == -0.12
+    assert round2(1.005) == 1.0
+    assert round2(2.675) == 2.67
+    assert round2(-23.996) == -24.0
+}

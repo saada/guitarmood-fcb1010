@@ -31,4 +31,5 @@ on made-up audio and the DI WAVs. Rounded results must be equal; samples and unr
 `sim.py SCRATCH PROGRAM CACHE PACKS` runs rigsim.py and the port (`presets.sim`) on the same commands, with a made-up plugin whose sound
 depends on every byte of its state: words, results and their names in the cache must be equal, so each finds the other's renders. TONE3000
 itself never runs. The port has no host for it: `presets/sim/render.blood` says what a host program is given and gives back. Left in
-rigsim.py: the VST3 wrapping of the state, the made-up riff for a machine without a DI, several renders at once, and the cache of blocks.
+rigsim.py: the VST3 wrapping of the state and the cache of blocks. `--jobs N` runs N hosts at once, one by default where rigsim.py takes
+every core; `jobs` checks that 1 and 4 answer the same. Rendering is refused while the rig runs (`quiet`), which rigsim.py never did.

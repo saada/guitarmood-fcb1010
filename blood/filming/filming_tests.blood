@@ -1,0 +1,61 @@
+namespace filming.render
+
+test "a fast phrase in the middle goes to the fretboard camera" {
+    let ps: Vec<Phrase> = []
+    for i in 0..3u64 { ps.push(Phrase { start: 4.0 * i.to_f64(), end: 4.0 * i.to_f64() + 4.0, density: 7.0 }) }
+    let cams: Vec<Cover> = [Cover { name: "neck", role: "fretboard", start: 0.0, end: 12.0 }, Cover { name: "room", role: "wide", start: 0.0, end: 12.0 }]
+    let cuts = cut_list(ps, cams)
+    assert cuts.len() == 3 && cuts[0].angle == "room" && cuts[1].angle == "neck" && cuts[2].angle == "room"
+}
+
+test "the hook cut starts with the hook and ends on a downbeat" {
+    let p = hook_plan(Span { a: 8.0, b: 9.5 }, [0.0, 2.0, 4.0, 6.0, 8.0, 10.0], 11.0, 0.0)
+    assert p.hook.len == 1.5 && p.section.out == 1.5 && p.end == 10.0 && p.duration == 11.5
+}
+
+test "a time in the Short reads as minutes and seconds" { assert filming.qc.clock(74.9) == "1:14" }
+
+/// Reads how many ticks a process of ours has written so far.
+priv fn ticks(file: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read(file) ?? []).len() }
+
+/// The work writes a tick every 0.05 s to a file; a dummy "rig" (a copy of `sleep` under its own name) starts after 0.6 s
+/// and lasts 1.5 s. While it runs, past one look, no tick may be written.
+test "work stops while the rig is live and goes on after" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/bf-pause-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer std.sys.Fs.remove_tree(dir) ?? ()
+        let rig = "bfrig${std.sys.Process.pid()}"
+        std.sys.Fs.copy_file("/usr/bin/sleep", "$dir/$rig")?
+        let _ = std.sys.Process.run_status(std.sys.argv_command(["chmod", "+x", "$dir/$rig"]))?
+        let watch = "sleep 0.6; $dir/$rig 1.5 & sleep 0.6; wc -c < $dir/ticks > $dir/early; sleep 0.7; wc -c < $dir/ticks > $dir/late; wait"
+        let side = std.sys.spawn_io(std.sys.argv_command(["sh", "-c", watch]), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        let work = "for i in $(seq 40); do printf . >> $dir/ticks; sleep 0.05; done; printf done"
+        let done = try filming.media.run_paused(["sh", "-c", work], rig)
+        let _ = side.wait()?
+        let r = done?
+        let early = std.sys.Fs.read_text("$dir/early")?
+        let late = std.sys.Fs.read_text("$dir/late")?
+        assert r.1 == 1
+        assert early == late && early.trim() != "0" && early.trim() != "40"
+        assert ticks("$dir/ticks") == 40 && std.text.from_utf8_slice(r.0 ?? [])? == "done"
+    }
+}
+
+/// Work never starts beside a rig that already runs.
+test "work waits for the rig before it starts" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/bf-wait-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer std.sys.Fs.remove_tree(dir) ?? ()
+        let rig = "bfrig${std.sys.Process.pid()}"
+        std.sys.Fs.copy_file("/usr/bin/sleep", "$dir/$rig")?
+        let _ = std.sys.Process.run_status(std.sys.argv_command(["chmod", "+x", "$dir/$rig"]))?
+        let side = std.sys.spawn_io(std.sys.argv_command(["sh", "-c", "$dir/$rig 1; true"]), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        while !filming.media.live(rig) { std.sys.Clock.sleep(std.time.millis(10)) }
+        let done = try filming.media.run_paused(["pgrep", "-cx", rig.clone()], rig)
+        let _ = side.wait()?
+        let r = done?
+        assert r.0 is .None
+    }
+}

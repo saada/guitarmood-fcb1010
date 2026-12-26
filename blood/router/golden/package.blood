@@ -1,0 +1,5 @@
+Package {
+    name: "router.golden"
+    entry: "router.golden.main"
+    deps: [Dep { name: "router" }]
+}

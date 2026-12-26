@@ -1,0 +1,409 @@
+/// rigd's own downshift, -1..-12 semitones (rig-host/src/shift.rs, experiments D122): a delay line read slower than it is
+/// written, which splices forward when it falls behind and goes to every pick attack at once. The same bits as the Rust.
+namespace dsp
+
+priv const LOWEST: i32 = -12
+priv const RING: u64 = 16384
+priv const RING_MASK: i64 = 16383
+/// How far the tap may fall behind before it splices (45 ms).
+priv const DEEPEST: u64 = 2160
+/// The waveform compared when it looks for a splice (25 ms).
+priv const SPAN: u64 = 1200
+priv const COARSE: u64 = 4
+/// Past CLOSE (8 ms) behind, it looks every LOOK (10 ms) for a jump that matches this well.
+priv const CLOSE: u64 = 384
+priv const LOOK: i64 = 480
+priv const SAME: f64 = 0.9995
+/// The fade into an attack (1.5 ms).
+priv const ATTACK_FADE: i64 = 72
+/// The nearest the tap reads to the newest sample: the interpolator's reach.
+priv const EDGE: f64 = 3.0
+/// The glide of a new shift, and the fade back to the untouched guitar (10 ms).
+priv const GLIDE: f64 = 480.0
+priv const MS2: u64 = 96
+
+// The pick detector: 0.25 ms cells of the energy over 5 kHz, and of what linear prediction can't foresee.
+priv const CELL: u64 = 12
+priv const CELLS: u64 = 128
+priv const RISE: f64 = 3.0
+priv const BEGAN: f64 = 1.5
+priv const BACK: u64 = 8
+priv const BACK_END: u64 = 100
+priv const ORDER: u64 = 32
+priv const LEARN: u64 = 2048
+priv const RELEARN: i64 = 512
+priv const REFRACTORY: i64 = 576
+priv const LEVEL_FLOOR: f64 = 1e-9
+priv const LONG_AGO: i64 = -1099511627776
+priv const ATTACKS: u64 = 64
+
+@repr(C) @derive(Copy)
+pub struct Fade { on: u64, to: f64, at: f64, step: f64, ncc: f32 }
+
+@repr(C)
+pub struct Cells { sum: f64, n: u64, cells: [f64; 128] }
+
+/// The cell `k` before the newest.
+@inline(always) @overflow(wrap)
+priv fn back(c: Cells, k: u64) -> f64 { if k < c.n { c.cells[(c.n - 1 - k) % CELLS] } else { 0.0 } }
+
+/// The cell just filled. -> how many cells ago an attack began, or -1 when none stands out.
+priv fn close(mut c: Cells) -> i64 {
+    c.cells[c.n % CELLS] = c.sum / CELL.to_f64()
+    c.sum = 0.0
+    c.n += 1
+    let now = 0.5 * (back(c, 0) + back(c, 1))
+    let before = LEVEL_FLOOR
+    for k in BACK..BACK_END { before = most(before, back(c, k)) }
+    if !(now >= RISE * before) { return -1 }
+    for k in 0..BACK {
+        if back(c, k) < BEGAN * before { return k.to_i64() }
+    }
+    BACK.to_i64()
+}
+
+@repr(C)
+pub struct Picks {
+    z: [f64; 4]
+    bright: Cells
+    fresh: Cells
+    coef: [f32; 32]
+    learned: i64
+    fill: u64
+    last: i64
+    hann: [f32; 2048]
+    seg: [f32; 2048]
+}
+
+/// Learn the prediction from the LEARN samples in `x` (Levinson-Durbin on their autocorrelation).
+@overflow(wrap)
+priv fn learn(mut d: Picks, x: [f32]) {
+    assert x.len() == LEARN
+    for i in 0..LEARN { d.seg[i] = x[i] * d.hann[i] }
+    let r: [f64; 33] = [0.0; 33]
+    for k in 0..=ORDER {
+        let acc = std.simd.f32x8.splat(0.0)
+        for c in 0..(LEARN - k) / 8 {
+            acc = acc + std.simd.f32x8.load_slice(d.seg, 8 * c + k) * std.simd.f32x8.load_slice(d.seg, 8 * c)
+        }
+        r[k] = total(acc)
+    }
+    r[0] = r[0] * 1.0001 + 1e-9
+    let a: [f64; 32] = [0.0; 32]
+    let e = r[0]
+    for i in 0..ORDER {
+        let s: f64 = 0.0
+        for j in 0..i { s += a[j] * r[i - j] }
+        let k = (r[i + 1] - s) / e
+        let b = a
+        for j in 0..i { a[j] -= k * b[i - 1 - j] }
+        a[i] = k
+        e *= 1.0 - k * k
+    }
+    for i in 0..ORDER { d.coef[i] = a[ORDER - 1 - i].to_f32() } // oldest sample first
+}
+
+/// The eight lanes added in order, as doubles.
+@inline(always)
+priv fn total(v: simd<f32, 8>) -> f64 {
+    let a = std.simd.f32x8.to_array(v)
+    let s: f64 = 0.0
+    for i in 0..8u64 { s += a[i].to_f64() }
+    s
+}
+
+/// One sample, the `t`th, and the ORDER before it. -> where an attack began when one is heard, else -1.
+@overflow(wrap)
+priv fn hear(mut d: Picks, x: f32, past: [f32], t: i64) -> i64 {
+    // two high-pass sections, a 4th-order Butterworth at 5 kHz
+    let y = x.to_f64()
+    let o = 0.417372 * y + d.z[0]
+    d.z[0] = -2.0 * 0.417372 * y - -1.0155428 * o + d.z[1]
+    d.z[1] = 0.417372 * y - 0.2800637 * o
+    y = o
+    o = 1.0 * y + d.z[2]
+    d.z[2] = -2.0 * 1.0 * y - -1.2869054 * o + d.z[3]
+    d.z[3] = 1.0 * y - 0.6221088 * o
+    y = o
+    if !std.f64.is_finite(y) { // a bad sample must not deafen it for good
+        d.z = [0.0, 0.0, 0.0, 0.0]
+        y = 0.0
+    }
+    d.bright.sum += y * y
+    let acc = std.simd.f32x8.splat(0.0)
+    for c in 0..ORDER / 8 {
+        acc = acc + std.simd.f32x8.load_slice(d.coef, 8 * c) * std.simd.f32x8.load_slice(past, 8 * c)
+    }
+    let v = std.simd.f32x8.to_array(acc)
+    let s: f32 = 0.0
+    for i in 0..8u64 { s += v[i] }
+    let e = (x - s).to_f64()
+    d.fresh.sum += e * e
+    d.fill += 1
+    if d.fill < CELL { return -1 }
+    d.fill = 0
+    let a = close(mut d.bright)
+    let b = close(mut d.fresh)
+    let k = if a > b { a } else { b }
+    if k < 0 || t - d.last < REFRACTORY { return -1 }
+    d.last = t
+    t + 1 - k * CELL.to_i64()
+}
+
+/// The shifter for the front's stereo pair, the same taps on both. The caller holds the memory.
+@repr(C)
+pub struct Shift {
+    left: [f32; 16384]
+    right: [f32; 16384]
+    /// The guitar's mean, written twice so any window of it is contiguous.
+    control: [f32; 32768]
+    /// The next sample's number.
+    now: i64
+    picks: Picks
+    attacks: [i64; 64]
+    semitones: i32
+    /// A test's request: trap in the middle of the next block.
+    trip: u64
+    on: u32
+    ratio: f64
+    target: f64
+    tap: f64
+    fade: Fade
+    /// The attack's own fade: the tap it goes to, over whatever played before.
+    attack: Fade
+    /// How much of the shifter is heard.
+    wet: f64
+    /// When to look for a close jump next.
+    look: i64
+}
+
+/// `s` comes as zeros.
+priv fn shift_init(mut s: Shift) needs { M } {
+    s.now = RING.to_i64()
+    s.ratio = 1.0
+    s.target = 1.0
+    s.wet = 1.0
+    s.picks.learned = LONG_AGO
+    s.picks.last = LONG_AGO
+    for i in 0..LEARN { s.picks.hann[i] = (0.5 - 0.5 * M.cos(2.0 * PI * i.to_f64() / LEARN.to_f64())).to_f32() }
+}
+
+/// Shift by `st` from the next block: -12..=-1, or 0 for the guitar as it is.
+priv fn shift_set(mut s: Shift, asked: i32) needs { M } {
+    let st = if asked < LOWEST { LOWEST } else if asked > 0 { 0 } else { asked }
+    if st == s.semitones { return }
+    s.semitones = st
+    if st == 0 { return } // shift_run fades back to the guitar
+    s.target = M.exp2(st.to_f64() / 12.0)
+    if s.on == 0 { // at the live edge
+        s.on = 1
+        s.tap = s.now.to_f64() - EDGE
+        s.ratio = 1.0
+        s.fade.on = 0
+        s.attack.on = 0
+        s.wet = 0.0
+    }
+}
+
+@inline(always) @overflow(wrap)
+priv fn read(ring: [f32; 16384], pos: f64) -> f32 {
+    let whole = pos.floor()
+    let t = (pos - whole).to_f32()
+    let i = whole.to_i64()
+    let xm = ring[((i - 1) & RING_MASK).to_u64()]
+    let x0 = ring[(i & RING_MASK).to_u64()]
+    let x1 = ring[((i + 1) & RING_MASK).to_u64()]
+    let x2 = ring[((i + 2) & RING_MASK).to_u64()]
+    let c = 0.5 * (x1 - xm)
+    let v = x0 - x1
+    let w = c + v
+    let a = w + v + 0.5 * (x2 - x0)
+    ((a * t - (w + a)) * t + c) * t + x0
+}
+
+/// Where in `control` the samples that end with number `end` stop.
+@inline(always) @overflow(wrap)
+priv fn stop(end: i64) -> u64 { (end & RING_MASK).to_u64() + RING + 1 }
+
+/// How alike the SPAN samples of `c` from `a` and from `b` are; `xx` is the first's energy.
+@overflow(wrap)
+priv fn alike(c: [f32; 32768], a: u64, b: u64, xx: f64) -> f64 {
+    let xy = std.simd.f32x8.splat(0.0)
+    let yy = std.simd.f32x8.splat(0.0)
+    let i: u64 = 0
+    while i < SPAN {
+        let x = std.simd.f32x8.load_slice(c, a + i)
+        let y = std.simd.f32x8.load_slice(c, b + i)
+        xy = xy + x * y
+        yy = yy + y * y
+        i += 8
+    }
+    total(xy) / ((xx * total(yy)).sqrt() + 1e-9)
+}
+
+@derive(Copy)
+struct Jump { score: f64, ncc: f64, d: u64 }
+
+/// The best jump forward from the tap, landing between `near` and `far` samples behind `head`: where to, and how alike.
+@overflow(wrap)
+priv fn splice(s: Shift, head: i64, near: u64, far: u64) -> (f64, f64) {
+    let from = s.tap.floor().to_i64()
+    let a = stop(from) - SPAN
+    let sum = std.simd.f32x8.splat(0.0)
+    let i: u64 = 0
+    while i < SPAN {
+        let x = std.simd.f32x8.load_slice(s.control, a + i)
+        sum = sum + x * x
+        i += 8
+    }
+    let xx = total(sum)
+    let best = Jump { score: std.f64.MAX, ncc: 0.0, d: near }
+    let d = near
+    while d <= far {
+        best = nearer(s, best, head, from, a, xx, d)
+        d += COARSE
+    }
+    let lo = std.num.max(if best.d > COARSE - 1 { best.d - (COARSE - 1) } else { 0 }, near)
+    let hi = std.num.min(best.d + COARSE - 1, far)
+    d = lo
+    while d <= hi {
+        best = nearer(s, best, head, from, a, xx, d)
+        d += 1
+    }
+    (s.tap + (head - best.d.to_i64() - from).to_f64(), best.ncc)
+}
+
+/// The better of `best` and the jump to `d` behind `head`.
+@inline(always) @overflow(wrap)
+priv fn nearer(s: Shift, best: Jump, head: i64, from: i64, a: u64, xx: f64, d: u64) -> Jump {
+    let to = head - d.to_i64()
+    let ncc = alike(s.control, a, stop(to) - SPAN, xx)
+    let gap = if to - from > 1 { to - from } else { 1 }
+    let score = (1.0 - ncc) / gap.to_f64()
+    if score < best.score { Jump { score, ncc, d } } else { best }
+}
+
+/// The gains of the tap fading out and of the one fading in.
+@inline(always)
+priv fn gains(f: Fade) -> (f32, f32) needs { M } {
+    let b = 0.5 - 0.5 * M.cos(PI * least(f.at, 1.0)).to_f32()
+    let a = 1.0 - b
+    let k = 1.0 / (a * a + b * b + 2.0 * a * b * f.ncc).sqrt()
+    (a * k, b * k)
+}
+
+/// The whole block into the rings, and the attacks in it. -> how many were heard.
+@overflow(wrap)
+priv fn listen(mut s: Shift, l: [f32], r: [f32]) -> u64 {
+    let heard: u64 = 0
+    for i in 0..l.len() {
+        let t = s.now + i.to_i64()
+        let at = (t & RING_MASK).to_u64()
+        s.left[at] = l[i]
+        s.right[at] = r[i]
+        let m = 0.5 * (l[i] + r[i])
+        s.control[at] = m
+        s.control[at + RING] = m
+        let e = stop(t - 1)
+        if t - s.picks.learned >= RELEARN {
+            s.picks.learned = t
+            learn(mut s.picks, s.control[e - LEARN..e])
+        }
+        let began = hear(mut s.picks, m, s.control[e - ORDER..e], t)
+        if began >= 0 && heard < ATTACKS {
+            s.attacks[heard] = began
+            heard += 1
+        }
+    }
+    heard
+}
+
+/// In place, a block of up to RING / 2 frames.
+@overflow(wrap)
+priv fn shift_run(mut s: Shift, mut l: [f32], mut r: [f32]) needs { M } {
+    let n = l.len()
+    assert r.len() == n && n <= RING / 2
+    let start = s.now
+    let heard = listen(mut s, l, r)
+    s.now = start + n.to_i64()
+    if s.on == 0 { return }
+    let newest = s.now.to_f64() - EDGE // no tap reads past here
+    let next: u64 = 0
+    for i in 0..n {
+        if s.trip == 1 && i == n / 2 { assert false }
+        let t = start + i.to_i64()
+        let left = s.target - s.ratio
+        s.ratio = if left.abs() < 1e-6 { s.target } else { s.ratio + left * 4.0 / GLIDE }
+        // An attack: be there as it begins, the fade done.
+        if next < heard && t >= s.attacks[next] - ATTACK_FADE {
+            let began = s.attacks[next]
+            next += 1
+            // read sample `began` at its own time when that's still ahead, else as soon as the fade is done
+            let lead = (if began > t { began - t } else { 0 }).to_f64()
+            let to = began.to_f64() - EDGE - s.ratio * lead
+            let len = most(lead, ATTACK_FADE.to_f64() / 3.0)
+            if to > s.tap + 4.0 { s.attack = Fade { on: 1, to, at: 0.0, step: 1.0 / len, ncc: 0.0 } }
+        }
+        let behind = t.to_f64() - s.tap
+        let due = behind >= DEEPEST.to_f64()
+        if s.fade.on == 0 && s.attack.on == 0 && (due || t >= s.look && behind >= CLOSE.to_f64()) {
+            s.look = t + LOOK
+            let far = if due { DEEPEST - MS2 } else { behind.to_u64() - MS2 }
+            let jump = splice(s, t, EDGE.to_u64() + 1, far)
+            let to = jump.0
+            let ncc = jump.1
+            if due || ncc >= SAME {
+                let q = std.f64.clamp((0.95 - ncc) / 0.35, 0.0, 1.0)
+                let room = (DEEPEST.to_f64() - (t.to_f64() - to)) / most(1.0 - s.ratio, 1e-3)
+                let len = most(least((50.0 + q * (200.0 - 50.0)) * 48000.0 / 1000.0, room), MS2.to_f64())
+                s.fade = Fade { on: 1, to, at: 0.0, step: 1.0 / len, ncc: std.f64.clamp(ncc, 0.0, 1.0).to_f32() }
+            }
+        }
+        let tap = least(s.tap, newest)
+        let a = read(s.left, tap)
+        let b = read(s.right, tap)
+        if s.fade.on == 1 {
+            let g = gains(s.fade)
+            let to = least(s.fade.to, newest)
+            a = a * g.0 + g.1 * read(s.left, to)
+            b = b * g.0 + g.1 * read(s.right, to)
+        }
+        if s.attack.on == 1 {
+            let g = gains(s.attack)
+            let to = least(s.attack.to, newest)
+            a = a * g.0 + g.1 * read(s.left, to)
+            b = b * g.0 + g.1 * read(s.right, to)
+        }
+        if s.wet < 1.0 {
+            let k = 0.5 - 0.5 * M.cos(PI * s.wet).to_f32()
+            a = l[i] + (a - l[i]) * k
+            b = r[i] + (b - r[i]) * k
+        }
+        l[i] = a
+        r[i] = b
+        s.tap += s.ratio
+        if s.fade.on == 1 {
+            s.fade.to += s.ratio
+            s.fade.at += s.fade.step
+            if s.fade.at >= 1.0 {
+                s.tap = s.fade.to
+                s.fade.on = 0
+            }
+        }
+        if s.attack.on == 1 {
+            s.attack.to += s.ratio
+            s.attack.at += s.attack.step
+            if s.attack.at >= 1.0 {
+                s.tap = s.attack.to
+                s.attack.on = 0
+                s.fade.on = 0
+            }
+        }
+        let way = if s.semitones == 0 { -1.0 } else { 1.0 }
+        s.wet = least(s.wet + way / GLIDE, 1.0)
+        if s.wet <= 0.0 && s.semitones == 0 {
+            s.on = 0
+            break // the rest of the block is the guitar already
+        }
+    }
+}

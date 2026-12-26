@@ -1,0 +1,66 @@
+namespace router
+
+priv fn left(s: str, width: u64) -> str {
+    let out = s.clone()
+    while out.len() < width { out.push(" ") }
+    out
+}
+
+priv fn right(s: str, width: u64) -> str {
+    let out = ""
+    for _ in s.len()..std.num.max(width, s.len()) { out.push(" ") }
+    out.push(s)
+    out
+}
+
+priv fn sent(e: Event) -> str {
+    match e {
+        .Pc { ch, program } => "PC $program ch${ch + 1}",
+        .Cc { ch, cc, value } => "CC $cc=$value ch${ch + 1}",
+        _ => e.text(),
+    }
+}
+
+/// Every address of every mapped bank and what it sends.
+pub fn Layout.table(l: Layout) -> str {
+    let out = ""
+    for bank in 0..10 {
+        let rows = ""
+        let any = false
+        for sw in 1..=10 {
+            let at: Address = Address { bank, sw }
+            let events = l.events(at)
+            if !events.is_empty() { any = true }
+            let words: Vec<str> = []
+            for e in events { words.push(sent(e)) }
+            let what = if words.is_empty() { "(nothing)" } else { std.text.join(words, ", ") }
+            let addr = match at.message() { .Pc { program, .. } => "PC $program", .Cc { cc, value, .. } => "CC $cc=$value", _ => "" }
+            rows.push("  SW${left("$sw", 2)} ch16 ${left(addr, 9)} -> $what\n")
+        }
+        if any { out.push("BANK $bank\n$rows") }
+    }
+    out
+}
+
+/// A level with its sign and two decimals.
+priv fn db_text(db: Option<f64>) -> str {
+    let .Some(x) = db else { return "silent" }
+    let cents = std.f64.round_ties_even(round2(x.abs()) * 100.0).to_u64()
+    let sign = if std.f64.copysign(1.0, x) < 0.0 { "-" } else { "+" }
+    let part = "${cents % 100}"
+    let digits = "$sign${cents / 100}.${if part.len() < 2 { "0" } else { "" }}$part"
+    "${right(digits, 7)} dB"
+}
+
+/// EXP B's taper: pedal travel, the 14-bit value sent, its level, and the old 7-bit CC.
+pub fn volume_table() -> str {
+    let out = "EXP B volume: heel silent, floor -40 dB just off the heel, toe 0 dB (the presets' YouTube-matched level). Sent as a 14-bit value, glided (D51); the old 7-bit CC alongside\n"
+    for i in 0..=20u64 {
+        let raw = std.f64.round_ties_even((i * 5).to_f64() / 100.0 * 127.0).to_u64()
+        let v14 = if taper_db(raw.to_f64() / 127.0) is .Some(db) { volume14_for_db(db) } else { 0 }
+        let cc = volume_cc(raw)
+        out.push("  ${right("${i * 5}", 3)} %  14-bit ${right("$v14", 5)} ${right(db_text(volume14_db(v14)), 11)}")
+        out.push("   (7-bit CC ${right("$cc", 3)} ${right(db_text(volume_db(cc)), 11)})\n")
+    }
+    out
+}

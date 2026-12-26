@@ -1,0 +1,594 @@
+/// The measuring that needs a spectrum or a decoded file (`render.py`, `qc.py`): note onsets, where one recording sits in
+/// another, the beat at the loop's seam, the guitar over the Backing, and a look at every frame of a Short.
+namespace filming.media
+
+pub struct Unreadable { why: str }
+
+// ---------------------------------------------------------------- spectra
+
+priv struct Fft { n: u64, cos: Vec<f64>, sin: Vec<f64> }
+
+priv fn fft(n: u64) -> Fft {
+    let f = Fft { n, cos: [], sin: [] }
+    for k in 0..n / 2 {
+        let a = -2.0 * std.f64.PI * k.to_f64() / n.to_f64()
+        f.cos.push(std.f64.cos(a))
+        f.sin.push(std.f64.sin(a))
+    }
+    f
+}
+
+/// The transform of `re + i im` in place; `n` is a power of two.
+priv fn Fft.run(f: Fft, mut re: Vec<f64>, mut im: Vec<f64>) {
+    let j: u64 = 0
+    for i in 1..f.n {
+        let bit = f.n / 2
+        while j >= bit && bit > 0 {
+            j -= bit
+            bit /= 2
+        }
+        j += bit
+        if i < j {
+            let (a, b) = (re[i], im[i])
+            re[i] = re[j]
+            im[i] = im[j]
+            re[j] = a
+            im[j] = b
+        }
+    }
+    let half: u64 = 1
+    while half < f.n {
+        let step = f.n / (2 * half)
+        for block in 0..step {
+            let start = block * 2 * half
+            for k in 0..half {
+                let (c, s) = (f.cos[k * step], f.sin[k * step])
+                let p = start + k
+                let q = p + half
+                let a = re[q] * c - im[q] * s
+                let b = re[q] * s + im[q] * c
+                re[q] = re[p] - a
+                im[q] = im[p] - b
+                re[p] += a
+                im[p] += b
+            }
+        }
+        half *= 2
+    }
+}
+
+priv struct Flux { rise: Vec<f64>, rms: Vec<f64> }
+
+/// How much louder each frame's spectrum got than the one before, all its bins together; and each frame's level.
+priv fn flux(x: Vec<f64>, win: u64, hop: u64) -> Flux {
+    let out = Flux { rise: [], rms: [] }
+    if x.len() < win { return out }
+    let f = fft(win)
+    let shape: Vec<f64> = []
+    for i in 0..win { shape.push(0.5 - 0.5 * std.f64.cos(2.0 * std.f64.PI * i.to_f64() / (win - 1).to_f64())) }
+    let before: Vec<f64> = []
+    for frame in 0..=(x.len() - win) / hop {
+        let at = frame * hop
+        let re: Vec<f64> = []
+        let sq: Vec<f64> = []
+        for i in 0..win {
+            re.push(x[at + i] * shape[i])
+            sq.push(x[at + i] * x[at + i])
+        }
+        let im = Vec.filled<f64>(win, 0.0)
+        f.run(mut re, mut im)
+        let now: Vec<f64> = []
+        let rise = 0.0
+        for k in 0..=win / 2 {
+            let m = std.f64.log1p(100.0 * (re[k] * re[k] + im[k] * im[k]).sqrt())
+            if !before.is_empty() && m > before[k] { rise += m - before[k] }
+            now.push(m)
+        }
+        before = now
+        out.rise.push(rise)
+        out.rms.push(filming.py.mean(sq).sqrt())
+    }
+    out
+}
+
+/// When notes start in a mono sound (s): jumps in the spectrum over what's usual around them.
+pub fn onsets(x: Vec<f64>, rate: u64) -> Vec<f64> {
+    let hop = rate / 100
+    let win: u64 = 2048
+    let f = flux(x, win, hop)
+    let n = f.rise.len()
+    let out: Vec<f64> = []
+    let top = 0.0
+    for r in f.rms { top = std.f64.max(top, r) }
+    if n < 7 || top <= 0.0 { return out }
+    let usual = 0.3 * filming.py.std_dev(f.rise)
+    let last = -1.0
+    for i in 3..n - 3 {
+        let here = f.rise[i]
+        let best = here
+        for k in i - 3..i + 4 { best = std.f64.max(best, f.rise[k]) }
+        if here != best || f.rms[i] <= top * std.f64.pow(10.0, -40.0 / 20.0) { continue }
+        let near: Vec<f64> = []
+        for k in 0..51u64 { near.push(f.rise[std.num.min(n - 1, std.u64.saturating_sub(i + k, 25))]) }
+        if here <= filming.py.median(near) + usual { continue }
+        let t = ((i * hop).to_f64() + win.to_f64() / 2.0) / rate.to_f64()
+        if t - last >= 0.04 {
+            out.push(t)
+            last = t
+        }
+    }
+    out
+}
+
+@derive(Copy)
+pub struct Lag { s: f64, conf: f64 }
+
+priv fn centered(x: Vec<f64>, n: u64) -> Vec<f64> {
+    let m = filming.py.mean(x)
+    let out = Vec.filled<f64>(n, 0.0)
+    for i in 0..x.len() { out[i] = x[i] - m }
+    out
+}
+
+/// Where `ref`'s sound sits in `sig`: how much later (s), and how far the peak stands out of the noise (sigmas).
+pub fn xcorr(sig: Vec<f64>, ref_: Vec<f64>, rate: u64, max_lag: f64) -> Lag {
+    let n: u64 = 1
+    while n < sig.len() + ref_.len() { n *= 2 }
+    let f = fft(n)
+    let ar = centered(sig, n)
+    let ai = Vec.filled<f64>(n, 0.0)
+    let br = centered(ref_, n)
+    let bi = Vec.filled<f64>(n, 0.0)
+    f.run(mut ar, mut ai)
+    f.run(mut br, mut bi)
+    for k in 0..n {
+        let re = ar[k] * br[k] + ai[k] * bi[k]
+        let im = ai[k] * br[k] - ar[k] * bi[k]
+        let w = std.f64.pow(std.f64.hypot(re, im), 0.8) + 1e-12
+        ar[k] = re / w
+        ai[k] = -im / w  // conjugate in, so the forward transform goes back
+    }
+    f.run(mut ar, mut ai)
+    let m = std.num.min((max_lag * rate.to_f64()).to_u64(), n / 2 - 1)
+    let cc: Vec<f64> = []
+    for k in n - m..n { cc.push(ar[k] / n.to_f64()) }
+    for k in 0..=m { cc.push(ar[k] / n.to_f64()) }
+    let i: u64 = 0
+    for k in 0..cc.len() { if cc[k] > cc[i] { i = k } }
+    let frac = 0.0
+    if i > 0 && i + 1 < cc.len() {
+        let den = cc[i - 1] - 2.0 * cc[i] + cc[i + 1]
+        if den != 0.0 { frac = 0.5 * (cc[i - 1] - cc[i + 1]) / den }
+    }
+    let guard = std.num.max(1, (0.02 * rate.to_f64()).to_u64())
+    let rest: Vec<f64> = []
+    for k in 0..cc.len() { if k + guard < i || k >= i + guard { rest.push(cc[k]) } }
+    let conf = if rest.is_empty() { 0.0 } else { (cc[i] - filming.py.median(rest)) / (filming.py.std_dev(rest) + 1e-12) }
+    Lag { s: (i.to_f64() - m.to_f64() + frac) / rate.to_f64(), conf }
+}
+
+/// A sound an Angle can be placed against.
+pub struct Ref { name: str, x: Vec<f64> }
+
+pub struct Placed { offset: f64, confidence: f64, ref_: str }
+
+/// An Angle's place in the Take from its own sound: the most confident reference wins. `audio_start` is where the
+/// file's sound begins (s).
+pub fn place(sig: Vec<f64>, refs: Vec<Ref>, rate: u64, audio_start: f64) -> Option<Placed> {
+    let best: Option<Placed> = .None
+    for r in refs {
+        let l = xcorr(sig, r.x, rate, 10.0)
+        let have = match best { .Some(b) => b.confidence, .None => -1e300 }
+        if l.conf > have { best = .Some(Placed { offset: filming.py.round_to(-l.s - audio_start, 4), confidence: filming.py.round_to(l.conf, 1), ref_: r.name.clone() }) }
+    }
+    best
+}
+
+/// An Angle's sync again on each of its shots: its sound around the shot's middle against its references.
+pub fn drift(sig: Vec<f64>, refs: Vec<Ref>, cuts: Vec<filming.render.Span>, take_start: f64, offset: f64, audio_start: f64, rate: u64) -> Vec<filming.qc.Drift> {
+    let out: Vec<filming.qc.Drift> = []
+    for c in cuts {
+        let mid = (c.a + c.b) / 2.0
+        let w = std.f64.min(6.0, std.f64.max(2.0, c.b - c.a))
+        let t0 = take_start + mid - w / 2.0
+        let i = filming.py.whole(t0 * rate.to_f64())
+        let k = filming.py.whole((t0 - offset - audio_start) * rate.to_f64())
+        let n = (w * rate.to_f64()).to_u64()
+        if i < 0 || k < 0 { continue }
+        let best: Option<filming.qc.Drift> = .None
+        for r in refs {
+            let a = part(r.x, i.to_u64(), n)
+            let b = part(sig, k.to_u64(), n)
+            if a.len() < n / 2 || b.len() < n / 2 || silent(a) || silent(b) { continue }
+            let l = xcorr(b, a, rate, 0.25)
+            let have = match best { .Some(d) => d.conf, .None => -1e300 }
+            if l.conf > have { best = .Some(filming.qc.Drift { t: filming.py.round_to(mid, 2), lag: filming.py.round_to(l.s, 4), conf: filming.py.round_to(l.conf, 1) }) }
+        }
+        if best is .Some(d) { out.push(d.clone()) }
+    }
+    out
+}
+
+priv fn part(x: Vec<f64>, at: u64, n: u64) -> Vec<f64> { x.slice(std.num.min(at, x.len()), std.num.min(at + n, x.len())).clone() }
+
+priv fn silent(x: Vec<f64>) -> bool {
+    for v in x { if v != 0.0 { return false } }
+    true
+}
+
+// ---------------------------------------------------------------- the loop's beat
+
+@derive(Copy)
+pub struct Phase { s: f64, conf: f64 }
+
+/// Where the beat falls in a stretch of sound: the comb of beats that lands on the most onsets. None when it's too short.
+pub fn beat_phase(x: Vec<f64>, rate: u64, beat: f64) -> Option<Phase> {
+    let hop_s = 0.005
+    let hop = std.num.max(1, (rate.to_f64() * hop_s).to_u64())
+    if x.len() < 2048 || beat <= 0.0 { return .None }
+    let f = flux(x, 1024, hop)
+    let steps = std.num.max(4, (beat / hop_s).to_u64())
+    let scores: Vec<f64> = []
+    let best: u64 = 0
+    for k in 0..steps {
+        let ph = k.to_f64() * beat / steps.to_f64()
+        let s = 0.0
+        for i in 0..f.rise.len() {
+            let a = ((i * hop).to_f64() + 512.0) / rate.to_f64() - ph + beat / 2.0
+            let d = (a - beat * std.f64.floor(a / beat) - beat / 2.0).abs()
+            if d <= 1.5 * hop_s { s += f.rise[i] }
+        }
+        scores.push(s)
+        if s > scores[best] { best = k }
+    }
+    .Some(Phase { s: best.to_f64() * beat / steps.to_f64(), conf: scores[best] / (filming.py.mean(scores) + 1e-9) })
+}
+
+/// How far the beat jumps (ms) where a mono Short starts again, and how clearly it was read.
+pub fn seam_beat_jump(x: Vec<f64>, rate: u64, beat: f64, window: f64) -> Option<(f64, f64)> {
+    let k = (window * rate.to_f64()).to_u64()
+    if x.len() < 2 * k || beat <= 0.0 { return .None }
+    let before = beat_phase(x.slice(x.len() - k, x.len()).clone(), rate, beat)
+    let after = beat_phase(x.slice(0, k).clone(), rate, beat)
+    if before is .Some(a) && after is .Some(b) {
+        let gap = b.s - (a.s - window)
+        let d = gap - beat * std.f64.floor(gap / beat)
+        return .Some((filming.py.round_to(1000.0 * std.f64.min(d, beat - d), 1), filming.py.round_to(std.f64.min(a.conf, b.conf), 2)))
+    }
+    .None
+}
+
+// ---------------------------------------------------------------- the guitar over the Backing
+
+priv fn mono(s: filming.measure.Sound, every: u64, frames: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for step in 0..(frames + every - 1) / every {
+        let i = step * every
+        let v = 0.0
+        for c in 0..s.channels { v += s.x[i * s.channels + c] }
+        out.push(v / s.channels.to_f64())
+    }
+    out
+}
+
+pub struct Apart { fit: Vec<f64>, rest: Vec<f64>, lag: Lag }
+
+/// The master as the Backing in it, lined up and at its level there, and what's left: the guitar.
+pub fn take_apart(master: filming.measure.Sound, backing: filming.measure.Sound) -> Apart {
+    let every = master.rate / 16000
+    let n = std.num.min(master.frames(), backing.frames())
+    let lag = xcorr(mono(master, every, n), mono(backing, every, n), 16000, 0.25)
+    let k = filming.py.whole(lag.s * master.rate.to_f64())
+    let long = std.num.min(master.frames().to_i64(), backing.frames().to_i64() + k).to_u64()
+    let ch = master.channels
+    let fit = Vec.filled<f64>(long * ch, 0.0)
+    let rest = Vec.filled<f64>(long * ch, 0.0)
+    for c in 0..ch {
+        let mb = 0.0
+        let bb = 0.0
+        for i in 0..long {
+            let b = if i.to_i64() >= k { backing.x[(i.to_i64() - k).to_u64() * ch + c] } else { 0.0 }
+            fit[i * ch + c] = b
+            mb += master.x[i * ch + c] * b
+            bb += b * b
+        }
+        let g = if bb != 0.0 { mb / bb } else { 0.0 }
+        for i in 0..long {
+            fit[i * ch + c] *= g
+            rest[i * ch + c] = master.x[i * ch + c] - fit[i * ch + c]
+        }
+    }
+    Apart { fit, rest, lag }
+}
+
+/// The guitar over the Backing (dB, none when either is silent), from a scratch folder ffmpeg reads.
+pub fn balance(master: filming.measure.Sound, backing: filming.measure.Sound, work: str) -> (Option<f64>, Lag) needs { std.sys.Fs, std.sys.Process } fails { Unreadable, std.sys.IoError } {
+    let a = take_apart(master, backing)
+    let fit = loudness(a.fit, master.channels, master.rate, work)?
+    let rest = loudness(a.rest, master.channels, master.rate, work)?
+    let known = fit.lufs > -1e300 && rest.lufs > -1e300
+    (if known { .Some(rest.lufs - fit.lufs) } else { .None }, a.lag)
+}
+
+/// The loudness of a sound, measured by ffmpeg from a scratch file.
+pub fn loudness(x: Vec<f64>, channels: u64, rate: u64, work: str) -> filming.measure.Loudness needs { std.sys.Fs, std.sys.Process } fails { Unreadable, std.sys.IoError } {
+    let raw = "$work/loud.f32"
+    let b = std.bytes.Bytes.new()
+    for v in x { b.push_u32_le(v.to_f32().to_bits()) }
+    std.sys.Fs.write(raw, b.into_vec())?
+    let argv: Vec<str> = ["nice", "-n", "19", "ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-f", "f32le", "-ar", "$rate", "-ac", "$channels", "-i", raw.clone(),
+        "-map", "0:a:0", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"]
+    let r = std.sys.Process.run_status(std.sys.argv_command(argv))?
+    std.sys.Fs.remove(raw)?
+    match filming.measure.read_loudness(r.stderr) { .Some(l) => l, .None => fail Unreadable { why: "ebur128 measured nothing" } }
+}
+
+// ---------------------------------------------------------------- files
+
+pub fn probe_args(path: str) -> Vec<str> { ["nice", "-n", "19", "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", path.clone()] }
+
+pub struct Audio { codec: str, start: f64, end: f64 }
+
+pub struct Probe { duration: f64, start: f64, video: Option<(filming.qc.Video, Audio)> = .None, audio: Option<Audio> = .None }
+
+/// A number ffprobe wrote as text, or one as it is.
+priv fn number(v: filming.py.Val, key: str) -> Option<f64> {
+    match v.at(key) { .Some(.Str(s)) => .Some(std.num.parse_f64(s) catch { std.Malformed { .. } => return .None }), .Some(.Int(i)) => .Some(i.to_f64()), .Some(.Num(x)) => .Some(x), _ => .None }
+}
+
+/// What ffprobe's JSON says of a file: its length, its first picture stream and its first sound.
+pub fn read_probe(told: str) -> Option<Probe> {
+    let .Some(j) = filming.py.parse(told) else { return .None }
+    let .Some(fmt) = j.at("format") else { return .None }
+    let out = Probe { duration: number(fmt, "duration") ?? 0.0, start: number(fmt, "start_time") ?? 0.0 }
+    let .Some(.List(streams)) = j.at("streams") else { return .Some(out) }
+    for st in streams {
+        let kind = st.text_at("codec_type")
+        let start = match number(st, "start_time") { .Some(x) => if x == 0.0 { 0.0 } else { x }, .None => out.start }
+        if st.text_at("start_time").is_empty() { start = out.start }
+        start -= out.start
+        let long = number(st, "duration") ?? 0.0
+        if long == 0.0 { long = out.duration - start }
+        let when = Audio { codec: st.text_at("codec_name"), start, end: start + long }
+        if kind == "audio" && out.audio is .None { out.audio = .Some(when) } else if kind == "video" && out.video is .None {
+            let turn: i64 = 0
+            if st.at("side_data_list") is .Some(.List(sides)) { for s in sides { if number(s, "rotation") is .Some(r) { turn = ((filming.py.whole(r) % 360) + 360) % 360 } } }
+            let speed = st.text_at("avg_frame_rate")
+            if speed.is_empty() { speed = st.text_at("r_frame_rate") }
+            let over = speed.split("/")
+            let n = std.num.parse_f64(over[0]) ?? 0.0
+            let d = if over.len() > 1 { std.num.parse_f64(over[1]) ?? 0.0 } else { 1.0 }
+            out.video = .Some((filming.qc.Video {
+                width: (st.int_at("width") ?? 0).to_u64(), height: (st.int_at("height") ?? 0).to_u64(), rotation: turn.to_u64(), fps: if d != 0.0 { n / d } else { 0.0 }, codec: when.codec.clone(),
+            }, when))
+        }
+    }
+    .Some(out)
+}
+
+priv fn run_text(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture
+    std.sys.Process.run_status(cmd)?
+}
+
+pub fn probe(path: str) -> Probe needs { std.sys.Process } fails { Unreadable, std.sys.IoError } {
+    match read_probe(run_text(probe_args(path))?.stdout) { .Some(p) => p, .None => fail Unreadable { why: "ffprobe can't read ${std.path.file_name(path) ?? path}" } }
+}
+
+/// What a command writes to its output, as bytes, through a scratch file.
+priv fn run_bytes(argv: Vec<str>, work: str) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let raw = "$work/out.raw"
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .File { path: raw.clone() }
+    let r = std.sys.Process.run_status(cmd)?
+    let got = std.sys.Fs.read(raw)?
+    std.sys.Fs.remove(raw)?
+    if r.status == (.Code { code: 0 }) { .Some(got) } else { .None }
+}
+
+/// A file's sound, from `start` for `duration`: padded with silence to its whole length.
+pub fn decode(path: str, start: f64, duration: Option<f64>, channels: u64, rate: u64, work: str) -> filming.measure.Sound needs { std.sys.Fs, std.sys.Process } fails { Unreadable, std.sys.IoError } {
+    let .Some(raw) = run_bytes(filming.render.decode_args(path, start, duration, channels, rate), work)? else { fail Unreadable { why: "can't decode ${std.path.file_name(path) ?? path}" } }
+    let x: Vec<f64> = []
+    for i in 0..raw.len() / 4 { x.push(std.f32.from_bits(std.bytes.load_u32_le(raw, 4 * i)).to_f64()) }
+    if duration is .Some(d) {
+        let n = filming.py.whole(d * rate.to_f64()).to_u64() * channels
+        x.truncate(n)
+        while x.len() < n { x.push(0.0) }
+    }
+    filming.measure.Sound { x, channels, rate }
+}
+
+pub struct Scan { black: Vec<bool>, diff: Vec<f64>, shots: Vec<str> }
+
+/// The one decode that looks at every frame, small and gray, and saves the middle of each shot into `shots`.
+pub fn scan_args(path: str, cuts: Vec<filming.qc.Shown>, shots: str, w: u64, h: u64) -> Vec<str> {
+    let graph = "[0:v:0]split=2[a][b];[a]scale=$w:$h:flags=area,format=gray[g]"
+    let out: Vec<str> = ["chrt", "-i", "0", "nice", "-n", "19", "ionice", "-c3", "ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-filter_threads", "1", "-y", "-i", path.clone(), "-filter_complex"]
+    let tail: Vec<str> = ["-map", "[g]", "-f", "rawvideo", "pipe:1"]
+    if !shots.is_empty() && !cuts.is_empty() {
+        let picks: Vec<str> = []
+        for c in cuts { picks.push("eq(n,${((c.a + c.b) / 2.0 * filming.render.FPS).to_i64()})") }
+        graph = "$graph;[b]select='${std.text.join(picks, "+")}',scale=180:320[s]"
+        for a in ["-map", "[s]", "-fps_mode", "passthrough", "-q:v", "4", "$shots/shot-%02d.jpg"] { tail.push(a.clone()) }
+    } else { graph = "$graph;[b]nullsink" }
+    out.push(graph)
+    for t in tail { out.push(t.clone()) }
+    out
+}
+
+/// Which frames are black, and how much each differs from the one before (the first from none: infinite).
+pub fn read_frames(raw: Vec<u8>, size: u64) -> Scan {
+    let out = Scan { black: [], diff: [], shots: [] }
+    for f in 0..raw.len() / size {
+        let dark: u64 = 0
+        let moved: u64 = 0
+        for i in 0..size {
+            let v = raw[f * size + i]
+            if v < 24 { dark += 1 }
+            if f > 0 {
+                let b = raw[(f - 1) * size + i]
+                moved += (if v > b { v - b } else { b - v }).to_u64()
+            }
+        }
+        out.black.push(dark.to_f64() / size.to_f64() >= 0.98)
+        out.diff.push(if f == 0 { std.f64.INFINITY } else { moved.to_f64() / size.to_f64() })
+    }
+    out
+}
+
+const SIGCONT: i32 = 18
+const SIGSTOP: i32 = 19
+/// How long the work can go on beside a rig that has just started (ns), plus the look itself.
+const LOOK_NS: u64 = 250000000
+
+/// The programs that are the rig.
+pub const RIG: str = "qtractor|rigd"
+
+/// Whether a rig runs now. `programs` is pgrep's pattern of whole names. When pgrep can't say, one does.
+pub fn live(programs: str) -> bool needs { std.sys.Process } {
+    let r = run_text(["pgrep", "-x", programs.clone()]) catch { std.sys.IoError { .. } => return true }
+    r.status != (.Code { code: 1 })
+}
+
+/// What a command writes, read while it runs, and how often it was paused. It doesn't start beside a live rig, and it's
+/// stopped (SIGSTOP) as soon as a look finds one, until the rig is gone.
+pub fn run_paused(argv: Vec<str>, programs: str) -> (Option<Vec<u8>>, u64) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    while live(programs) { std.sys.Clock.sleep(std.time.millis(250)) }
+    let child = std.sys.spawn_io(std.sys.argv_command(argv), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    let pid = child.pid().to_u64()
+    let got = std.bytes.Bytes.new()
+    let pauses: u64 = 0
+    let looked = std.sys.Clock.now()
+    loop {
+        if std.sys.Clock.now() - looked >= LOOK_NS {
+            if live(programs) {
+                pauses += 1
+                // A child that can't be stopped is ended: it never runs on beside the rig.
+                std.sys.Process.kill(pid, SIGSTOP) catch { std.os.Errno { .. } => {
+                    child.abort()
+                    return (.None, pauses)
+                } }
+                while live(programs) { std.sys.Clock.sleep(std.time.millis(250)) }
+                std.sys.Process.kill(pid, SIGCONT) catch { std.os.Errno { .. } => {
+                    child.abort()
+                    return (.None, pauses)
+                } }
+            }
+            looked = std.sys.Clock.now()
+        }
+        match try child.read_stdout_within(mut got, LOOK_NS) {
+            .Ok(n) => if n == 0 { break },
+            .Err(e) => if e.kind != .TimedOut {
+                child.abort()
+                fail e
+            },
+        }
+    }
+    let ended = child.wait()?
+    (if ended == (.Code { code: 0 }) { .Some(got.into_vec()) } else { .None }, pauses)
+}
+
+/// Every frame of a Short, and a picture of each shot, paused while the rig is live.
+pub fn scan(path: str, cuts: Vec<filming.qc.Shown>, shots: str, w: u64, h: u64, programs: str) -> Scan needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Unreadable, std.sys.IoError } {
+    if !shots.is_empty() {
+        std.sys.Fs.make_dir_all(shots)?
+        for n in filming.files.names_in(shots, [".jpg"]) { if n.starts_with("shot-") { std.sys.Fs.remove("$shots/$n")? } }
+    }
+    let .Some(raw) = run_paused(scan_args(path, cuts, shots, w, h), programs)?.0 else { fail Unreadable { why: "couldn't decode short.mp4" } }
+    let out = read_frames(raw, w * h)
+    if !shots.is_empty() { out.shots = filming.files.names_in(shots, [".jpg"]).filter { n => n.starts_with("shot-") } }
+    out
+}
+
+pub fn frame_times_args(path: str) -> Vec<str> {
+    ["chrt", "-i", "0", "nice", "-n", "19", "ionice", "-c3", "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", path.clone()]
+}
+
+/// The frames' times in the file (s), from ffprobe's list; none for fewer than three.
+pub fn read_frame_times(told: str, video_start: f64) -> Option<Vec<f64>> {
+    let t: Vec<f64> = []
+    for line in told.replace("\n", " ").split(" ") {
+        let w = line.replace(",", "").trim().clone()
+        if w.is_empty() || w == "N/A" { continue }
+        t.push(std.num.parse_f64(w) catch { std.Malformed { .. } => return .None })
+    }
+    if t.len() < 3 { return .None }
+    t = filming.py.sorted(t)
+    let first = t[0]
+    .Some(t.map { x => x - first + video_start })
+}
+
+pub fn frame_times(path: str) -> Option<Vec<f64>> needs { std.sys.Process } fails { std.sys.IoError } {
+    let told = run_text(frame_times_args(path))?.stdout
+    let start = 0.0
+    if read_probe(run_text(probe_args(path))?.stdout) is .Some(p) { if p.video is .Some(v) { start = v.1.start } }
+    read_frame_times(told, start)
+}
+
+// ---------------------------------------------------------------- the thumbnail
+
+/// The Short's loudest moment in its mono master (s).
+pub fn loudest(x: Vec<f64>, rate: u64) -> f64 {
+    let hop = rate / 10
+    let env: Vec<f64> = []
+    for b in 0..x.len() / hop {
+        let sq: Vec<f64> = []
+        for i in b * hop..(b + 1) * hop { sq.push(x[i] * x[i]) }
+        env.push(filming.py.mean(sq).sqrt())
+    }
+    let best: u64 = 0
+    let top = -1.0
+    for i in 0..env.len() {
+        let s = 0.0
+        for k in std.u64.saturating_sub(i, 2)..std.num.min(env.len(), i + 2) { s += env[k] / 4.0 }
+        if s > top {
+            top = s
+            best = i
+        }
+    }
+    (best.to_f64() + 0.5) * hop.to_f64() / rate.to_f64()
+}
+
+/// A shot on screen: `src` is the Take's time where it starts.
+@derive(std.Json)
+pub struct OnScreen { start: f64, end: f64, angle: str, src: f64 }
+
+/// An Angle the thumbnail can come from.
+@derive(std.Json)
+pub struct Source { name: str, role: str, used: bool = true, start: f64, end: f64, offset: f64, path: str, spec: filming.angles.Spec }
+
+pub struct Thumb { time: f64, angle: str, args: Vec<str> }
+
+priv fn liking(a: Source, showing: str) -> u64 {
+    if a.name == showing && (a.role == "wide" || a.role == "fretboard") { return 0 }
+    match a.role { "wide" => 1, "fretboard" => 2, "picking" => 3, _ => 4 }
+}
+
+/// The frame for the thumbnail at `at` (Short time): a wide or fretboard picture where one covers it. None without Angles.
+pub fn thumb(shots: Vec<OnScreen>, angles: Vec<Source>, take_start: f64, at: f64, out: str) -> Option<Thumb> {
+    if shots.is_empty() { return .None }
+    let last = shots[shots.len() - 1].clone()
+    let t = std.f64.min(at, last.end - 1.0 / filming.render.FPS)
+    let shot = last
+    for i in 0..shots.len() {
+        if shots[i].start <= t && t < shots[i].end {
+            shot = shots[i].clone()
+            break
+        }
+    }
+    let src = shot.src + t - shot.start
+    let pick: Option<Source> = .None
+    for a in angles {
+        if !a.used || src < a.start || src > a.end { continue }
+        let better = match pick { .Some(p) => liking(a, shot.angle) < liking(p, shot.angle), .None => true }
+        if better { pick = .Some(a.clone()) }
+    }
+    if pick is .None { for a in angles { if a.name == shot.angle { pick = .Some(a.clone()) } } }
+    let .Some(a) = pick else { return .None }
+    let ft = std.f64.max(0.0, take_start + src - a.offset)
+    let args: Vec<str> = ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", filming.py.fx(ft, 4), "-i", a.path.clone(), "-frames:v", "1", "-vf",
+        filming.render.picture(a.spec, 1080, 1920), "-q:v", "3", out.clone()]
+    .Some(Thumb { time: filming.py.round_to(t, 3), angle: a.name.clone(), args })
+}

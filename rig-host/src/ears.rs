@@ -30,7 +30,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use crate::detect::{Detector, Onset};
+use crate::blood::{Detector, Tuner};
+use crate::detect::Onset;
 use crate::pitch;
 
 const RING_S: usize = 2; // seconds of guitar the ring holds while the ears thread catches up
@@ -92,7 +93,7 @@ impl Tap {
 /// One listener.
 enum Kind {
     Judge { det: Detector, since: usize },
-    Tuner { est: pitch::Tuner },
+    Tuner { est: Tuner },
 }
 
 struct Client {
@@ -112,7 +113,7 @@ impl Client {
                 let speed = words.next().and_then(|s| s.parse().ok()).unwrap_or(1.0);
                 Kind::Judge { det: Detector::new(sr, speed), since: 0 }
             }
-            "tuner" => Kind::Tuner { est: pitch::Tuner::new(sr) },
+            "tuner" => Kind::Tuner { est: Tuner::new(sr) },
             _ => return None,
         };
         let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));

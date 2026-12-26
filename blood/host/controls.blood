@@ -1,0 +1,118 @@
+/// What an instance does with the MIDI it hears, and the gains it moves: the rest of rig-host/src/rig.rs, apart from the
+/// tails' convolution.
+namespace host
+
+/// The session's start: Selector off, tuner off, harmony off.
+@derive(Copy, Eq)
+pub struct Controls { selector: bool = false, tuner: bool = false, harmony: bool = false }
+
+@derive(Copy)
+pub struct TailSwitch { index: u64, on: bool }
+
+@derive(Copy)
+pub struct TailMix { index: u64, mix: f32 }
+
+/// What one message asks of an instance: pass it on to its TONE3000, switch one of its tails, or set one's wet/dry mix.
+@derive(Copy)
+pub struct Effect { forward: bool = false, tail: Option<TailSwitch> = .None, tail_mix: Option<TailMix> = .None }
+
+/// On an instance's tail channel, CC n (n < TAIL_MIX_CC) switches tail n and CC TAIL_MIX_CC + n sets its
+/// mix, value / 127 (D90).
+pub const TAIL_MIX_CC: u8 = 64
+
+/// One MIDI message as the instance on `channel` sees it.
+pub fn Controls.handle(mut c: Controls, msg: [u8], ccs: Ccs, channel: u8, tail_channel: u8) -> Effect {
+    let fx = Effect {}
+    if msg.len() == 0 || msg[0] < 0x80 || msg[0] >= 0xF0 { return fx }
+    let ch = msg[0] & 0x0F
+    fx.forward = ch == channel
+    if msg[0] & 0xF0 != 0xB0 || msg.len() < 3 { return fx }
+    let cc = msg[1]
+    let v = msg[2]
+    if ch == ccs.control_channel {
+        if cc == ccs.select {
+            c.selector = v >= 64 // absolute (latch)
+        } else if cc == ccs.tuner_mute {
+            c.tuner = v >= 64
+        } else if cc == ccs.harmony && v > 0 {
+            c.harmony = !c.harmony // SW7, unlatched: any value but 0 flips it
+        } else if ccs.harmony_state is .Some(state) && cc == state {
+            c.harmony = v >= 64
+        }
+    }
+    if ch == tail_channel {
+        if cc < TAIL_MIX_CC { fx.tail = .Some(TailSwitch { index: cc.to_u64(), on: v >= 64 }) }
+        else { fx.tail_mix = .Some(TailMix { index: (cc - TAIL_MIX_CC).to_u64(), mix: v.to_f32() / 127.0 }) }
+    }
+    fx
+}
+
+/// Does this instance hear the guitar now?
+pub fn Controls.input_open(c: Controls, role: Role) -> bool {
+    !c.tuner && match role {
+        .Heavy => !c.selector,
+        .Clean => c.selector,
+        .Harmony => c.harmony && !c.selector,
+    }
+}
+
+priv fn size(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+
+/// A gain that glides to its target over one block (no clicks on a switch or a pedal step).
+@derive(Copy)
+pub struct Ramp { value: f32 }
+
+pub fn Ramp.apply(mut r: Ramp, target: f32, mut x: [f32]) {
+    if x.len() == 0 { return }
+    if size(target - r.value) < 1e-6 {
+        if size(r.value - 1.0) > 1e-6 { for i in 0..x.len() { x[i] *= r.value } }
+        return
+    }
+    let step = (target - r.value) / x.len().to_f32()
+    for i in 0..x.len() { x[i] *= r.value + step * (i + 1).to_f32() }
+    r.value = target
+}
+
+/// The gains of a tail: out = dry * input + wet * kernel(input), where the kernel already carries the mix it was built at.
+@derive(Copy)
+pub struct TailGains { built: f32, dry: f32, wet: f32, to_dry: f32, to_wet: f32, on: bool }
+
+pub fn TailGains.new(mix: f32, on: bool) -> TailGains {
+    let dry: f32 = if 1.0 - mix > 0.0 { 1.0 - mix } else { 0.0 }
+    TailGains { built: mix, dry, wet: 1.0, to_dry: dry, to_wet: 1.0, on }
+}
+
+/// A new wet/dry mix, live. A kernel built at mix 0 has nothing to scale: it stays dry.
+pub fn TailGains.set_mix(mut t: TailGains, mix: f32) {
+    let m = std.f32.clamp(mix, 0.0, 1.0)
+    if t.built <= 0.0 { return }
+    t.to_dry = 1.0 - m
+    t.to_wet = m / t.built
+    if !t.on { t.settle() }
+}
+
+priv fn TailGains.settle(mut t: TailGains) {
+    t.dry = t.to_dry
+    t.wet = t.to_wet
+}
+
+/// -> whether the kernel's history has to be cleared, so that no stale tail rings out.
+pub fn TailGains.set(mut t: TailGains, on: bool) -> bool {
+    let fresh = on && !t.on
+    t.on = on
+    fresh
+}
+
+/// One block of both sides, with what the kernel made of each.
+pub fn TailGains.blend(mut t: TailGains, mut l: [f32], mut r: [f32], wet_l: [f32], wet_r: [f32]) {
+    if !t.on || l.len() == 0 { return }
+    let n = l.len().to_f32()
+    let dd = (t.to_dry - t.dry) / n
+    let dw = (t.to_wet - t.wet) / n
+    for i in 0..l.len() {
+        let k = (i + 1).to_f32()
+        l[i] = l[i] * (t.dry + dd * k) + wet_l[i] * (t.wet + dw * k)
+        r[i] = r[i] * (t.dry + dd * k) + wet_r[i] * (t.wet + dw * k)
+    }
+    t.settle()
+}

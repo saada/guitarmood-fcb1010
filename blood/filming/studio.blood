@@ -1,0 +1,28 @@
+/// Names, times and progress for the studio (`studio.py`).
+namespace filming.studio
+
+/// A song's id from its name: lowercase letters and digits, dashes between.
+pub fn slug(name: str) -> str {
+    let out = ""
+    let gap = false
+    let low = filming.py.lower(name)
+    for i in 0..low.len() {
+        let c = low.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            if gap && !out.is_empty() { out.push("-") }
+            gap = false
+            out.push(low[i..i + 1])
+        } else { gap = true }
+    }
+    if out.is_empty() { "song" } else { out }
+}
+
+/// Seconds as "1:05.5".
+pub fn fmt(t: f64) -> str {
+    let s = filming.py.fx(t - 60.0 * std.f64.floor(t / 60.0), 1)
+    "${std.f64.floor(t / 60.0).to_i64()}:${if s.len() < 4 { "0" } else { "" }}$s"
+}
+
+/// A name with glob's own characters taken literally.
+pub fn glob_escape(s: str) -> str { s.replace("[", "[[]").replace("*", "[*]").replace("?", "[?]") }
+

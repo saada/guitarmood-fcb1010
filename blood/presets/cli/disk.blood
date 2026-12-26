@@ -197,11 +197,11 @@ pub fn local_files(j: presets.Json, rig: u64) -> Vec<str> {
 }
 
 priv fn built(mut j: presets.Json, rig: u64, p: Places, w: Works) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
-    presets.dump_preset(made(mut j, rig, p, w)?.root)
+    presets.dump_preset(assembled(mut j, rig, p, w)?.root)
 }
 
-/// A preset built now: its tree, and the reverbs that move out of it.
-pub fn made(mut j: presets.Json, rig: u64, p: Places, w: Works) -> presets.Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+/// A preset, and the tails that the session plays instead of it.
+pub fn assembled(mut j: presets.Json, rig: u64, p: Places, w: Works) -> presets.Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     let shop = presets.Shop { captures: [], files: [], board: presets.layout_board(), tails: w.tails, rigd_downshifts: w.downshifts }
     for path in local_files(j, rig) { shop.files.push(presets.LocalFile { path: path.clone(), data: std.sys.Fs.read(expand(p, path))? }) }
     for side in ["left", "right"] { for b in presets.chain_of(j, rig, side) {

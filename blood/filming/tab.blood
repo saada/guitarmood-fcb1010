@@ -1,0 +1,170 @@
+/// The tab strip burnt into a Short (`render.py`'s `tab_ass`): an ASS script whose frets scroll right to left through a
+/// now-line, with the song's name over it and a progress bar under it.
+namespace filming.tab
+
+/// A tab note at Section time `t`, on string 1 (high) to 7.
+@derive(std.Json)
+pub struct Note { t: f64, string: i64 = 0, fret: i64 = -1, tech: str = "" }
+
+/// Where the strip and its parts sit in the frame, in pixels; `k` is the frame's scale against 1080 wide.
+pub struct Layout {
+    k: f64, x0: f64, x1: f64, y0: f64, y1: f64, x_left: f64, x_right: f64, x_now: f64, font: f64, gap: f64, bar_h: f64, bar_y: f64, caption_y: f64
+    first: i64
+    rows: Vec<f64>
+}
+
+@derive(Copy)
+priv struct Rgb { r: u64, g: u64, b: u64 }
+
+const WHITE: Rgb = Rgb { r: 245, g: 245, b: 245 }
+const RED: Rgb = Rgb { r: 255, g: 77, b: 77 }
+
+priv fn f1(x: f64) -> str { filming.py.fx(x, 1) }
+
+priv fn hex(x: u64) -> str { std.text.fmt_hex_u64_upper(x, 2) }
+
+priv fn bgr(c: Rgb) -> str { "${hex(c.b)}${hex(c.g)}${hex(c.r)}" }
+
+priv fn color(c: Rgb, alpha: u64) -> str { "&H${hex(alpha)}${bgr(c)}" }
+
+pub fn time(t: f64) -> str {
+    let cs = filming.py.whole(std.f64.max(0.0, t) * 100.0)
+    "${cs / 360000}:${filming.py.two(cs / 6000 % 60)}:${filming.py.two(cs / 100 % 60)}.${filming.py.two(cs % 100)}"
+}
+
+priv fn plain(s: str) -> str { s.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ") }
+
+priv fn drawn(n: Note) -> bool { n.string >= 1 && n.string <= 7 }
+
+/// The strip for the strings the notes use, four at least.
+pub fn layout(notes: Vec<Note>, w: f64, h: f64) -> Layout {
+    let lo: i64 = 8
+    let hi: i64 = 0
+    for n in notes {
+        if drawn(n) {
+            lo = std.num.min(lo, n.string)
+            hi = std.num.max(hi, n.string)
+        }
+    }
+    if hi == 0 {
+        lo = 1
+        hi = 7
+    }
+    while hi - lo < 3 { if hi < 7 { hi += 1 } else { lo -= 1 } }
+    let k = w / 1080.0
+    let gap = 98.0 * k
+    let pad = 40.0 * k
+    let bar_h = 12.0 * k
+    let x0 = 48.0 * k
+    let x1 = w - 192.0 * k
+    let y1 = h - 480.0 * k
+    let y0 = y1 - ((hi - lo).to_f64() * gap + 2.0 * pad + bar_h + 14.0 * k)
+    let rows: Vec<f64> = []
+    for i in 0..=hi - lo { rows.push(y0 + pad + i.to_f64() * gap) }
+    let x_left = x0 + 84.0 * k
+    let x_right = x1 - 20.0 * k
+    Layout {
+        k, x0, x1, y0, y1, x_left, x_right, x_now: x_left + 0.22 * (x_right - x_left), font: 92.0 * k, gap, bar_h,
+        bar_y: y1 - bar_h - 10.0 * k, caption_y: y0 - 14.0 * k, first: lo, rows,
+    }
+}
+
+/// Pixels a second: a string's notes never touch, and about 1.25 bars show. `bar` is 0 when it isn't known.
+pub fn speed(notes: Vec<Note>, lay: Layout, bar: f64) -> f64 {
+    let gaps: Vec<f64> = []
+    for st in 1i64..8 {
+        let ts: Vec<f64> = []
+        for n in notes { if n.string == st { ts.push(n.t) } }
+        for d in filming.py.diffs(filming.py.sorted(ts)) { if d > 0.01 { gaps.push(d) } }
+    }
+    let need = if gaps.is_empty() { 0.0 } else { 1.4 * 1.2 * lay.font / std.f64.max(filming.py.percentile(gaps, 10.0), 1e-3) }
+    if bar > 0.0 { need = std.f64.max(need, (lay.x_right - lay.x_left) / (1.25 * bar)) }
+    if need == 0.0 { return 300.0 * lay.k }
+    std.f64.min(760.0 * lay.k, std.f64.max(220.0 * lay.k, need))
+}
+
+priv fn style(name: str, size: f64, ink: Rgb, edge: str, back: u64, bold: str, border: str, align: u64) -> str {
+    "Style: $name,Noto Sans Mono,${if name == "Draw" { "20" } else { f1(size) }},${color(ink, 0)},${color(WHITE, 0)},$edge,${color(Rgb { r: 0, g: 0, b: 0 }, back)},$bold,0,0,0,100,100,0,0,$border,$align,0,0,0,1\n"
+}
+
+priv fn rect(mut ev: Vec<str>, end: str, x: f64, y: f64, w: f64, h: f64, c: Rgb, alpha: u64, layer: u64, extra: str) {
+    ev.push("Dialogue: $layer,0:00:00.00,$end,Draw,,0,0,0,,{\\an7\\pos(${f1(x)},${f1(y)})\\1c${bgr(c)}\\1a&H${hex(alpha)}&$extra\\p1}m 0 0 l ${f1(w)} 0 ${f1(w)} ${f1(h)} 0 ${f1(h)}{\\p0}")
+}
+
+@derive(Copy)
+priv struct Played { at: f64, note: u64 }
+
+/// The whole script. `looping` draws the notes that cross the loop's seam on both sides of it.
+pub fn script(notes: Vec<Note>, segments: Vec<filming.render.Segment>, duration: f64, caption: str, sub: str, w: u64, h: u64, looping: bool, bar: f64) -> str {
+    let lay = layout(notes, w.to_f64(), h.to_f64())
+    let k = lay.k
+    let pps = speed(notes, lay, bar)
+    let ahead = (lay.x_right - lay.x_now) / pps
+    let behind = (lay.x_now - lay.x_left) / pps
+    let black = color(Rgb { r: 0, g: 0, b: 0 }, 0)
+    let out = "[Script Info]\nScriptType: v4.00+\nPlayResX: $w\nPlayResY: $h\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
+    out.push("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
+    out.push(style("Draw", 20.0, WHITE, black, 255, "0", "1,0,0", 7))
+    out.push(style("Fret", lay.font, WHITE, color(Rgb { r: 6, g: 6, b: 10 }, 0), 255, "-1", "3,${f1(2.0 * k)},0", 5))
+    out.push(style("Name", 0.62 * lay.font, Rgb { r: 205, g: 205, b: 205 }, black, 255, "-1", "1,0,0", 5))
+    out.push(style("Caption", 64.0 * k, WHITE, black, 64, "-1", "1,${f1(4.0 * k)},${f1(1.5 * k)}", 1))
+    out.push(style("Sub", 48.0 * k, Rgb { r: 255, g: 210, b: 90 }, black, 64, "-1", "1,${f1(3.0 * k)},0", 1))
+    out.push("\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    let end = time(duration + 0.05)
+    let ev: Vec<str> = []
+    rect(mut ev, end, lay.x0, lay.y0, lay.x1 - lay.x0, lay.y1 - lay.y0, Rgb { r: 8, g: 8, b: 12 }, 0x12, 0, "")
+    let names = "eBGDAEB"
+    for i in 0..lay.rows.len() {
+        let y = lay.rows[i]
+        rect(mut ev, end, lay.x_left - 8.0 * k, y - 1.5 * k, lay.x_right - lay.x_left + 16.0 * k, 3.0 * k, Rgb { r: 225, g: 225, b: 225 }, 0x50, 1, "")
+        let at = lay.first.to_u64() - 1 + i
+        ev.push("Dialogue: 2,0:00:00.00,$end,Name,,0,0,0,,{\\an5\\pos(${f1(lay.x0 + 38.0 * k)},${f1(y)})}${names[at..at + 1]}")
+    }
+    rect(mut ev, end, lay.x_now - 3.0 * k, lay.y0 + 10.0 * k, 6.0 * k, lay.rows[lay.rows.len() - 1] - lay.y0 + 14.0 * k, RED, 0x10, 2, "")
+    let bx0 = lay.x0 + 10.0 * k
+    let bx1 = lay.x1 - 10.0 * k
+    let top = filming.py.fx(lay.bar_y, 0)
+    let low = filming.py.fx(lay.bar_y + lay.bar_h, 0)
+    let left = filming.py.fx(bx0, 0)
+    rect(mut ev, end, bx0, lay.bar_y, bx1 - bx0, lay.bar_h, Rgb { r: 255, g: 255, b: 255 }, 0xB0, 1, "")
+    rect(mut ev, end, bx0, lay.bar_y, bx1 - bx0, lay.bar_h, RED, 0, 2,
+        "\\clip($left,$top,${filming.py.fx(bx0 + 1.0, 0)},$low)\\t(0,${(duration * 1000.0).to_i64()},\\clip($left,$top,${filming.py.fx(bx1, 0)},$low))")
+    if !caption.is_empty() {
+        let more = if sub.is_empty() { "" } else { "{\\rSub}  ${plain(sub)}" }
+        ev.push("Dialogue: 3,0:00:00.00,$end,Caption,,0,0,0,,{\\an1\\pos(${f1(lay.x0 + 4.0 * k)},${f1(lay.caption_y)})}${plain(caption)}$more")
+    }
+    let played: Vec<Played> = []
+    for s in segments {
+        for i in 0..notes.len() {
+            let n = notes[i].clone()
+            if drawn(n) && n.fret >= 0 && s.src - 1e-6 <= n.t && n.t < s.src + s.len - 1e-6 { played.push(Played { at: s.out + n.t - s.src, note: i }) }
+        }
+    }
+    if looping {
+        let once = played.clone()
+        for p in once { if p.at < ahead { played.push(Played { at: p.at + duration, note: p.note }) } }
+        for p in once { if p.at > duration - behind { played.push(Played { at: p.at - duration, note: p.note }) } }
+    }
+    let order: Vec<u64> = []
+    for i in 0..played.len() { order.push(i) }
+    order.sort_by { a, b => if played[a].at != played[b].at { filming.py.by_value(played[a].at, played[b].at) } else { a.cmp(b) } }
+    let grey = bgr(Rgb { r: 150, g: 150, b: 150 })
+    let gold = bgr(Rgb { r: 255, g: 200, b: 40 })
+    for i in order {
+        let un = played[i].at
+        let n = notes[played[i].note].clone()
+        let a = filming.py.round_to(std.f64.max(0.0, un - ahead), 2)
+        let b = filming.py.round_to(std.f64.min(duration, un + behind), 2)
+        if b - a < 0.02 { continue }
+        let y = f1(lay.rows[(n.string - lay.first).to_u64()])
+        let cross = filming.py.whole((un - a) * 1000.0)
+        let tags = "\\an5\\move(${f1(lay.x_now + (un - a) * pps)},$y,${f1(lay.x_now + (un - b) * pps)},$y)"
+        if cross >= 0 && cross.to_f64() <= (b - a) * 1000.0 {
+            tags.push("\\t($cross,${cross + 60},\\1c$gold\\fscx118\\fscy118)\\t(${cross + 220},${cross + 380},\\1c$grey\\fscx100\\fscy100)")
+        } else if cross < 0 { tags.push("\\1c$grey") }
+        ev.push("Dialogue: 3,${time(a)},${time(b)},Fret,,0,0,0,,{$tags}${n.fret}${plain(n.tech)}")
+    }
+    out.push(std.text.join(ev, "\n"))
+    out.push("\n")
+    out
+}

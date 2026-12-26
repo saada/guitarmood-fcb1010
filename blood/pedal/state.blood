@@ -1,0 +1,108 @@
+/// The state a TONE3000 starts the session with (`tone3000_state`), as the tree its bytes hold, and Qt's compression of
+/// it. The `presets` package reads and writes the bytes.
+namespace pedal
+
+/// A tree that lacks a part.
+pub struct BadState { pub why: str }
+
+/// A number or a switch as Python's `float` takes it.
+priv fn number_in(n: presets.Node, name: str) -> f64 {
+    match n.find(name) {
+        .Some(.Int(x)) => x.to_f64(),
+        .Some(.Int64(x)) => x.to_f64(),
+        .Some(.Bool(b)) => if b { 1.0 } else { 0.0 },
+        .Some(.Double(x)) => x,
+        _ => 0.0,
+    }
+}
+
+priv fn child_at(n: presets.Node, kind: str) -> u64 fails { BadState } {
+    for i in 0..n.children.len() { if n.children[i].kind == kind { return i } }
+    fail BadState { why: "no $kind" }
+}
+
+/// The preset an instance starts on.
+pub struct StartPreset { pub id: str, pub name: str, pub tree: presets.Node }
+
+/// The standalone's saved tree as one instance starts with it: its MIDI map, and the start preset's chain and values with
+/// the rig's own tuning. `globals` are the values that are the same for every preset.
+pub fn tone3000_state(saved: presets.Node, heavy: bool, preset: Option<StartPreset>, tuned: Vec<Param>, globals: Vec<Param>) -> presets.Node fails { BadState } {
+    let state = saved.clone()
+    let maps = child_at(state, "MidiMappings")?
+    state.children[maps].set("channel", .Int(0))
+    let mapped: Vec<presets.Node> = []
+    for m in midi_map(heavy) {
+        let n = presets.Node.new("Mapping")
+        n.set("targetId", .Str(m.target.clone()))
+        n.set("source", .Str("cc"))
+        n.set("number", .Int(m.cc.to_i32()))
+        mapped.push(move n)
+    }
+    state.children[maps].children = move mapped
+    if preset is .Some(p) {
+        let chain = p.tree.children[child_at(p.tree, "ChainSnapshot")?].clone()
+        for i in 0..state.children.len() { if state.children[i].kind == "ChainSnapshot" { state.children[i] = chain.clone() } }
+        let values: Vec<Param> = []
+        for q in p.tree.children[child_at(p.tree, "Params")?].children { put_param(mut values, q.text("id"), number_in(q, "value")) }
+        for id in ["pitchEnabled", "pitchSemitones"] { put_param(mut values, id, param_named(tuned, id) ?? 0.0) }
+        let at = child_at(state, "PARAMETERS")?
+        for i in 0..state.children[at].children.len() {
+            let id = state.children[at].children[i].text("id")
+            if param_named(values, id) is .Some(v) {
+                state.children[at].children[i].set("value", .Double(v))
+                let left: Vec<Param> = []
+                for x in values { if x.id != id { left.push(x.clone()) } }
+                values = move left
+            }
+        }
+        for v in values {
+            let n = presets.Node.new("PARAM")
+            n.set("id", .Str(v.id.clone()))
+            n.set("value", .Double(v.value))
+            state.children[at].children.push(move n)
+        }
+        state.set("activePresetId", .Str("user:${p.id}"))
+        state.set("activePresetName", .Str(p.name.clone()))
+    }
+    let at = child_at(state, "PARAMETERS")?
+    for i in 0..state.children[at].children.len() {
+        if param_named(globals, state.children[at].children[i].text("id")) is .Some(v) { state.children[at].children[i].set("value", .Double(v)) }
+    }
+    state
+}
+
+priv fn put_param(mut ps: Vec<Param>, id: str, value: f64) {
+    for p in mut ps {
+        if p.id == id {
+            p.value = value
+            return
+        }
+    }
+    ps.push(Param { id: id.clone(), value })
+}
+
+/// Qt's `qCompress`, in base64: the length, high byte first, and a zlib stream. The stream isn't Python's byte for byte,
+/// because two deflaters pick different matches; what it unpacks to is.
+pub fn qcompress(raw: [u8]) -> str {
+    let out: Vec<u8> = []
+    out.push_u32_be(raw.len().to_u32())
+    for b in std.compress.deflate.deflate_zlib_level(raw, 6) { out.push(b) }
+    let text = Vec.filled<u8>(std.enc.base64_encoded_len(out.len(), .Standard), 0)
+    let _ = std.enc.base64_encode_into(out, .Standard, mut text)
+    std.text.from_utf8_lossy(text)
+}
+
+/// The impulse-response blocks left in a preset's chains.
+pub fn ir_blocks(preset: presets.Node) -> u64 fails { BadState } {
+    let n = 0u64
+    for chain in preset.children[child_at(preset, "ChainSnapshot")?].children { for b in chain.children { if b.text("type") == "ir" { n += 1 } } }
+    n
+}
+
+/// Why a build stops: these presets were built before the session took over their tails.
+pub fn stale_message(stale: Vec<str>) -> Option<str> {
+    if stale.is_empty() { return .None }
+    let first: Vec<str> = []
+    for i in 0..std.num.min(4, stale.len()) { first.push(stale[i].clone()) }
+    .Some("TONE3000 presets don't match the DAW tails (${std.text.join(first, ", ")}): run `uv run tone3000.py build` first, then this build.")
+}

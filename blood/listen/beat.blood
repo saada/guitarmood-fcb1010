@@ -1,0 +1,148 @@
+/// The song's tempo and beats from its onset strength: librosa's beat tracker.
+namespace listen
+
+const TIGHTNESS: f64 = 100.0
+
+pub struct Beats { tempo: f64, frames: Vec<u64> }
+
+/// The tempo in beats a minute: the spacing the onsets repeat at most, leaning toward 120.
+pub fn tempo_of(onsets: Vec<f64>, frame_rate: f64) -> f64 {
+    let size = (8.0 * frame_rate).to_u64()
+    let pad = size / 2
+    let n = onsets.len()
+    // the ends fade in and out over half a window
+    let x: Vec<f64> = []
+    for i in 0..pad { x.push(onsets[0] * i.to_f64() / pad.to_f64()) }
+    for v in onsets { x.push(v) }
+    for i in 0..pad { x.push(onsets[n - 1] * (pad - 1 - i).to_f64() / pad.to_f64()) }
+    let window = hann(size)
+    let long = power_of_two(2 * size)
+    let frames = Frames.new(long)
+    let sums = Vec.filled<f64>(size, 0.0)
+    let i: u64 = 0
+    let re = Vec.filled<f64>(long, 0.0)
+    let im = Vec.filled<f64>(long, 0.0)
+    while i < n {
+        frames.load(x[0..std.num.min(x.len(), i + 1 + size)], window, i.to_i64(), (i + 1).to_i64())
+        for k in 0..long {
+            let b = frames.bin(k)
+            re[k] = b.ar * b.ar + b.ai * b.ai
+            im[k] = b.br * b.br + b.bi * b.bi
+        }
+        // both spectra are even, so one more forward transform turns each into its autocorrelation
+        frames.plan.run(mut re, mut im)
+        let a = 0.0
+        let b = 0.0
+        for k in 0..size {
+            a = std.f64.max(a, re[k].abs())
+            b = std.f64.max(b, im[k].abs())
+        }
+        for k in 0..size {
+            if a > 0.0 { sums[k] += re[k] / a }
+            if i + 1 < n && b > 0.0 { sums[k] += im[k] / b }
+        }
+        for k in size..long { frames.re[k] = 0.0 }
+        for k in size..long { frames.im[k] = 0.0 }
+        i += 2
+    }
+    let best: u64 = 0
+    let most = -std.f64.INFINITY
+    for lag in 1..size {
+        let bpm = 60.0 * frame_rate / lag.to_f64()
+        if bpm >= 320.0 { continue }
+        let v = std.f64.log1p(1e6 * sums[lag] / n.to_f64()) - 0.5 * (bpm.log2() - 120.0f64.log2()).pow(2.0)
+        if v > most {
+            most = v
+            best = lag
+        }
+    }
+    60.0 * frame_rate / best.to_f64()
+}
+
+/// The beats, as frames: evenly spaced where the onsets allow, on strong onsets.
+pub fn beats_of(onsets: Vec<f64>, frame_rate: f64) -> Beats {
+    let any = false
+    for v in onsets { any = any || v != 0.0 }
+    if !any { return Beats { tempo: 0.0, frames: [] } }
+    let tempo = tempo_of(onsets, frame_rate)
+    let gap = std.f64.round_ties_even(frame_rate * 60.0 / tempo)
+    let n = onsets.len()
+    let size = spread(onsets) * (n.to_f64() / (n - 1).to_f64()).sqrt()
+    let reach = gap.to_i64()
+    let window: Vec<f64> = []
+    for k in -reach..=reach { window.push((-0.5 * (k.to_f64() * 32.0 / gap).pow(2.0)).exp()) }
+    let local: Vec<f64> = []
+    let top = 0.0
+    for i in 0..n.to_i64() {
+        let sum = 0.0
+        for k in -reach..=reach { if i + k >= 0 && i + k < n.to_i64() { sum += window[(k + reach).to_u64()] * onsets[(i + k).to_u64()] / size } }
+        local.push(sum)
+        top = std.f64.max(top, sum)
+    }
+
+    // the best chain of beats that ends at each frame
+    let score: Vec<f64> = []
+    let from: Vec<Option<u64>> = []
+    let near = std.f64.round_ties_even(gap / 2.0).to_u64()
+    let far = (2.0 * gap + 1.0).to_u64() // the furthest back that is still over i - 2 gap - 1
+    let cost: Vec<f64> = []
+    for d in 0..=far { cost.push(if d == 0 { 0.0 } else { TIGHTNESS * (d.to_f64().ln() - gap.ln()).pow(2.0) }) }
+    let started = false
+    for i in 0..n {
+        let best = -std.f64.INFINITY
+        let at: Option<u64> = .None
+        for d in near..far { if d <= i && d > 0 {
+            let v = score[i - d] - cost[d]
+            if v > best {
+                best = v
+                at = .Some(i - d)
+            }
+        } }
+        score.push(if at.is_some() { local[i] + best } else { local[i] })
+        if !started && local[i] < 0.01 * top { from.push(.None) } else {
+            from.push(at)
+            started = true
+        }
+    }
+    let crests: Vec<f64> = []
+    let is_crest = Vec.filled<bool>(n, false)
+    for i in 1..n { if score[i] > score[i - 1] && (i + 1 == n || score[i] >= score[i + 1]) {
+        is_crest[i] = true
+        crests.push(score[i])
+    } }
+    let least = if crests.is_empty() { 0.0 } else { 0.5 * tabs.median(crests) }
+    let last = n - 1
+    for r in 0..n {
+        let i = n - 1 - r
+        if is_crest[i] && score[i] >= least {
+            last = i
+            break
+        }
+    }
+    let chain: Vec<u64> = []
+    let at: Option<u64> = .Some(last)
+    while at is .Some(i) {
+        chain.push(i)
+        at = from[i]
+    }
+    chain.reverse()
+
+    // weak beats at the ends go
+    let sum = 0.0
+    let taper = [0.0f64, 0.5, 1.0, 0.5, 0.0]
+    let long = std.num.max(chain.len(), 5)
+    let cut = (std.num.min(chain.len(), 5) - 1) / 2
+    for i in 0..long {
+        let v = 0.0
+        for k in 0..5 { if i + cut >= k && i + cut - k < chain.len() { v += taper[k] * local[chain[i + cut - k]] } }
+        sum += v * v
+    }
+    let weak = 0.5 * (sum / long.to_f64()).sqrt()
+    let first: u64 = 0
+    while first < n && local[first] <= weak { first += 1 }
+    let end = n
+    while end > 0 && local[end - 1] <= weak { end -= 1 }
+    let out: Vec<u64> = []
+    for i in chain { if i >= first && i < end { out.push(i) } }
+    Beats { tempo, frames: out }
+}

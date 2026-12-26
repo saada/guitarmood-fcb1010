@@ -1,0 +1,444 @@
+/// What NOTES shows for a Section: the song's tab, or the AUTO guess from the stem's transcription, with the owner's
+/// corrections on top. A port of `notes.py` without the pitch model, the files and the plucked preview.
+namespace tabs
+
+const GHOST_RATIO: f64 = 0.5
+const MATCH_S: f64 = 0.02
+
+/// What the owner changed on one note.
+@derive(std.Json)
+pub struct Edit {
+    @std.Json(omit_empty) del: Option<bool> = .None
+    @std.Json(omit_empty) string: Option<i64> = .None
+    @std.Json(omit_empty) fret: Option<i64> = .None
+    @std.Json(omit_empty) tech: Option<str> = .None
+    @std.Json(omit_empty) midi: Option<i64> = .None
+}
+
+/// A note the owner added.
+@derive(std.Json)
+pub struct Added { id: str, t: f64, d: f64, string: i64, fret: i64, tech: str = "", @std.Json(omit_empty) midi: Option<i64> = .None }
+
+/// notes.corrections.json: edits by note id, added notes, and the starts of the bars checked by ear.
+@derive(std.Json)
+pub struct Corrections { v: i64 = 1, edits: Map<str, Edit> = Map.new(), added: Vec<Added> = [], verified: Vec<f64> = [] }
+
+/// A note as NOTES shows it. `midi` is the record's pitch and `di` the one the owner's guitar makes there.
+@derive(std.Json)
+pub struct TabNote {
+    id: str
+    t: f64
+    d: f64
+    midi: i64
+    amp: f64
+    string: i64
+    fret: i64
+    tech: str
+    techs: Vec<str>
+    edited: bool
+    added: bool
+    di: Option<i64> = .None
+}
+
+@derive(std.Json)
+pub struct SectionNotes {
+    from: f64
+    to: f64
+    source: str
+    mode: str
+    tuning: SongTuning
+    plan: Plan
+    shown: Vec<i64>
+    first: u64
+    notes: Vec<TabNote>
+    bars: Option<Vec<DrawnBar>> = .None // a real tab's only
+}
+
+/// Note indices in time order.
+priv fn in_time(notes: Vec<Heard>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..notes.len() { order.push(i) }
+    order.sort_by { a, b => if notes[a].t != notes[b].t { by_value(notes[a].t, notes[b].t) } else { a.cmp(b) } }
+    order
+}
+
+/// Notes grouped by attack: those that start within CHORD_GAP of the first.
+pub fn chords(notes: Vec<Heard>) -> Vec<Vec<u64>> {
+    let groups: Vec<Vec<u64>> = []
+    for i in in_time(notes) {
+        let k = groups.len()
+        if k > 0 && notes[i].t - notes[groups[k - 1][0]].t <= CHORD_GAP { groups[k - 1].push(i) } else { groups.push([i]) }
+    }
+    groups
+}
+
+/// For each note, whether it is only a louder note's harmonic: at a partial of a note sounding as it starts, and
+/// under GHOST_RATIO of its level.
+pub fn ghosts(notes: Vec<Heard>) -> Vec<bool> {
+    let order = in_time(notes)
+    let out = Vec.filled<bool>(notes.len(), false)
+    for k in 0..order.len() {
+        let x = notes[order[k]]
+        // the 39 notes before it and the 5 after
+        for r in (if k >= 39 { k - 39 } else { 0 })..std.num.min(order.len(), k + 6) {
+            let y = notes[order[r]]
+            if r == k || y.t > x.t + CHORD_GAP || y.t + y.d < x.t { continue }
+            let partial = match x.midi - y.midi { 12 | 19 | 24 | 28 | 31 | 36 => true, _ => false }
+            if partial && x.amp < GHOST_RATIO * y.amp { out[order[k]] = true }
+        }
+    }
+    out
+}
+
+/// The notes of the top line, in time order: none rings more than two semitones higher as they start, and none sits an
+/// octave under the line around it.
+pub fn top_line(notes: Vec<Heard>) -> Vec<u64> {
+    let order = in_time(notes)
+    let line: Vec<u64> = []
+    for k in 0..order.len() {
+        let x = notes[order[k]]
+        let under = false
+        for r in (if k >= 40 { k - 40 } else { 0 })..std.num.min(order.len(), k + 6) {
+            let y = notes[order[r]]
+            under = under || r != k && y.midi > x.midi + 2 && y.t <= x.t + CHORD_GAP && y.t + y.d > x.t
+        }
+        if !under { line.push(order[k]) }
+    }
+    let out: Vec<u64> = []
+    for i in line {
+        let near: Vec<i64> = []
+        for j in line { if (notes[j].t - notes[i].t).abs() <= 1.5 { near.push(notes[j].midi) } }
+        near.sort()
+        if notes[i].midi >= near[near.len() / 2] - 12 { out.push(i) }
+    }
+    out
+}
+
+/// How a tab is fingered for a rig shifted this far: "recorded" when that is the shift the record's shapes need, "mine"
+/// with no shift, "" when neither sounds right or nobody knows the shift.
+pub fn fitting_mode(plan: Plan, shift: Option<i64>) -> str {
+    let .Some(st) = shift else { return "" }
+    if st != 0 && st == plan.shift && plan.retune.is_empty() { "recorded" } else if st == 0 { "mine" } else { "" }
+}
+
+/// A transcribed note's name in the corrections: its time to the ms and its pitch.
+pub fn note_id(t: f64, midi: i64) -> str { "${fixed3(t)}:$midi" }
+
+/// A time as Python's `:.3f` writes it.
+priv fn fixed3(t: f64) -> str {
+    let ms = (round_to(t.abs(), 3) * 1000.0).round().to_i64()
+    let part = "${ms % 1000}"
+    while part.len() < 3 { part = "0$part" }
+    "${if t < 0.0 { "-" } else { "" }}${ms / 1000}.$part"
+}
+
+/// The pitch a string (1 the highest) of the owner's guitar plays at a fret.
+pub fn midi_at(string: i64, fret: i64) -> i64 { owner()[(string - 1).to_u64()] + fret }
+
+priv fn Edit.pitch(e: Edit) -> i64 { e.midi ?? midi_at(e.string ?? 1, e.fret ?? 0) }
+priv fn Added.pitch(x: Added) -> i64 { x.midi ?? midi_at(x.string, x.fret) }
+priv fn Edit.moves(e: Edit) -> bool { (e.string ?? 0) != 0 }
+
+/// The edits by these notes' ids: the same id, else the same pitch within MATCH_S, as after another transcription.
+pub fn resolve(c: Corrections, model: Vec<Heard>) -> Map<str, Edit> {
+    let out: Map<str, Edit> = Map.new()
+    for key in c.edits.keys() {
+        let parts = key.split(":")
+        if parts.len() != 2 { continue }
+        let .Some(t) = (try float(parts[0])).ok() else { continue }
+        let .Some(m) = (try int(parts[1])).ok() else { continue }
+        let best: Option<f64> = .None
+        for x in model {
+            if x.midi != m || (x.t - t).abs() > MATCH_S { continue }
+            if best is .Some(b) && (b - t).abs() <= (x.t - t).abs() { continue }
+            best = .Some(x.t)
+        }
+        if best is .Some(at) && c.edits.lookup(key) is .Some(e) { out.insert(note_id(at, m), e.clone()) }
+    }
+    out
+}
+
+/// Changes one note: its string and fret together, its technique, its pitch; or deletes it.
+pub fn edit(mut c: Corrections, id: str, change: Edit, length: Option<f64>) fails { Error } {
+    let gone = change.del ?? false
+    if id.starts_with("a") {
+        let at: Option<u64> = .None
+        for i in 0..c.added.len() { if at.is_none() && c.added[i].id == id { at = .Some(i) } }
+        let .Some(i) = at else { fail .NotATab("no added note '$id'") }
+        if gone {
+            let rest: Vec<Added> = []
+            for j in 0..c.added.len() { if j != i { rest.push(c.added[j].clone()) } }
+            c.added = rest
+            return
+        }
+        c.added[i].string = change.string ?? c.added[i].string
+        c.added[i].fret = change.fret ?? c.added[i].fret
+        c.added[i].d = length ?? c.added[i].d
+        if change.tech is .Some(x) { c.added[i].tech = x.clone() }
+        if change.midi is .Some(m) { c.added[i].midi = .Some(m) }
+        return
+    }
+    if gone {
+        c.edits.insert(id.clone(), Edit { del: .Some(true) })
+        return
+    }
+    let e = c.edits.lookup(id) ?? Edit {}
+    let out = Edit { string: change.string, fret: change.fret, tech: change.tech.clone(), midi: change.midi }
+    if out.string.is_none() { out.string = e.string }
+    if out.fret.is_none() { out.fret = e.fret }
+    if out.tech.is_none() { out.tech = e.tech.clone() }
+    if out.midi.is_none() { out.midi = e.midi }
+    c.edits.insert(id.clone(), out)
+}
+
+/// Adds a note the transcription missed, in place of one already there, and returns its id.
+pub fn add(mut c: Corrections, t: f64, string: i64, fret: i64, d: f64, tech: str, midi: Option<i64>) -> str {
+    let id = "a${fixed3(t)}:$string"
+    let rows: Vec<Added> = []
+    for x in c.added { if x.id != id { rows.push(x.clone()) } }
+    let new = Added { id: id.clone(), t: round_to(t, 3), d, string, fret, tech: tech.clone(), midi }
+    let at = rows.len()
+    for i in 0..rows.len() { if at == rows.len() && rows[i].t > new.t { at = i } }
+    let out: Vec<Added> = []
+    for i in 0..at { out.push(rows[i].clone()) }
+    out.push(new)
+    for i in at..rows.len() { out.push(rows[i].clone()) }
+    c.added = out
+    id
+}
+
+/// Marks the bar that starts at this song time as checked by ear, or not.
+pub fn set_verified(mut c: Corrections, bar_start: f64, on: bool) {
+    let key = round_to(bar_start, 2)
+    let out: Vec<f64> = []
+    for x in c.verified { if (x - key).abs() > 0.005 { out.push(x) } }
+    if on { out.push(key) }
+    out.sort_by { a, b => by_value(a, b) }
+    c.verified = out
+}
+
+pub fn is_verified(c: Corrections, bar_start: f64) -> bool {
+    for x in c.verified { if (x - bar_start).abs() <= 0.005 { return true } }
+    false
+}
+
+/// A note about to be fingered: what was heard, and the owner's edit if there is one.
+priv struct Row { heard: Heard, id: str, edit: Option<Edit>, added: bool }
+
+/// The AUTO guess's notes from `from` to `to`. `top` keeps the top line and whatever the owner touched.
+pub fn auto_notes(heard: Vec<Heard>, from: f64, to: f64, c: Corrections, top: bool, mode: str, tuning: SongTuning, plan: Plan) -> SectionNotes {
+    let model: Vec<Heard> = []
+    for x in heard { if x.t >= from - 0.001 && x.t < to { model.push(x.clone()) } }
+    let edits = resolve(c, model)
+    let ghost = ghosts(model)
+    let rows: Vec<Row> = []
+    for i in 0..model.len() {
+        let x = model[i].clone()
+        let id = note_id(x.t, x.midi)
+        let e = edits.lookup(id)
+        if e is .Some(y) {
+            if y.del ?? false { continue }
+            if y.moves() { x.midi = y.pitch() }
+        } else if ghost[i] { continue }
+        rows.push(Row { heard: x, id, edit: e, added: false })
+    }
+    for x in c.added { if x.t >= from - 0.001 && x.t < to {
+        let e = Edit { string: .Some(x.string), fret: .Some(x.fret), tech: .Some(x.tech.clone()), midi: x.midi }
+        rows.push(Row { heard: Heard { t: x.t, d: x.d, midi: x.pitch(), amp: 0.6 }, id: x.id.clone(), edit: .Some(e), added: true })
+    } }
+    let order: Vec<u64> = []
+    for i in 0..rows.len() { order.push(i) }
+    order.sort_by { a, b =>
+        let x = rows[a].heard
+        let y = rows[b].heard
+        if x.t != y.t { by_value(x.t, y.t) } else if x.midi != y.midi { x.midi.cmp(y.midi) } else { a.cmp(b) }
+    }
+    let sorted: Vec<Row> = []
+    for i in order { sorted.push(rows[i].clone()) }
+    rows = sorted
+    if top {
+        let all: Vec<Heard> = []
+        for r in rows { all.push(r.heard.clone()) }
+        let line = Vec.filled<bool>(rows.len(), false)
+        for i in top_line(all) { line[i] = true }
+        let kept: Vec<Row> = []
+        for i in 0..rows.len() { if line[i] || rows[i].edit.is_some() { kept.push(rows[i].clone()) } }
+        rows = kept
+    }
+
+    // the record's tuning only when it is known and can sound the notes heard
+    let lowest = if tuning.strings.is_empty() { 0i64 } else { tuning.strings[0] }
+    for s in tuning.strings { lowest = std.num.min(lowest, s) }
+    let under: u64 = 0
+    for r in rows { if r.heard.midi < lowest { under += 1 } }
+    let recorded = mode == "recorded" && tuning.strings != owner() && tuning.source != "assumed" && under.to_f64() <= 0.02 * rows.len().to_f64()
+    let shown = if recorded { tuning.strings.clone() } else { owner() }
+    let k = if recorded { plan.offset } else { 0 }
+
+    let notes: Vec<Heard> = []
+    let pins: Vec<Option<Fingered>> = []
+    for r in rows {
+        notes.push(r.heard.clone())
+        let pin: Option<Fingered> = .None
+        // set on this tuning, so it keeps its place
+        if r.edit is .Some(e) && e.moves() { pin = on_string(e, r.heard.midi, shown, k) }
+        pins.push(pin)
+    }
+    let spots = pinned_fingering(notes, pins, shown, [])
+    let out: Vec<TabNote> = []
+    for i in 0..rows.len() {
+        let r = rows[i]
+        let tech = if r.edit is .Some(e) { e.tech.clone() ?? "" } else { "" }
+        out.push(TabNote { id: r.id.clone(), t: r.heard.t, d: r.heard.d, midi: r.heard.midi, amp: r.heard.amp,
+            string: if spots[i] is .Some(s) { (s.string + k).to_i64() } else { 0 }, fret: if spots[i] is .Some(s) { s.fret } else { -1 },
+            techs: if tech.is_empty() { [] } else { [tech.clone()] }, tech, edited: r.edit.is_some(), added: r.added })
+    }
+    let how: str = if recorded { "recorded" } else { "mine" }
+    played(mut out, how, plan)
+    SectionNotes { from, to, source: "auto", mode: how, tuning: tuning.clone(), plan: plan.clone(), shown, first: k + 1, notes: out }
+}
+
+/// Where the owner put a note, on the tuning shown: none when that place no longer plays its pitch.
+priv fn on_string(e: Edit, midi: i64, shown: Vec<i64>, offset: u64) -> Option<Fingered> {
+    let s = (e.string ?? 0) - offset.to_i64()
+    let f = e.fret ?? 0
+    if s >= 1 && s <= shown.len().to_i64() && shown[(s - 1).to_u64()] + f == midi { .Some(Fingered { string: s.to_u64(), fret: f }) } else { .None }
+}
+
+/// The pitch the owner's guitar makes at each note's place, with the plan's retuned strings when played as recorded.
+priv fn played(mut notes: Vec<TabNote>, mode: str, plan: Plan) {
+    let tuned = owner()
+    if mode == "recorded" { for r in plan.retune { tuned[r.string - 1] = r.to_midi } }
+    for x in mut notes {
+        x.di = if x.string >= 1 && x.string <= tuned.len().to_i64() { .Some(tuned[(x.string - 1).to_u64()] + x.fret) } else { .None }
+    }
+}
+
+/// A real tab's notes and drawn bars from `from` to `to`, with the owner's edits on both.
+pub fn tab_notes(tab: Tab, al: Alignment, from: f64, to: f64, c: Corrections, mine: bool, tuning: SongTuning, plan: Plan) -> SectionNotes {
+    let sc = section_score(from, to, tab, al, mine, owner())
+    let k = sc.offset
+    let keep: Vec<TabNote> = []
+    let by_id: Map<str, u64> = Map.new()
+    for x in sc.notes {
+        if x.t < from - 0.001 || x.t >= to { continue }
+        let n = TabNote { id: x.id.clone(), t: x.t, d: x.d, midi: x.midi, amp: 0.8, string: x.string, fret: x.fret, tech: x.tech.clone(),
+            techs: x.techs.clone(), edited: false, added: false }
+        if c.edits.lookup(x.id) is .Some(e) {
+            if e.del ?? false { continue }
+            n.edited = true
+            if e.moves() {
+                n.midi = e.pitch()
+                if on_string(e, n.midi, sc.tuning, k) is .Some(s) {
+                    n.string = (s.string + k).to_i64()
+                    n.fret = s.fret
+                } else { move_near(mut n, sc.tuning, k) }
+            }
+            if e.tech is .Some(tech) {
+                n.tech = tech.clone()
+                n.techs = if tech.is_empty() { [] } else { [tech.clone()] }
+            }
+        }
+        by_id.insert(n.id.clone(), keep.len())
+        keep.push(n)
+    }
+    let bars = sc.bars.clone()
+    for bar in mut bars { for beat in mut bar.beats {
+        let notes: Vec<DrawnNote> = []
+        for n in beat.notes.clone() {
+            let m = n.clone()
+            let e = c.edits.lookup(n.id) ?? Edit {}
+            if by_id.lookup(n.id) is .Some(i) {
+                m.s = keep[i].string
+                m.f = keep[i].fret
+                m.edited = .Some(keep[i].edited)
+                if e.tech.is_some() { m.techs = keep[i].techs.clone() }
+            } else if e.del ?? false { continue }
+            notes.push(m)
+        }
+        beat.rest = beat.rest && notes.is_empty()
+        beat.notes = notes
+    } }
+    for x in c.added { if x.t >= from - 0.001 && x.t < to {
+        keep.push(TabNote { id: x.id.clone(), t: x.t, d: x.d, midi: x.pitch(), amp: 0.6, string: x.string, fret: x.fret, tech: x.tech.clone(),
+            techs: if x.tech.is_empty() { [] } else { [x.tech.clone()] }, edited: true, added: true })
+    } }
+    let order: Vec<u64> = []
+    for i in 0..keep.len() { order.push(i) }
+    order.sort_by { a, b =>
+        if keep[a].t != keep[b].t { by_value(keep[a].t, keep[b].t) } else if keep[a].string != keep[b].string { keep[b].string.cmp(keep[a].string) } else { a.cmp(b) }
+    }
+    let notes: Vec<TabNote> = []
+    for i in order { notes.push(keep[i].clone()) }
+    for x in notes { if x.added { draw_added(mut bars, x, k) } }
+    played(mut notes, sc.mode, plan)
+    SectionNotes { from, to, source: "file", mode: sc.mode.clone(), tuning: tuning.clone(), plan: plan.clone(), shown: sc.tuning.clone(), first: k + 1,
+        notes, bars: .Some(bars) }
+}
+
+/// Puts a note on the string that plays its pitch nearest the one it was on.
+priv fn move_near(mut n: TabNote, shown: Vec<i64>, offset: u64) {
+    let was = n.string
+    n.string = 0
+    n.fret = -1
+    for i in 0..shown.len() {
+        let f = n.midi - shown[i]
+        let s = (i + 1 + offset).to_i64()
+        if f >= 0 && f <= FRETS && (n.fret < 0 || (s - was).abs() < (n.string - was).abs()) {
+            n.string = s
+            n.fret = f
+        }
+    }
+}
+
+/// Draws an added note: on the beat it falls on, else as a beat of its own.
+priv fn draw_added(mut bars: Vec<DrawnBar>, x: TabNote, offset: u64) {
+    for bar in mut bars {
+        if x.t < bar.t0 - 1e-3 || x.t >= bar.t1 { continue }
+        let n = DrawnNote { id: x.id.clone(), s: x.string, rs: x.string - offset.to_i64(), f: x.fret, tie: false, techs: x.techs.clone(), bend: 0.0,
+            midi: .Some(x.midi), edited: .Some(true), added: .Some(true) }
+        let near: u64 = 0
+        for i in 1..bar.beats.len() { if (bar.beats[i].t - x.t).abs() < (bar.beats[near].t - x.t).abs() { near = i } }
+        if !bar.beats.is_empty() && (bar.beats[near].t - x.t).abs() <= 0.06 {
+            let notes: Vec<DrawnNote> = []
+            for m in bar.beats[near].notes.clone() { if m.s != n.s { notes.push(m.clone()) } }
+            notes.push(n)
+            bar.beats[near].notes = notes
+            bar.beats[near].rest = false
+        } else {
+            let span = bar.t1 - bar.t0
+            let at = (x.t - bar.t0) / (if span == 0.0 { 1.0 } else { span })
+            bar.beats.push(DrawnBeat { x: round_to(at, 5), q: at * 4.0, t: x.t, value: 16, dots: 0, tup: 0, rest: false, grace: false, voice: 2,
+                techs: [], notes: [n], g: -1 })
+            sort_by_x(mut bar.beats)
+        }
+        return
+    }
+}
+
+/// The Section as text, a column per `step` seconds and `per_line` columns to a line.
+pub fn notes_ascii(sn: SectionNotes, per_line: u64, step: f64) -> str {
+    let names = ["e", "B", "G", "D", "A", "E", "B"]
+    let cols = ((sn.to - sn.from) / step).to_u64() + 1
+    let grid: Vec<Vec<str>> = []
+    for _ in names { grid.push(Vec.filled<str>(cols, "-")) }
+    for x in sn.notes { if x.string > 0 {
+        // a note just before the start counts from the start
+        let c = if x.t > sn.from { ((x.t - sn.from) / step).to_u64() } else { 0 }
+        let text = "${x.fret}"
+        for i in 0..text.len() { if c + i < cols { grid[(x.string - 1).to_u64()][c + i] = text[i..i + 1].clone() } }
+    } }
+    let out = ""
+    let at: u64 = 0
+    while at < cols {
+        for r in 0..names.len() {
+            let line = "${names[r]}|"
+            for i in at..std.num.min(cols, at + per_line) { line.push(grid[r][i]) }
+            line.push("|")
+            out.push("$line\n")
+        }
+        at += per_line
+        if at < cols { out.push("\n") }
+    }
+    out
+}

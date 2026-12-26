@@ -71,33 +71,43 @@ pub fn state_for(mut j: presets.Json, rig: u64, base: [u8], root: presets.Node) 
 
 pub struct NoRender { why: str }
 
-/// A run's settings: the host program, its patience, and where a WAV of the render goes ("" is nowhere).
+/// A run's settings: the host program, its patience, and where its files go.
 pub struct Studio { host: str, folder: str, base: Vec<u8>, load_timeout: str, works: presets.cli.Works }
+
+/// A preset ready for the host: the command that plays it, and what the rig adds afterwards.
+pub struct Job { rig: u64, at: str, play: std.sys.Command, stages: Vec<presets.Stage>, t_build: f64 }
 
 priv fn seconds(from: u64, to: u64) -> f64 { presets.round_to((to - from).to_f64() / 1000000000.0, 2) }
 
-/// Renders a preset and measures it, as an object of `j`.
+/// The one input all hosts of a run play.
+pub fn Studio.input(s: Studio) -> str needs { std.sys.Process } { "${s.folder}/host-${std.sys.Process.pid()}.in" }
+
+/// Builds a preset and writes its state for the host.
 ///
 /// The host is a program: `HOST STATE IN OUT BLOCKS SETTLE TIMEOUT`. It loads TONE3000 with the T3KB file STATE, waits up to
 /// TIMEOUT seconds for BLOCKS models and IRs, plays SETTLE samples of silence, then the mono 32-bit floats of IN to both
 /// inputs in blocks of 256, and writes both outputs, interleaved, to OUT. It prints {"loaded": true, "load_errors": []}.
-pub fn render(mut j: presets.Json, rig: u64, p: presets.cli.Places, s: Studio, take: Take, wav: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit, presets.BadPreset, NoRender } {
+/// Several run at once, so each keeps its own log and settings folder.
+pub fn prepare(mut j: presets.Json, rig: u64, p: presets.cli.Places, s: Studio, exact: bool, n: u64) -> Job needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit, presets.BadPreset } {
     let t0 = std.sys.Clock.now()
-    let made = presets.cli.made(mut j, rig, p, s.works)?
+    let made = presets.cli.assembled(mut j, rig, p, s.works)?
     let state = state_for(mut j, rig, s.base, made.root)?
-    let t1 = std.sys.Clock.now()
     let blocks: u64 = 0
     for side in ["left", "right"] { for b in presets.chain_of(j, rig, side) { if j.text(b, "type") != "insert" { blocks += 1 } } }
     for st in made.stages { blocks -= std.num.min(blocks, st.labels.len()) }
-    let at = "${s.folder}/host-${std.sys.Process.pid()}"
+    let at = "${s.folder}/host-${std.sys.Process.pid()}-$n"
     std.sys.Fs.write("$at.state", state)?
-    std.sys.Fs.write("$at.in", f32_bytes(take.x))?
     let c = std.sys.command("nice")
-    c.args = ["-n", "19", s.host.clone(), "$at.state", "$at.in", "$at.out", "$blocks", if take.exact { "24000" } else { "0" }, s.load_timeout.clone()]
-    let out = std.sys.Process.run_status(c)?
+    c.args = ["-n", "19", s.host.clone(), "$at.state", s.input(), "$at.out", "$blocks", if exact { "24000" } else { "0" }, s.load_timeout.clone()]
+    Job { rig, at, play: c, stages: made.stages, t_build: seconds(t0, std.sys.Clock.now()) }
+}
+
+/// Measures what the host played, as an object of `j`, and clears its files.
+pub fn finish(mut j: presets.Json, job: Job, out: std.sys.Output, take: Take, wav: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, NoRender } {
+    let rig = job.rig
     let raw: Vec<u8> = []
-    if out.status is .Code(0) { raw = std.sys.Fs.read("$at.out") catch { std.sys.IoError { .. } => [] } }
-    for end in ["state", "in", "out"] { if std.sys.Fs.exists("$at.$end")? { std.sys.Fs.remove("$at.$end")? } }
+    if out.status is .Code(0) { raw = std.sys.Fs.read("${job.at}.out") catch { std.sys.IoError { .. } => [] } }
+    for end in ["state", "out"] { if std.sys.Fs.exists("${job.at}.$end")? { std.sys.Fs.remove("${job.at}.$end")? } }
     if raw.len() != take.x.len() * 8 { fail NoRender { why: "the host gave no sound: ${out.stderr.trim()}" } }
     let said = j.parse(out.stdout)?
     let t2 = std.sys.Clock.now()
@@ -106,7 +116,7 @@ pub fn render(mut j: presets.Json, rig: u64, p: presets.cli.Places, s: Studio, t
         y.left.push(float_at(raw, i * 8))
         y.right.push(float_at(raw, i * 8 + 4))
     }
-    presets.bench.daw_tails(mut y, made.stages)
+    presets.bench.daw_tails(mut y, job.stages)
     let daw = j.get(rig, "daw")
     presets.bench.high_cut(mut y, if daw is .Some(d) { j.number(d, "hicut_hz", .F(0.0)).f() } else { 0.0 })
     let heard = cut(y, take)
@@ -136,11 +146,12 @@ pub fn render(mut j: presets.Json, rig: u64, p: presets.cli.Places, s: Studio, t
     j.set_bool(o, "loaded", j.truthy(said, "loaded"))
     let errors = j.list(j.kids(j.get(said, "load_errors") ?? volume))
     j.set(o, "load_errors", errors)
-    let end = std.sys.Clock.now()
-    j.set_num(o, "t_build", .F(seconds(t0, t1)))
-    j.set_num(o, "t_load", .F(seconds(t1, t2)))
-    j.set_num(o, "t_render", .F(seconds(t2, end)))
-    j.set_num(o, "t_total", .F(seconds(t0, end)))
+    let t_load = presets.round_to(out.elapsed_ms.to_f64() / 1000.0, 2)
+    let t_render = seconds(t2, std.sys.Clock.now())
+    j.set_num(o, "t_build", .F(job.t_build))
+    j.set_num(o, "t_load", .F(t_load))
+    j.set_num(o, "t_render", .F(t_render))
+    j.set_num(o, "t_total", .F(presets.round_to(job.t_build + t_load + t_render, 2)))
     if !wav.is_empty() { std.sys.Fs.write_atomic(wav, float_wav(y))? }
     o
 }

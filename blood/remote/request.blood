@@ -1,0 +1,190 @@
+/// The phone page's requests: what a head says, who may come in, and which bytes were asked for.
+/// Ported from guitarmood/src/guitarmood/remote.py and the part of Python's http.server it stands on.
+namespace remote
+
+/// A request's head. `length` is the Content-Length as it was sent.
+@derive(std.Eq, std.Show)
+pub struct Request {
+    pub method: str
+    pub path: str
+    pub query: str
+    pub token: str = ""
+    pub range: Option<str> = .None
+    pub length: str = ""
+    pub chunked: bool = false
+    pub keep: bool = false
+    pub expects: bool = false
+}
+
+/// A head that gets no further, and the status that says so.
+@derive(std.Eq, std.Show)
+pub struct Refused {
+    pub code: u64
+    pub why: str
+}
+
+/// Lines in a head, the first one counted.
+pub const MAX_HEADERS: u64 = 100
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn digits(s: str) -> bool {
+    for i in 0..s.len() { if !is_digit(s.byte(i)) { return false } }
+    !s.is_empty()
+}
+
+/// Digits as a number. One too big for 64 bits is the biggest there is: it's past the end of any file.
+priv fn number(s: str) -> u64 { std.text.parse_u64(s) ?? 18446744073709551615 }
+
+priv fn after(s: str, prefix: str) -> Option<str> { if s.starts_with(prefix) { .Some(s[prefix.len()..s.len()].clone()) } else { .None } }
+
+priv fn version(word: str) -> (u64, u64) fails { Refused } {
+    let bad = Refused { code: 400, why: "Bad request version" }
+    let .Some(rest) = after(word, "HTTP/") else { fail bad }
+    let parts = rest.split(".")
+    if parts.len() != 2 || !digits(parts[0]) || !digits(parts[1]) || parts[0].len() > 10 || parts[1].len() > 10 { fail bad }
+    (number(parts[0]), number(parts[1]))
+}
+
+/// The path and the query of a request target.
+pub fn split_target(target: str) -> (str, str) {
+    let t = target.clone()
+    if t.starts_with("//") {
+        t = "/${t[std.text.skip_bytes(t, 0, |b| b == '/')..t.len()]}"
+    } else {
+        for scheme in ["http://", "https://"] {
+            if t.starts_with(scheme) {
+                let from = scheme.len()
+                let end = t.len()
+                for i in from..t.len() {
+                    let b = t.byte(i)
+                    if b == '/' || b == '?' || b == '#' {
+                        end = i
+                        break
+                    }
+                }
+                t = t[end..t.len()].clone()
+                break
+            }
+        }
+    }
+    let cut = std.text.find(t, "#") ?? t.len()
+    t = t[0..cut].clone()
+    let q = std.text.find(t, "?") ?? t.len()
+    if q == t.len() { (t, "") } else { (t[0..q].clone(), t[q + 1..t.len()].clone()) }
+}
+
+/// Reads a head: the request line and the headers, without the empty line that ends them.
+pub fn parse_head(head: str) -> Request fails { Refused } {
+    let lines = head.split("\n")
+    let words: Vec<str> = []
+    for w in lines[0].replace("\t", " ").replace("\r", " ").split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if words.len() != 3 { fail Refused { code: 400, why: "Bad request syntax" } }
+    let (major, minor) = version(words[2])?
+    if major >= 2 { fail Refused { code: 505, why: "Invalid HTTP version" } }
+    let (path, query) = split_target(words[1])
+    let r = Request { method: words[0].clone(), path: path, query: query, keep: major == 1 && minor >= 1 }
+    if lines.len() > MAX_HEADERS { fail Refused { code: 431, why: "Too many headers" } }
+    let seen: Vec<str> = []
+    for i in 1..lines.len() {
+        let line = lines[i].trim_bytes(|b| b == '\r')
+        let colon = std.text.find(line, ":") ?? 0
+        // Python's reader stops at such a line and goes on without the rest. Refusing it is stricter.
+        if colon == 0 || std.text.skip_bytes(line, 0, |b| b > ' ' && b < 127 && b != ':') != colon {
+            fail Refused { code: 400, why: "Bad header" }
+        }
+        let name = std.text.ascii_lower_str(line[0..colon].clone())
+        if seen.contains(name) { continue }
+        seen.push(name.clone())
+        let from = std.text.skip_bytes(line, colon + 1, |b| b == ' ' || b == '\t')
+        let value = line[from..line.len()].clone()
+        match name {
+            "x-token" => { r.token = value }
+            "range" => { r.range = .Some(value) }
+            "content-length" => { r.length = value }
+            "transfer-encoding" => { r.chunked = true }
+            "connection" => {
+                let v = std.text.ascii_lower_str(value)
+                if v == "close" { r.keep = false } else if v == "keep-alive" && major == 1 { r.keep = true }
+            }
+            "expect" => { r.expects = std.text.ascii_lower_str(value) == "100-continue" && major == 1 && minor >= 1 }
+            _ => {}
+        }
+    }
+    if r.method != "GET" && r.method != "HEAD" && r.method != "POST" {
+        fail Refused { code: 501, why: "Unsupported method" }
+    }
+    r
+}
+
+/// The token a request brings: the address's first `t` that isn't empty, or else its X-Token header.
+pub fn given_token(r: Request) -> str {
+    for field in r.query.split("&") {
+        let eq = std.text.find(field, "=") ?? field.len()
+        if eq + 1 >= field.len() { continue }
+        let name = ""
+        std.enc.push_percent_decode_form_lossy(mut name, field[0..eq])
+        if name == "t" {
+            let value = ""
+            std.enc.push_percent_decode_form_lossy(mut value, field[eq + 1..field.len()])
+            return value
+        }
+    }
+    r.token.clone()
+}
+
+/// Whether `given` is the token. An empty one never is. Takes as long for a near miss as for a far one.
+pub fn allowed(token: str, given: str) -> bool {
+    if token.is_empty() || given.is_empty() { return false }
+    std.crypto.ct_eq(std.bytes.of_str(token).view_of(), std.bytes.of_str(given).view_of())
+}
+
+/// The first and last byte a Range header asks for, or None when it names none this file has.
+pub fn byte_range(header: str, size: u64) -> Option<(u64, u64)> {
+    let h = header.trim()
+    let .Some(rest) = after(h, "bytes=") else { return .None }
+    let dash = std.text.find(rest, "-") ?? rest.len()
+    if size == 0 || dash == rest.len() { return .None }
+    let a = rest[0..dash].clone()
+    let b = rest[dash + 1..rest.len()].clone()
+    if (!a.is_empty() && !digits(a)) || (!b.is_empty() && !digits(b)) || (a.is_empty() && b.is_empty()) { return .None }
+    if a.is_empty() {
+        let n = number(b)
+        if n == 0 { return .None }
+        return .Some((if n >= size { 0 } else { size - n }, size - 1))
+    }
+    let start = number(a)
+    let end = if b.is_empty() { size - 1 } else { let e = number(b); if e < size - 1 { e } else { size - 1 } }
+    if start <= end { .Some((start, end)) } else { .None }
+}
+
+/// A Content-Length as Python's int() takes it. None for anything else, a negative one too.
+pub fn body_length(text: str) -> Option<u64> {
+    let t = text.trim()
+    if t.is_empty() { return if text.is_empty() { .Some(0) } else { .None } }
+    let d = if t.byte(0) == '+' { t[1..t.len()].clone() } else { t.clone() }
+    if digits(d) { .Some(number(d)) } else { .None }
+}
+
+/// The phone's action as one line of JSON for GuitarMood. None when the body isn't a JSON object.
+pub fn action_line(body: [u8]) -> Option<str> {
+    if body.len == 0 { return .Some("{\"action\": \"\", \"arg\": \"\"}") }
+    let doc = try { std.json.Doc.parse_bytes(body)? } catch { std.json.Bad { .. } => { return .None } }
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    let action = "\"\""
+    let arg = "\"\""
+    let fields = root.fields()
+    while fields.next(root) is .Some(f) {
+        if f.key_eq("action") { action = f.value.encode() }
+        if f.key_eq("arg") { arg = f.value.encode() }
+    }
+    .Some("{\"action\": $action, \"arg\": $arg}")
+}
+
+/// A Take's id: twelve hex digits. Nothing else is ever asked for by name.
+pub fn is_take_id(s: str) -> bool {
+    if s.len() != 12 { return false }
+    for i in 0..12 { let b = s.byte(i); if !is_digit(b) && !(b >= 'a' && b <= 'f') { return false } }
+    true
+}
