@@ -240,6 +240,12 @@ test "only the owner's press moves the pitch: keys and buttons settle into one r
     let _ = s.begin()
     // a preset, a Section's own pitch, and every line a rig says
     for x in ["event 0,2|pc 0 5;cc 0 81 127", "pitch -1 Example", "event -|pc 0 9", "sound 5 0 2 -3 Example", "missing Example"] { assert tunes(s.router_said(x)) == 0 }
+    assert s.toast == "Example: its sound isn't on the board now"
+    // a Section whose record is tuned lower: said, never done
+    assert tunes(s.router_said("pitch -1 Example")) == 0
+    assert s.toast == "Example: its sound isn't on the board now. The record is 1 semitone down: set it with the pitch buttons"
+    s.toast = ""
+    assert s.router_said("pitch 0 Example").is_empty() && s.toast == ""
     assert s.nav.pending is .None
     let mine: Vec<Work> = []
     for _ in 0..3u64 { for w in on(mut s, .Nav { msg: .Key { key: "[" } }) { mine.push(w.clone()) } }

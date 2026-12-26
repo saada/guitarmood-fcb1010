@@ -86,7 +86,7 @@ pub fn whole(x: f64) -> i64 { drawing.round(x).to_i64() }
 pub fn big<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, w: f64, h: f64, most: f64, color: drawing.Rgba, middle: bool = false) {
     let px = drawing.fit_px(kit.chars(words), w - 4.0, h, most, t.ui.body, kit.ADVANCE, kit.LINE)
     let st = v.style(ui.Style { color: .Some(kit.color(color)), font: kit.Ink { px: px, color: color, bold: true, align: if middle { .Center } else { .Left } }.font() })
-    v.text_box(key, words, kit.pt(w), kit.pt(drawing.round(px * kit.LINE)), st)
+    v.text_box(key, drawing.joined(words), kit.pt(w), kit.pt(drawing.round(px * kit.LINE)), st)
 }
 
 /// `-` slower, `=` or `+` faster, `l` the loop on or off, `p` play or stop.

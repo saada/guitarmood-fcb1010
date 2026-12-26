@@ -17,10 +17,11 @@ pub fn px(t: drawing.Theme, r: Role) -> f64 {
 pub fn say<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, role: Role, color: drawing.Rgba, bold: bool = false) {
     if words == "" { return }
     let st = v.style(ui.Style { color: .Some(kit.color(color)), font: Ink { px: px(t, role), color: color, bold: bold }.font() })
-    v.text_box(key, words, .Fill, .Hug, st)
+    v.text_box(key, drawing.joined(words), .Fill, .Hug, st)
 }
 /// Words exactly as wide as they are, on one line.
 pub fn word<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, role: Role, color: drawing.Rgba, bold: bool = false) {
+    let words = drawing.joined(words)
     let st = v.style(ui.Style { color: .Some(kit.color(color)), font: Ink { px: px(t, role), color: color, bold: bold }.font() })
     v.text_box(key, words, pt(ink_width(words, px(t, role)) + 2.0), .Hug, st)
 }
@@ -45,6 +46,7 @@ pub fn button_width(t: drawing.Theme, label: str, small: bool = false) -> f64 {
 
 /// Tonal; filled when `primary`; edged when `on`; faint and dead when `off`.
 pub fn button<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, b: Btn, move msg: Msg) {
+    let label = drawing.joined(label)
     let u = t.ui
     let primary = b.primary && !b.off  // dark words on a dimmed face can't be read
     let base = t.c.lighter  // the lightest face a button stands on, so it shows on every one

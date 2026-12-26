@@ -445,6 +445,15 @@ fn Screen.look(mut s: Screen) {
 
 /// `event BANK,SW|pc 0 5;cc 0 81 127`: a burst the router has played (router/README.md, "News").
 pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
+    if line.starts_with("missing ") { return [s.say("${line[8..]}: its sound isn't on the board now")] }
+    // A Section starts whose record is tuned another way than the rig. A note only: the pitch is the owner's one setting (D124, D138)
+    if line.starts_with("pitch ") {
+        let w = line[6..].split_once(" ") ?? return []
+        let note = applogic.gig_screen.record_note(std.text.parse_i64(w.before) ?? 0, s.rooms.pitch.st)
+        if note == "" { return [] }
+        // its sound isn't on the board: said just before, and kept
+        return [s.say(if s.toast.starts_with("${w.after}: its sound") { "${s.toast}. $note" } else { note })]
+    }
     if !line.starts_with("event ") { return [] }
     let cut = line[6..].split_once("|") ?? return []
     let held = std.mem.replace(mut s.here.desk, .None)
