@@ -345,5 +345,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"  # not a default: the owner's shell exports wayland
     main(sys.argv[1:])

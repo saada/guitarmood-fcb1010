@@ -8,7 +8,6 @@ Rectangle {
     required property var c
     required property real u
     required property string fontFamily
-    property bool showLabel: true   // unused since D119 (the drawing says what it is); ModeBar still passes it
     signal clicked()
 
     readonly property var cur: guitars ? guitars.current : null

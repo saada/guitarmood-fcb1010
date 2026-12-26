@@ -114,12 +114,23 @@ def render(panel, env_extra, sizes, renders, base, scale=1, timeout_per=6.0, src
     if os.path.exists("/usr/bin/chrt"):
         cmd = ["chrt", "-i", "0", "nice", "-n", "19", *cmd]  # the owner may be playing (D66)
     try:
-        subprocess.run(cmd, cwd=GM, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-                       timeout=40 + timeout_per * len(sizes))
-    except subprocess.TimeoutExpired:
-        pass  # subprocess.run kills it; what was dumped stays
+        said = subprocess.run(cmd, cwd=GM, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False,
+                              timeout=40 + timeout_per * len(sizes)).stderr
+    except subprocess.TimeoutExpired as e:
+        said = e.stderr  # subprocess.run kills it; what was dumped stays
+    broken = qml_errors((said or b"").decode(errors="replace"))
+    if broken:
+        (renders / f"{panel}.qmlerr").write_text("\n".join(broken))
     suffix = "" if scale == 1 else f"@{scale:g}x"
     return [renders / f"{panel}@{w}x{h}{suffix}.json" for w, h in sizes]
+
+
+def qml_errors(said):
+    """The lines of a run's stderr that mean a screen didn't load: it then draws nothing, and nothing has no
+    layout faults (TONE scored 100 that way, D119)."""
+    return [x for x in dict.fromkeys(said.splitlines())
+            if ".qml:" in x and any(w in x for w in ("is not a type", "unavailable", "Cannot assign", "Syntax error", "Expected token",
+                                                      "is not installed", "Duplicate", "non-existent property"))]
 
 
 def lint_file(path):
@@ -134,6 +145,10 @@ def lint_file(path):
         return [f], {"panel": panel, "size": size, "png": None, "window": None}
     dump = json.loads(path.read_text())
     found = lint.check(dump, panel, size)
+    broken = path.parent / f"{panel}.qmlerr"
+    if broken.exists():
+        found.append({"panel": panel, "size": size, "rule": "qml-error", "severity": lint.HARD, "label": "", "type": "",
+                      "name": "", "x": 0, "y": 0, "w": 0, "h": 0, "within": "", "detail": broken.read_text()[:300]})
     return found, {"panel": panel, "size": size, "png": path.with_suffix(".png"), "window": dump["window"]}
 
 
@@ -226,7 +241,7 @@ def contact_sheet(panel, recs, path, cell=520, cols=4):
     from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter, QPen
 
     if QGuiApplication.instance() is None:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"  # set, not a default: the owner's shell exports wayland
         contact_sheet._app = QGuiApplication([])
     path.parent.mkdir(parents=True, exist_ok=True)
     cells = []
