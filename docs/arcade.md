@@ -1,5 +1,7 @@
 # The arcade pass (D119): what every agent on it shares
 
+**History.** Written when the rig was Python, QML and Rust; the files it names are at commit `137b513`. What's true now: AGENTS.md, README.md, docs/rigd.md.
+
 The owner: "Make the layout feel like a video game. With animations and effects." Before it: "If you can make it feel like
 rocksmith then yes", "Make it intuitive. Easy to use. Dumb proof", and the /impeccable polish rules. Our own look and names,
 never another game's art, names or sounds.

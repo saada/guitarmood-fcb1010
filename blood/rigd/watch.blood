@@ -93,8 +93,8 @@ priv fn stage(at: u64) -> str {
     }
 }
 
-/// The last resort: a stop that isn't done 3 s after the sound went silent ends here, whatever it waits for. With 0, and without its
-/// note (asked_to_stop), so the next start is this build's again. systemd would end it after 8 s, as a failure.
+/// The last resort: a stop that isn't done 3 s after the sound went silent ends here, whatever it waits for. With 0:
+/// systemd would end it after 8 s, as a failure.
 priv fn last_resort(at: u64, over: std.sync.WaitFlag, leftovers: Vec<str>) needs { End, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let looks = 0u32
     while !over.is_set() {

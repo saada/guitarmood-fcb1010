@@ -706,7 +706,7 @@ FCB1010 ──ch16 address──► FCB Router ──the layout──► rigd's 
 ```
 
 The router runs whenever the rig is up: inside GuitarMood, or inside the
-`qtractor-rig-helper` unit that `guitarmood rig up` starts (never both: GuitarMood stops the
+`rig-helper` unit that `guitarmood rig up` starts (never both: GuitarMood stops the
 unit when it joins). It connects itself (FCB → router → rigd) and drops any direct
 FCB → rigd link, so nothing arrives twice. If no router runs, GuitarMood's footer says
 **FCB ROUTER DOWN** in red. It adds about 0.06 ms (experiments D21).

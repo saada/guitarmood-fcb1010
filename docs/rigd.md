@@ -1,10 +1,8 @@
 # rigd: the rig's audio host
 
-Qtractor runs the three TONE3000 instances one after another in one realtime thread (experiments D25).
-`rigd` makes each instance its own audio client, so PipeWire runs them on separate cores in the
-same cycle (D82). It loads `~/.clap/TONE3000.clap` natively, with the same state blobs Qtractor's
-session carries, and the session's LV2 plugins through lilv, with their port values and MIDI bindings
-read from the generated session (D84):
+`rigd` runs each of the three TONE3000 instances as an audio client of its own, so PipeWire runs them on separate cores in the
+same cycle (D82). It loads `~/.clap/TONE3000.clap` natively and the LV2 plugins through lilv. `guitarmood rig up` makes its config from `rigs/`
+(`blood/pedal/session.blood`, `export.blood`): the state blobs, the plugins' port values and their MIDI bindings.
 
 ```
 guitar → rigd-front   gate, guitar match, whammy (once, as the Heavy track's front end)
@@ -14,31 +12,21 @@ guitar → rigd-front   gate, guitar match, whammy (once, as the Heavy track's f
        → rigd-bus     (effects section, if configured) compressor, volume (EXP B), x42 dpl limiter → outputs
 ```
 
-It covers the whole audio path, and it stands in for Qtractor everywhere the rig talks to it (D85):
-- MIDI comes in on the ALSA sequencer port `rigd:FCB`, where the FCB router connects and
-  GuitarMood and `guitarmood rig` send, as they did to Qtractor's FCB bus.
-- MMC records a take as Qtractor's armed tracks did. The take is three float WAVs in
-  `~/Music/fcb-rig/`, named the way Qtractor named them: `rig-Rig_Print-N.wav` (the bus, stereo),
-  `rig-DI-N.wav` (the guitar, mono) and `rig-Record_Print-N.wav` (Practice's player, stereo, into
-  `rigd-bus:print_l/r`). The three parts are sample-aligned.
-- `~/Music/fcb-rig/rigd/state.json` says which session plugins and inserts are on, and whether it's
-  recording. GuitarMood reads it when it joins a running rigd, where it asked Qtractor to save its session.
+- MIDI comes in on the ALSA sequencer port `rigd:FCB`, where the router connects and GuitarMood and `guitarmood rig send` send.
+- MMC records a take: three float WAVs in `~/Music/fcb-rig/`, `rig-Rig_Print-N.wav` (the bus, stereo), `rig-DI-N.wav` (the guitar, mono) and
+  `rig-Record_Print-N.wav` (Practice's player, stereo, into `rigd-bus:print_l/r`). They're sample-aligned.
+- `~/Music/fcb-rig/rigd/state.json` says which plugins and inserts are on, and whether it's recording. GuitarMood reads it when it joins a running rigd.
+- `~/Music/fcb-rig/rigd/ears.sock` (named in state.json as `ears`): GuitarMood's live judge and tuner hear the guitar here, from the samples
+  rigd-front already has (D112). The onset detector and the tuner's estimator are `blood/dsp`'s, the same ones the judge scores with. The tap writes
+  a lock-free ring only while someone listens, and the detection runs on an idle-class thread, so it never takes a core from the audio threads.
 
-- `~/Music/fcb-rig/rigd/ears.sock` (named in state.json as `ears`): GuitarMood's live judge and tuner hear the
-  guitar here, from the samples rigd-front already has (D112). The live judge's onset detector
-  and the tuner's estimator are `blood/dsp`'s, the same ones the judge scores with. The tap writes a lock-free ring only while
-  someone listens, and the detection runs on an idle-class thread, so it never takes a core from the audio threads.
-  Without the socket (Qtractor, an older rigd, `RIG_EARS=0`) GuitarMood uses its own capture, as before.
+## Starting and stopping it
+rigd is the only host. GuitarMood starts it when it opens and stops it when it closes; `guitarmood rig up` and `down` do the same by hand. `up` writes the
+config, builds `blood/out/rigd` if the source moved on, and starts the `rigd` user unit (`journalctl --user -u rigd`).
 
-## Choosing it
-rigd is the rig's host since D87, and since December 2026 the one in Blood (experiments D135). `RIG_HOST` in the environment, else
-`~/Music/fcb-rig/host`, else rigd. With the rig down (GuitarMood closed):
-```
-guitarmood rig host qtractor   # Qtractor hosts the session instead; host rigd (back); host (show)
-```
-`guitarmood rig up/down/record/stop`, GuitarMood and the router use the chosen host. `up` builds the session, writes rigd's config from it,
-builds `blood/out/rigd` if the source moved on, and starts the `rigd` user unit (`journalctl --user -u rigd`). systemd starts it again when it dies,
-three times in five minutes at most.
+**When it dies**, systemd starts it again after a second, three times in five minutes at most. GuitarMood starts a router that ended again itself. The board says so in red,
+and what to do when it can't stay up: close GuitarMood, run `blood/update`, open it again (D154). Nothing from a failed run stops the next start: opening
+GuitarMood again always tries afresh. A rigd that doesn't build leaves the last one playing.
 
 A stop that isn't done after 3 s says in the log where it stood and ends by itself (D151), so systemd's 8 s are only the outer limit.
 
@@ -49,8 +37,8 @@ blood/out/rigd run ~/Music/fcb-rig/rigd/config.json [--silent] [-v]
 guitarmood rigsim "Maiden Heavy"       # a preset's level and bands, offline
 blood/check-all rigd host rigfx dsp ear
 ```
-Run it with `PIPEWIRE_QUANTUM=512/48000` like the rig, and only when Qtractor is down, because both
-take the guitar input. `RIG_QUANTUM=256` at `up` tries another quantum. `--silent` leaves the outputs unlinked, for a bench with nobody playing.
+Run it with `PIPEWIRE_QUANTUM=512/48000` like the rig, and only when no other rigd runs, because both take the guitar input. `RIG_QUANTUM=256` at `up` tries
+another quantum. `--silent` leaves the outputs unlinked, for a bench with nobody playing.
 
 The guitar comes from the Scarlett's raw capture channel (`Scarlett 2i2 3rd Gen 0:capture_AUX1`),
 not the "Input 2" source PipeWire shows: that source is a UCM split, a loopback one quantum behind
@@ -107,7 +95,7 @@ The config's `fx` comes from the `"fx"` object of each `rigs/*.json` that has on
 | `delay` | `on`, `type` (`digital`, `tape`, `bbd`), `pattern` (`stereo`, `pingpong`), `time` (live: `ms_l`, `ms_r`, `div_l`, `div_r`), `feedback`, `db`, `low_cut_hz`, `high_cut_hz`, `duck_db`, `duck_at_db`, `duck_ms`, `mod_ms`, `mod_hz`, `drive`, `balance` |
 | `reverb` | `on`, `ir`, `db`, `predelay_ms`, `low_cut_hz`, `high_cut_hz`, `from_delay` |
 
-A type or mode brings its own defaults for what the preset doesn't say (`params.rs`, `character`): tape is darker, wobbles
+A type or mode brings its own defaults for what the preset doesn't say (`blood/rigfx/`, `character`): tape is darker, wobbles
 and saturates; a BBD is darker still. A low cut of 20 Hz or a high cut of 20 kHz is off, and −60 dB is silence.
 
 **Live**, on MIDI channel 12 of `rigd:FCB`: every parameter has a CC, listed with its range and curve by
@@ -125,36 +113,15 @@ alone on an amp's sound, without the volume pedal and limiter. Both take `C0:22`
 - `blood/rigd/`: the JACK clients (`rigd-front`, one per instance, `rigd-bus`), the sequencer port, the state file, the ears' socket, the metronome, and
   `rigd play`, which plays one preset offline for `guitarmood rigsim`.
 - `blood/host/`: the config, and the rig's logic: what the inserts' MIDI does, which instance hears the guitar, gain ramps over one block, the tails.
-- `blood/host/plugin/`: the CLAP and LV2 hosts, with Qtractor's MIDI controller rules.
+- `blood/host/plugin/`: the CLAP and LV2 hosts, with the MIDI controller rules the presets were made for (Qtractor's).
 - `blood/rigfx/`: the effects section. `blood/dsp/`: the downshift, the onset detector and the tuner's estimator. `blood/ear/`: the live judge.
 - `blood/audio/`: libjack and PipeWire, the lock-free rings and the recorder.
 
 `~/Music/fcb-rig/downshift` (or `RIG_DOWNSHIFT`) with the word `rigd` plays a retune below 0 in rigd, and TONE3000's own shifter stays off (D122).
 
 ## Checked
-The Rust rigd until December 2026, by the experiments named. The Blood one gave its samples bit for bit (D129, D130, D135).
-- D83, TONE3000 and its tails only: heavy and harmony renders null against rigsim at −126 dB. Clean matches it in RMS and
-  bands to 0.0 dB, but its null is only −49 dB. Two rigd renders of clean differ by −51 dB too, so
-  something in the clean preset varies from run to run.
-- Live (D83, quantum 512, nobody playing): the cycle's critical path is 0.20 mean and 0.22 max. Qtractor's
-  full rig reads 0.46–0.48 mean and 0.53–0.58 max. Each instance costs the same as under Carla, but only
-  since TONE3000 is activated with the real cycle: activated at an 8192-frame maximum, it cost about
-  twice as much.
-
-- D84, the whole chain: the DI through live Qtractor and through rigd matches in RMS within 0.15 dB
-  and in three bands within 0.3 dB (`experiments/d84/parity.py`). The live capture's resampling
-  wanders a few samples, so it can't null; rigd live against its own render sits at the same floor.
-
-- D85, as the rig: `experiments/d85/e2e.py`, 51 checks, all passing.
-  - Up in 3 s through `up`.
-  - Every DAW switch and insert reaches it, and state.json follows.
-  - A take by MMC holds three files of one length, with no frames lost and no dropouts. Its DI is the
-    DI played, bit for bit, and its Rig Print sits at the same lag against an offline render. The Rig
-    Print's left channel nulls against the render to −50 dB; TONE3000 varies its right from run to run.
-  - The FCB router reaches it.
-  - GuitarMood's engine starts it, joins it (adopting its switches) and stops it.
+- The Rust rigd was measured against Qtractor (D83 to D85), and Blood's gave its samples bit for bit (D129, D130, D135, D151).
+- Three amps at 512 kept time on an audio server of their own (D146, D147).
 
 ## Not yet
-- A played guitar. The owner's own session with rigd chosen is the test that can make it the default.
 - The LSP plugins' saved UI state (`configs`) isn't restored: rigd sets their ports only.
-- Qtractor's "Backing" track (a song dropped on it in the GUI) has no counterpart.

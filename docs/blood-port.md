@@ -1,26 +1,50 @@
 # Moving the rig to Blood
 
-**Done on `blood-switch`:** the old programs named here are under the tag `old-python` (blood-last-python.md). What follows is the port's record.
+**Done.** The app, the pedal's router, the presets and rigd are one program in [Blood](https://github.com/anomalyco/blood) 0.0.23, in `blood/`.
+The Python, the QML and the Rust are out of the tree, and nothing falls back to them. Git's history has them: commit `137b513` is the last with all of it
+(`git worktree add ../old 137b513` to run an old experiment).
 
-The owner wants the rig in [Blood](https://github.com/anomalyco/blood), with no Python and, soon after, no Rust,
-because fast compiles matter to them. This file has the facts, the gaps, and the order of work.
+This page has what isn't Blood, what's still open, which proofs went with the old code, and the compiler. "The record" below is the port as it was
+written down on the way: it says "today's" for the Python and the Rust, and names files that are gone.
 
-**Status, 26 December 2026:** the host, the router and the app are all here in Blood 0.0.23, each off until it's switched on. The Python and the Rust
-still play. What's missing or unproven is under "What's still open", next.
+## What isn't Blood
 
-Facts with a link were read in Blood's repository (branch `dev` at `d20adcf9`) or its v0.0.23 release. What we measured
-ourselves is in experiments D125, D126 and D128 to D131.
+| What | Where | Why |
+|---|---|---|
+| Demucs (a song's six stems) | `blood/listen/separate.blood` starts it with `uv` | A PyTorch model; nothing in Blood runs it |
+| Basic Pitch (a stem's notes) | `blood/listen/transcribe.blood` starts it with `uv` | An ONNX model with its own pre- and post-processing |
+| The checks that drive the real window, a private audio server, or stand-ins | `blood/golden`, `blood/*/side`, `blood/rigd/check` | Python scripts outside the program. Nothing the owner runs asks for them. They need `alsa-midi` and `numpy` |
+| `experiments/` | the notebook's scripts | History. Those that import `tone3000`, `qtractor_rig` and the like need commit `137b513` |
+| A few lines of C | `blood/rigd/check`, `blood/host/plugin/golden` | Made-up plugins and guitarists for the checks |
 
-**Waiting for the owner:** four evenings with it (docs/blood-trial.md).
+**What a new song needs on disk:** `uv` on the PATH. Demucs 4.1.0 runs on Python 3.12 with its packages in `~/.cache/uv` and the model `htdemucs_6s` in
+`~/.cache/huggingface`; Basic Pitch 0.4.0 on Python 3.11 with its packages in `~/.cache/uv`. Each runs offline first and downloads only what's missing.
+Neither ever used `guitarmood/.venv`.
+
+## Which proofs went with the old code
+
+The answers that the old code gave are kept in `blood/golden` and `blood/*/golden`, and `blood/check-all` still compares this code with them. What went is
+every check that ran the old code beside the new:
+
+| What ran side by side | What's left in its place |
+|---|---|
+| The golden files' makers (`make*.py`, `host/golden/gen`) | The files. A meant change is written into them by hand |
+| The Rust rigd and Blood's on the same guitar, sample by sample; the metronome; the start of the Rust one after a crash (`rigd/check/{all,quiet,metronome,fallback}.sh`) | D135, D146 and D151 in the notebook. `rigd/check/{live,stops,endure}.sh` play Blood's alone |
+| Both effect sections over the whole table (`golden/effects/full.sh`), and the DSP library against Rust's (`dsp/parity`) | Three renders kept bit for bit (`golden/effects/kept.json`) |
+| The CLAP and LV2 hosts with real plugins and three real amps (`host/plugin/golden/compare.sh`, `tone3000/`) | Nothing. `box.sh`, `endure.sh` and `take.sh late` or `taps` need a folder that `tone3000/rig.py` made, so they need commit `137b513` first |
+| The router against `fcb_router.py` on a live sequencer | The recorded trace, and `runner/side/life.py` |
+| The rig's commands, pedal MIDI, tones, guitars, phone, covers, publishing, recorders, Studio and listening against the Python's | The kept answers, and `golden/app/window.py`, which presses the same things in the real window with stand-ins |
+| The screens against the QML, picture by picture | The kept drawings (`golden/window`) and each screen's own tests |
+| Qtractor's session, and the way back (`rehearse-switch`, `evenings.py`) | Nothing: both are gone |
+| `rigs/board.csv` against `rig.py`'s tables | It's the only board now. `guitarmood rig verify` checks it |
 
 ## What's still open
 
-Gathered on 26 December 2026 from this file, the other `docs/blood-*.md`, the notebook (D125 to D153) and the code. What an older section says against this list is
-out of date, and so is much of the "Missing" column below. "Shows" is what the owner would notice.
+Gathered on 26 December 2026. "Shows" is what the owner would notice.
 
 **Only stand-ins so far.** It passed on made-up things and has never met the real one:
 
-- The host on the real interface, by ear. Shows: a click, a hole between two sounds, the doctor's dropouts higher than with today's host.
+- The host on the real interface, by ear. Shows: a click, a hole between two sounds, the doctor's dropouts higher than before.
 - The router with the real pedal, and writing the setup to a pedal. Shows: a press that does nothing or comes late; after setup, a switch that does the wrong thing.
 - The guitar itself: the tuner, Practice's scores, a guitar's match. Shows: a needle that jumps, notes you played counted as missed.
 - The metronome and the click by ear. Shows: a click that drags against the record.
@@ -31,29 +55,26 @@ out of date, and so is much of the "Missing" column below. "Shows" is what the o
 - The doctor's journals, its silence watch and a real USB cut. Shows: a dropout without a cause, or "nothing comes out" while you hear yourself.
 - The laptop's sleep, or the interface pulled out, while the rig plays. Shows: no sound after waking or plugging in.
 - The window on the owner's own display, with a real mouse, and how smoothly the highway moves there. Shows: a highway that stutters, a click that misses.
-- `bootstrap-blood.sh` on a fresh laptop. Shows: the setup stops halfway.
+- `bootstrap.sh` on a fresh laptop. Shows: the setup stops halfway.
 
 **Known to be so:**
 
 - A part of the host that hangs costs the sound for about 6 s. Shows: silence, then the rig is back.
 - A mistake in an audio block (a trap) makes the rest of that block silent. Shows: one click or a short hole.
 - A Take's beginning can make one cycle late: seen twice in the benches (D146, D147), cause unknown. Shows: a click just as a Take starts.
-- With the Rust host or Qtractor, a Take whose programs both died records on until the app opens. Shows: the disk fills, and a very long Take.
-- With Qtractor as the host there's no live scoring and no highway that hears. Shows: "live scoring needs rigd".
 - Knobs turned on a preset other than the one playing reach the rig at its next start, when the rig came back by itself. Shows: after a crash, a turned sound is back as it was.
 - `ui` can't take a file dropped on the window. Shows: a tab or a song has to be pasted as a path or picked with the button.
 - `ui` has no input methods on Wayland. Shows: accents and other scripts typed through one don't arrive.
 - The phone page is plain HTTP. Shows: nothing, and that's the risk: on a venue's Wi-Fi someone listening can press switches. Turn it off there.
 - The window has its own two looks and doesn't follow the desktop's theme. Shows: other colors than the desktop's.
-- A new sound's loudness check (`rigsim`) needs the Python one, or a host in `RIGSIM_HOST`. Shows: "Not run: the render" after a tuned word. Being ported.
-- Splitting a song (Demucs) and reading its notes (Basic Pitch) stay Python programs outside. Shows: without them, no Backing and no notes for a new song.
-- A changed `blood/dsp`, `blood/router` or app plays only after it's built again; only the host is built at each start. Shows: a fix that seems to do nothing.
+- Splitting a song (Demucs) and reading its notes (Basic Pitch) stay Python programs outside, which `uv` runs. Shows: without uv, or without internet the first time, no Backing and no notes for a new song. The app says which.
+- A changed `blood/router` or app plays only after it's built again (`blood/update`); only rigd is built at each start. Shows: a fix that seems to do nothing.
 - Blood is pre-1.0: its compiler can be wrong and its language changes. Shows: nothing until an upgrade, which is why the version is pinned and every build compared.
 
 **Fixed since it was written down:**
 
 - ~~Practice plays on when Studio or Takes plays~~: one thing plays at a time, and what starts last is heard; only a Take that records isn't cut (`app/one_plays.blood`).
-- ~~Nothing in the app says that the Blood host died~~: the doctor's banner says when today's host or router plays instead, and what to do. It goes when the Blood one is back.
+- ~~Nothing in the app says that rigd died~~: the doctor's banner says in red when rigd or the router stopped, whether it's coming back, and what to do (D154).
 - ~~A camera's recorder that's cut off in the millisecond it starts can stay~~: D153, `lifeline/`.
 - ~~No JACK or CLAP host in Blood~~: `rigd run` (D135).
 - ~~The `libjack` client beside TONE3000 never tried~~: three amps at 512, 0 late cycles (D146, D147).
@@ -99,6 +120,10 @@ Two settings to start with:
 - **Limit the cache.** Blood's cache may grow to 10 GiB
   ([source](https://github.com/anomalyco/blood/blob/dev/docs/compiler-workflow.md#the-cache)) and the laptop's `/home` had
   9.1 GB free. Set `BLOOD_CACHE_MAX_GB=2`.
+
+# The record
+
+Written during the port. What it says against the page above is out of date.
 
 ## What Blood has for us
 
@@ -235,12 +260,9 @@ give QML its data. The rest is plain logic: `state` (689), `minigames` (677), `g
 
 ## Where each file stands
 
-`blood/port-table` writes this from the files as they are and `blood/port-map.txt`; `blood/check-all` fails when it's stale. A
-state covers what has been ported, and the last column says what hasn't. **Ported**: the modules are there. **Proven**: they
-are compared with the old code's own answers. **Partly**: the last column names a part that has none. **Wired in**: the app or rigd can run them today, behind a switch. Tests, benches and
-the retired `biasfx2.py` aren't listed.
+As it stood at commit `137b513`. **Ported**: the modules are there. **Proven**: they were compared with the old code's own answers. **Partly**: the last column
+names a part that has none. **Wired in**: the app or rigd could run them behind a switch.
 
-<!-- port-table -->
 | State | Files | Lines |
 |---|---|---|
 | not started | 8 | 2036 |
@@ -394,7 +416,6 @@ the retired `biasfx2.py` aren't listed.
 | `guitarmood/src/guitarmood/qml/UiRow.qml` | 26 | ported | screens/kit/controls.blood |  |
 | `guitarmood/src/guitarmood/qml/UiText.qml` | 29 | ported | screens/kit/controls.blood |  |
 | `guitarmood/src/guitarmood/qml/Ui.qml` | 122 | ported | screens/drawing/theme.blood |  |
-<!-- end port-table -->
 
 ### The window
 `blood/app/screen.blood` is the window's state: `shell.nav` says which screen is up, `on` returns `Work`, and the loop (`work.blood`) does it on

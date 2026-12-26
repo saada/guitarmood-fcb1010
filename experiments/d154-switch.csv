@@ -1,0 +1,10 @@
+what,times_tried,seen
+rigd killed: banner says it's starting again,1,yes
+rigd ends three times: banner says it can't stay up,1,yes
+next start after that,1,works
+router killed until it can't stay up: banner says the pedal is dead,1,yes
+router stays up again: all good,1,yes
+config can't be made: banner says the rig didn't start,1,yes
+host and router files that say blood plus library variables with bad paths,1,ignored
+real systemd scratch unit: starts before it stops trying,1,3
+real systemd scratch unit: new start with the same name,1,works

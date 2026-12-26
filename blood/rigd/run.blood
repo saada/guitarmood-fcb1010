@@ -94,12 +94,6 @@ priv fn block_for(c: std.ffi.MutPtr<audio.Client>) -> u64 needs { audio.Jack, st
 /// RIGD_TAKE_MOST, in seconds, is for a test that can't wait 15 minutes.
 priv fn longest_take() -> u64 needs { std.sys.Env } { (try std.num.parse_u64(std.sys.Env.var("RIGD_TAKE_MOST") ?? "")).ok().map({ move s => s * 1_000_000_000 }) ?? audio.MOST_NS }
 
-/// A caller's note (RIGD_NOTE): gone after a run that was asked to stop and could, still there after one that died.
-priv fn asked_to_stop() needs { std.sys.Env, std.sys.Fs } {
-    let note = std.sys.Env.var("RIGD_NOTE") ?? ""
-    if !note.is_empty() { std.sys.Fs.remove(note) ?? () }
-}
-
 priv fn run(path: str, verbose: bool, silent: bool)
     needs { audio.Rings, audio.Disk, audio.Jack, Live, Sys, Dsp, Seq, End, Plugins, std.Unsafe, std.os.Libc, std.tasks.Tasks, std.sys.Host }
     fails { Stopped, host.Unusable, host.plugin.NoPlugin, std.sys.IoError } {
@@ -299,7 +293,6 @@ priv fn play_rig(cfg: host.Config, room: Room, commands: std.sync.Channel<u8>, t
         }
         std.sys.Clock.sleep(std.time.millis(10))
     }
-    asked_to_stop()
     if word_at(status.board.writing) == 1 { // close the take's files before the audio stops
         let _ = commands.try_send(audio.STOP)
         for _ in 0..300u64 {
