@@ -70,8 +70,8 @@ pub struct Hit { t: f64, beat: f64 }
 
 /// Follows the player from its polls. `asked` keeps a beat from being struck twice in one lap.
 pub struct Follower { priv clock: learning.live_judge.SongClock, priv moving: bool = false, priv asked: Vec<Hit> = [], priv polls: u64 = 0
-    /// A hit sounds this long before its `t`, as `hit_line` was told. Without it a beat just struck counted as still to come, and a new
-    /// speed struck it again, 13 ms later: that's in the Python too.
+    /// A hit sounds this long before its `t`, as `hit_line` is told. The Python's follower doesn't know, and 0 is its rule: a new speed can
+    /// strike a beat twice, 13 ms apart, or 27 ms late, and a beat right on the loop's start isn't struck.
     priv behind: f64 = 0.0
 }
 
@@ -87,7 +87,7 @@ pub fn Follower.moved(mut f: Follower, speed: f64, at: f64) {
 /// The hits not struck yet are asked for again. The ones just struck aren't.
 priv fn forget(mut f: Follower, at: f64) {
     let kept: Vec<Hit> = []
-    for h in f.asked { if at - 0.2 < h.t - f.behind && h.t - f.behind <= at + 0.005 { kept.push(h) } }
+    for h in f.asked { if at - 0.2 < h.t - f.behind && h.t - f.behind <= at + (if f.behind > 0.0 { 0.0 } else { 0.005 }) { kept.push(h) } }
     f.asked = kept
     f.polls = 0
 }
@@ -109,10 +109,16 @@ pub fn Follower.poll(mut f: Follower, at: f64, pos: Option<f64>, beats: Vec<f64>
     f.polls += 1
     let .Some(here) = f.clock.position(at) else { return (jumped, []) }
     // in a fresh stretch, only what can't wait for a better estimate
-    let reach = (if f.polls >= SETTLE_POLLS { AHEAD_S } else { 1.5 * POLL_S }) * speed
+    let reach = (if f.polls >= SETTLE_POLLS { AHEAD_S } else { 1.5 * POLL_S + f.behind }) * speed
     let near = between(beats, here - 0.005, here + reach)
     if loops is .Some(l) { near.retain({ b => b < l.1 }) }
-    (jumped, ask(mut f, at, here, speed, near))
+    let hits = ask(mut f, at, here, speed, near)
+    if loops is .Some(l) && f.behind > 0.0 && here < l.1 && here + reach > l.1 {
+        // the next lap's first beats, before the player is back at its start
+        let lap = l.1 - l.0
+        for h in ask(mut f, at, here - lap, speed, between(beats, l.0 - 1e-6, here + reach - lap)) { hits.push(h) }
+    }
+    (jumped, hits)
 }
 
 priv fn ask(mut f: Follower, at: f64, here: f64, speed: f64, beats: Vec<f64>) -> Vec<Hit> {
@@ -213,6 +219,8 @@ pub struct State {
     priv follower: Follower
     priv held: Option<f64> = .None
     priv still: u64 = 0
+    /// Follow the player as the Python does, for its golden cases.
+    as_python: bool = false
 }
 
 pub fn State.new(kept: learning.json.Value) -> State {
@@ -317,7 +325,7 @@ priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effec
         if new { follow(mut s, p.track) }
         if s.speed.is_some() { out.push(.Tell("clear")) }
         s.follower.moved(p.speed, at)
-        s.follower.behind = position_lag(p.speed)
+        if !s.as_python { s.follower.behind = position_lag(p.speed) }
         s.speed = .Some(p.speed)
         s.held = .None
         s.still = 0

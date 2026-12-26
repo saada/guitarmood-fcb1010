@@ -703,6 +703,7 @@ def switching():
     each logged pass's Section, speed, loop, notes expected and hit, clean and best. The pass that was cut isn't logged. Blood's program
     names the preset once for each Section and never a pitch."""
     import re
+    import practice
     plain = lambda ws: [re.sub(r"^Pass · [0-9.]+", "Pass", re.sub(r" · New best at.*", "", w)) for w in ws]
     always_heard()
     two("switch-old")
@@ -725,7 +726,14 @@ def switching():
     s.close()
     b = s.said
     ok(b[0].startswith("Practice 100 %") and b[-1] == "Practice off", f"switch: the first and last words {b}")
-    ok(plain(a) == plain(b[1:-1]), f"switch: the words {a} NOT {b[1:-1]}")
+    taught = lambda w: w.startswith("Latency learned")
+    ok(plain([w for w in a if not taught(w)]) == plain([w for w in b[1:-1] if not taught(w)]), f"switch: the words {a} NOT {b[1:-1]}")
+    # what a run measured decides if it learns the latency: each side by practice.py's rule on its own three passes
+    for side, said, folder in (("Python", a, DIR / "switch-old"), ("Blood", b, home)):
+        ms = [q["latency_ms"] for q in lines(folder)]
+        kept = json.loads((folder / "practice-state.json").read_text()).get("latency_ms")
+        due = f"Latency learned: {sorted(ms)[1]:+.0f} ms (every score uses it from now on)" if len(ms) == 3 and max(ms) - min(ms) <= practice.LATENCY_SPREAD_MS else None
+        ok([w for w in said if taught(w)] == ([due] if due else []) and (kept is not None) == (due is not None), f"switch: {side} learned {[w for w in said if taught(w)]}, kept {kept}, from {ms}")
     x, y = lines(DIR / "switch-old"), lines(home)
     ok(len(x) == len(y) == 3, f"switch: {len(x)} and {len(y)} passes")
     for p, q in zip(x, y):

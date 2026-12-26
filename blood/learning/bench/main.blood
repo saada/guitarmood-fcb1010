@@ -109,7 +109,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "clip" => clip()?,
             "practice" => practice()?,
             "replay" => replay()?,
-            "clicks" => clicks()?,
+            "clicks" => clicks(std.os.args().contains("python"))?,
             "progress" => progress()?,
             "coach" => coach()?,
             _ => std.sys.Stdio.write_out("${fix()?}\n")?,

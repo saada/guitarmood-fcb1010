@@ -292,9 +292,11 @@ priv fn keep_sound(section_path: str, name: str, at: str, sound: Vec<f32>, long:
 priv fn passed(section_path: str, now: Now, speed: f64, speed_now: f64, wav: str, at: str, result: learning.json.Value, mut m: learning.practice_state.Memory, live: bool = true, take: str = "") -> learning.practice_state.Next
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let state = learning.practice_state.load(section_path)
+    let taught: Option<f64> = .None
     if state.number_at("latency_ms").is_none() {
         let learned = learning.practice_state.learn_latency(mut m, mut state, result)
         let hinted = learning.practice_state.learn_hint(mut state, result)
+        if learned { taught = state.number_at("latency_ms") }
         if learned || hinted { learning.practice_state.save(section_path, state)? }
     }
     let s = now.section
@@ -315,6 +317,7 @@ priv fn passed(section_path: str, now: Now, speed: f64, speed_now: f64, wav: str
     if next.saved { learning.practice_state.save(section_path, state)? }
     next.said = "Pass · ${next.said}${if best.is_empty() { "" } else { " · $best" }}"
     if !best.is_empty() { next.cues.push("new-best") }
+    next.taught = taught
     next
 }
 
@@ -574,6 +577,10 @@ priv fn rounds(rig: Rig, now: Now, first_turn: Option<learning.player.Turn>, mut
                             let step = passed(rig.section, job.now, job.speed, speed, job.wav, job.at, result, mut m, live, job.take)?
                             ears.scored += 1
                             view.scored = ears.scored
+                            if step.taught is .Some(ms) {
+                                let n = learning.num.fixed(ms.abs(), 0)
+                                say(.Words("Latency learned: ${if ms < 0.0 { "-" } else { "+" }}$n ms (every score uses it from now on)"))
+                            }
                             say(.Words(step.said))
                             cue(mut ears, step.cues, view, say)
                             if step.speed is .Some(x) {

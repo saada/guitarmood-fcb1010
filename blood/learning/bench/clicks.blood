@@ -7,6 +7,8 @@
 ///   - a click is within 10 ms of its beat, 3 ms on average;
 ///   - the last minute's clicks sit within 1 ms of where the first minute's did;
 ///   - around a new speed no beat is lost or doubled, and the gap between two clicks is within 15 ms of the beats' own.
+///
+/// `clicks python` follows the player by the Python's rule instead: it must fail the loops and the changes of speed.
 namespace learning.bench
 
 const SR: f64 = 48000.0
@@ -20,7 +22,7 @@ struct Turn { at: f64, speed: f64 }
 struct Click { t: f64, one: bool }
 
 /// Every sound of `LONG` seconds. `loops` is where it goes round, or none for a whole song. Also when each beat was due, and if it's beat 1.
-fn clicked(beat: f64, loops: Option<(f64, f64)>, turns: Vec<Turn>, seed: u64) -> (Vec<Click>, Vec<Click>) fails { host.NoLine } {
+fn clicked(beat: f64, loops: Option<(f64, f64)>, turns: Vec<Turn>, seed: u64, as_python: bool) -> (Vec<Click>, Vec<Click>) fails { host.NoLine } {
     let to = if loops is .Some(l) { l.1 } else { 1000.0 }
     let from = if loops is .Some(l) { l.0 } else { 0.0 }
     let grid = learning.grid.Grid { beats: [], downbeats: [], first_note: .None, steady: .Some(true), gig: loops.is_none() }
@@ -33,6 +35,7 @@ fn clicked(beat: f64, loops: Option<(f64, f64)>, turns: Vec<Turn>, seed: u64) ->
     let kept = learning.json.dict()
     kept.set("click", .Str("on"))
     let s = learning.metronome.State.new(kept)
+    s.as_python = as_python
     let track = learning.metronome.Track { what: "it", key: "it", from, first: from + 4.0 * beat, to }
     let c = host.Clicker.new()
     // a click that is one sample long, so its place is exact
@@ -89,7 +92,7 @@ fn clicked(beat: f64, loops: Option<(f64, f64)>, turns: Vec<Turn>, seed: u64) ->
 
 fn mean(xs: Vec<f64>) -> f64 { if xs.is_empty() { 0.0 } else { learning.num.sum(xs) / xs.len().to_f64() } }
 
-fn clicks() needs { std.sys.Stdio } fails { host.NoLine, std.sys.IoError } {
+fn clicks(as_python: bool) needs { std.sys.Stdio } fails { host.NoLine, std.sys.IoError } {
     let bad: u64 = 0
     let changes: Vec<Turn> = []
     for i in 0..60u64 { changes.push(Turn { at: 5.0 * i.to_f64(), speed: 0.5 + 0.05 * ((i * 7) % 15).to_f64() }) }
@@ -101,7 +104,7 @@ fn clicks() needs { std.sys.Stdio } fails { host.NoLine, std.sys.IoError } {
         ("a song with 59 changes of speed", 0.5, .None, changes)
     ]
     for (name, beat, loops, turns) in cases {
-        let (heard, due) = clicked(beat, loops, turns, 7)?
+        let (heard, due) = clicked(beat, loops, turns, 7, as_python)?
         let off: Vec<f64> = []
         let first: Vec<f64> = []
         let last: Vec<f64> = []
