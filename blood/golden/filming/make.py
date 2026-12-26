@@ -841,7 +841,7 @@ def make_clips():
     enc = ["-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p"]
     clips = [
         [*ff, "-f", "lavfi", "-i", "testsrc=s=90x160:r=60:d=0.7", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.8", "-c:a", "pcm_s16le", *enc, f"{ROOT}/clip.mkv"],
-        [*ff, "-f", "lavfi", "-i", "testsrc=s=90x160:r=30:d=0.3[a];color=black:s=90x160:r=30:d=0.4[b];color=gray:s=90x160:r=30:d=0.3[c];[a][b][c]concat=n=3", *enc, "-r", "60", f"{ROOT}/clip.mp4"],
+        [*ff, "-f", "lavfi", "-i", "testsrc=s=90x160:r=30:d=0.3[a];color=0x141414:s=90x160:r=30:d=0.4[b];color=gray:s=90x160:r=30:d=0.3[c];[a][b][c]concat=n=3", *enc, "-r", "60", f"{ROOT}/clip.mp4"],
         [*ff, "-f", "lavfi", "-i", "sine=f=330:r=44100:d=0.5", "-metadata", "title=Été “x”", "-metadata", "ARTIST=Nobody", f"{ROOT}/clip.flac"],
     ]
     for clip in clips:
@@ -887,7 +887,7 @@ def make_songs():
     import rig
     f = Path(ROOT) / "shorts/angles.json"
     bases = [{"name": "Wide ", "kind": "srt", "port": 9000}, {"name": "neck", "kind": "v4l2", "device": "/dev/video0"}, {"kind": "srt", "name": "é"}]
-    for _ in range(70):
+    for round_ in range(70):
         specs = []
         for b in R.sample(bases, R.choice([1, 2, 2, 2])):
             s = dict(b)
@@ -896,6 +896,8 @@ def make_songs():
                                       ("name", ["wide", "a b", 5, None, "-x", "NECK", "o'neil"]), ("kind", ["usb", None]), ("audio", ["hw:é", ""]), ("role", ["wide", 3]), ("extra", [{"a": [1, "ß"]}])])
                 s[key] = R.choice(vals)
             specs.append(s)
+        if round_ < 3:
+            specs = [{"name": "a", "kind": "srt", "port": 9000}, {"name": "b" if round_ else "a", "kind": "srt", "port": [9001, "9000", 9002][round_]}]
         try:
             got = [angles.save(f, specs), f.read_text()]
         except (ValueError, TypeError) as e:
@@ -952,13 +954,13 @@ def make_thumbs():
     old = subprocess.run, render.decode
     Path(ROOT).mkdir(exist_ok=True)
     subprocess.run = record
-    for k in range(24):
+    for k in range(60):
         a = sound(48000, 48000, noise=0, count=3)
         render.decode = lambda *_a, a=a, **_k: synth(a)[:, None]
         at = R.choice([None, None, u(0, 3)])
         names = R.sample(["wide", "neck", "pick", "odd"], R.choice([1, 2, 3, 4]))
         roles = {"wide": "wide", "neck": "fretboard", "pick": "picking", "odd": "other"}
-        angs = {n: {"name": n, "role": roles[n], "used": R.random() < 0.8, "start": u(0, 0.5), "end": u(0.5, 9), "offset": u(-1, 1), "path": f"/a/{n}.mkv", "spec": {"name": n, "kind": "srt", "crop": R.choice(["left", "center"]), "rotate": R.choice([0, 90])}} for n in names}
+        angs = {n: {"name": n, "role": roles[n], "used": R.random() < 0.9, "start": u(0, 0.5), "end": u(2, 9), "offset": u(-1, 1), "path": f"/a/{n}.mkv", "spec": {"name": n, "kind": "srt", "crop": R.choice(["left", "center"]), "rotate": R.choice([0, 90])}} for n in names}
         shots = [(0.0, 0.6, R.choice(names), u(0, 3)), (0.6, 1.4, R.choice(names), u(0, 3))]
         (Path(ROOT) / "thumb.jpg").touch()
         RAN.clear()
@@ -1027,12 +1029,12 @@ def make_desk():
     for m, n, v in mods:
         setattr(m, n, v)
     try:
-        for _ in range(44):
+        for round_ in range(44):
             log.clear()
             ans.update(held=False)
             desk, ops, want = tb.Takes(stop_practice=lambda: log.append(["stop_practice"])), [], []
             desk.openRequested.connect(lambda: log.append(["show"]))
-            for _ in range(22):
+            for press in range(22):
                 d = f"{ROOT}/" + R.choice(["t1", "t1", "t2", "t3"])
                 bad = lambda p=0.15: R.choice(["disk full", "no é"]) if R.random() < p else ""  # noqa: E731
                 ans.clear()
@@ -1043,6 +1045,10 @@ def make_desk():
                            view={"short": R.choice(["/s.mp4", "/s.mp4", "/s.mp4", ""]), "youtube": R.choice([None, None, None, None, {"url": "https://x/1"}]), "meta_error": R.choice(["", "", "", "too long"]), "meta": {"title": "T", "description": "D"},
                                  "qc": R.choice([None, {"ok": True, "stale": False, "problems": []}, {"ok": True, "stale": False, "problems": []}, {"ok": False, "stale": False, "problems": ["Peaks"]}, {"ok": False, "stale": False, "problems": ["Peaks", "Black"]}, {"ok": True, "stale": True, "problems": []}])})
                 op = R.choice(["open", "open", "close", "show", "refresh", "hear", "watch", "watchFile", "stop", "keep", "remove", "remove", "remove", "cancelConfirm", "renderShort", "openShort", "openShort", "openShort", "closeShort", "setMeta", "resetMeta", "upload", "upload", "upload", "upload", "cancelUpload", "recheck", "recheck", "renderWith", "renderWithout", "signIn", "publish"])
+                if round_ == 0 and press < 9:  # a Take deleted while it plays, and while another does
+                    op, d = [("watch", "t1"), ("remove", "t1"), ("remove", "t1"), ("watch", "t2"), ("remove", "t1"), ("remove", "t1"), ("hear", "t1"), ("remove", "t1"), ("remove", "t1")][press]
+                    d = f"{ROOT}/{d}"
+                    ans.update(play_error="", delete_error="", code=0)
                 ans["held"] = op == "recheck" and R.random() < 0.4
                 arg = {"open": [R.choice(["", "s1"])], "show": ["s2"], "watchFile": [R.choice([f"{ROOT}/t2/cuts/{x}" for x in ("hook.mp4", "hook.txt", "no.mp4")] + [f"{ROOT}/t1/short.mp4"])], "setMeta": [R.choice(["title", "tags", "other"]), R.choice(["T", "Né"])],
                        "upload": [d, R.random() < 0.4], "renderWith": [d, json.dumps(R.choice([{"cut": "plain"}, {"cut": "hook", "hook_rank": 1}, {"tab": "off"}, {"tab": "auto", "cuts": True}, {"cuts": False, "odd": 1}, {"tab": False}]))],
