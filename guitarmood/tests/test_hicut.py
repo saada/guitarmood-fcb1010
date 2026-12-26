@@ -23,7 +23,7 @@ def test_every_preset_has_a_cutoff_by_its_kind():
     """House 7 kHz (the fizz cut that costs no presence, D91), @clean 10 kHz, @acoustic 16 kHz; a cutoff on the preset's own row is the owner's."""
     rigs = t3k.load_rigs()
     with open(t3k.TONE_CSV) as f:
-        own = {row["preset"]: float(row["hicut_hz"]) for row in csv.DictReader(f) if row["preset"][:1] != "@" and row["hicut_hz"]}
+        own = {row["preset"]: float(row["hicut_hz"]) for row in csv.DictReader(f) if row["preset"][:1].isdigit() and row["hicut_hz"]}
     sheet = t3k.tone_sheet()
     for r in rigs:
         hz = r["daw"]["hicut_hz"]
