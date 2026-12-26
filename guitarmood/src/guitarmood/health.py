@@ -245,12 +245,12 @@ def context_line(ctx):
     if ctx.get("load") is not None:
         bits.append(f"{_host().NAME} {ctx['load']} %")
     if ctx.get("quantum"):
-        bits.append(f"quantum {ctx['quantum']}")
+        bits.append(f"buffer {ctx['quantum']}")
     if ctx.get("temp") is not None:
         bits.append(f"CPU {ctx['temp']:.0f} °C")
     if ctx.get("top"):
         bits.append("busiest: " + ", ".join(f"{n} {p} %" for n, p in ctx["top"][:3]))
-    return " · ".join(bits)
+    return ", ".join(bits)
 
 
 class Health(QObject):
@@ -444,7 +444,7 @@ class Health(QObject):
         load_pct = round(load * 100) if load is not None else None
         if quant and self.rig_quantum and quant != self.quantum and quant != self.rig_quantum:
             self.quantum = quant
-            self._record({"kind": "graph", "key": "quantum", "title": f"The audio graph's quantum changed to {quant}",
+            self._record({"kind": "graph", "key": "quantum", "title": f"The audio buffer changed to {quant} samples",
                           "detail": f"the rig runs at {self.rig_quantum}"}, self._context(now, load=load_pct))
         self.quantum = quant or self.quantum
         if new:

@@ -54,7 +54,7 @@ FxPanel {
                 objectName: "cardBest"
                 role: "bodyLarge"; font.bold: true; elide: Text.ElideNone
                 visible: !!card.game.best
-                text: card.game.best ? "Best " + card.game.best : ""
+                text: card.game.best ? "Best " + Number(card.game.best).toLocaleString(Qt.locale("en_US"), "f", 0) : ""
                 color: Ui.c.yellow
             }
         }
@@ -96,7 +96,7 @@ FxPanel {
             objectName: "cardBest"
             Layout.fillWidth: true; Layout.preferredWidth: 1
             max: Math.round(Ui.stage * 0.7); min: Ui.title
-            text: card.game.best ? "Best " + card.game.best : "No score yet"
+            text: card.game.best ? "Best " + Number(card.game.best).toLocaleString(Qt.locale("en_US"), "f", 0) : "No score yet"
             color: card.game.best ? Ui.c.yellow : Ui.c.foreground
         }
     }

@@ -34,7 +34,8 @@ UiModal {
     Rectangle {  // the doctor's verdict first: this log explains the past, the doctor names what to do now
         id: verdict
         readonly property string level: panel.doc ? panel.doc.level : "ok"
-        readonly property color hue: level === "stop" ? Ui.c.red : level === "warn" ? Ui.c.orange : Ui.c.green
+        readonly property color hue: level === "stop" ? Ui.c.red : level === "warn" ? Ui.c.orange : live ? Ui.c.green : Ui.c.foreground
+        readonly property bool live: typeof rig === "undefined" || !rig || !rig.status || rig.status.engine !== "demo"  // off isn't "all good"
         visible: !!panel.doc
         Layout.fillWidth: true
         implicitHeight: verdictRow.implicitHeight + 2 * Ui.gapM
@@ -44,7 +45,7 @@ UiModal {
             id: verdictRow
             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapM }
             spacing: Ui.gapM
-            UiIcon { name: verdict.level === "ok" ? "check" : "warn"; size: Ui.headline; color: verdict.hue }
+            UiIcon { visible: verdict.level !== "ok" || verdict.live; name: verdict.level === "ok" ? "check" : "warn"; size: Ui.headline; color: verdict.hue }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 0

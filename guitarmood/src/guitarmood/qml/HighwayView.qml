@@ -72,6 +72,8 @@ Item {
     readonly property var names: v.names && v.names.length ? v.names : ["e", "B", "G", "D", "A", "E", "B"]
     readonly property var openMidi: v.openMidi && v.openMidi.length ? v.openMidi : [64, 59, 55, 50, 45, 40, 35]
     readonly property var markHue: ({ "hit": "#009E73", "early": "#56B4E9", "late": "#E69F00", "wrong": "#CC79A7", "miss": "#D55E00" })
+    // the same hues as big words on the dark stage: the hit green lit, or it sinks into it
+    readonly property var callHue: ({ "hit": "#2BD9A0", "early": "#56B4E9", "late": "#E69F00", "wrong": "#E28FC0", "miss": "#FF7A1A" })
     readonly property var gauge: [1, 1.2, 1.6, 2, 2.6, 3.2, 3.8, 4.4]  // a string's line, thin to thick, as on the guitar
 
     // ---- time: the song time at the line, interpolated between the feed's updates
@@ -445,8 +447,8 @@ Item {
                       : hw.lastCall.verdict === "early" ? "Early " + Math.abs(Math.round(hw.lastCall.dt || 0)) + " ms"
                       : hw.lastCall.verdict === "late" ? "Late " + Math.abs(Math.round(hw.lastCall.dt || 0)) + " ms"
                       : hw.lastCall.verdict === "wrong" ? (hw.lastCall.played ? "Played " + hw.lastCall.played + ", wanted " + hw.lastCall.f : "Wrong note, wanted " + hw.lastCall.f)
-                      : "Missed " + hw.lastCall.f + " ON " + hw.names[hw.lastCall.s - 1]
-                color: hw.waiting ? Ui.c.cyan : !hw.lastCall ? Ui.c.dark_foreground : hw.markHue[hw.lastCall.verdict] || Ui.c.foreground
+                      : "Missed " + hw.lastCall.f + " on " + hw.names[hw.lastCall.s - 1]
+                color: hw.waiting ? Ui.c.cyan : !hw.lastCall ? Ui.c.dark_foreground : hw.callHue[hw.lastCall.verdict] || Ui.c.foreground
                 opacity: fresh || hw.waiting ? 1 : 0.8
                 Behavior on opacity { enabled: hw.moves; NumberAnimation { duration: 400 } }
                 Timer { id: calloutTimer; interval: 1400; onTriggered: callout.fresh = false }

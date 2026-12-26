@@ -574,7 +574,7 @@ class Shapes(Round):
             return {"target": None}
         return {"target": {"text": s["name"], "notes": [{"n": n, "done": i < self.got, "next": i == self.got}
                                                          for i, n in enumerate(s["notes"])],
-                           "sub": " · ".join(s["notes"])},
+                           "sub": "  ".join(s["notes"])},
                 "completed": self.completed, "level": self.pool_level + 1}
 
     def _result(self):

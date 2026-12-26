@@ -275,7 +275,7 @@ def likely_cause(ev, ctx, rig_quantum):
         return [ev.get("detail", "")] if ev.get("detail") else []
     q = ctx.get("quantum")
     if q and rig_quantum and q != rig_quantum:
-        clues.append(f"the audio graph runs at quantum {q}, not the rig's {rig_quantum}: something changed it "
+        clues.append(f"the audio buffer is {q} samples, not the rig's {rig_quantum}: something changed it "
                      "(an OBS PulseAudio capture did that once)")
     for name, ago in ctx.get("joined", []):
         clues.append(f"{name} joined the audio graph {ago:.1f} s before")

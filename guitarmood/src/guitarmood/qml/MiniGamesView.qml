@@ -76,6 +76,7 @@ UiModal {
         PauseAnimation { duration: Fx.show }
         ScriptAction { script: { view.toldBest = true; view.celebrate() } }
     }
+    function n(x) { return Math.round(x || 0).toLocaleString(Qt.locale("en_US"), "f", 0) }  // 11,000, as GIG writes it
     FxCount { id: endScore; value: view.end.score || 0 }
     FxBurst { id: sparks; parent: view.card; anchors.fill: parent; z: 6; property var audit: "exempt" }
     FxShake { id: knock; target: targetText }
@@ -156,7 +157,7 @@ UiModal {
             Layout.fillWidth: true; Layout.preferredWidth: 1
             horizontalAlignment: Text.AlignHCenter
             max: Ui.stage; min: Ui.title
-            text: view.g.best ? "Best " + view.g.best : "No score yet"
+            text: view.g.best ? "Best " + view.n(view.g.best) : "No score yet"
             color: view.g.best ? Ui.c.yellow : Ui.c.foreground
         }
     }
@@ -226,7 +227,7 @@ UiModal {
                                                   : roundCol.clock
                   tone: view.g.game !== "pocket" && roundCol.leftS < 10 ? "warn" : ""
                   beat: view.g.game !== "pocket" && roundCol.leftS < 10 ? 10 - Math.floor(roundCol.leftS) : 0 }
-            Hud { Layout.fillWidth: true; Layout.preferredWidth: 1; label: "Score"; value: String(Math.round(roundScore.shown)) }
+            Hud { Layout.fillWidth: true; Layout.preferredWidth: 1; label: "Score"; value: view.n(roundScore.shown) }
             Hud { Layout.fillWidth: true; Layout.preferredWidth: 1; label: "Combo"
                   value: (view.rd.combo || 0) + ((view.rd.mult || 1) > 1 ? " ×" + view.rd.mult : "")
                   tone: (view.rd.mult || 1) > 1 ? view.tone : ""; beat: view.rd.mult || 1 }
@@ -381,7 +382,7 @@ UiModal {
             horizontalAlignment: Text.AlignHCenter
             max: Ui.hero; min: Ui.headline
             objectName: "gameFinalScore"
-            text: String(Math.round(endScore.counting ? endScore.shown : view.end.score || 0))
+            text: view.n(endScore.counting ? endScore.shown : view.end.score)
             Accessible.name: "Score " + (view.end.score || 0)
             color: view.end.newBest && view.toldBest ? Ui.c.yellow : Ui.c.bright_foreground
         }
@@ -400,7 +401,7 @@ UiModal {
                 Layout.fillWidth: true
                 role: "headline"
                 font.pixelSize: Math.max(Ui.title, Math.round(Ui.stage * 0.6))
-                text: view.end.newBest ? (view.end.before ? "New best! It was " + view.end.before : "Your first best") : "Best " + (view.end.best || 0)
+                text: view.end.newBest ? (view.end.before ? "New best! It was " + view.n(view.end.before) : "Your first best") : "Best " + view.n(view.end.best)
                 color: view.end.newBest ? Ui.c.yellow : Ui.c.foreground
             }
         }

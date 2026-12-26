@@ -10,7 +10,7 @@ import QtQuick.Layouts
 //
 // On the responsive primitives (D95, qml/README-UI.md), laid out per breakpoint:
 //   - wide (>= 1100 px): the songs in a column on the left; else a strip of song chips along the top
-//     that slides sideways, next to Add a song and Close.
+//     that slides sideways, next to Add a song and Back.
 //   - the song's title and Backing stay at the top, and the name box, Backing removes and Save /
 //     Save and practice stay pinned at the foot, on one line with room or two without, so Save is
 //     always on screen.
@@ -47,7 +47,7 @@ Rectangle {
     property real viewStart: 0
     property real viewEnd: Math.max(1, duration)
 
-    color: Ui.c.darker_background
+    color: "transparent"  // a page like the others: the shell's backdrop is behind it
     MouseArea { anchors.fill: parent }  // nothing under the studio takes a click
 
     function fmt(t) {
@@ -215,7 +215,7 @@ Rectangle {
                 }
             }
             UiButton { text: Ui.narrow ? "Add" : "Add a song"; icon: "plus"; tone: "cyan"; onClicked: picker.open() }
-            UiButton { text: "Close"; hint: Ui.narrow ? "" : "Esc"; action: true; onClicked: view.close() }
+            UiButton { text: "Back"; icon: "back"; hint: Ui.narrow ? "" : "Esc"; action: true; onClicked: view.close() }
         }
 
         RowLayout {
@@ -234,7 +234,7 @@ Rectangle {
                     Layout.fillWidth: true
                     spacing: Ui.gapS
                     UiText { Layout.fillWidth: true; role: "title"; text: "Studio"; color: Ui.c.bright_foreground }
-                    UiButton { text: "Close"; hint: "Esc"; action: true; onClicked: view.close() }
+                    UiButton { text: "Back"; icon: "back"; hint: "Esc"; action: true; onClicked: view.close() }
                 }
                 UiButton { Layout.fillWidth: true; visible: studio.songs.length > 0; text: "Add a song"; icon: "plus"; tone: "cyan"; onClicked: picker.open() }
                 UiList {

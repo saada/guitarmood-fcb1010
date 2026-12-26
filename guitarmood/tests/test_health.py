@@ -218,12 +218,12 @@ def test_a_quantum_that_isnt_the_rigs_is_logged(rig):
     pw.nodes["alsa_output.usb-Focusrite"] = node(0, 0.01, quant=1200, driver="")  # what OBS's Pulse capture did
     tick(h, world)
     ev = h.log.events[0]
-    assert ev["kind"] == "graph" and ev["title"] == "The audio graph's quantum changed to 1200"
+    assert ev["kind"] == "graph" and ev["title"] == "The audio buffer changed to 1200 samples"
     tick(h, world)
     assert len(h.log.events) == 1  # once per change
     pw.nodes["rigd-heavy"] = node(2)
     tick(h, world)
-    assert "quantum 1200, not the rig's 512" in h.log.events[0]["clues"][0]
+    assert "buffer is 1200 samples, not the rig's 512" in h.log.events[0]["clues"][0]
 
 
 def test_a_live_usb_cut_turns_the_usb_dot_red_for_ten_minutes(rig, monkeypatch):
