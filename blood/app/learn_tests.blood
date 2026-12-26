@@ -167,3 +167,39 @@ test "made-up practice is only for looking around: with the rig it's the real on
     r.made_up()
     assert r.ask(.Play, h).any({ a => a is .Keep { .. } })
 }
+
+test "the pedal taps only while its button is on, and the page's end gives the switches back" {
+    let here = learning_here(true)
+    let r = LearnRoom {}
+    let _ = r.hear(.Text { key: "kept", text: "{}", error: "" }, here)
+    let _ = r.sound_ahead(here)
+    let tap = "2,4|metronome press tap"
+    // open and off: nothing is asked of the router, and nothing listens
+    assert r.under_foot() is .None && r.stepped_on(tap, here).is_empty() && r.borrow(false).is_empty()
+    assert told_routers(r.on_metronome(.ClickPedal, here)) == ["taps on"]
+    assert r.under_foot() == .Some(false)
+    let _ = r.stepped_on("2,1|metronome press start", here)
+    assert r.under_foot() == .Some(true)
+    // four taps, 0.6 s apart: 100
+    for i in 0..4u64 {
+        let h = here.clone()
+        h.now = here.now + 0.6 * i.to_f64()
+        let _ = r.stepped_on(tap, h)
+    }
+    assert r.click is .Some(s) && s.alone.bpm == 100
+    // the owner's own presses mean nothing to it
+    let _ = r.stepped_on("2,1|pc 0 5", here)
+    assert r.under_foot() == .Some(true)
+    assert told_routers(r.borrow(false)) == ["taps off"]
+    assert r.under_foot() is .None && r.borrow(false).is_empty()
+    // and it goes on without them
+    assert r.click is .Some(s) && s.going()
+    // without a rig there's no pedal
+    assert r.on_metronome(.ClickPedal, learning_here(false))[0] is .Say(_) && r.under_foot() is .None
+}
+
+priv fn told_routers(acts: Vec<Act>) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in acts { if a is .Router(line) { out.push(line.clone()) } }
+    out
+}

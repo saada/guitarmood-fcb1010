@@ -1,0 +1,59 @@
+/// Film without its helper program: what doesn't work, in plain words, and the two things to do about it.
+namespace app
+
+pub struct Repair { pub busy: bool = false, pub error: str = "" }
+
+const FILM_ROOMS: [Room; 4] = [.Filming, .Takes, .Songs, .Cameras]
+fn films(r: Room) -> bool { FILM_ROOMS.any { x => x == r } }
+
+/// Its page is up in place of a filming screen's.
+fn Screen.broken(s: Screen) -> bool { !s.here.film && s.room is .Some(r) && films(r) }
+
+/// Building is heavy work: never beside a rig that plays.
+priv fn Screen.can_repair(s: Screen) -> str {
+    if s.here.repo == "" { return "GuitarMood's own folder isn't here, so it can't repair itself. Install it again." }
+    if s.here.rig && s.engine != "off" && s.engine != "error" && s.engine != "" { return "The repair would disturb the rig while it plays. Turn the rig off first." }
+    ""
+}
+
+fn Screen.repair(mut s: Screen) -> Vec<Work> {
+    if s.fix.busy || s.here.film { return [] }
+    let why = s.can_repair()
+    if why != "" { return [s.say(why)] }
+    s.fix = Repair { busy: true }
+    let id = s.id()
+    s.fix_id = id
+    [.Run { id, program: "${s.here.repo}/blood/build-app", args: [s.here.me.clone(), "film"], folder: s.here.repo.clone(), limit_ms: 900000 }]
+}
+
+/// The build ended. The screen that waited starts as if it had just come up.
+fn Screen.repaired(mut s: Screen, code: i64, error: str) -> Vec<Work> {
+    s.fix = Repair {}
+    s.fix_id = 0
+    if code != 0 || error != "" {
+        s.fix.error = if code == 3 { "The rig is playing, and the repair would disturb it. Try again when it's off." } else { "The repair didn't work. Try again, or ask Claude to fix Film." }
+        return []
+    }
+    s.here.film = true
+    let out: Vec<Work> = []
+    if s.room is .Some(r) && films(r) { for w in s.tell(r, .Shown(true)) { out.push(w.clone()) } }
+    out
+}
+
+fn Screen.draw_repair(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
+    let c = t.c
+    let why = s.can_repair()
+    kit.page(mut v, t, "Film", "", .Nav { msg: .Go { mode: "play", page: "" } }, { mut v =>
+        kit.panel(mut v, t, "broken", "", .Some(.Warn)) { mut v =>
+            kit.say(mut v, t, "title", if s.fix.busy { "Repairing Film" } else { "Film doesn't work right now" }, .Title, c.bright, true)
+            kit.say(mut v, t, "words", if s.fix.busy { "This takes a few minutes. You can use the other screens meanwhile." } else { "A part of GuitarMood is missing, so filming, Takes, Songs and the cameras can't open. Your Takes are safe, and everything else works." }, .Large, c.light)
+            if !s.fix.busy { kit.say(mut v, t, "why", if s.fix.error != "" { s.fix.error } else { why }, .Large, c.yellow) }
+        }
+    }, { mut v =>
+        let all: Vec<kit.Choice<Msg>> = [
+            kit.Choice { label: if s.fix.busy { "Repairing" } else if s.fix.error != "" { "Try again" } else { "Repair it" }, look: kit.Btn { primary: true, off: s.fix.busy || why != "" }, msg: Msg.Repair }
+            kit.Choice { label: "Close", look: kit.Btn {}, msg: Msg.Nav { msg: .Go { mode: "play", page: "" } } }
+        ]
+        kit.buttons(mut v, t, "acts", all, kit.inner(t))
+    })
+}

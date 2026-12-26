@@ -30,6 +30,8 @@ pub enum Event {
     /// A practice bank's bottom row: the job pressed.
     Practice(str)
     Game(str)
+    /// `Translator.taps`: "start" or "tap".
+    Metronome(str)
 }
 
 /// Is this one sent to the rig?

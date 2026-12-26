@@ -30,6 +30,15 @@ pub fn heading<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str)
     v.describe_heading()
 }
 
+/// A page or a part of one with nothing in it: what's missing, how it gets there, and the button that starts it.
+pub fn nothing<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, words: str, label: str, msg: Msg) {
+    panel(mut v, t, "none", "", .None) { mut v =>
+        say(mut v, t, "title", title, .Title, t.c.bright, true)
+        say(mut v, t, "words", words, .Large, t.c.light)
+        button(mut v, t, "next", label, Btn { primary: true }, msg.clone())
+    }
+}
+
 /// Children side by side, or one under the other when `narrow`.
 @inline
 pub fn row<Msg>(mut v: ui.View<Msg>, key: str, gap: f64, body: (mut ui.View<Msg>) -> ()) {

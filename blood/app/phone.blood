@@ -1,11 +1,20 @@
 /// The page for a phone: `guitarmood phone` serves it (remote/README.md) and this room answers. A phone pairs with a one-use code and
-/// then sees and presses Practice, today's plan and the pedalboard's sounds.
+/// then practices, films, keeps or throws away Takes, turns the sound by words and presses the pedalboard's switches. Each of those is
+/// the press of that screen's own button (`Act.As`, `Act.Shorts`, `Act.Press`), so a phone can do nothing a screen can't.
 ///
-/// The server listens on this laptop alone. Opening it to the Wi-Fi is a decision for the day GuitarMood moves over (docs/blood-screens.md).
+/// Nothing listens until the owner turns it on. Then it's this laptop's address on the Wi-Fi, or `Here.phone_host` when that names one.
 /// The address holds a code: it goes to the screen and nowhere else, neither in words nor in a log.
 namespace app
 
-const PHONE_HOST: str = "127.0.0.1"
+/// How long a phone that opened Tone keeps it following the sound that plays.
+const TONE_FOLLOWS_S: f64 = 600.0
+const SONGS_AGAIN_S: f64 = 20.0
+
+/// An action whose answer comes from what its screen made of it.
+@derive(Copy, Eq)
+enum Waits { Done, Filming, Upload }
+struct Pending { id: str, waits: Waits, dir: str = "" }
+struct PhoneTake { id: str, dir: str }
 
 pub struct PhoneRoom {
     pub page: Option<screens.rig.Phone> = .None
@@ -18,7 +27,22 @@ pub struct PhoneRoom {
     /// The newest state and its number, as the phones have it.
     sent: str = ""
     version: u64 = 0
+    /// Where it listens, once it's known.
+    host: str = ""
+    pending: Vec<Pending> = []
+    /// The Takes as the phones have them, and which folder each is. The folders stay here.
+    takes: str = "[]"
+    dirs: Vec<PhoneTake> = []
+    songs: str = "[]"
+    songs_at: f64 = 0.0
+    /// What was last read: Practice's words, and how many Takes were changed.
+    said: str = ""
+    changes: u64 = 0
+    tone_until: f64 = 0.0
 }
+
+/// An address that only this laptop can open.
+priv fn at_home(host: str) -> bool { host == "" || host.starts_with("127.") }
 
 priv fn PhoneRoom.key(r: PhoneRoom) -> str { "phone${r.turn}" }
 
@@ -62,12 +86,12 @@ priv struct PhoneBank { n: u64, title: str, name: str, sw: Vec<PhoneSwitch> }
 priv struct PhonePlay { bank: u64, title: str, name: str, playing: str, facts: Vec<str>, switches: Vec<applogic.rig.Cell>, banks: Vec<PhoneBank> }
 @derive(std.Json)
 priv struct PhoneMix { ok: bool = false, on: bool = false, why: str = "", custom: bool = false, parts: Vec<learning.panel.Fader> = [] }
-/// `take`, `film`, `tone`, `takes` and `songs` stay empty: they aren't on the phone in Blood yet.
+/// `take` stays empty: in Blood a Take is recorded in Film. The film, tone, Takes, songs and colors come after these.
 @derive(std.Json)
 priv struct PhoneState {
     live: bool, engine: str, on: bool, sections: Vec<PhoneSection>, current: str, name: str, hear: str, text: str
     coach: Option<PhoneCoach>, plan: Option<PhonePlan>, mix: PhoneMix, play: Option<PhonePlay>
-    take: Option<str> = .None, film: Option<str> = .None, tone: Option<str> = .None, takes: Vec<str> = [], songs: Vec<str> = []
+    take: Option<str> = .None
 }
 
 priv fn pass_of(p: learning.coach.Done) -> PhonePass {
@@ -111,8 +135,50 @@ priv fn play_of(here: Here) -> Option<PhonePlay> {
     .Some(PhonePlay { bank: s.bank.number, title: s.bank.title.clone(), name: s.bank.name.clone(), playing: s.playing.clone(), facts: s.facts.clone(), switches: s.switches.clone(), banks: move banks })
 }
 
+priv fn txt(s: str) -> filming.py.Val { filming.py.text(s) }
+
+/// The words for the sound that plays, as Tone has them.
+priv fn tone_of(s: applogic.tone_screen.State) -> filming.py.Val {
+    let words: Vec<filming.py.Val> = []
+    for w in s.words { words.push(.Obj([filming.py.pair("word", txt(w.word)), filming.py.pair("does", txt(w.does)), filming.py.pair("ok", .Bool(w.ok)), filming.py.pair("reason", txt(w.reason))])) }
+    let last = s.last.clone() ?? applogic.tone_screen.Heard { word: "" }
+    .Obj([
+        filming.py.pair("name", txt(s.name())), filming.py.pair("stem", txt(s.stem)), filming.py.pair("live", .Bool(s.live)), filming.py.pair("why", txt(s.why)), filming.py.pair("busy", txt(s.busy)),
+        filming.py.pair("error", txt(s.error)), filming.py.pair("shipped", if s.shipped is .Some(x) { .Bool(x) } else { .Null }), filming.py.pair("canUndo", .Bool(s.can_undo())),
+        filming.py.pair("ab", .Obj([filming.py.pair("ok", .Bool(s.has_a())), filming.py.pair("on", txt(s.side.name()))])), filming.py.pair("words", .List(words)),
+        filming.py.pair("last", .Obj([filming.py.pair("word", txt(last.word)), filming.py.pair("say", txt(last.say)), filming.py.pair("heardS", if last.ms is .Some(ms) { .Num(filming.py.round_to(ms / 1000.0, 1)) } else { .Null }), filming.py.pair("diff", filming.py.texts(last.diff))])),
+        filming.py.pair("changes", .List([])),
+    ])
+}
+
+priv fn hex_of(c: drawing.Rgba) -> str {
+    let out = "#"
+    for x in [c.r, c.g, c.b] {
+        let n = (x * 255.0).round().to_u64()
+        out.push_byte(std.enc.hex_digit_lower(n / 16))
+        out.push_byte(std.enc.hex_digit_lower(n % 16))
+    }
+    out
+}
+
+/// The window's own colors, by the names the page has for them.
+priv fn colors_of(c: drawing.Palette) -> str {
+    let all: [(str, drawing.Rgba); 13] = [("accent", c.accent), ("background", c.background), ("dark_background", c.lighter), ("darker_background", c.darker), ("lighter_background", c.selection), ("selection", c.selection), ("dark_foreground", c.quiet), ("foreground", c.foreground), ("bright_foreground", c.bright), ("red", c.red), ("yellow", c.yellow), ("green", c.green), ("cyan", c.cyan)]
+    let out: Vec<str> = []
+    for x in all { out.push("\"${x.0}\":\"${hex_of(x.1)}\"") }
+    "{${std.text.join(out, ",")}}"
+}
+
 /// The whole state, without its number.
-fn phone_state(learn: LearnRoom, here: Here) -> str {
+fn phone_state(r: Rooms, takes: str, songs: str, here: Here) -> str {
+    let body = practice_state(r.learn, here)
+    let film = if r.filming.page is .Some(p) { filming.py.dumps(p.desk.brief()) } else { "null" }
+    let tone = if r.tone.page is .Some(s) { filming.py.dumps(tone_of(s)) } else { "null" }
+    let colors = if here.theme is .Some(t) { colors_of(t.c) } else { "{}" }
+    "${body[0..body.len() - 1]},\"film\":$film,\"tone\":$tone,\"takes\":$takes,\"songs\":$songs,\"colors\":$colors}"
+}
+
+priv fn practice_state(learn: LearnRoom, here: Here) -> str {
     let s = PhoneState { live: here.rig && here.engine == "live", engine: here.engine.clone(), on: learn.on, sections: [], current: "", name: "", hear: "song", text: learn.said.clone(), coach: .None, plan: .None, mix: PhoneMix {}, play: play_of(here) }
     if learn.look is .Some(l) {
         for x in l.sections { s.sections.push(PhoneSection { id: x.id.clone(), name: x.name.clone(), seconds: 0.0, backing: true }) }
@@ -128,42 +194,124 @@ fn phone_state(learn: LearnRoom, here: Here) -> str {
 
 // ---- what a phone may ask
 
-priv fn digits(s: str) -> bool { s != "" && (std.text.parse_u64(s) ?? 1000000) < 1000000 }
+/// What to do, and what the answer waits for; or why not.
+enum Asked {
+    Do { acts: Vec<Act>, waits: Waits, dir: str }
+    No(str)
+}
+
+priv fn digits(s: str) -> bool {
+    if s == "" { return false }
+    for b in std.bytes.of_str(s) { if b < '0' || b > '9' { return false } }
+    true
+}
 
 /// One of Practice's own presses.
-priv fn one(what: str, with: str) -> (Vec<Act>, str) { ([Act.Shorts { action: what.clone(), arg: with.clone() }], "") }
+priv fn one(what: str, with: str) -> Asked { done([.Shorts { action: what.clone(), arg: with.clone() }]) }
+priv fn done(move acts: Vec<Act>) -> Asked { .Do { acts, waits: .Done, dir: "" } }
+priv fn no(why: str) -> Asked { .No(why.clone()) }
+priv fn takes_press(m: filming.takes.Msg) -> Act { .As(.Takes { m: .Do(m.clone()) }) }
+priv fn tone_press(m: screens.pages.Ask) -> Asked { done([.As(.Tone { m: m.clone() })]) }
 
-/// What it does, or why not. Only what's in these lists gets through, as remote.py has it.
-fn phone_act(action: str, arg: str, learn: LearnRoom, here: Here) -> (Vec<Act>, str) {
+/// What it does, or why not. Only what's in these lists gets through, in remote.py's words.
+fn phone_act(action: str, arg: str, r: Rooms, dirs: Vec<PhoneTake>, here: Here) -> Asked {
     let live = here.rig && here.engine == "live"
-    let plays: Vec<str> = ["practice", "slower", "faster", "next", "drill", "click", "trainer", "loop", "plan", "guide", "hearfirst", "mix"]
-    if plays.contains(action) && !live { return ([], "The rig isn't running: open it in GuitarMood to practice") }
+    let plays: Vec<str> = ["practice", "slower", "faster", "next", "record", "discard", "drill", "click", "trainer", "loop", "plan", "guide", "hearfirst", "mix"]
+    if plays.contains(action) && !live { return no("The rig isn't running: open it in GuitarMood to practice") }
+    if action == "press" && !live { return no("The rig isn't running: open it in GuitarMood to play") }
     let choices: [(str, str); 6] = [("click", "off count-in on"), ("trainer", "on off"), ("hear", "song backing"), ("plan", "start next resume stop"), ("guide", "0 25 50 100"), ("hearfirst", "on off")]
     for c in choices {
         if c.0 != action { continue }
-        return if c.1.split(" ").contains(arg) { one(action, arg) } else { ([], "$action: \"$arg\"?") }
+        return if c.1.split(" ").contains(arg) { one(action, arg) } else { no("$action: ${filming.py.quoted(arg)}?") }
     }
+    if action.starts_with("tone_") { return tone_act(action, arg, r, here) }
+    if action.starts_with("take_") { return take_act(action, arg, r, dirs) }
     match action {
-        "practice" => one(if learn.on { "stop" } else { "play" }, ""),
+        "practice" => one(if r.learn.on { "stop" } else { "play" }, ""),
         "slower" | "faster" | "next" | "drill" => one(action, ""),
+        // LEARN has no record button here: Film records, with or without a camera
+        "record" | "discard" => no("Takes are recorded in Film: open Film on the phone"),
         "select" => {
-            if learn.look is .Some(l) { for x in l.sections { if x.id == arg { return one("select", arg) } } }
-            ([], "no such Section")
+            if r.learn.look is .Some(l) { for x in l.sections { if x.id == arg { return one("select", arg) } } }
+            no("no such Section")
         }
         "loop" => {
             let ends = arg.split("-")
-            if arg != "" && (ends.len() != 2 || !digits(ends[0]) || !digits(ends[1])) { return ([], "loop: \"$arg\"?") }
+            if arg != "" && (ends.len() != 2 || !digits(ends[0]) || !digits(ends[1])) { return no("loop: ${filming.py.quoted(arg)}?") }
             one("loop", arg)
         }
         "mix" => {
             let part = arg.split("=")
-            let ok = arg == "reset" || (part.len() == 2 && (part[0] == "guitar" || part[0] == "drums" || part[0] == "bass" || part[0] == "vocals") && (std.text.parse_u64(part[1]) ?? 101) <= 100)
-            if ok { one("mix", arg) } else { ([], "mix: \"$arg\"?") }
+            let ok = arg == "reset" || (part.len() == 2 && (part[0] == "guitar" || part[0] == "drums" || part[0] == "bass" || part[0] == "vocals") && digits(part[1]) && (std.text.parse_u64(part[1]) ?? 101) <= 100)
+            if ok { one("mix", arg) } else { no("mix: ${filming.py.quoted(arg)}?") }
         }
-        "refresh" | "tone_open" => ([], ""),
-        "press" => ([], "Pressing a switch from the phone isn't in Blood yet: use the pedal"),
-        "record" | "discard" | "film" => ([], "Filming from the phone isn't in Blood yet: use Film on the laptop"),
-        _ => ([], "Not on the phone in Blood yet: use GuitarMood on the laptop"),
+        "press" => {
+            let at = arg.split(":")
+            let wrong = "press: ${filming.py.quoted(arg)}?"
+            if at.len() != 2 || !digits(at[0]) || !digits(at[1]) { return no(wrong) }
+            let n = std.text.parse_u64(at[0]) ?? 99
+            let sw = std.text.parse_u64(at[1]) ?? 0
+            if sw < 1 || sw > 10 { return no(wrong) }
+            let .Some(d) = here.desk else { return no(wrong) }
+            for b in d.board.banks {
+                if b.number != n { continue }
+                for x in b.switches { if x.sw == sw && x.kind != "empty" { return done([.Press { bank: .Some(n), sw }]) } }
+                return no("that switch is empty in this bank")
+            }
+            no(wrong)
+        }
+        "film" => {
+            let .Some(p) = r.filming.page else { return no("Film isn't ready yet: try again in a moment") }
+            let current = if r.learn.look is .Some(l) { l.current.clone() } else { "" }
+            match filming.filmdesk.act(p.desk, arg, r.filming.world(here), r.filming.library, current) {
+                .Ok(m) => .Do { acts: [.As(.Filming { m: .Do(m.clone()) })], waits: if arg == "start" { .Filming } else { .Done }, dir: "" },
+                .Err(why) => no(why),
+            }
+        }
+        "refresh" => done([]),
+        _ => no("unknown action ${filming.py.quoted(action)}"),
+    }
+}
+
+/// The phone has asked "sure?" itself before `take_delete` and `take_upload_anyway`; Takes asks once more, and hears yes.
+priv fn take_act(action: str, id: str, r: Rooms, dirs: Vec<PhoneTake>) -> Asked {
+    if action != "take_keep" && action != "take_delete" && action != "take_upload" && action != "take_upload_anyway" { return no("unknown action ${filming.py.quoted(action)}") }
+    for x in dirs {
+        if x.id != id { continue }
+        let .Some(p) = r.takes.page else { return no("Takes isn't ready yet: try again in a moment") }
+        let dir = x.dir.clone()
+        if action == "take_keep" { return done([takes_press(.Keep { dir })]) }
+        if action == "take_delete" {
+            let out: Vec<Act> = [takes_press(.Remove { dir: dir.clone() })]
+            if p.desk.confirm != dir { out.push(takes_press(.Remove { dir })) }
+            return done(move out)
+        }
+        if !(p.desk.youtube is .Some(a) && a.signed_in) { return no("Sign in to YouTube in GuitarMood first (TAKES)") }
+        return .Do { acts: [takes_press(.Upload { dir: dir.clone(), anyway: action == "take_upload_anyway" })], waits: .Upload, dir }
+    }
+    no("no such Take")
+}
+
+priv fn tone_act(action: str, arg: str, r: Rooms, here: Here) -> Asked {
+    if action == "tone_open" { return done([]) }
+    let .Some(s) = r.tone.page else { return no("${if here.rig { "The words aren't read yet" } else { "The rig is off" }}: nothing was changed") }
+    if action != "tone_ab" && !s.live { return no("${if s.why == "" { "The rig isn't running" } else { s.why.clone() }}: nothing was changed") }
+    match action {
+        "tone_word" => {
+            for w in s.words {
+                if w.word != arg { continue }
+                return if w.ok { tone_press(.Say { word: arg.clone() }) } else { no(if w.reason == "" { "that word changes nothing here" } else { w.reason.clone() }) }
+            }
+            no("no word ${filming.py.quoted(arg)} for this sound")
+        }
+        "tone_ab" => {
+            if arg != "a" && arg != "b" && arg != "toggle" { return no("tone_ab: ${filming.py.quoted(arg)}?") }
+            if !s.has_a() { return no("Tap a word first, then compare it with the sound before") }
+            tone_press(if arg == "a" || (arg == "toggle" && s.side == .B) { .Before } else { .Now })
+        }
+        "tone_undo" => if s.can_undo() { tone_press(.ToneUndo) } else { no("Nothing to undo on this sound") },
+        "tone_reset" => if s.shipped == .Some(true) { no("Already as shipped") } else { tone_press(.Shipped) },
+        _ => no("unknown action ${filming.py.quoted(action)}"),
     }
 }
 
@@ -171,14 +319,14 @@ fn phone_act(action: str, arg: str, learn: LearnRoom, here: Here) -> (Vec<Act>, 
 
 priv fn PhoneRoom.show(mut r: PhoneRoom, change: (mut screens.rig.Phone) -> ()) {
     let held = std.mem.replace(mut r.page, .None)
-    let x = held ?? screens.rig.Phone { laptop_only: true }
+    let x = held ?? screens.rig.Phone {}
     change(mut x)
     r.page = .Some(move x)
 }
 
 /// The state, when it's another one than the phones have.
-priv fn PhoneRoom.publish(mut r: PhoneRoom, learn: LearnRoom, here: Here) -> Vec<Act> {
-    let body = phone_state(learn, here)
+priv fn PhoneRoom.publish(mut r: PhoneRoom, all: Rooms, here: Here) -> Vec<Act> {
+    let body = phone_state(all, r.takes, r.songs, here)
     if body == r.sent { return [] }
     r.sent = body.clone()
     r.version += 1
@@ -190,69 +338,187 @@ priv struct PhoneAsk { action: str, arg: Option<str> = .None }
 @derive(std.Json)
 priv struct PhoneAnswer { ok: bool, error: str, v: u64 }
 
-pub fn PhoneRoom.hear(mut r: PhoneRoom, h: Heard, learn: LearnRoom, here: Here) -> Vec<Act> {
+/// What `on` and `Ended` leave behind for the next start.
+priv fn PhoneRoom.off(mut r: PhoneRoom, error: str) -> Vec<Act> {
+    r.up = false
+    r.port = ""
+    r.pending = []
+    r.dirs = []
+    r.takes = "[]"
+    r.tone_until = 0.0
+    r.show({ mut p => p = screens.rig.Phone { error: error.clone() } })
+    [.Forget { key: "again" }, .Watch { room: .Takes, on: false }, .Watch { room: .Filming, on: false }, .Watch { room: .Tone, on: false }]
+}
+
+/// Listens on `host`. The page is Python's own.
+priv fn PhoneRoom.start(mut r: PhoneRoom, host: str, here: Here) -> Vec<Act> {
+    r.host = host.clone()
+    r.turn += 1
+    r.port = ""
+    r.version = 0
+    [.Keep { key: r.key(), argv: [here.me.clone(), "phone", host.clone(), "0", "${here.repo}/guitarmood/src/guitarmood/remote.html"], how: runner.How {} }]
+}
+
+/// What the phones see that no screen reads for them: Takes after a change, and the songs now and then.
+priv fn PhoneRoom.reads(mut r: PhoneRoom, all: Rooms, here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    if r.changes != all.takes.changes || r.said != all.learn.said {
+        r.changes = all.takes.changes
+        r.said = all.learn.said.clone()
+        out.push(hands(here, "phone", []))
+    }
+    if here.now >= r.songs_at {
+        r.songs_at = here.now + SONGS_AGAIN_S
+        out.push(hands(here, "songs", []))
+    }
+    if r.tone_until > 0.0 && here.now > r.tone_until {
+        r.tone_until = 0.0
+        out.push(.Watch { room: .Tone, on: false })
+    }
+    out
+}
+
+priv fn PhoneRoom.answer(r: PhoneRoom, id: str, error: str) -> Act { .Tell { key: r.key(), text: "answer $id ${std.json.encode(PhoneAnswer { ok: error == "", error: error.clone(), v: r.version })}\n" } }
+
+/// Answers what's done, after the state it changed.
+priv fn PhoneRoom.settle(mut r: PhoneRoom, mut all: Rooms, here: Here) -> Vec<Act> {
+    let out = r.publish(all, here)
+    let left: Vec<Pending> = []
+    let was = std.mem.replace(mut r.pending, [])
+    for x in was {
+        match x.waits {
+            .Done => out.push(r.answer(x.id, "")),
+            .Filming => out.push(r.answer(x.id, if all.filming.page is .Some(p) { p.desk.message.clone() } else { "" })),
+            .Upload => match all.takes.upload_said.clone() {
+                .None => left.push(x.clone()),
+                .Some(said) => {
+                    // the question is the phone's to ask: the laptop's own page doesn't keep it open
+                    if said == "confirm" { out.push(takes_press(.CancelUpload)) }
+                    out.push(r.answer(x.id, if said == "confirm" { "The check found problems: confirm to upload it anyway" } else { said.clone() }))
+                },
+            },
+        }
+    }
+    for x in left { r.pending.push(x.clone()) }
+    out
+}
+
+pub fn PhoneRoom.hear(mut r: PhoneRoom, h: Heard, mut all: Rooms, here: Here) -> Vec<Act> {
     match h {
         .Shown(true) => {
             // a made-up page stays; the real one starts as off
             if r.page.is_none() && here.repo != "" {
                 r.live = true
-                r.page = .Some(screens.rig.Phone { laptop_only: true })
+                r.page = .Some(screens.rig.Phone {})
             }
             []
         }
+        // this laptop's address: where a packet to the outside would leave from. Nothing is sent
+        .Line { key: "address", text } => {
+            if r.host != "?" { return [] }
+            let w = text.trim().split(" ")
+            let host = ""
+            for i in 1..std.num.max(1, w.len()) { if w[i - 1] == "src" { host = w[i].clone() } }
+            if host == "" { [] } else { r.start(host, here) }
+        }
+        .Ended { key: "address", .. } => if r.host == "?" { r.start("127.0.0.1", here) } else { [] },
         .Started { key } if key == r.key() => {
             r.up = true
             r.sent = ""
+            r.songs_at = 0.0
+            r.said = all.learn.said.clone()
+            r.changes = all.takes.changes
             let out: Vec<Act> = [.Tell { key: r.key(), text: "pair\n" }]
-            for a in r.publish(learn, here) { out.push(a.clone()) }
-            out.push(.Shorts { action: "look", arg: "" })
-            out.push(.After { key: "again", ms: 300 })
+            for a in r.publish(all, here) { out.push(a.clone()) }
+            for a in [Act.Shorts { action: "look", arg: "" }, Act.Watch { room: .Takes, on: true }, Act.Watch { room: .Filming, on: true }, hands(here, "phone", []), Act.After { key: "again", ms: 300 }] { out.push(a.clone()) }
             out
         }
         .Fired { key: "again" } if r.up => {
-            let out = r.publish(learn, here)
+            let out = r.settle(mut all, here)
+            for a in r.reads(all, here) { out.push(a.clone()) }
             out.push(.After { key: "again", ms: 300 })
             out
         }
-        .Line { key, text } if key == r.key() => r.told(text, learn, here),
+        .Fired { key: "asked" } if r.up => r.settle(mut all, here),
+        .Line { key, text } if key == r.key() => r.told(text, mut all, here),
         .Ended { key, err, .. } if key == r.key() => {
             let asked = !r.up && r.port == "off"
-            r.up = false
-            r.port = ""
-            r.show({ mut p => p = screens.rig.Phone { laptop_only: true, error: if asked { "" } else { "The phone page stopped: ${err.trim()}" } } })
-            [.Forget { key: "again" }]
+            r.off(if asked { "" } else { "The phone page stopped${if err.trim() == "" { "" } else { ": ${err.trim()}" }}" })
         }
-        _ => [],
+        _ => if r.up { r.filmed(h) } else { [] },
     }
 }
 
+/// An answer from the filming program: the Takes, the songs, or a Take's file for a phone that waits for it.
+priv fn PhoneRoom.filmed(mut r: PhoneRoom, h: Heard) -> Vec<Act> {
+    let a = told(h) ?? return []
+    match a.verb {
+        "phone" => {
+            if a.error != "" { return [] }
+            let rows: Vec<filming.py.Val> = []
+            r.dirs = []
+            for x in vals(a.v, "takes") {
+                r.dirs.push(PhoneTake { id: x.text_at("id"), dir: x.text_at("dir") })
+                rows.push(.Obj(filming.py.without(filming.py.fields(x), "dir")))
+            }
+            r.takes = filming.py.dumps(.List(rows))
+        }
+        "songs" => if a.error == "" { r.songs = filming.py.dumps(filming.songboard.brief(a.v.at("board") ?? .Null, 60)) },
+        "phone-copy" => {
+            let path = a.v.text_at("path")
+            // ffmpeg's own words can name files here
+            return [.Tell { key: r.key(), text: "media ${a.about} ${if a.error != "" { "error \"This Take can't be played on the phone\"" } else if path == "" { "none" } else { "file ${a.v.text_at("type")} $path" }}\n" }]
+        }
+        _ => {}
+    }
+    []
+}
+
 /// One line from the server.
-priv fn PhoneRoom.told(mut r: PhoneRoom, text: str, learn: LearnRoom, here: Here) -> Vec<Act> {
+priv fn PhoneRoom.told(mut r: PhoneRoom, text: str, mut all: Rooms, here: Here) -> Vec<Act> {
     let w = text.split(" ")
     if w.len() < 2 || !r.up { return [] }
     match w[0] {
         "listening" => { r.port = w[1].clone() }
         "code" => {
-            let url = "http://$PHONE_HOST:${r.port}/?c=${w[1]}"
+            let url = "http://${r.host}:${r.port}/?c=${w[1]}"
             let rows = qr(url)
+            let near = at_home(r.host)
+            let lost = near && here.phone_host == ""
             r.show({ mut p => {
                 p.on = true
                 p.url = url.clone()
                 p.qr = rows.clone()
-                p.error = ""
+                p.laptop_only = near
+                p.error = if lost { "No Wi-Fi found, so only this laptop can open it" } else { "" }
             } })
         }
         "stream" => {
             let more = w[1] == "1"
             r.show({ mut p => { p.clients = if more { p.clients + 1 } else { std.num.max(p.clients, 1) - 1 } } })
         }
-        "media" => return [.Tell { key: r.key(), text: "media ${w[1]} none\n" }],
+        "media" if w.len() > 2 => {
+            for x in r.dirs { if x.id == w[2] { return [hands(here, "phone-copy", [x.dir.clone()], w[1])] } }
+            return [.Tell { key: r.key(), text: "media ${w[1]} none\n" }]
+        }
         "ask" if w.len() > 2 => {
             let ask = std.json.decode<PhoneAsk>(std.text.join(w.slice(2, w.len()), " ")) catch { _ => PhoneAsk { action: "?" } }
-            let (acts, error) = phone_act(ask.action, ask.arg ?? "", learn, here)
-            let out: Vec<Act> = [.Tell { key: r.key(), text: "answer ${w[1]} ${std.json.encode(PhoneAnswer { ok: error == "", error, v: r.version })}\n" }]
-            for a in acts { out.push(a.clone()) }
-            return out
+            match phone_act(ask.action, ask.arg ?? "", all, r.dirs, here) {
+                .No(why) => return [r.answer(w[1], why)],
+                .Do { acts, waits, dir } => {
+                    let out: Vec<Act> = []
+                    if ask.action == "refresh" { out.push(hands(here, "phone", [])) }
+                    if ask.action == "tone_open" {
+                        if r.tone_until == 0.0 { out.push(.Watch { room: .Tone, on: true }) }
+                        r.tone_until = here.now + TONE_FOLLOWS_S
+                    }
+                    if waits == .Upload { all.takes.upload_said = .None }
+                    r.pending.push(Pending { id: w[1].clone(), waits, dir: dir.clone() })
+                    for a in acts { out.push(a.clone()) }
+                    out.push(.Then { key: "asked" })
+                    return out
+                },
+            }
         }
         _ => {}
     }
@@ -262,17 +528,17 @@ priv fn PhoneRoom.told(mut r: PhoneRoom, text: str, learn: LearnRoom, here: Here
 pub fn PhoneRoom.on(mut r: PhoneRoom, move m: screens.rig.SheetMsg, here: Here) -> Vec<Act> {
     match m {
         .Phone { on: true } if r.live && !r.up => {
-            r.turn += 1
-            r.port = ""
-            r.version = 0
-            [.Keep { key: r.key(), argv: [here.me.clone(), "phone", PHONE_HOST, "0", "${here.repo}/guitarmood/src/guitarmood/remote.html"], how: runner.How {} }]
+            if here.phone_host != "" { return r.start(here.phone_host, here) }
+            r.host = "?"
+            [.Run { key: "address", argv: ["ip", "-4", "route", "get", "192.0.2.1"], folder: "", limit_ms: 3000 }]
         }
         .Phone { on: false } if r.live && r.up => {
-            r.up = false
+            let out: Vec<Act> = [.Tell { key: r.key(), text: "stop\n" }]
+            for a in r.off("") { out.push(a.clone()) }
             r.port = "off"
-            r.show({ mut p => p = screens.rig.Phone { laptop_only: true } })
             // its end closes every open page
-            [.Tell { key: r.key(), text: "stop\n" }, .Forget { key: "again" }, .End { key: r.key() }]
+            out.push(.End { key: r.key() })
+            out
         }
         .Phone { .. } if r.live => [],
         _ => sheet_acts(m, .Phone, "The phone page"),

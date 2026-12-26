@@ -110,7 +110,7 @@ pub fn Gear.draw(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>) {
     let off = false
     for p in g.pieces { if g.any(p) { off = true } }
     kit.page(mut v, t, "Gear", g.sound, .Close, { mut v =>
-        if g.pieces.is_empty() { kit.say(mut v, t, "none", "No sound is loaded yet.", .Large, t.c.light) }
+        if g.pieces.is_empty() { kit.nothing(mut v, t, "No sound yet", "Press a switch on the pedal or on the board, and its amp and pedals are here to turn.", "Pick a sound", .Close) }
         kit.grid(mut v, "pieces", g.pieces.len(), cols, u.gap_m) { mut v, i => g.piece(t, mut v, i, each - 2.0 * u.gap_l) }
     }, { mut v =>
         kit.say(mut v, t, "said", g.said, .Body, t.c.light)

@@ -48,6 +48,14 @@ pub enum Act {
     Picture { key: str, wide: u64, high: u64, rgba: Vec<u8> }
     /// The rig stops and the window stays: done for today.
     Rest
+    /// A press on another screen's own button, as its owner's hand gives it: the phone's way in. The screen needn't be on the window.
+    As(RoomMsg)
+    /// The phone looks at that screen, or no longer does. -> Watched
+    Watch { room: Room, on: bool }
+    /// What came before this in the list is done. -> Fired
+    Then { key: str }
+    /// An https page, in the owner's browser.
+    Url(str)
     /// Closes a screen that has no place in the shell: the Section editor, the keys, the band.
     Leave
     /// Somewhere else, as the shell's keys and buttons do it.
@@ -74,6 +82,8 @@ pub enum Act {
 pub enum Heard {
     /// It comes on the screen, or leaves it. Start listening and reading at the first, stop at the second.
     Shown(bool)
+    /// A phone looks at it, or no longer does, whether it's on the window or not. Only Takes, Filming and Tone hear it.
+    Watched(bool)
     /// `here.snap` is another one: the pedal, the setlist or the rig moved. While it's on the screen.
     Board
     /// `dt` seconds later. Only while it's on the screen and `moving`.
@@ -108,6 +118,8 @@ pub struct Here {
     pub me: str = "guitarmood"
     /// The rig's cycle in samples: what records or plays beside it asks for the same.
     pub quantum: u64 = 512
+    /// Where the phone page listens: "" is this laptop's address on the Wi-Fi, found when the owner turns the page on.
+    pub phone_host: str = "127.0.0.1"
     /// Its helper for the filming screens stands beside it (`blood/build-app`).
     pub film: bool = true
     /// rigd's state.json.
@@ -238,7 +250,12 @@ fn Rooms.hear(mut r: Rooms, room: Room, h: Heard, here: Here) -> Vec<Act> {
         .Pitch => r.pitch.hear(h, here),
         .Setlist => r.setlist.hear(h, here),
         .Dropouts => r.dropouts.hear(h, here),
-        .Phone => r.phone.hear(h, r.learn, here),
+        .Phone => {
+            let phone = std.mem.replace(mut r.phone, PhoneRoom {})
+            let out = phone.hear(h, mut r, here)
+            r.phone = move phone
+            out
+        }
         .Keys => r.keys.hear(h, here),
         .Band => r.band.hear(h, here),
         .Banner => r.banner.hear(h, here),
@@ -249,10 +266,12 @@ fn Rooms.hear(mut r: Rooms, room: Room, h: Heard, here: Here) -> Vec<Act> {
         .Metronome => match h {
             .Shown(yes) => {
                 let out = r.learn.hear(h, here)
-                if yes { for a in r.learn.sound_ahead(here) { out.push(a.clone()) } }
+                // the pedal is the owner's again as soon as the page is gone
+                for a in if yes { r.learn.sound_ahead(here) } else { r.learn.borrow(false) } { out.push(a.clone()) }
                 out
             }
             .Tick(_) => r.learn.look_at_click(here),
+            .Router(line) => r.learn.stepped_on(line, here),
             _ => []
         },
     }

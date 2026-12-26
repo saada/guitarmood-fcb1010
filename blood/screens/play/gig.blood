@@ -19,6 +19,7 @@ pub enum GigMsg {
     TakeTab
     Pitch
     Game(applogic.games_screen.Game)
+    Studio
     Leave
 }
 
@@ -27,6 +28,7 @@ pub enum GigDo {
     Host(applogic.gig_screen.Effect)
     OpenPitch
     OpenGame(applogic.games_screen.Game)
+    OpenStudio
     Leave
 }
 
@@ -109,6 +111,7 @@ pub fn Gig.update(mut g: Gig, move m: GigMsg) -> Vec<GigDo> {
         },
         .Pitch => [.OpenPitch],
         .Game(x) => [.OpenGame(x)],
+        .Studio => [.OpenStudio],
         .Leave => [.Leave],
     }
 }
@@ -165,7 +168,8 @@ priv fn Gig.list(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
             if ready { v.key(.Enter, ui.Mods {}, .Do(.Start)) }
         } else { v.key(.Enter, ui.Mods {}, .TakeTab) }
         if g.s.songs.is_empty() {
-            kit.say(mut v, t, "none", if g.s.status == "" { "No songs yet. Add one in the song studio." } else { g.s.status }, .Large, t.c.light)
+            if g.s.phase is .Loading { kit.say(mut v, t, "none", if g.s.status == "" { "Reading your songs" } else { g.s.status }, .Large, t.c.light) }
+            else { kit.nothing(mut v, t, if g.s.status == "" { "No songs yet" } else { "Your songs aren't here" }, if g.s.status == "" { "Add a song in the Studio, and it's here to play with a score." } else { g.s.status }, "Add a song", .Studio) }
         } else if wide {
             v.row("sides", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32() }) { mut v =>
                 v.col("chosen", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => g.chosen(t, mut v, half) }

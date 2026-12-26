@@ -1,8 +1,8 @@
 # The phone page's server
 
 The HTTP side of `guitarmood/src/guitarmood/remote.py` in Blood: the token, the page, the state, the event stream, the actions'
-way in and a Take's bytes. **Nothing in the app uses it yet.** What an action does, what the state holds, the QR code and the
-phone's copies of Takes stay in Python, because they read and press GuitarMood's own objects.
+way in and a Take's bytes. What an action does, what the state holds and the QR code are in `app/phone.blood`, and the phone's copies of
+Takes in `filming/hands/phone.blood`.
 
 `remote` is the part without sockets: heads, tokens, ranges, bodies. `remote.app` is the program, on one thread:
 `phone-server HOST PORT PAGE`. HOST is a numeric address, and port 0 is any free one.

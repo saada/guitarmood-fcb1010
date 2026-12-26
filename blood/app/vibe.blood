@@ -1,7 +1,6 @@
 /// VIBE: describe a sound, and Claude builds it in a worktree of its own. `shell.vibes` decides, `guitarmood vibe` (vibe_work.blood) does.
 /// A build goes on when the window closes, and the next window finds it.
-///
-/// Connecting TONE3000 isn't here: only tone3000.py may touch the file with the sign-in, and it has no command for it.
+/// Connecting TONE3000 is `guitarmood vibe connect` (connect.blood), which the page asks and never sees a secret of.
 namespace app
 
 pub struct VibeRoom {
@@ -12,9 +11,17 @@ pub struct VibeRoom {
     /// Where the render that plays is, and how long each one is, so the other picks up from there.
     pos: f64 = 0.0
     lengths: Vec<(str, f64)> = []
+    /// What it was opened for: the kind, and "bank,switch".
+    wanted: Option<(str, str)> = .None
     /// The build whose log is being read.
     reading: str = ""
+    /// Which sign-in this is, and whether its program runs.
+    turn: u64 = 0
+    joining: bool = false
 }
+
+priv fn VibeRoom.key(r: VibeRoom) -> str { "connect${r.turn}" }
+priv fn VibeRoom.ask(r: VibeRoom, a: ConnectAsk) -> Act { .Tell { key: r.key(), text: "${std.json.encode(a)}\n" } }
 
 priv fn vibe_run(here: Here, key: str, words: Vec<str>) -> Act {
     let argv: Vec<str> = [here.me.clone(), "vibe"]
@@ -78,23 +85,62 @@ priv fn VibeRoom.does(mut r: VibeRoom, d: shell.vibes.Do, playing: str, here: He
             r.player.start(learning.player.Playback { record: file.clone(), cue: from, end: long, gain_db, looped: false }, here)
         }
         .StopPlaying => r.player.stop(),
-        .AskSignedIn | .AskCode { .. } | .OpenUrl { .. } | .AskIn { .. } | .AskWhether => [.NotYet("Connecting TONE3000")],
+        .AskSignedIn => [vibe_run(here, "signed-in", ["signed-in"])],
+        .AskCode { client } => {
+            r.turn += 1
+            r.joining = true
+            [.Keep { key: r.key(), argv: [here.me.clone(), "vibe", "connect"], how: runner.How {} }, r.ask(ConnectAsk { what: "code", client: client.clone() })]
+        }
+        .OpenUrl { url } => [.Url(url.clone())],
+        .AskIn { seconds } => [.Forget { key: "whether" }, .After { key: "whether", ms: (seconds * 1000.0).to_u64() }],
+        .AskWhether => [r.ask(ConnectAsk { what: "whether" })],
     }
 }
+
+/// From an empty switch or Add a pedal: what's typed already stays.
+pub fn VibeRoom.asked(mut r: VibeRoom, kind: str, at: str) { r.wanted = .Some((kind.clone(), at.clone())) }
 
 pub fn VibeRoom.hear(mut r: VibeRoom, h: Heard, here: Here) -> Vec<Act> {
     if h is .Shown(true) && r.page.is_none() && here.repo != "" {
         r.live = true
         r.page = .Some(screens.rig.Vibe {})
     }
+    if h is .Shown(true) && r.wanted is .Some(w) {
+        let held = std.mem.replace(mut r.page, .None)
+        if move held is .Some(x) {
+            x.kind = w.0.clone()
+            x.at = w.1.clone()
+            r.page = .Some(move x)
+        }
+        r.wanted = .None
+    }
     if !r.live { return [] }
     match h {
         .Shown(on) => {
             let out = r.told(.Do(.Open { is_open: on }), here)
             if !on { out.push(.Forget { key: "look" }) }
+            if on && !r.joining { for a in r.does(.AskSignedIn, "", here) { out.push(a.clone()) } }
             out
         }
         .Fired { key: "look" } => r.told(.Do(.Tick), here),
+        .Fired { key: "whether" } => if r.joining { r.told(.Do(.AskAgain), here) } else { [] },
+        .Line { key, text } if key == r.key() => {
+            let a = std.json.decode<ConnectSaid>(text) catch { _ => return [] }
+            let out = r.told(if a.word != "" { .Do(.Answered { word: a.word.clone() }) } else { .Do(.Code { code: a.code.clone(), uri: a.uri.clone(), whole: a.whole.clone(), interval: a.interval, expires: a.expires, error: a.error.clone() }) }, here)
+            // the code ran out here: its program has nothing left to ask
+            if r.page is .Some(x) && x.s.sign_in is .Failed { .. } && r.joining {
+                r.joining = false
+                out.push(.End { key: r.key() })
+            }
+            if a.word == "ok" { r.joining = false }
+            out
+        }
+        .Ended { key, .. } if key == r.key() => {
+            if !r.joining { return [] }
+            r.joining = false
+            let why = "its program stopped. Try again"
+            r.told(if r.page is .Some(x) && x.s.sign_in is .Code { .. } { .Do(.Answered { word: why.clone() }) } else { .Do(.Code { code: "", uri: "", whole: "", interval: 5.0, expires: 0.0, error: why }) }, here)
+        }
         .Line { key, text } if key == r.player.key() => {
             if (try std.num.parse_f64(text.trim())).ok() is .Some(at) && r.player.on { r.pos = at }
             []
@@ -146,6 +192,7 @@ priv fn VibeRoom.answer(mut r: VibeRoom, key: str, a: VibeAnswer, here: Here) ->
             return []
         }
         "start" => .Started { id: a.id.clone(), error: a.error.clone() },
+        "signed-in" => .SignedIn { yes: a.yes },
         "discard" => .Discarded,
         "cancel" => .Tick,
         "merge" => .Merged { press: a.press.clone(), error: a.error.clone() },

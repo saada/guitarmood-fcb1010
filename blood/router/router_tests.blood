@@ -80,6 +80,18 @@ test "a rig that starts is told the guitar in the hand, what EXP A does for it, 
     assert back(mut t).contains("cc 0 60 70") && !back(mut t).contains("cc 0 60 1;") && back(mut t).contains("cc 0 99 9")
 }
 
+test "a switch pressed on a screen does what the pedal's own press does, and nonsense is no press" {
+    let one = Translator.new(Layout.parse(SONGS)?)
+    let two = Translator.new(Layout.parse(SONGS)?)
+    for now in [0.0f64, 0.2] {
+        let pedal = one.translate(Address { bank: 0, sw: 1 }.message(), now)
+        let screen = two.apply(parse_command("press 0 1")?, now)
+        assert !pedal.events.is_empty() && screen.burst.at == pedal.at && screen.burst.events == pedal.events
+        assert one.after(pedal.events) == two.after(screen.burst.events)
+    }
+    for bad in ["press", "press 0", "press 0 0", "press 0 11", "press 10 1", "press 0 1 2", "press x 1"] { assert (try parse_command(bad)).ok().is_none() }
+}
+
 test "a rig that's back hears its preset, scene, switches, knobs and song, and none of what was turned back" {
     let t = Translator.new(Layout.parse(r#"{"layout": [[0, 1, [["pc", 0, 5], ["cc", 0, 105, 0]]], [0, 6, [["cc", 0, 20, 127]]], [0, 7, [["fx", "delay"]]]],
         "fx": {"5": {"scenes": [{"delay": true, "mod": false}, {"delay": false, "mod": true}], "boost": true}}, "songs": [[5, 0, [["cc", 0, 85, 48]]]]}"#)?)
@@ -105,4 +117,23 @@ test "two decimals round from the exact value" {
     assert round2(1.005) == 1.0
     assert round2(2.675) == 2.67
     assert round2(-23.996) == -24.0
+}
+
+test "only while they're asked for, SW1 and SW4 are the metronome's, and no sound changes" {
+    let t = Translator.new(Layout.parse(TINY)?)
+    let one: Address = Address { bank: 0, sw: 1 }
+    let sound: Vec<Event> = [.Pc { ch: 0, program: 5 }]
+    assert t.translate(one.message(), 0.0).events == sound
+    t.apply(parse_command("taps on")?, 0.0)
+    for bank in [0u64, 4, 8, 9] {
+        assert t.translate(Address { bank, sw: 1 }.message(), 0.0).text() == "$bank,1|metronome press start"
+        assert t.translate(Address { bank, sw: 4 }.message(), 0.0).text() == "$bank,4|metronome press tap"
+    }
+    assert t.preset_bank == .Some(0) && t.heavy_pc == .Some(5)
+    // the other switches are as they were
+    assert t.translate(Address { bank: 9, sw: 2 }.message(), 0.0).events[0] is .Practice(_)
+    assert !t.translate(Address { bank: 0, sw: 7 }.message(), 0.0).events.is_empty()
+    t.apply(parse_command("taps off")?, 0.0)
+    assert t.translate(one.message(), 0.0).events == sound
+    assert t.translate(Address { bank: 9, sw: 4 }.message(), 0.0).events[0] is .Practice(_)
 }

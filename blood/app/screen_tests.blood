@@ -62,7 +62,10 @@ test "every key and every mode leads to a page" {
         let _ = on(mut s, .Mode { mode: m.clone() })
         assert s.nav.mode == m && !s.nav.any_sheet()
     }
+    // the switches press now, so nothing is missing; what is would say so
     assert s.missed.is_empty()
+    let _ = s.act(.Phone, [.NotYet("A thing")])
+    assert s.missed.len() == 1 && s.toast != ""
 }
 
 priv fn road_h(s: Screen) -> f64 { if s.highway is .Some(x) { x.h } else { 0.0 } }

@@ -37,6 +37,7 @@ pub enum Ask {
     ClickLevel { n: i64 }
     ClickTurn { turn: learning.metronome.Turn }
     ClickMore
+    ClickPedal
     /// Tone: `tone_msg` turns these into `applogic.tone_screen`'s messages.
     Say { word: str }
     Before

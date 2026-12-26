@@ -17,7 +17,7 @@ struct VibeRender { which: str, file: str, lufs: Option<f64> = .None, seconds: f
 @derive(std.Json)
 struct VibeJob { id: str, state: str, renders: Vec<VibeRender> }
 @derive(std.Json)
-struct VibeAnswer { error: str = "", id: str = "", press: str = "", jobs: Vec<VibeJob> = [], log: Vec<rigapp.vibe.Line> = [], shown: Vec<str> = [] }
+struct VibeAnswer { yes: bool = false, error: str = "", id: str = "", press: str = "", jobs: Vec<VibeJob> = [], log: Vec<rigapp.vibe.Line> = [], shown: Vec<str> = [] }
 
 priv fn vibes_dir() -> str needs { std.sys.Env } {
     let given = std.sys.Env.var("GUITARMOOD_VIBE_DIR") ?? ""
@@ -248,6 +248,7 @@ priv fn take_back(entry: str, repo: str) needs { std.sys.Host } fails { rigapp.v
 }
 
 fn vibe_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if args.len() == 1 && args[0] == "connect" { return connect_work() }
     let dir = vibes_dir()
     let now = std.sys.Clock.wall().ns.to_f64() / 1.0e9
     let answer = match if args.is_empty() { "" } else { args[0].clone() } {
@@ -272,6 +273,8 @@ fn vibe_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
             vibe_discard(dir, args[1], args[2], now)
             VibeAnswer {}
         }
+        // "no" also when TONE3000 can't be reached to renew it: the captures already here still work
+        "signed-in" => VibeAnswer { yes: try { presets.cli.signed_in(presets.cli.Places { rigs: "", home: std.sys.Env.var("HOME") ?? "" })? } catch { _ => false } },
         "merge" if args.len() == 3 => vibe_merge(dir, args[1], args[2], now),
         "revert" if args.len() == 3 => {
             let why = ""
@@ -279,7 +282,7 @@ fn vibe_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
             VibeAnswer { error: why }
         }
         _ => {
-            std.sys.Stdio.eprintln("vibe jobs | log ID | start REPO KIND PROMPT CURRENT AT | cancel ID | discard ID REPO | merge ID REPO | revert ENTRY REPO")
+            std.sys.Stdio.eprintln("vibe jobs | log ID | start REPO KIND PROMPT CURRENT AT | cancel ID | discard ID REPO | merge ID REPO | revert ENTRY REPO | signed-in | connect")
             return 2
         }
     }

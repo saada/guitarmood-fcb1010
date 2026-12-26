@@ -1,0 +1,58 @@
+/// `guitarmood vibe connect`: TONE3000's sign-in, for Vibe's Connect button. A JSON line in for each question and one out for each answer:
+/// `code` with the owner's key gets the code to type, and `whether` asks if it was typed. The key comes on stdin, because any program
+/// can read another's arguments; the sign-in itself never leaves this program but for its own file (presets/cli/web.blood).
+namespace app
+
+@derive(std.Json)
+struct ConnectAsk { what: str, client: str = "" }
+@derive(std.Json)
+struct ConnectSaid { code: str = "", uri: str = "", whole: str = "", interval: f64 = 5.0, expires: f64 = 900.0, word: str = "", error: str = "" }
+
+/// A mistake as the page says it: Python's own names for errors stay out.
+fn connect_why(text: str) -> str {
+    let s = text.trim().clone()
+    for x in ["ValueError: ", "URLError: "] { if s.starts_with(x) { s = s[x.len()..].clone() } }
+    match s { "access_denied" => "it was refused on TONE3000's page", "expired_token" => "the code expired: connect again", "invalid_client" => "TONE3000 doesn't know this key", _ => s }
+}
+
+priv fn connect_say(a: ConnectSaid) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("${std.json.encode(a)}\n")? }
+
+/// Ends by itself once it's signed in, or can't be.
+fn connect_work() -> u8 needs { std.sys.Host } {
+    let p = presets.cli.Places { rigs: "", home: std.sys.Env.var("HOME") ?? "" }
+    let device: Option<presets.cli.Device> = .None
+    let lines = std.io.StdinLineReader.new(std.io.Options {})
+    loop {
+        let next = lines.next_line() catch { _ => break }
+        let .Some(line) = next else { break }
+        let a = std.json.decode<ConnectAsk>(line) catch { _ => continue }
+        let said = ConnectSaid {}
+        let over = false
+        if a.what == "code" {
+            try {
+                let d = presets.cli.device_start(a.client)?
+                said = ConnectSaid { code: d.code.clone(), uri: d.uri.clone(), whole: d.whole.clone(), interval: d.interval, expires: d.expires }
+                device = .Some(move d)
+            } catch {
+                presets.cli.Quit { text, .. } => {
+                    said.error = connect_why(text)
+                    over = true
+                }
+                std.sys.IoError { path, kind } => {
+                    said.error = "$path: $kind"
+                    over = true
+                }
+            }
+        } else if device is .Some(d) {
+            said.word = try { presets.cli.device_poll(p, d)? } catch {
+                presets.cli.Quit { text, .. } => connect_why(text),
+                std.sys.IoError { path, kind } => "$path: $kind",
+            }
+            over = said.word != "pending" && said.word != "slow_down"
+            if over && said.word != "ok" { said.word = connect_why(said.word) }
+        } else { continue }
+        connect_say(said) catch { _ => break }
+        if over { break }
+    }
+    0
+}

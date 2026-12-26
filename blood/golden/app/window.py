@@ -12,12 +12,15 @@ Pictures and what the window said stay in SCRATCH.
 import csv
 import hashlib
 import http.client
+import http.server
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -38,6 +41,8 @@ RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
 PHONE_ON = (90, 669)
 VIBE_FIELD, VIBE_INSTALL = (200, 192), (130, 632)
+KEY_FIELD, CONNECT = (290, 429), (108, 464)
+REPAIR = (100, 632)
 SECTION_LATER, SECTION_SAVE = (883, 442), (245, 669)
 checks, wrong = 0, []
 
@@ -57,7 +62,7 @@ def session():
 
 
 def clean(**more):
-    env = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": str(SCRATCH / "home"), "XDG_RUNTIME_DIR": str(RUN)}
+    env = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": str(SCRATCH / "home"), "XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_REMOTE_HOST": "127.0.0.1"}
     return env | {f"XDG_{x.upper()}_HOME": str(SCRATCH / f"xdg-{x}") for x in ("config", "data", "state", "cache")} | more
 
 
@@ -325,9 +330,10 @@ def laptop(c):
     import base64
     import shutil
     repo, h = c.dir / "repo", c.dir
-    shutil.copytree(BLOOD.parent / "rigs", repo / "rigs")
+    if not repo.exists():
+        shutil.copytree(BLOOD.parent / "rigs", repo / "rigs")
     for d in ("rig-host/target/release", "blood"):
-        (repo / d).mkdir(parents=True)
+        (repo / d).mkdir(parents=True, exist_ok=True)
     (repo / "rig-host/target/release/rigd").write_text("never run: systemd-run is a stand-in")
     for d in (".config/TONE3000/Presets", ".config/guitarmood/guitars", ".cache/tone3000-rig", "Music/fcb-rig/rigd"):
         (h / d).mkdir(parents=True)
@@ -622,10 +628,24 @@ def ask_phone(port, path, cookie="", body=None):
     return r, r.read()
 
 
+def takes_of(c):
+    """Two made-up Takes in the case's home, each with the rig's sound. -> their folders"""
+    out = []
+    for i in (1, 2):
+        d = Path(c.env["HOME"]) / f"Music/fcb-rig/shorts/takes/riff/2026010{i}-100000"
+        d.mkdir(parents=True)
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=196:duration=2", "-ar", "48000", str(d / "Rig Print-1.wav")], check=True)
+        (d / "take.json").write_text(json.dumps({"take": i, "section": {"id": "riff", "name": "Riff", "record": "/nowhere/made-up.flac", "cue": 0, "end": 2}, "recorded": f"2026-01-0{i} 10:00",
+                                                 "angles": {}, "audio": ["Rig Print-1.wav"]}))
+        out.append(d)
+    return out
+
+
 def phone(desk):
-    """The phone page beside a stand-in rig: off until it's turned on, on this laptop alone, one code for one phone."""
+    """The phone page beside a stand-in rig: off until it's turned on, on this laptop alone, one code for one phone. And what a phone does."""
     c = life.Case("phone")
     plug(c)
+    takes = takes_of(c)
     try:
         m = Mood(desk, "phone", "open=phone", case=c, made_up=False)
         ok("the phone page opens, off", m.until("rig live", 15) and m.until("at phone |", 3) and scan(desk) == "", m.at())
@@ -656,10 +676,38 @@ def phone(desk):
         ok("the phone sees the rig and the board", state["live"] and len(state["play"]["banks"]) > 3 and state["play"]["banks"][0]["sw"], str(state)[:200])
         said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "pitch", "arg": "-1"}')[1])
         ok("what isn't on its list is refused", not said["ok"] and said["error"])
-        said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "press", "arg": "1:1"}')[1])
-        ok("nor does it say it pressed a switch", not said["ok"])
-        said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "click", "arg": "on"}')[1])
-        ok("Practice's own presses go through", said["ok"], str(said))
+
+        def act(action, arg=""):
+            return json.loads(ask_phone(port, "/api/action?t=paired", me, json.dumps({"action": action, "arg": arg}))[1])
+
+        def now():
+            return json.loads(ask_phone(port, "/api/state?t=paired", me)[1])
+        ok("Practice's own presses go through", act("click", "on")["ok"])
+        ok("the pedal's router is up", m.until("pedal true", 8), m.at())
+        before = c.log().count("preset ")
+        said = act("press", "2:1")
+        ok("a phone's press is the pedal's: the rig gets it and the board shows it", said["ok"] and m.until("bank 2 | plays ", 3) and c.wait("the preset", lambda: c.log().count("preset ") > before, 5), f"{said} {m.at()}")
+        ok("an empty switch does nothing, and says so", act("press", "1:4")["error"] == "that switch is empty in this bank")
+        c.wait("the phone lists the Takes", lambda: len(now()["takes"]) == 2, 8)
+        rows, whole = now()["takes"], now()
+        ok("newest first", [x["take"] for x in rows] == [2, 1] and rows[0]["label"] == "guitar only", str(rows)[:300])
+        leaks = {k: str(v)[:200] for k, v in whole.items() if str(c.dir) in json.dumps(v)}
+        ok("a phone sees no folder of this laptop", not leaks, str(leaks))
+        r, sound = ask_phone(port, f"/media/{rows[0]['id']}?t=paired", me)
+        ok("a Take plays on the phone", r.status == 200 and r.getheader("Content-Type") == "audio/mp4" and sound[4:8] == b"ftyp", f"{r.status} {len(sound)}")
+        ok("nobody else can hear it", ask_phone(port, f"/media/{rows[0]['id']}")[0].status == 403)
+        ok("the owner keeps one", act("take_keep", rows[0]["id"])["ok"])
+        c.wait("the Take is the keeper", lambda: json.loads((takes[1] / "take.json").read_text()).get("keeper") is True and any(x["keeper"] for x in now()["takes"]), 8)
+        ok("without a session nothing is thrown away", ask_phone(port, "/api/action", "", json.dumps({"action": "take_delete", "arg": rows[1]["id"]}))[0].status == 403 and takes[0].exists())
+        ok("and throws one away", act("take_delete", rows[1]["id"])["ok"])
+        c.wait("it's in the trash, and off the phone", lambda: not takes[0].exists() and len(now()["takes"]) == 1, 8)
+        ok("it can be put back", any(f.name == "take.json" for f in (Path(c.env["HOME"]) / ".local/share/Trash").rglob("*")))
+        ok("an upload asks for the sign-in first", "Sign in to YouTube" in act("take_upload", rows[0]["id"])["error"])
+        # this board's presets are made up, so they have no words; app/phone_tests.blood has the words' own requests
+        ok("Tone follows for the phone without its screen", act("tone_open")["ok"] and c.wait("Tone", lambda: (now()["tone"] or {}).get("live"), 5), str(now()["tone"])[:300])
+        ok("a word that isn't there is refused", "no word" in act("tone_word", "purple")["error"])
+        ok("Film can't start before its checks", "Open FILM IT first" in act("film", "start")["error"] or "The rig isn't running" in act("film", "start")["error"], str(act("film", "start")))
+        ok("the laptop's own screen stayed where it was", "at phone |" in m.at(), m.at())
         ok("no pitch moved", " pitch " not in c.log(), "")
         desk.picture("phone-on")
         desk.click(*PHONE_ON)
@@ -866,6 +914,122 @@ def published(desk):
 
 
 UPLOAD, YES_UPLOAD = (135, 632), (463, 537)
+
+
+class Tone3000(http.server.BaseHTTPRequestHandler):
+    """TONE3000's sign-in, made up, on this laptop: pending twice, then yes. It looks for the secrets in every program's arguments."""
+    KEY, DEVICE, TOKEN = "made-up-key-12345", "made-up-device-1", "made-up-access-1"
+    asked, seen = [], []
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        cls = type(self)
+        body = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+        for f in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                words = f.read_bytes().decode(errors="replace")
+            except OSError:
+                continue
+            cls.seen += [x for x in (cls.KEY, cls.DEVICE, cls.TOKEN) if x in words]
+        cls.asked.append((self.path, body))
+        n = sum(p.endswith("/token") for p, _ in cls.asked)
+        if self.path.endswith("/device_authorization"):
+            code, out = (200, {"device_code": cls.DEVICE, "user_code": "ABCD-1234", "verification_uri": "https://example.com/device", "expires_in": 60, "interval": 1}) \
+                if f"client_id={cls.KEY}" in body else (400, {"error": "invalid_client"})
+        else:
+            code, out = (400, {"error": "authorization_pending"}) if n < 3 else (200, {"access_token": cls.TOKEN, "refresh_token": "made-up-refresh-1", "expires_in": 3600})
+        out = json.dumps(out).encode()
+        self.send_response(code)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+
+def connect(desk):
+    """Vibe's Connect against a TONE3000 on this laptop, with a stand-in for the browser: a wrong key, then the right one."""
+    c = life.Case("connect")
+    plug(c)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Tone3000)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    auth = c.dir / "sign-in/tone3000.json"
+    c.env |= {"TONE3000_STAND_IN": f"http://127.0.0.1:{server.server_address[1]}", "TONE3000_AUTH": str(auth)}
+    program(c, "xdg-open", 'echo "$*" >>"$LIFE_DIR/opened"\n')
+    try:
+        m = Mood(desk, "connect", "open=vibe", case=c, made_up=False)
+        ok("Vibe opens", m.until("rig live", 15) and m.until("at tone/vibe |", 3), m.at())
+        time.sleep(0.6)
+        ok("nobody was asked anything yet", Tone3000.asked == [])
+
+        def put(key):
+            desk.click(*KEY_FIELD)
+            time.sleep(0.2)
+            desk.key("ctrl", "a")
+            subprocess.run(["wtype", "-s", "80", "-d", "15", key], env=desk.env, check=True)
+            time.sleep(0.3)
+            desk.click(*CONNECT)
+        put("not-the-right-key")
+        c.wait("a wrong key is asked about", lambda: len(Tone3000.asked) == 1, 6)
+        time.sleep(0.5)
+        desk.picture("connect-refused")
+        ok("it opens no page, and keeps nothing", not (c.dir / "opened").exists() and not auth.exists())
+        put(Tone3000.KEY)
+        c.wait("the page opens in the browser", lambda: (c.dir / "opened").exists(), 6)
+        ok("at the address it gave", (c.dir / "opened").read_text() == "https://example.com/device\n")
+        time.sleep(0.4)
+        desk.picture("connect-code")
+        c.wait("the sign-in is kept", auth.exists, 10)
+        ok("for its owner alone", auth.stat().st_mode & 0o777 == 0o600 and json.loads(auth.read_text())["access_token"] == Tone3000.TOKEN)
+        time.sleep(0.5)
+        desk.picture("connect-in")
+        ok("it asked until the code was typed, and no more", [p.rsplit("/", 1)[1] for p, _ in Tone3000.asked] == ["device_authorization"] * 2 + ["token"] * 3, str(len(Tone3000.asked)))
+        ok("no program had the key or a secret in its arguments", Tone3000.seen == [])
+        words = m.log.read_text() + c.log()
+        ok("nor has a log", not any(x in words for x in (Tone3000.KEY, Tone3000.DEVICE, Tone3000.TOKEN)))
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        server.shutdown()
+        c.close()
+
+
+def repair(desk):
+    """The app without Film's helper: the page says what doesn't work, and one press builds it, here with a stand-in for blood/build-app."""
+    global APP
+    real, d = APP, SCRATCH / "bare"
+    (d / "repo/blood").mkdir(parents=True)
+    shutil.copy2(real, d / "guitarmood")
+    f = d / "repo/blood/build-app"
+    f.write_text(f'#!/bin/sh\necho "$*" >>"{d}/asked"\nsleep 1\n[ -e "{d}/broken" ] && {{ echo "error: x" >&2; exit 1; }}\ncp "{real}-film" "$1-film"\n')
+    f.chmod(0o755)
+    (d / "broken").touch()
+    APP = d / "guitarmood"
+    try:
+        m = Mood(desk, "repair", "open=film", f"repo={d / 'repo'}", made_up=False)
+        ok("Film opens", m.until("at film |", 6), m.at())
+        time.sleep(0.5)
+        desk.picture("repair")
+        ok("and nothing asks the owner to build", "build" not in m.at(), m.at())
+        desk.click(*REPAIR)
+        time.sleep(0.4)
+        desk.picture("repair-busy")
+        time.sleep(1.4)
+        desk.picture("repair-failed")
+        (d / "broken").unlink()
+        desk.click(*REPAIR)
+        time.sleep(2.2)
+        desk.picture("repair-done")
+        ok("two presses, two builds of this app's helper alone", (d / "asked").read_text() == f"{APP} film\n" * 2)
+        ok("the helper is there", (d / "guitarmood-film").exists())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+    finally:
+        APP = real
 
 
 def library(c):
@@ -1406,12 +1570,19 @@ def main():
             pitch(desk)
             clicks(desk)
             covers(desk)
+            cover_comes(desk)
+            pedal_guide(desk)
+            published(desk)
             paying(desk)
             guitar(desk)
             own(desk)
+            installed(desk)
+            taken_back(desk)
             doctor(desk)
             phone(desk)
             vibe(desk)
+            connect(desk)
+            repair(desk)
             section(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))

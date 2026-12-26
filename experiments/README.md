@@ -8359,6 +8359,9 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   wrong), and that rule fails this bench.
 - **Later (D142).** d141/clicks.csv is from a truer player: like mpv it stands at a loop's start for the last 0.2 s of a round, and one case has dropouts. The Python's
   rule then loses 18 and 27 at the loops' starts; Blood's rule was repaired for it.
+- **Later (D144).** Today's Python has the loops and the speeds right too. The golden cases were made again from it, with six more in which the player stands still at a
+  loop's start: 64,508 checks, 0 wrong. `State.as_python` now leaves out only what Blood alone does: it follows a player that slipped anew, and skips a click that can only
+  come late. With those two on, 5 checks differ. On this bench the Python's rule now fails the dropouts alone: 183 clicks over 10 ms off, 8 in Blood.
 - **Not measured.** The player is made up: a sound card and any of it by ear.
 
 ## D142 — Beside a real mpv the metronome lost a click each round, as today's app does; now none
@@ -8372,10 +8375,13 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   for a pause. The next long run met dropouts (load to 14.8): after one the clicks were 41 ms off and took seconds to come back, a median over 10 s of polls.
   With both repaired, two runs of 304 s at a load of 1.3 to 17.7: 733 and 735 ticks, 0 lost, 0 alone, 0 wrong accents, +0.31 and +0.27 ms on average, 95 % within
   0.69 and 0.56 ms, drift +0.25 and +0.13 ms. **The 5 ms limit was missed by one click in each**: in one the record itself skipped 32 ms there (-9.4 ms); in the other the record was
-  even and the click came 10.4 ms early, about one block of 512, cause not found.
+  even and the click came 10.4 ms early, about one block of 512 (see "Later").
 - **The Python's rule** on the same bench loses 3 clicks in 4 rounds, strikes the fourth 23 ms late, and starts up to 10 ms early (docs/blood-old-bugs.md).
 - **Wait mode.** Against live_bridge.py on made-up playing: right and wrong notes, an octave, a chord, a pitch that isn't heard, 4 s of silence, leaving, a new speed, 41 stops
   over 3 cases, 0 of 59,042 golden checks wrong. In the window with made-up ears the record goes on 0.04 to 0.09 s after the right note.
+- **Later: whose fault a far click is** (d142/far.csv). A third run, 304 s at a load of 3.6 to 15.6, had 6 clicks 5 ms or more off, 0 lost. Each was asked for within 0.82 ms of
+  even, so mpv's position didn't mislead the follower. Each was heard 1, 1, 2, 2, 3 and 3.76 cycles of 512 samples from its time: the busy laptop's audio server missed cycles. The follower
+  has no reading to ignore, and stays as it is. The 10.4 ms click above has the same shape, but its log is gone. The server's own count of missed cycles wasn't read.
 - **Not measured.** A sound card, the rig, a slower speed beside mpv (D116's stretch wobbles by 10 ms and more there), and any of it by ear.
 
 ## D143 — A metronome without a record: every gap within one sample for ten minutes, and it hands over to a record and back
@@ -8390,6 +8396,19 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   anew at a new tempo doubles 1,815 beats: both fail. The Blood clicker, which now plays the record's clicks too, equals the Rust one in 207,360 samples.
 - **In the window**, on its own display with a stand-in for the audio client: M starts it 0.1 s after the key; typing, arrows and tapping set it; the pedal's Play gives the beat to the record (its
   own stops first), and stopping the record gives it back at beat 1, once.
-- **For the pedal, a proposal.** The Learn bank has no free switch: SW1 to 5 are Practice's and SW6 to 10 the preset's. While the metronome's page is up, SW1 could start and stop
-  it, SW2 and SW3 change it by 5, and SW4 tap, as the mini-games borrow that row (D111). No address changes. Not built.
-- **Not measured.** The owner's interface, any of it by ear, and a tap from the pedal, whose own delay is unknown but the same each time.
+- **The pedal.** SW1 to SW4 choose the owner's sounds, so the open page alone takes nothing. Its button "Tap with the pedal", off each time the page opens, gives SW4 to tapping and SW1 to start
+  and stop, in every bank; the strip and the page say so. The router then sends the rig nothing for those two (`taps on`), and no address changes. In the window, by the pedal's own messages:
+  off, SW1 and SW4 change the sound and not the click; on, the other way round; the page closed, SW1 is a sound again, and the button is off when it opens anew. A build that
+  doesn't give them back fails.
+- **Not measured.** The owner's interface, any of it by ear, and a tap from the real pedal, whose own delay is unknown but the same each time.
+
+## D144 — The metronome left out the first beat of most rounds of a loop, and struck some beats twice at a new speed
+
+- **Question.** Does every beat click once, round a loop and at a new speed?
+- **Hypothesis.** No. mpv stands at a loop's start for the last 0.2 s of a round, which the metronome takes for a pause, so it takes the first click back. And it
+  forgets that a hit is struck earlier than its beat by mpv's lag, so at a new speed it asks again for one that was just struck.
+- **Method.** `test_metronome.py`'s MadeUpRig: `Metronome._click` itself for five minutes on a clock of its own, with a made-up mpv that lags and stands still as the real one.
+- **Result** (d144/clicks.csv). Before: 14 of 599 and 27 of 434 beats lost, all at a loop's start; with 59 new speeds 15 clicks too many, up to 22 ms off. After: 0 lost, 0 too
+  many, at most 3.8 ms off. A song without loops or new speeds clicks as before.
+- **Conclusion.** The next round's first beats are asked for before the player is back at the start, and standing there isn't a pause.
+- **Not measured.** This Python beside a real mpv, a sound card, and any of it by ear.

@@ -11,7 +11,7 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 
 | Runs today | What it does | In Blood | Missing | Who |
 |---|---|---|---|---|
-| `guitarmood.desktop`: `uv run … guitarmood` | Opens the app, or brings its window forward | `guitarmood window`; the entry's text is `shell/install.blood` (golden/shell/make_shell.py); `guitarmood install` and `uninstall` write it, the icon and Hyprland's rules (golden/app/installed.py, in made-up homes); it opens on the owner's own board and presets, read as board.py reads them (golden/app/window.py installed) | The owner's own first start. `guitarmood install --python` puts the Python launcher back | owner |
+| `guitarmood.desktop`: `uv run … guitarmood` | Opens the app, or brings its window forward | `guitarmood window`; the entry's text is `shell/install.blood` (golden/shell/make_shell.py); `guitarmood install` and `uninstall` write it, the icon and Hyprland's rules (golden/app/installed.py, in made-up homes); it opens on the owner's own board and presets, read as board.py reads them (golden/app/window.py installed) | The owner's own first start. `guitarmood install --python` puts the Python launcher back; `blood/rehearse-switch` goes there and back on made-up state and lists every file that differs | owner |
 | `app.py`, QML, bridges | The window | `app/`, `screens/`, one room a screen | What each room still says isn't connected | the screens' branches |
 | `engine.py` | Starts or joins the rig, the router, warnings, the way down | `shell/rig.blood`, `runner/`; its commands are `guitarmood`'s own, and the unit is the chosen host's (golden/app/window.py own: every Python on the PATH a trap); a song's echo and harmony at each preset change, and SW10's mute, from the router itself (golden/app/effects.py); a click on the board is the router's `press`, as the pedal's own (golden/app/window.py clicks, effects.py), and one list, `Translator.again`, tells a rig that starts or crashed the mute, the guitar's match and gate, EXP A's job, the pitch shift, the preset, the effects and EXP B's volume (effects.py start, crash) | The real rig hasn't been tried | here |
 | `qtractor_rig.py build` | Session and rigd's config | `guitarmood rig build`, the live one (golden/app/rig_commands.py) | No preset has a tail today, so the live build's WAVs are only covered by pedal/golden | done |
@@ -21,7 +21,7 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `metronome.py` | The click | `listen/metronome.blood` (golden/listen/make.py), rigd's own | The room | blood-live-learn |
 | `gig.py`, `minigames.py` | Gig and the mini-games | `applogic/`, `playing/` (golden/app/gig.py, golden/app/games.py) | Adding a tab file from Gig | blood-live-play |
 | `filming.py`, `render.py`, `qc.py`, `angles.py`, `cues.py`, `pipeline.py` | Film, render, check, queue | `filming/`, run as `guitarmood-film` (golden/filming/make.py) | Real cameras | blood-live-film |
-| `youtube.py` | Sign-in, status, upload | `guitarmood youtube auth`, `status`, `setup-help` against a made-up Google (golden/app/youtube_signin.py); the upload in `filming/youtube.blood` against a stand-in (golden/filming/youtube_fake.py) | Publishing: `filming/youtube.blood` has no way to the real site yet. The owner's own sign-in | here |
+| `youtube.py` | Sign-in, status, upload | `guitarmood youtube auth`, `status`, `setup-help` against a made-up Google (golden/app/youtube_signin.py); the upload in `filming/youtube.blood` against a stand-in (golden/filming/youtube_fake.py) | Publishing: `filming/youtube.blood` has no way to the real site yet. Takes' Sign in runs `auth`. The owner's own sign-in | here |
 | `studio.py`, `tabs.py`, `notes.py` | Songs, Backings, tabs, corrections | `guitarmood songs` (golden/songwork/check.py), `tabs/`, `listen/` | Nothing but the two models below | done |
 | `tone_bridge`, `turns`, `gear`, `knobs.py` | Knobs and words | `guitarmood tone serve`, `guitarmood knobs` (golden/app/tone.py, golden/presets/cli.py) | Turning them on the real rig | blood-all |
 | `calibrate`, `silence`, `tuner`, `guitar_match` | Listening to the guitar | `rigapp/` (golden/rigapp/make.py), `guitarmood guitar` (golden/app/guitar.py) | A real guitar | done |
@@ -30,7 +30,7 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `fcb_setup.py` | Sets up a new pedal through `rig.py ports`, `send`, `monitor` | `rigapp/setup.blood`, its screen | Its buttons aren't joined to the commands below | here |
 | `remote.py`, `remote.html` | The phone page | the server and pairing, `remote/` (remote/side/compare.py), and its room, on this laptop's own address only | Opening it to the Wi-Fi; pressing a switch, filming and Takes from the phone | here |
 | `history.py` | Undo | files and cells (pedal/golden/make_files.py); an installed tone, `guitarmood vibe revert` (golden/app/taken_back.py with real git, golden/app/window.py taken_back) | GitHub itself: `gh` is a stand-in in both | done |
-| `covers.py` | Downloads album art once at the start | names and folders, `rigapp/covers.blood`; the board and the setlist show what's on the disk (golden/app/window.py covers) | The downloads | here |
+| `covers.py` | Downloads album art once at the start | names and folders, `rigapp/covers.blood`; the board and the setlist show what's on the disk (golden/app/window.py covers) | The downloads. A song's own cover comes from its file (golden/app/window.py paying) | here |
 | `theme.py` | The desktop's colors, followed live | `shell/theme.blood` (golden/shell/make_shell.py) | Nothing reads it: the window has its own two palettes | owner |
 
 ## What's typed or run by an agent
@@ -72,8 +72,10 @@ Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `bia
 ## What's left before the Python can go, in order
 
 1. **Publishing a Short** (here): `filming/youtube.blood` over `curl`, as the sign-in is, then `publish` and `finish` as commands.
-2. **What the app still says isn't connected:** the pedal setup's buttons (the commands are there), connecting TONE3000 from Vibe,
-   Tone's own words, the tuner's and the metronome's buttons.
+2. **What the app still says isn't connected:** the pedal setup's buttons (the commands are there) and connecting TONE3000 from Vibe.
+   Tone's words, the tuner's and the metronome's buttons work on their own pages; the message is only left for made-up pages.
+   The doctor doesn't read the kernel's or PipeWire's journal yet (USB cuts), doesn't watch for silence while the guitar plays, and
+   doesn't write the drop log itself.
 3. **The phone page** beyond this laptop: opening it to the Wi-Fi, and a switch, filming and Takes from the phone.
 4. **Covers** that aren't on the disk: the downloads, against a stand-in.
 5. **Commands:** `studio_analysis.py`'s old words, `tune` without `rigsim.py`, and `bootstrap.sh`, which calls three Python scripts and cargo.
