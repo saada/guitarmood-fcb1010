@@ -3,5 +3,5 @@ Package {
     entry: "filming.hands.main"
     caps: [.Fs, .Process, .Clock, .Stdio, .Env]
     test_caps: [.Fs, .Process, .Clock, .Stdio]
-    deps: [Dep { name: "filming" }]
+    deps: [Dep { name: "filming" }, Dep { name: "learning" }, Dep { name: "listen" }, Dep { name: "tabs" }]
 }

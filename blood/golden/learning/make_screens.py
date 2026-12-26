@@ -2,7 +2,7 @@
 the files, message by message. A made-up player loops a made-up tab, and rigd's ears send lines for made-up plucks. No
 threads, no audio, no window: the clock and the threads are fakes.
 
-    PYTHONPATH=.:guitarmood/src python blood/golden/learning/make_screens.py [--check]
+    PYTHONPATH=.:guitarmood/src python blood/golden/learning/make_screens.py [--wait] [--check]      (--wait: wait.json, wait mode by itself)
 """
 import json
 import random
@@ -89,12 +89,26 @@ def tab_of(r, n, start):
     return out, t
 
 
-def live_case(seed):
+def wait_tab():
+    """Single notes, chords of two and three, and rests of up to two seconds, by hand."""
+    out = []
+    for t, *ms in ((12.0, 40), (12.5, 45, 52), (13.0, 47), (14.0, 40, 47, 52), (15.5, 43), (15.75, 45), (16.0, 47, 54), (18.0, 40), (18.5, 40), (19.0, 38, 45, 50)):
+        out += [{"id": f"n{len(out) + i}", "t": round(t + 0.004 * i, 3), "d": 0.2, "midi": m, "string": 6 - i, "fret": 5} for i, m in enumerate(ms)]
+    return out, 20.0
+
+
+# what a made-up player does at each note the record stands still at, in turn. Each is a list of (seconds after it stopped, what)
+WAITED = [("right", [(0.3, "right")]), ("wrong first", [(0.3, "wrong"), (0.8, "wrong"), (1.3, "right")]), ("another note of the chord", [(0.4, "last")]), ("an octave up", [(0.4, "octave")]),
+          ("unheard pitch", [(0.4, None), (1.0, "right")]), ("long silence", [(4.0, "right")]), ("leaves", [(1.0, "leave")]), ("a new speed", [(0.4, "speed"), (0.9, "right")])]
+
+
+def live_case(seed, waiting=None, seen=None):
+    """`waiting`: wait mode from the start, a player who plays only this share of the notes in time, and at a stop does what WAITED says."""
     r = random.Random(seed)
     tabs, loops, grids = {}, [], {}
     for k in range(2):
-        tab, end = tab_of(r, 22, 12.0)
-        trusted, shift = r.random() < 0.7, r.choice((0, 0, -1, 2))
+        tab, end = tab_of(r, 22, 12.0) if waiting is None else wait_tab()
+        trusted, shift = r.random() < 0.7 or waiting is not None, r.choice((0, 0, -1, 2))
         retune = r.choice(([], [], [[7, 33]], [[1, 62], [9, 1]]))
         beats = [round(11.0 + 0.5 * i, 3) for i in range(40)] if r.random() < 0.7 else []
         tabs[f"k{k}"] = {"notes": tab, "trusted": trusted, "retune": retune, "shift": shift, "beats": beats, "downbeats": beats[2::4]}
@@ -166,13 +180,20 @@ def live_case(seed):
     lag, skill = r.choice((0.0, 0.03, -0.02)), r.choice((0.7, 0.93, 1.0))
     if seed in QUIET:  # short loops nobody touches, so passes end whole, the latency is learned and the level moves
         loop, skill = QUIET[seed]
-    if seed % 3 == 1:
+    stops, stop_at, todo, back = 0, None, [], None
+    if waiting is not None:
+        skill = waiting
+    if seed % 3 == 1 or waiting is not None:
         live.setWait(True)
         step("wait", on=True)
-    for k in range(655):
+    for k in range(655 if waiting is None else 1600):
         clock.t = round(clock.t + TICK + r.uniform(-0.002, 0.002), 5)
         lp = loops[loop]
-        x = 1.0 if seed in QUIET and k < 620 else r.random()
+        x = 1.0 if seed in QUIET and k < 620 or waiting is not None else r.random()
+        if back is not None and clock.t > back:
+            back = None
+            live.setWait(True)
+            step("wait", on=True)
         if not playing and k - off > 15:
             playing = True
         if held and k - since > 12:
@@ -221,7 +242,27 @@ def live_case(seed):
             if was + lag < n["t"] <= player.pos + lag and r.random() < skill:
                 m = n.get("di", n["midi"] - t["shift"]) + r.gauss(0, 0.1) + r.choice((0,) * 12 + (12, 12 if skill == 1.0 else 1))
                 plucks.append((clock.t + r.gauss(0, 0.012), None if r.random() < 0.08 else round(m, 3)))
-        if player.paused and live._paused_at is not None:
+        if waiting is not None:
+            if live._paused_at is None:
+                stop_at = None
+            elif stop_at is None:
+                name, does = WAITED[(stops + seed) % len(WAITED)]
+                stops, stop_at, todo = stops + 1, clock.t, list(does)
+                seen.append((name, len(live._passes[-1]["judge"].attacks[live._paused_at]["notes"])))
+            while stop_at is not None and todo and clock.t >= stop_at + todo[0][0]:
+                what = todo.pop(0)[1]
+                if what == "leave":
+                    live.setWait(False)
+                    step("wait", on=False)
+                    back = clock.t + 2.0
+                elif what == "speed":
+                    speed = 0.8 if speed == 1.0 else 1.0
+                else:
+                    notes = live._passes[-1]["judge"].attacks[live._paused_at]["notes"]
+                    n = notes[-1 if what == "last" else 0]
+                    m = n.get("di", n["midi"] - t["shift"])
+                    plucks.append((clock.t, None if what is None else m + {"wrong": 1, "octave": 12}.get(what, 0)))
+        elif player.paused and live._paused_at is not None:
             wait += TICK
             if wait > 0.3:
                 a = live._passes[-1]["judge"].attacks[live._paused_at]
@@ -307,7 +348,21 @@ def build():
     return json.dumps({"live": [live_case(k) for k in range(7)], "progress": [progress_case(k) for k in range(2)]}, separators=(",", ":")) + "\n"
 
 
+def build_wait():
+    seen = []
+    made = json.dumps({"live": [live_case(100 + k, share, seen) for k, share in enumerate((0.0, 0.5, 0.8))], "progress": []}, separators=(",", ":")) + "\n"
+    return made, seen
+
+
 if __name__ == "__main__":
+    if "--wait" in sys.argv:
+        out, (made, seen) = HERE / "wait.json", build_wait()
+        if "--check" in sys.argv:
+            sys.exit(0 if out.read_text() == made else "wait.json differs from what the Python gives now")
+        out.write_text(made)
+        from collections import Counter
+        print(f"{out}: {len(made)} bytes; stops by what was done and the notes there:", dict(Counter(f"{a}, {b}" for a, b in seen)))
+        sys.exit(0)
     out, made = HERE / "screens.json", build()
     if "--check" in sys.argv:
         sys.exit(0 if out.read_text() == made else "screens.json differs from what the Python gives now")

@@ -22,6 +22,8 @@ pub struct Takes {
     typed: Vec<Named> = []
     /// A Take just moved to the trash can come back.
     undo: bool = false
+    /// How many Takes went to the trash by themselves once a Short passed its check, and are still there.
+    resting: u64 = 0
 }
 
 pub enum TakesMsg {
@@ -38,6 +40,7 @@ pub enum TakesMsg {
     CancelPublish
     ShowAll
     Undo
+    UndoRest
     Type { key: str, value: str }
     KeepWords
 }
@@ -49,6 +52,8 @@ pub enum TakesDo {
     DoneForToday
     /// Puts the Take deleted last back.
     Undo
+    /// Puts back the ones that went by themselves.
+    UndoRest
 }
 
 fn Takes.tell(mut s: Takes, m: filming.takes.Msg, mut out: Vec<TakesDo>) { for d in filming.takes.on(mut s.desk, m) { out.push(.Desk(d.clone())) } }
@@ -103,6 +108,10 @@ pub fn Takes.on(mut s: Takes, m: TakesMsg) -> Vec<TakesDo> {
         .CancelPublish => {
             s.asking = false
             s.tell(.CancelUpload, mut out)
+        },
+        .UndoRest => {
+            if s.resting > 0 { out.push(.UndoRest) }
+            s.resting = 0
         },
         .Undo => {
             if s.undo { out.push(.Undo) }
@@ -207,6 +216,10 @@ pub fn Takes.draw(s: Takes, t: drawing.Theme, mut v: ui.View<TakesMsg>) {
         v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
             kit.say(mut v, t, "message", if s.desk.confirm != "" { "Press Delete again: this Take and its Short go to the trash." } else if s.undo && s.desk.message == "Deleted" { "It's in the trash." } else { s.desk.message.clone() }, .Body, c.bright, true)
             if s.undo { kit.button(mut v, t, "undo", "Put it back", kit.Btn { primary: true }, .Undo) }
+            if s.resting > 0 && !s.undo {
+                kit.say(mut v, t, "rest", "Its Short passed the check, so ${if s.resting == 1 { "the other Take is" } else { "the ${s.resting} other Takes are" }} in the trash.", .Body, c.light)
+                kit.button(mut v, t, "undorest", if s.resting == 1 { "Put it back" } else { "Put them back" }, kit.Btn {}, .UndoRest)
+            }
             if s.desk.youtube is .Some(y) && !y.signed_in && y.client_secret { sign_in(s, t, mut v) }
         }
     })

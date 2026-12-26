@@ -148,9 +148,16 @@ over any page while `BannerRoom.page` has a finding.
 - **A screen that has no file yet** is one line in each list in `live.blood`: `Room`, `ROOMS`, `Rooms`, `RoomMsg`, `hear`, `on`, `missing`, `draw`, and
   `moving` if it moves by itself. `room_at` says at which place of the shell it shows.
 
+**Tone and Gear** share one helper, `guitarmood tone serve` (`tone_work.blood`): it owns tone.csv, the preset files and what the rig is told, one
+job at a time. `Act.Plays` says which preset is on, `Act.Shipped` puts turned knobs on the board, and `Heard.Undone` says History took a knob or a
+word back. `golden/app/tone.py` compares every file and message with today's GuitarMood in two scratch repos (6 s); `golden/app/tone_window.py`
+does a word, Before, a knob and their undos with the mouse (25 s).
+
 **Practice, for other screens.** `.Practice { section, bars }` as an `Act` makes that library Section the one that's practiced, opens
 Learn's stage and starts it: Studio's "Save and practice", Gig's "Practice these bars" (`bars` from 0, or none for the whole Section). It
-never moves the rig's pitch shift.
+never moves the rig's pitch shift. `.StopPractice` stops it. The loop itself is `guitarmood practice REPO serve QUANTUM SOCKET` (`blood/practice`), which `app/learn.blood`
+starts and talks to in lines: a press in, what it says and where it is out, as JSON. The metronome is `.Open { name: "metronome" }`, and it follows Practice's
+player. Practice has no wait mode in the live window yet.
 
 **Another speed in the middle of a song.** mpv takes it while it plays, without a gap and without another pitch: send
 `learning.player.line(.Speed(0.85))` into its `--input-ipc-server` socket (a `Wire` that stays, then `Tell`), or call `learning.mpv.Mpv.set_speed(0.85)`

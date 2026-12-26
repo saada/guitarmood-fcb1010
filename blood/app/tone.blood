@@ -1,0 +1,227 @@
+/// TONE: the playing sound by words, before and now. `applogic.tone_screen` decides, `screens.pages.draw_tone` draws, and the program
+/// `guitarmood tone` does the work. Gear shares that program and what this file says about the preset that plays.
+namespace app
+
+// ---- what Gear and Tone share
+
+/// The program beside the window. One job at a time is a rule of Tone's; Gear's are done in the order asked.
+struct ToneLink { name: str, turn: u64 = 0, open: bool = false, owes: u64 = 0 }
+
+fn ToneLink.key(l: ToneLink) -> str { "${l.name}${l.turn}" }
+
+/// Asks for `a`, and starts the program first when it isn't there.
+fn ToneLink.ask(mut l: ToneLink, a: ToneAsk, here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    if !l.open {
+        l.turn += 1
+        l.open = true
+        l.owes = 0
+        // it can be inside a write when the window goes: the grace lets it end that
+        out.push(.Keep { key: l.key(), argv: [here.me.clone(), "tone", "serve", here.repo.clone(), if here.rig { "1" } else { "0" }, here.client.clone(), here.store.clone()], how: runner.How { grace_ms: 4000 } })
+    }
+    l.owes += 1
+    out.push(.Tell { key: l.key(), text: "${std.json.encode(a)}\n" })
+    out
+}
+
+/// An answer is in. Ends the program when nobody looks and nothing is owed.
+fn ToneLink.got(mut l: ToneLink) { if l.owes > 0 { l.owes -= 1 } }
+
+fn ToneLink.rest(mut l: ToneLink, shown: bool) -> Vec<Act> {
+    if shown || !l.open || l.owes > 0 { return [] }
+    l.open = false
+    [.End { key: l.key() }]
+}
+
+/// The preset that plays, as every job names it. None when it has no file of its own in rigs/ (a preset made from another).
+fn playing_now(here: Here) -> Option<ToneAsk> {
+    let .Some(d) = here.desk else { return .None }
+    let pc = d.rig.playing_pc()?
+    let clean = d.rig.select > 63
+    for r in d.roots {
+        if presets.pc_of(d.rigs, r) != pc.to_i64() { continue }
+        let stem = presets.rig_stem(d.rigs, r)?
+        let a = ToneAsk { what: "", stem, name: d.rigs.text(r, "name"), pc: .Some(pc.to_i64()), channel: if clean { 1 } else { 0 } }
+        if !clean && d.rig.blocks_known {
+            // the controllers of TONE3000's two switches (state.py's TOGGLES)
+            if d.rig.boost_presses % 2 == 1 { a.flipped.push(22) }
+            if d.rig.drive_presses % 2 == 1 { a.flipped.push(23) }
+        }
+        if d.rig.toggle_on(d.board, "lead").is_some() {
+            a.lead = .Some(d.rig.fx.lead)
+            a.delay = d.rig.fx.delay
+            a.modulation = d.rig.fx.mod
+        }
+        return .Some(a)
+    }
+    .None
+}
+
+/// The resolved preset in a "rig" line, for the board.
+fn rig_line(text: str) -> Option<str> { if text.starts_with("{\"said\": \"rig\", \"rig\": ") { .Some(text[23..text.len() - 1].clone()) } else { .None } }
+
+// ---- the screen
+
+pub struct ToneRoom {
+    pub page: Option<applogic.tone_screen.State> = .None
+    live: bool = false
+    shown: bool = false
+    hold: screens.pages.Hold = screens.pages.Hold {}
+    link: ToneLink = ToneLink { name: "tone" }
+    /// The job at the worker, and when it was asked for.
+    job: Option<applogic.tone_screen.Job> = .None
+    asked: f64 = 0.0
+    /// The newest word on this sound that History can take back.
+    entry: str = ""
+    recovered: bool = false
+}
+
+priv fn ToneRoom.sound(mut r: ToneRoom, here: Here) -> applogic.tone_screen.Msg {
+    let playing: Option<applogic.tone_screen.Playing> = .None
+    if playing_now(here) is .Some(a) { playing = .Some(applogic.tone_screen.Playing { stem: a.stem.clone(), name: a.name.clone(), pc: a.pc ?? 0, channel: a.channel.to_i64() }) }
+    let _ = r
+    .Sound { playing, live: here.rig, why: if here.rig { "" } else { "The rig is off" } }
+}
+
+/// The state moves by one message, and what it asks for is done.
+priv fn ToneRoom.tell(mut r: ToneRoom, move m: applogic.tone_screen.Msg, here: Here) -> Vec<Act> {
+    let held = std.mem.replace(mut r.page, .None)
+    let .Some(s) = move held else { return [] }
+    let does = applogic.tone_screen.on(mut s, move m)
+    let out: Vec<Act> = []
+    for e in does { match e {
+        .Undo(_) => if r.entry != "" { out.push(.UndoEntry(r.entry.clone())) },
+        // the next words list says what can be undone
+        .Wake | .RefreshHistory => {}
+    } }
+    let taps = s.tap_waits()
+    r.page = .Some(move s)
+    if r.job is .Some(.Words(_)) && taps { out.push(.Tell { key: r.link.key(), text: "{\"what\": \"tap\"}\n" }) }
+    for a in r.next(here) { out.push(a.clone()) }
+    out
+}
+
+/// The next job goes to the worker, once the one before is done.
+priv fn ToneRoom.next(mut r: ToneRoom, here: Here) -> Vec<Act> {
+    if r.job.is_some() { return [] }
+    let held = std.mem.replace(mut r.page, .None)
+    let .Some(s) = move held else { return [] }
+    let job = s.take_job()
+    r.page = .Some(move s)
+    let .Some(j) = job else { return r.link.rest(r.shown) }
+    let out: Vec<Act> = []
+    if here.rig && !r.recovered {
+        // a crash while Before played left it in the preset's file
+        r.recovered = true
+        for a in r.link.ask(ToneAsk { what: "recover" }, here) { out.push(a.clone()) }
+    }
+    let a = match j {
+        .Words(stem) => ToneAsk { what: "words", stem: stem.clone() },
+        .Say { on, word } => for_job("word", on, word, true, here),
+        .Hear { on, side, playing } => for_job("ab", on, side.name(), playing, here),
+        .Reset(on) => for_job("shipped", on, "", true, here),
+        .Replay(on) => for_job("replay", on, "", on.name != "", here),
+    }
+    r.job = .Some(j)
+    r.asked = here.now
+    for x in r.link.ask(a, here) { out.push(x.clone()) }
+    out
+}
+
+priv fn for_job(what: str, on: applogic.tone_screen.Playing, word: str, plays: bool, here: Here) -> ToneAsk {
+    let a = ToneAsk { what: what.clone(), stem: on.stem.clone(), name: on.name.clone(), channel: on.channel.to_u64(), word: word.clone() }
+    if playing_now(here) is .Some(now) && now.stem == on.stem {
+        a.flipped = now.flipped.clone()
+        a.lead = now.lead
+        a.delay = now.delay
+        a.modulation = now.modulation
+        if plays { a.pc = now.pc }
+    }
+    a
+}
+
+priv fn ToneRoom.answer(mut r: ToneRoom, a: ToneSaid, here: Here) -> Vec<Act> {
+    r.link.got()
+    if a.said == "recovered" { return if a.detail == "" { [] } else { [.Say(a.detail.clone())] } }
+    let was = std.mem.replace(mut r.job, .None)
+    let .Some(job) = move was else { return r.next(here) }
+    if a.said == "words" { r.entry = a.entry.clone() }
+    let m: applogic.tone_screen.Msg = match a.said {
+        "words" => .WordsDone { stem: a.stem.clone(), words: a.words.clone(), shipped: a.as_shipped, shape: a.shape.clone() },
+        "done" => {
+            let h = if a.heard is .Some(x) { x.clone() } else { applogic.tone_screen.Heard { word: "" } }
+            if h.how == "reload" || h.how == "cc" { h.ms = .Some((here.now - r.asked) * 1000.0) }
+            .Done { job, heard: h, shape: a.shape.clone(), based: a.based, kept: a.kept }
+        }
+        "later" => {
+            // a tap goes first, and this list after it
+            let held = std.mem.replace(mut r.page, .None)
+            if move held is .Some(s) {
+                s.jobs.push(job)
+                r.page = .Some(move s)
+            }
+            return r.next(here)
+        }
+        _ => .Failed { job, why: a.detail.clone() },
+    }
+    let out = r.tell(move m, here)
+    if a.said == "words" {
+        let held = std.mem.replace(mut r.page, .None)
+        if move held is .Some(s) {
+            s.undoable = if r.entry == "" { [] } else { [a.stem.clone()] }
+            r.page = .Some(move s)
+        }
+    }
+    out
+}
+
+pub fn ToneRoom.hear(mut r: ToneRoom, h: Heard, here: Here) -> Vec<Act> {
+    if h is .Shown(true) && r.page.is_none() {
+        r.live = true
+        r.page = .Some(applogic.tone_screen.State {})
+    }
+    if !r.live { return [] }
+    match h {
+        .Shown(on) => {
+            r.shown = on
+            let out = r.tell(r.sound(here), here)
+            for a in r.tell(.Shown(on), here) { out.push(a.clone()) }
+            for a in r.link.rest(on) { out.push(a.clone()) }
+            out
+        }
+        .Board => r.tell(r.sound(here), here),
+        .Undone { kind, stem, .. } if kind == "tone" => r.tell(.Undone(stem.clone()), here),
+        .Line { key, text } if key == r.link.key() => {
+            if rig_line(text) is .Some(rig) { return [.Plays(rig)] }
+            let a = std.json.decode<ToneSaid>(text) catch { _ => return [] }
+            r.answer(a, here)
+        }
+        .Ended { key, err, .. } if key == r.link.key() && r.link.open => {
+            r.link.open = false
+            r.recovered = false
+            let was = std.mem.replace(mut r.job, .None)
+            if move was is .Some(job) { r.tell(.Failed { job, why: "Tone's own worker stopped${if err.trim() == "" { "" } else { ": ${err.trim()}" }}" }, here) } else { [] }
+        }
+        _ => [],
+    }
+}
+
+pub fn ToneRoom.on(mut r: ToneRoom, move m: screens.pages.Ask, here: Here) -> Vec<Act> {
+    let ask = move m
+    if ask is .HoldBefore { down } {
+        let .Some(x) = r.hold.on(down, here.now) else { return [] }
+        ask = x
+    }
+    match ask {
+        .Close => [.Go(.Go { mode: "play", page: "" })],
+        .Open { panel } => [.Go(.Open { name: if panel == "tune" { "vibe" } else { panel.clone() } })],
+        _ => {
+            if !r.live { return [.Say("A made-up sound: nothing plays it")] }
+            if screens.pages.tone_msg(ask) is .Some(x) { r.tell(x, here) } else { [] }
+        }
+    }
+}
+
+pub fn ToneRoom.draw(r: ToneRoom, t: drawing.Theme, mut v: ui.View<screens.pages.Ask>) { if r.page is .Some(s) { screens.pages.draw_tone(s, t, mut v) } }
+
+pub fn ToneRoom.missing(r: ToneRoom) -> str { if r.page.is_some() { "" } else { "Reading the sound" } }

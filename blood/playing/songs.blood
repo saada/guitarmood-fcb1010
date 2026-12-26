@@ -152,7 +152,7 @@ priv fn bar_lines(song: str, record: str) -> Vec<f64> needs { std.sys.Env, std.s
 }
 
 /// A word that starts with "solo" or "lead": the rhythm part under it isn't what you're learning.
-fn is_lead(name: str) -> bool {
+pub fn is_lead(name: str) -> bool {
     let word = ""
     for c in "${tabs.lower(name)} ".chars() {
         if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c >= 128 {
@@ -167,7 +167,7 @@ fn is_lead(name: str) -> bool {
 
 /// A song with its notes, bars, tuning and preset. `shift` is the rig's pitch shift, when it's known: a guessed tab's frets fit it.
 /// The pitch shift is one setting for the whole rig (D124), so a pitch saved with a Section is not read here.
-pub fn load(p: Place, song: str, shift: Option<i64>) -> Packet needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, std.sys.IoError } {
+pub fn load(p: Place, song: str, shift: Option<i64>, lead: bool = false) -> Packet needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, std.sys.IoError } {
     let record = tabs.record_path(song)?
     let n = named(read(p.csv), song, record)
     let sound = sound_of(p, record)
@@ -191,7 +191,7 @@ pub fn load(p: Place, song: str, shift: Option<i64>) -> Packet needs { std.sys.E
         // a guessed tab's frets fit the rig's pitch (D115), over NOTES' own choice
         let wanted = tabs.fitting_mode(plan, shift)
         if wanted == "" { wanted = settings.mode ?? "mine" }
-        how = .Some(tabs.auto_notes(tabs.heard_notes(song), 0.0, to, fixes, is_lead(n.title), wanted, tuning, plan))
+        how = .Some(tabs.auto_notes(tabs.heard_notes(song), 0.0, to, fixes, lead || is_lead(n.title), wanted, tuning, plan))
     }
     if how is .Some(sn) {
         source = sn.source.clone()
@@ -221,7 +221,7 @@ pub fn load(p: Place, song: str, shift: Option<i64>) -> Packet needs { std.sys.E
 
 /// The router's words for a Section's preset (router/README.md, "Commands"): "PC BANK SW PITCH NAME", "-" for what isn't there. PITCH
 /// is always "-": no song moves the rig's pitch (D124).
-priv fn sound_line(s: learning.json.Value) -> str {
+pub fn sound_line(s: learning.json.Value) -> str {
     let v = learning.json.dict()
     if s.get("sound") is .Some(x) { v = x.to_owned() }
     let words: Vec<str> = []

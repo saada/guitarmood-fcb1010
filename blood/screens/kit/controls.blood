@@ -225,19 +225,27 @@ pub fn dialog<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, t
     }
 }
 
-/// A line at the bottom, beside the page in the same stack, that says what just happened, with its mark; the screen under it still works.
+/// A line over the row of buttons at the foot of a page, beside the page in the same stack, that says what just happened, with its mark; the
+/// screen under it still works.
 pub fn toast<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, tone: drawing.Tone) {
     if words == "" { return }
     let u = t.ui
-    let hue = t.c.tone(tone)
-    let face = hue.alpha(0.20).on(t.c.lighter)
-    let over = v.style(ui.Style { overlay: true, blocks_input: false, pad: pad(u.gap_l, u.gap_l) })
-    let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(color(face)), border_w: 1.5, border: .Some(color(hue)), radius: u.radius_m.to_f32(), pad: pad(u.gap_l, u.gap_m) })
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, pad: pad(u.gap_l, 2.0 * u.gap_l + u.touch) })
     v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, style: over }) { mut v =>
-        v.row("card", ui.Box { w: pt(std.f64.min(ink_width(words, u.body) + u.title + 3.0 * u.gap_l, u.w - 2.0 * u.gap_l)), h: .Hug, gap: u.gap_s.to_f32(), align: .Center, style: card }) { mut v =>
-            mark(mut v, t, "mark", tone, u.body)
-            say(mut v, t, "words", words, .Body, t.c.bright, true)
-        }
+        toast_card(mut v, t, words, tone)
+    }
+}
+
+pub fn toast_width(t: drawing.Theme, words: str) -> f64 { std.f64.min(ink_width(words, t.ui.body) + t.ui.title + 3.0 * t.ui.gap_l, t.ui.w - 2.0 * t.ui.gap_l) }
+
+/// The message itself, for a screen that has a better place for it.
+pub fn toast_card<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, words: str, tone: drawing.Tone) {
+    let u = t.ui
+    let hue = t.c.tone(tone)
+    let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(color(hue.alpha(0.20).on(t.c.lighter))), border_w: 1.5, border: .Some(color(hue)), radius: u.radius_m.to_f32(), pad: pad(u.gap_l, u.gap_s) })
+    v.row("card", ui.Box { w: pt(toast_width(t, words)), h: .Hug, gap: u.gap_s.to_f32(), align: .Center, style: card }) { mut v =>
+        mark(mut v, t, "mark", tone, u.body)
+        say(mut v, t, "words", words, .Body, t.c.bright, true)
     }
 }
 

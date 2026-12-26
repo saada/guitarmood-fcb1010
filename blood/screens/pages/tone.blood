@@ -61,6 +61,7 @@ pub fn draw_tone(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View
         let all: Vec<kit.Choice<Ask>> = []
         all.push(kit.Choice { label: "Undo", look: kit.Btn { off: !s.can_undo() || s.busy != "" }, msg: Ask.ToneUndo })
         all.push(kit.Choice { label: "Reset to shipped", look: kit.Btn { off: s.shipped != .Some(false) || s.busy != "" || !s.live }, msg: Ask.Shipped })
+        all.push(kit.Choice { label: "Knobs", look: kit.Btn {}, msg: Ask.Open { panel: "gear" } })
         all.push(kit.Choice { label: "Ask Claude", look: kit.Btn {}, msg: Ask.Open { panel: "tune" } })
         kit.buttons(mut v, t, "acts", all, w)
     })

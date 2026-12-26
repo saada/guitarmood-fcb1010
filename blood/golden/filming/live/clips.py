@@ -24,23 +24,30 @@ def wav(path, x):
         w.writeframes((np.clip(np.stack([x, x], 1), -1, 1) * 32767).astype("<i2").tobytes())
 
 
-def plucks(seconds, seed, level):
+def notes(seconds):
+    """Every quarter second, one of four pitches: the same each time, so what's played can be judged against it."""
+    r = np.random.default_rng(1)
+    return [(t, r.choice([110.0, 146.83, 196.0, 246.94])) for t in np.arange(0, seconds - 0.2, 0.25)]
+
+
+def plucks(seconds, part, level, late=0.0, seed=0):
     r, n = np.random.default_rng(seed), int(seconds * RATE)
-    x, at = np.zeros(n), 0.0
-    while at < seconds - 0.1:
-        i = int(at * RATE)
-        t = np.arange(min(n - i, RATE // 2)) / RATE
-        x[i:i + len(t)] += level * r.uniform(0.5, 1) * np.sin(2 * np.pi * r.choice([110, 147, 196, 247]) * t) * np.exp(-t / 0.12)
-        at += r.choice([0.25, 0.25, 0.5])
+    x = np.zeros(n)
+    for at, f in part:
+        i = int((at + late + r.normal(0, 0.006)) * RATE)
+        if 0 <= i < n:
+            t = np.arange(min(n - i, RATE // 2)) / RATE
+            x[i:i + len(t)] += level * np.sin(2 * np.pi * f * t) * np.exp(-t / 0.12)
     return x + r.normal(0, 0.0008, n)
 
 
 def clips(to):
     to.mkdir(parents=True, exist_ok=True)
-    song = plucks(16, 1, 0.4)
+    written = notes(16)
+    song = plucks(16, written, 0.4)
     part = song[int(CUE * RATE):int(END * RATE)]
     lead = np.zeros(int(0.25 * RATE))
-    guitar = np.concatenate([lead, plucks(END - CUE, 2, 0.35)])
+    guitar = np.concatenate([lead, plucks(END - CUE, [(t - CUE, f) for t, f in written], 0.35, late=0.012, seed=2)])
     wav(to / "rig-Rig_Print-1.wav", guitar)
     wav(to / "rig-DI-1.wav", guitar * 0.6)
     wav(to / "rig-Record_Print-1.wav", np.concatenate([lead, part]))
@@ -49,7 +56,8 @@ def clips(to):
     wav(work / "song.wav", song)
     ff("-i", work / "song.wav", "-metadata", "title=Paper Lanterns", "-metadata", "artist=Vesper Lane", work / "lanterns.flac")
     # the Record without its guitar: something else quiet under it
-    wav(work / "band.wav", plucks(16, 3, 0.25))
+    wav(work / "band.wav", plucks(16, [(t, 82.41) for t, _ in written], 0.25, seed=3))
+    ff("-i", work / "song.wav", work / "guitar.flac")
     ff("-i", work / "band.wav", work / "backing.flac")
     heard = np.concatenate([np.zeros(int(0.4 * RATE)), guitar * 0.5 + np.concatenate([lead, part]) * 0.2])
     wav(work / "room.wav", heard)
@@ -71,6 +79,8 @@ def home(clips_, at, pause=1.0):
     record.write_bytes((clips_ / "work/lanterns.flac").read_bytes())
     (records / "backing").mkdir(exist_ok=True)
     (records / "backing/lanterns.no-guitar.flac").write_bytes((clips_ / "work/backing.flac").read_bytes())
+    (records / "stems/lanterns").mkdir(parents=True, exist_ok=True)
+    (records / "stems/lanterns/guitar.flac").write_bytes((clips_ / "work/guitar.flac").read_bytes())
     for i, (sid, name, cue, end) in enumerate((("lanterns-solo", "Paper Lanterns: Solo", CUE, END), ("lanterns-verse", "Paper Lanterns: Verse", 3.0, 11.0))):
         (shorts / f"sections/{sid}.json").write_text(json.dumps({"name": name, "record": str(record), "cue": cue, "first_note": cue + 0.5, "end": end, "order": i, "bpm": 120}, indent=1) + "\n")
     (shorts / "angles.json").write_text(json.dumps([
@@ -83,7 +93,7 @@ def home(clips_, at, pause=1.0):
         f.chmod(0o755)
     place = {"shorts": str(shorts), "records": str(records), "cache": str(at / ".cache/guitarmood"), "trash": str(at / ".local/share/Trash"),
              "camera": str(clips_ / "camera.sh"), "rig": [str(clips_ / "rig.sh")], "player": [str(clips_ / "player.sh")], "found": str(clips_ / "found.json"),
-             "channel": "Made-up Channel", "outbox": str(at / "would-have-sent.json"), "wide": 108, "high": 192, "kind": "x264", "pause": pause, "silent_ok": True}
+             "clips": str(clips_), "channel": "Made-up Channel", "outbox": str(at / "would-have-sent.json"), "wide": 108, "high": 192, "kind": "x264", "pause": pause, "silent_ok": True}
     (at / ".config/guitarmood/film-place.json").write_text(json.dumps(place, indent=1) + "\n")
     return shorts
 

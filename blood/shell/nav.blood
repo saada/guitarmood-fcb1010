@@ -129,7 +129,7 @@ pub fn home_of(page: str) -> Option<str> {
         "options" | "studio" | "notes" | "progress" | "pipeline" | "games" => .Some("learn"),
         "takes" => .Some("film"),
         "vibe" => .Some("tone"),
-        "cameras" | "setup" | "drops" | "fcb" => .Some(""),
+        "cameras" | "setup" | "drops" | "fcb" | "metronome" => .Some(""),
         _ => .None,
     }
 }

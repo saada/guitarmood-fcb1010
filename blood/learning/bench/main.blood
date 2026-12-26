@@ -5,6 +5,8 @@
 ///
 ///     cd blood && blood run learning.bench.main -- practice CASE.json      Practice, with the steps to take
 ///     cd blood && blood run learning.bench.main -- replay CASE.json        scores passes that are on disk
+///     cd blood && blood run learning.bench.main -- clicks                  the metronome against the beat, for five minutes
+///     ... practice REPO serve ... | learning.bench.main follow PLAIN.wav ONE.wav | rigd metronome L R      as the window follows the player
 ///     cd blood && blood run learning.bench.main -- progress LOG.jsonl TODAY
 ///     cd blood && blood run learning.bench.main -- coach SECTION.json      what Practice shows, for check_coach.py
 ///
@@ -57,6 +59,7 @@ fn press(words: str) -> learning.practicing.Press {
         "hearfirst" => .HearFirst(arg == "on"),
         "guide" => .Guide(std.num.parse_i64(arg) ?? 0),
         "mix" => .Mix(arg),
+        "cycle" => .Cycle,
         _ => {
             let ends = arg.split("-")
             if ends.len() < 2 { return .Loop(.None) }
@@ -83,7 +86,7 @@ fn practice() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std
             k = 0
         }
         if at < s.speeds.len() { .Speed(s.speeds[at]) } else if at < n { .Press(press(s.presses[at - s.speeds.len()])) } else { .Go }
-    }, { words => std.sys.Stdio.eprintln(words) })?
+    }, { x => if x is .Words(words) { std.sys.Stdio.eprintln(words) } })?
 }
 
 fn replay() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, learning.sections.SectionError, learning.mpv.NoPlayer } {
@@ -107,6 +110,8 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "clip" => clip()?,
             "practice" => practice()?,
             "replay" => replay()?,
+            "follow" => follow()?,
+            "clicks" => clicks(std.os.args().contains("python"))?,
             "progress" => progress()?,
             "coach" => coach()?,
             _ => std.sys.Stdio.write_out("${fix()?}\n")?,

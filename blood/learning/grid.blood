@@ -3,6 +3,7 @@
 namespace learning.grid
 
 /// Beats and downbeats in seconds, and the first note they were found for.
+@derive(std.Json)
 pub struct Grid {
     beats: Vec<f64>
     downbeats: Vec<f64>

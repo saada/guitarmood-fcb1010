@@ -20,6 +20,8 @@ pub struct Live {
     priv shown_at: f64 = 0.0
 }
 
+pub fn Live.new(move road: screens.highway.State, view: applogic.state.LearnView, level: i64) -> Live { Live { road: move road, view: view.clone(), level: level } }
+
 priv fn go(a: Ask) -> LiveMsg { .Do(a.clone()) }
 
 /// The highway with nothing judged.
@@ -139,6 +141,13 @@ pub fn Live.top(s: Live, t: drawing.Theme) -> f64 {
     let u = t.ui
     let words = if s.problem == "" { 0.0 } else { drawing.round(u.body * kit.LINE * 2.0) + u.gap_xs }
     drawing.flow(widths, u.touch, u.gap_s, u.gap_s, u.w - 2.0 * u.gap_s).high + 2.0 * u.gap_s + words
+}
+
+/// Where the tools' row ends, or the whole width when they need two.
+pub fn Live.tools_end(s: Live, t: drawing.Theme) -> f64 {
+    let x = 2.0 * t.ui.gap_s
+    for b in s.tools() { x += kit.button_width(t, b.label) + t.ui.gap_s }
+    std.f64.min(x, t.ui.w)
 }
 
 /// The band the notes ride through, in the whole window, for `kit.faults`.

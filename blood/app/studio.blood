@@ -181,7 +181,9 @@ priv fn StudioRoom.asked(mut r: StudioRoom, here: Here, mut out: Vec<Act>) {
     }
     for a in asks {
         match a {
-            .Practice { section } => out.push(r.desk.quick("practice", [word("section", section)])),
+            .Practice { section } => {
+                out.push(.Practice { section: section.clone(), bars: .None })
+            }
             .Do { d } => r.does(d, here, mut out),
         }
     }
@@ -253,8 +255,7 @@ priv fn StudioRoom.answer(mut r: StudioRoom, a: filming.py.Val, here: Here, mut 
         "save" => .Saved { section: part_of(a, "section"), error },
         "sound" | "pitch" => .SoundSet { section: part_of(a, "section").text_at("id"), now: part_of(a, "section"), error },
         "practice" if error == "" => {
-            // "Save and practice": it is Practice's Section already
-            for x in practice("", here) { out.push(x.clone()) }
+            out.push(.Go(.Open { name: "learn-stage" }))
             return
         }
         "cancel" | "delete" | "practice" | "cancel-ask" => if error == "" { return } else { .Say { text: error } },
@@ -302,6 +303,8 @@ fn acts_said(acts: Vec<Act>) -> Vec<str> {
             .Forget { key } => "forget $key",
             .Go(.Back) => "back",
             .NotYet(x) => "not yet $x",
+            // it brings the preset only: learn_tests.blood
+            .Practice { section, .. } => "practice $section",
             .Router(x) => "RIG router $x",
             .Go(.Open { name: "learn-stage" }) => "open the practice stage",
             .Go(_) => "RIG go",
@@ -389,8 +392,8 @@ test "opening, playing or picking a song or a Section with a pitch note never to
             for x in acts_said(r.on(m.clone(), h)) { all.push(x.clone()) }
         }
         r.does_practice("a-riff", h, mut all)
-        // the stage opens after the Section is Practice's, not before
-        assert all[all.len() - 1] == "studio1 {\"do\":\"practice\",\"section\":\"a-riff\"}"
+        // Practice selects the Section, opens its stage and starts it: learn_tests.blood
+        assert all[all.len() - 1] == "practice a-riff"
         for x in acts_said(r.hear(.Line { key: "studio1", text: "{\"do\":\"practice\",\"section\":\"a-riff\",\"error\":\"\"}" }, h)) { all.push(x.clone()) }
         assert all[all.len() - 1] == "open the practice stage"
         for x in acts_said(r.hear(.Shown(false), h)) { all.push(x.clone()) }

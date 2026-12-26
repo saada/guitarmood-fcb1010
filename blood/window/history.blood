@@ -1,5 +1,5 @@
 /// history.py and history_bridge.py: every edit GuitarMood made, newest first, each one undoable. Entries made of tone.csv
-/// cells (a knob, a TONE word) are listed but not undone here: that needs knobs.py's writer.
+/// cells (a knob, a TONE word) are listed here, and undone by the host, which has tone.csv's writer: effect "cells ID".
 namespace window
 
 pub const history.DESCRIBE: str = """
@@ -57,7 +57,17 @@ priv fn copy2(from: str, to: str) needs { std.sys.Fs, Libc } fails { std.sys.IoE
 
 /// `20251225-184501-123456789-ab12`: sorts in time order.
 priv fn new_id(c: Ctx) -> str needs { Libc } {
-    let tm = local((c.ns / 1000000000).to_i64())
+    let s = history.local_name(c.ns.to_i64())
+    s.push("-")
+    pad(mut s, (c.ns % 1000000000).to_i64(), 9)
+    s.push("-")
+    s.push(c.hex)
+    s
+}
+
+/// Local time as an entry's name starts: 20251225-184501.
+pub fn history.local_name(ns: i64) -> str needs { Libc } {
+    let tm = local(ns / 1000000000)
     let s = ""
     pad(mut s, tm.year.to_i64() + 1900, 4)
     pad(mut s, tm.mon.to_i64() + 1, 2)
@@ -66,10 +76,6 @@ priv fn new_id(c: Ctx) -> str needs { Libc } {
     pad(mut s, tm.hour.to_i64(), 2)
     pad(mut s, tm.min.to_i64(), 2)
     pad(mut s, tm.sec.to_i64(), 2)
-    s.push("-")
-    pad(mut s, (c.ns % 1000000000).to_i64(), 9)
-    s.push("-")
-    s.push(c.hex)
     s
 }
 
@@ -259,7 +265,7 @@ priv fn undo(mut c: Ctx, id: str) needs { std.sys.Fs, Libc } fails { Broken } {
         return
     }
     if m.get_view("cells") is .Some(_) {
-        say(mut c, "Couldn't undo: tone.csv cells aren't ported to Blood yet")
+        effect(mut c, "cells", id)
         return
     }
     undo_files(c, m) catch { Refused { why } => {
@@ -267,8 +273,7 @@ priv fn undo(mut c: Ctx, id: str) needs { std.sys.Fs, Libc } fails { Broken } {
         return
     }, Broken { what } => fail Broken { what: what } }
     if kind == "section" || kind == "guitar" { effect(mut c, "after", kind) }
-    let verb = if truthy(m, "is_undo") { "Redone" } else { "Undone" }
-    say(mut c, "$verb: ${without_undo(text(m, "title")?)}")
+    say(mut c, history.undone(text(m, "title")?, truthy(m, "is_undo")))
 }
 
 priv fn done(mut c: Ctx, r: std.json.Value) fails { Broken } {
@@ -286,11 +291,15 @@ pub enum history.Ask { Look, Undo { id: str }, UndoLast, RedoLast, Done { answer
 /// When it happens: seconds as JSON shows them, nanoseconds, and four hex digits of chance for a new entry's name.
 pub struct history.Moment { now: std.json.Value, ns: u64, hex: str }
 
-/// What the app must do after an ask: show `said`, and run each effect: revert_install ID, after KIND (section or guitar), restart.
+/// What the app must do after an ask: show `said`, and run each effect: revert_install ID, after KIND (section or guitar), restart,
+/// cells ID (undo them, look again and say so with `undone`).
 pub struct history.Out { said: Vec<str>, effects: Vec<(str, str)> }
 
 /// Where the store is.
 pub fn history.store() -> str needs { std.sys.Env } { env_path("GUITARMOOD_HISTORY", "~/.local/state/guitarmood/history", true) }
+
+/// What the panel says once an entry is undone.
+pub fn history.undone(title: str, is_undo: bool) -> str { "${if is_undo { "Redone" } else { "Undone" }}: ${without_undo(title)}" }
 
 /// Does what `ask` says to the store at `store`, and brings the panel up to date.
 pub fn history.on(mut p: history.Panel, store: str, at: history.Moment, ask: history.Ask) -> history.Out needs { std.sys.Fs, Libc } fails { Broken } {
