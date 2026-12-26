@@ -1,0 +1,5 @@
+Package {
+    name: "listen.golden"
+    entry: "listen.golden.main"
+    deps: [Dep { name: "listen" }, Dep { name: "tabs" }]
+}
