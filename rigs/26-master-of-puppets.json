@@ -13,7 +13,7 @@
     "https://www.tone3000.com/tones/2769",
     "https://www.tone3000.com/tones/84108"
   ],
-  "notes": "Dual rig, the same Mark IIC+ Hetfield Rhythm capture and Puppet_IR on both sides, panned hard L/R with Align wobble 0.15 for the four-plus stacked rhythms. Cab: Puppet_IR is voiced from the album mix, which suits a record whose speakers are undocumented (neutral alt: Mesa OS 4x12 V30 1612/81565). Tight gate (release 15 ms, hold 10 ms) for the palm-muted riff. Power amp sources disagree (Marshall 2203 vs modified JCM800); the capture is the preamp voice either way. SW8 BOOST = TS9 clean push for Kirk's solo (no Tube Screamer is confirmed on this album). SW9 DELAY = a 400 ms solo delay; the rhythm is dry. 480L Small Wood Room at 8% for the short Quantec room. Standard E tuning. Can't match: Kirk's wah (SW6 + EXP A, the DAW wah) and the clean middle section. Research: the 80s-tones.md shortlist (ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS.",
+  "notes": "Dual rig, the same Mark IIC+ Hetfield Rhythm capture and Puppet_IR on both sides, panned hard L/R with Align wobble 0.15 for the four-plus stacked rhythms. Cab: Puppet_IR is voiced from the album mix, which suits a record whose speakers are undocumented (neutral alt: Mesa OS 4x12 V30 1612/81565). Tight gate (release 15 ms, hold 10 ms) for the palm-muted riff. Power amp sources disagree (Marshall 2203 vs modified JCM800); the capture is the preamp voice either way. SW8 BOOST = TS9 clean push for Kirk's solo (no Tube Screamer is confirmed on this album). SW9 DELAY = a 400 ms solo delay; the rhythm is dry. 480L Small Wood Room at 8% for the short Quantec room. Standard E tuning. Can't match: Kirk's wah (SW6 + EXP A, the DAW wah) and the clean middle section. Research: the 80s-tones.md shortlist (ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "humbucker",
   "left": [
     {
@@ -43,74 +43,45 @@
       "model_id": 716847,
       "enabled": true,
       "label": "Puppet_IR (Metallica Classic IRs, voiced from the album)"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 400,
-      "feedback": 0.25,
-      "cutoff_hz": 5000.0,
-      "mix": 0.15,
-      "enabled": false,
-      "label": "Solo delay 400 ms (Kirk's solo; the rhythm is dry)"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745823,
-      "enabled": true,
-      "label": "Lexicon 480L Small Wood Room (the short Quantec room)",
-      "mix": 0.08,
-      "trim_seconds": 2.0
     }
   ],
-  "split_after": 2,
-  "right": [
-    {
-      "role": "amp",
-      "type": "nam",
-      "tone_id": 2769,
-      "model_id": 419189,
-      "enabled": true,
-      "label": "Mesa/Boogie Mark IIC+ Hetfield Rhythm V2"
+  "fx": {
+    "double": {
+      "mode": "side",
+      "ms": 18,
+      "cents": 4,
+      "db": -4
     },
-    {
-      "role": "cab",
-      "type": "ir",
-      "tone_id": 84108,
-      "model_id": 716847,
-      "enabled": true,
-      "label": "Puppet_IR (Metallica Classic IRs, voiced from the album)"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 400,
+    "delay": {
+      "on": false,
+      "time": 400,
       "feedback": 0.25,
-      "cutoff_hz": 5000.0,
-      "mix": 0.15,
-      "enabled": false,
-      "label": "Solo delay 400 ms (Kirk's solo; the rhythm is dry)"
+      "db": -9.4,
+      "low_cut_hz": 150,
+      "high_cut_hz": 7000
     },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745823,
-      "enabled": true,
-      "label": "Lexicon 480L Small Wood Room (the short Quantec room)",
-      "mix": 0.08,
-      "trim_seconds": 2.0
-    }
-  ],
-  "params": {
-    "chainPanLeft": 0.0,
-    "chainPanRight": 1.0,
-    "chainPanLinked": 1.0,
-    "alignEnabled": 1.0,
-    "alignWobbleEnabled": 1.0,
-    "alignWobble": 0.15
+    "reverb": {
+      "ir": {
+        "tone_id": 88464,
+        "model_id": 745823,
+        "seconds": 1.0
+      },
+      "db": -12.9
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      },
+      "double": {
+        "on": false
+      },
+      "delay": {
+        "duck_db": 3
+      }
+    },
+    "note": "At least four rhythm parts and a short room (documented): one amp and a side-only double instead of the same amp twice."
   },
   "record": {
     "guitar": "Jackson King V",

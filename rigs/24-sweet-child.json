@@ -14,7 +14,7 @@
     "https://songbpm.com/@guns-n-roses/welcome-to-the-jungle",
     "https://www.tone3000.com/tones/6379"
   ],
-  "notes": "The exact documented amp: Slammin's capture of a real 1959 Super Lead modded to the SIR #36 'Appetite' spec, MV3 mid-gain Slash setting (418836, the HG version, is the hotter alternative for the solos). Cab: 1960BV Vintage 30 SM57, following Guitar World's V30 estimate (no mics are documented; Greenback 75087/656904 if V30 sounds too modern). Guitar World's knob settings (Presence 8, Bass 5, Middle 8.5, Treble 7, Vol 1 at 10) are by-ear estimates, not session notes. SW8 BOOST = TS9 clean push for the solos (not on the record). SW9 DELAY = the documented WTTJ intro SRV-2000 setting (318 ms, fb 0.3, mix 0.33, digital-bright repeats); no Sweet Child delay is documented. 480L Large Plate at 10% for air. The record is in Eb (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. The Sweet Child solo's wah is SW6 + EXP A (the DAW wah); Izzy's doubled rhythm isn't modelled. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS.",
+  "notes": "The exact documented amp: Slammin's capture of a real 1959 Super Lead modded to the SIR #36 'Appetite' spec, MV3 mid-gain Slash setting (418836, the HG version, is the hotter alternative for the solos). Cab: 1960BV Vintage 30 SM57, following Guitar World's V30 estimate (no mics are documented; Greenback 75087/656904 if V30 sounds too modern). Guitar World's knob settings (Presence 8, Bass 5, Middle 8.5, Treble 7, Vol 1 at 10) are by-ear estimates, not session notes. SW8 BOOST = TS9 clean push for the solos (not on the record). SW9 DELAY = the documented WTTJ intro SRV-2000 setting (318 ms, fb 0.3, mix 0.33, digital-bright repeats); no Sweet Child delay is documented. 480L Large Plate at 10% for air. The record is in Eb (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. The Sweet Child solo's wah is SW6 + EXP A (the DAW wah); Izzy's doubled rhythm isn't modelled. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). Levelled offline with rigsim --exact to -14 LUFS. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "humbucker",
   "left": [
     {
@@ -44,28 +44,41 @@
       "model_id": 284291,
       "enabled": true,
       "label": "Marshall 1960BV 4x12 Vintage 30, SM57"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 318,
-      "feedback": 0.3,
-      "cutoff_hz": 6000.0,
-      "mix": 0.33,
-      "enabled": false,
-      "label": "SRV-2000 delay 318 ms (Welcome to the Jungle intro)"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745821,
-      "enabled": true,
-      "label": "Lexicon 480L Large Plate",
-      "mix": 0.1,
-      "trim_seconds": 2.0
     }
   ],
+  "fx": {
+    "mod": {
+      "on": false,
+      "mode": "ce2",
+      "rate_hz": 0.7,
+      "mix": 0.35,
+      "width": 0.5
+    },
+    "delay": {
+      "on": false,
+      "time": 318,
+      "feedback": 0.3,
+      "db": -9.6,
+      "low_cut_hz": 120,
+      "high_cut_hz": 9000
+    },
+    "reverb": {
+      "ir": {
+        "tone_id": 88464,
+        "model_id": 745821,
+        "seconds": 2.0
+      },
+      "db": -13.1
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      }
+    },
+    "note": "SW7 is the verse's light chorus (reported); the 318 ms delay is Jungle's intro only (documented), so the lead leaves it off."
+  },
   "record": {
     "guitar": "Derrig '59 Les Paul replica",
     "chain": [
