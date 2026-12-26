@@ -9,7 +9,7 @@ s=$(cd "$1" && pwd); shift
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
 for d in ${RO-}; do set -- --ro-bind "$d" "$d" "$@"; done
 exec nice -n 19 bwrap --ro-bind /usr /usr --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
-    --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin --proc /proc --dev /dev --dev-bind /dev/snd/seq /dev/snd/seq --tmpfs /tmp \
+    --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin --proc /proc --dev /dev --ro-bind-try /sys/devices/cpu_atom /sys/devices/cpu_atom --dev-bind /dev/snd/seq /dev/snd/seq --tmpfs /tmp \
     --bind "$s/t" /t --ro-bind "$(readlink -f "$HOME/.clap/TONE3000.clap")" /t/T.clap \
     --ro-bind "$s/rust" /rust --ro-bind "$s/blood" /blood --ro-bind "$s/guitar" /guitar --ro-bind "$repo" /repo \
     --ro-bind "$HOME/.cache/tone3000-rig" /cache --ro-bind "$HOME/.lv2/mod-spliceshifter.lv2" /lv2/mod-spliceshifter.lv2 \
