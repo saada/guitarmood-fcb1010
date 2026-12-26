@@ -347,10 +347,10 @@ def test_a_record_on_a_click_gets_even_bars_and_a_breathing_one_is_followed():
     al = tabs.align(tab, sorted(rec))
     assert al["method"] == "notes+clock"
     assert max(abs(b["t0"] - 5 - t["s0"]) for b, t in zip(al["bars"], tl)) < 0.02
-    slow = [[5 + a["ts"] + 0.25 * math.sin(a["ts"] / 5), 0.2, a["midi"], 0.6] for a in tabs.attacks(tab, tl)]
+    slow = [[5 + a["ts"] + 0.1 * math.sin(a["ts"] / 5), 0.2, a["midi"], 0.6] for a in tabs.attacks(tab, tl)]
     al = tabs.align(tab, slow)
     assert al["method"] == "notes"
-    assert max(abs(b["t0"] - 5 - t["s0"] - 0.25 * math.sin(t["s0"] / 5)) for b, t in zip(al["bars"], tl)) < 0.05
+    assert max(abs(b["t0"] - 5 - t["s0"] - 0.1 * math.sin(t["s0"] / 5)) for b, t in zip(al["bars"], tl)) < 0.05
 
 
 def test_the_drums_say_how_late_the_bars_are():

@@ -1130,6 +1130,7 @@ def _even_clock(tl, per_bar, at, starts, offset, scale, miss):
 
 
 PEAK = 2.2  # an average attack this much over its surroundings is a place: As I Am 2.8, bar lines put at random under 1.4
+AGREE = 0.4  # and this share of the bars has a hit there (As I Am 0.69, bar lines put at random 0.28)
 
 
 def drum_lag(x, sr, bars, reach=0.08):
@@ -1141,16 +1142,19 @@ def drum_lag(x, sr, bars, reach=0.08):
     e = np.sqrt((x[:len(x) // hop * hop].reshape(-1, hop) ** 2).mean(axis=1))
     e = np.log(1e-4 * (e.max() or 1.0) + np.convolve(e, np.ones(3) / 3, "same"))
     rise = np.maximum(0.0, e[4:] - e[:-4])  # over 4 ms: rise[i] is centred on i + 2 ms
-    w, prof, n = int(reach * 1000), 0.0, 0
+    w, rows = int(reach * 1000), []
     for t in bars:
         c = int(round(t * sr / hop)) - 2
         if c - w >= 0 and c + w + 1 <= len(rise):
-            prof, n = prof + np.minimum(rise[c - w:c + w + 1], 2.0), n + 1
-    if n < 16:
+            rows.append(np.minimum(rise[c - w:c + w + 1], 2.0))
+    if len(rows) < 16:
         return None
-    prof = np.convolve(prof, np.ones(9) / 9, "same")
+    rows = np.array(rows)
+    prof = np.convolve(rows.sum(axis=0), np.ones(9) / 9, "same")
     k = int(np.argmax(prof))
-    return (k - w) * hop / sr if prof[k] >= PEAK * max(np.median(prof), 1e-9) else None
+    agree = (rows[:, max(0, k - 12):k + 13].max(axis=1) > 0.5).mean()  # bars with a hit within 12 ms of there
+    clear = prof[k] >= PEAK * max(np.median(prof), 1e-9) and agree >= AGREE
+    return (k - w) * hop / sr if clear else None
 
 
 def _onto_drums(song_id, al):
