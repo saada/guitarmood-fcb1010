@@ -1,0 +1,23 @@
+/// The setup of a new FCB1010, step by step.
+namespace app
+
+pub struct PedalRoom { pub page: Option<rigapp.setup.State> = .None }
+
+pub fn PedalRoom.hear(mut _r: PedalRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn PedalRoom.on(mut r: PedalRoom, move m: screens.rig.PedalMsg, _here: Here) -> Vec<Act> {
+    let .Do(does) = m else { return [.Go(.Back)] }
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        if !x.on(does).is_empty() { out.push(.NotYet("That part of the pedal's setup")) }
+        r.page = .Some(move x)
+    }
+    out
+}
+
+pub fn PedalRoom.draw(r: PedalRoom, t: drawing.Theme, mut v: ui.View<screens.rig.PedalMsg>) { if r.page is .Some(x) { screens.rig.draw_pedal(x, t, mut v) } }
+
+pub fn PedalRoom.missing(r: PedalRoom) -> str { if r.page.is_some() { "" } else { "The pedal's setup isn't connected in Blood yet" } }

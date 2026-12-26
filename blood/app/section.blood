@@ -1,0 +1,28 @@
+/// A Section's editor: where the pass starts, its first note and its end.
+namespace app
+
+pub struct SectionRoom { pub page: Option<screens.rig.Section> = .None }
+
+pub fn SectionRoom.hear(mut _r: SectionRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn SectionRoom.on(mut r: SectionRoom, move m: screens.rig.SectionMsg, _here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        for d in x.on(m) {
+            out.push(match d {
+                .Close => .Leave,
+                .Practice => .Go(.Open { name: "learn-stage" }),
+                .Do(_) => .NotYet("That part of the Section editor"),
+            })
+        }
+        r.page = .Some(move x)
+    }
+    out
+}
+
+pub fn SectionRoom.draw(r: SectionRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SectionMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn SectionRoom.missing(r: SectionRoom) -> str { if r.page.is_some() { "" } else { "The Section editor isn't connected to your songs in Blood yet" } }

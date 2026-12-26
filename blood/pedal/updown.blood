@@ -89,7 +89,9 @@ pub fn up_plan(f: UpFacts) -> Vec<str> {
         }
     } else if f.standalone_running { out.push("say note: the TONE3000 standalone is running too — quit it or you'll hear both") }
     let (unit, starts) = if f.rigd { ("rigd", "${f.paths.binary} run ${f.paths.rigd_dir}/config.json") } else { ("qtractor-rig", "qtractor ${f.paths.session}") }
-    out.push("run systemd-run --user --quiet --collect --unit=$unit --setenv=PIPEWIRE_QUANTUM=${f.quantum}/48000 $starts")
+    // qtractor_rig.RIGD_RESTART: it comes back after a crash or a hang, three times in five minutes
+    let restart = if f.rigd { " -p Restart=on-abnormal -p RestartSec=1 -p StartLimitIntervalSec=300 -p StartLimitBurst=3" } else { "" }
+    out.push("run systemd-run --user --quiet --collect --unit=$unit$restart --setenv=PIPEWIRE_QUANTUM=${f.quantum}/48000 $starts")
     let n = 0u64
     let look: Look = .Wait
     while look == .Wait {

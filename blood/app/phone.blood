@@ -1,0 +1,16 @@
+/// The page for a phone on the same Wi-Fi.
+namespace app
+
+pub struct PhoneRoom { pub page: Option<screens.rig.Phone> = .None }
+
+pub fn PhoneRoom.hear(mut _r: PhoneRoom, _h: Heard, _here: Here) -> Vec<Act> {
+    []
+}
+
+pub fn PhoneRoom.on(mut _r: PhoneRoom, move m: screens.rig.SheetMsg, _here: Here) -> Vec<Act> {
+    sheet_acts(m, .Phone, "The phone page")
+}
+
+pub fn PhoneRoom.draw(r: PhoneRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn PhoneRoom.missing(r: PhoneRoom) -> str { if r.page.is_some() { "" } else { "The phone page isn't connected in Blood yet" } }

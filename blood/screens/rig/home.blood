@@ -1,0 +1,139 @@
+/// LEARN's first page (LearnHome.qml, LearnQuest.qml): today's plan and its one button, the Sections, and each song's next step.
+namespace screens.rig
+
+pub struct HomeSection { id: str, name: str, song: str = "", clean: Option<i64> = .None }
+/// `next` is `filming.pipeline.next_action`'s.
+pub struct HomeSong { id: str, title: str, artist: str = "", next: filming.py.Val }
+pub struct Home {
+    plan: learning.today.Status
+    /// Seconds since 1970.
+    now: f64
+    sections: Vec<HomeSection> = []
+    current: str = ""
+    /// The one to do first is the first.
+    songs: Vec<HomeSong> = []
+    week_minutes: f64 = 0.0
+    phone: bool = false
+}
+pub enum HomeMsg {
+    /// "start", "next" or "resume".
+    Plan { what: str }
+    /// "plan", "options", "notes", "studio", "pipeline", "progress" or "phone".
+    Open { panel: str }
+    Pick { id: str }
+    Practice
+    Go { next: filming.py.Val }
+}
+const SHOWN_HERE: u64 = 6
+
+pub fn Home.today(s: Home) -> str {
+    let p = s.plan.plan
+    match s.plan.state {
+        "running" | "paused" => {
+            let i = s.plan.step ?? 0
+            let name = if i < p.steps.len() { drawing.calm(p.steps[i].title) } else { "" }
+            "$name${if s.plan.state == "paused" { ", paused" } else { "" }}"
+        },
+        "done" => "Done for today, ${screens.pages.minutes(s.plan.minutes_played)}",
+        "stopped" => "Stopped after ${screens.pages.minutes(s.plan.minutes_played)}",
+        _ => if p.steps.is_empty() { if p.note == "" { "Add a song and mark a Section to practice" } else { p.note.clone() } } else { "${screens.pages.minutes(p.minutes)} on ${if p.main_name == "" { "your Section" } else { p.main_name }}" },
+    }
+}
+priv fn Home.left(s: Home) -> str {
+    let left = if s.plan.counting && s.plan.ends_at is .Some(e) { e - s.now } else if s.plan.left_s is .Some(n) { n.to_f64() } else { return "" }
+    if left <= 0.0 { "Time's up" } else { "${(left / 60.0).to_i64()}:${if left.to_i64() % 60 < 10 { "0" } else { "" }}${left.to_i64() % 60} left" }
+}
+
+pub fn Home.draw(s: Home, t: drawing.Theme, mut v: ui.View<HomeMsg>) {
+    let u = t.ui
+    let c = t.c
+    let w = kit.inner(t)
+    let p = s.plan.plan
+    let going = s.plan.state == "running" || s.plan.state == "paused"
+    let back = v.style(ui.Style { bg: .Some(kit.color(c.background)), pad: kit.pad(kit.margin(t), u.gap_l) })
+    v.col("home", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v => v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: u.gap_l.to_f32() }) { mut v =>
+        v.col("today", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+            kit.say(mut v, t, "head", if going { "Today's plan, ${s.left()}" } else { "Today's plan" }, .Large, c.light)
+            kit.big(mut v, t, "line", s.today(), w, u.stage, c.bright)
+            // the stops: done ones ticked, the one that plays lit and named, the rest numbered
+            let dot = drawing.round(u.dp(30.0))
+            let gap = std.f64.min(u.dp(60.0), (w - dot * p.steps.len().to_f64()) / std.num.max(1, p.steps.len()).to_f64())
+            if !p.steps.is_empty() { v.stack("stops", ui.Box { w: .Fill, h: kit.pt(dot) }) { mut v =>
+                kit.fill(mut v, kit.at(0.0, dot / 2.0 - 1.0, (dot + gap) * (p.steps.len() - 1).to_f64(), 2.0), c.quiet)
+                for i in 0..p.steps.len() {
+                    let state = if i < s.plan.states.len() { s.plan.states[i].clone() } else { "todo" }
+                    kit.framed(mut v, kit.at((dot + gap) * i.to_f64(), 0.0, dot, dot), if state == "now" { c.accent } else { c.background }, dot / 2.0, 2.0, if state == "done" { c.green } else if state == "now" { c.accent } else { c.quiet })
+                }
+                for i in 0..p.steps.len() {
+                    let state = if i < s.plan.states.len() { s.plan.states[i].clone() } else { "todo" }
+                    kit.text(mut v, if state == "done" { "✓" } else { "${i + 1}" }, kit.at((dot + gap) * i.to_f64(), 0.0, dot, dot), kit.Ink { px: u.label, color: if state == "now" { c.ink } else if state == "done" { c.green } else { c.bright }, bold: true, align: .Center })
+                }
+            } }
+            let all: Vec<kit.Choice<HomeMsg>> = []
+            if s.sections.is_empty() { all.push(open("Add a song", "studio", true)) }
+            else if s.plan.state == "running" { all.push(kit.Choice { label: "Next step", look: kit.Btn { primary: true }, msg: HomeMsg.Plan { what: "next" } }) }
+            else if s.plan.state == "paused" { all.push(kit.Choice { label: "Resume", look: kit.Btn { primary: true }, msg: HomeMsg.Plan { what: "resume" } }) }
+            else if !p.steps.is_empty() { all.push(kit.Choice { label: if s.plan.state == "done" || s.plan.state == "stopped" { "New plan" } else { "Start" }, look: kit.Btn { primary: true }, msg: HomeMsg.Plan { what: "start" } }) }
+            else { all.push(kit.Choice { label: "Practice", look: kit.Btn { primary: true }, msg: HomeMsg.Practice }) }
+            if !p.steps.is_empty() { all.push(open("See the plan", "plan", false)) }
+            kit.buttons(mut v, t, "go", all, w)
+        }
+        if w >= 880.0 {
+            let half = (w - u.gap_xl) / 2.0
+            v.row("both", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32() }) { mut v =>
+                v.col("sections", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.parts(t, mut v, half) }
+                v.col("songs", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.to_do(t, mut v, half) }
+            }
+        } else {
+            v.col("sections", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.parts(t, mut v, w) }
+            v.col("songs", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v => s.to_do(t, mut v, w) }
+        }
+        kit.buttons(mut v, t, "more", [open(if s.week_minutes > 0.0 { "Progress: ${screens.pages.minutes(s.week_minutes)} this week" } else { "Progress" }, "progress", false), open(if s.phone { "Phone remote is on" } else { "Phone remote" }, "phone", false)], w)
+    } }
+}
+priv fn open(label: str, panel: str, primary: bool) -> kit.Choice<HomeMsg> { kit.Choice { label: label.clone(), look: kit.Btn { primary: primary }, msg: HomeMsg.Open { panel: panel.clone() } } }
+
+/// The Sections: a tap picks one, and the picked one has what to do with it.
+priv fn Home.parts(s: Home, t: drawing.Theme, mut v: ui.View<HomeMsg>, w: f64) {
+    if s.sections.is_empty() { return }
+    kit.heading(mut v, t, "head", "Sections")
+    // the first ones, and always the picked one
+    let shown: Vec<u64> = [i for i in 0..std.num.min(SHOWN_HERE, s.sections.len())]
+    for i in SHOWN_HERE..std.num.max(SHOWN_HERE, s.sections.len()) { if s.sections[i].id == s.current { shown[SHOWN_HERE - 1] = i } }
+    for i in shown {
+        let x = s.sections[i]
+        let on = x.id == s.current
+        kit.card(mut v, t, "section", i, on, x.name, .Hug, .Pick { id: x.id.clone() }) { mut v =>
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                kit.say(mut v, t, "name", x.name, .Large, t.c.bright, true)
+                kit.say(mut v, t, "song", x.song, .Body, t.c.light)
+            }
+            if x.clean is .Some(n) { kit.word(mut v, t, "clean", "Clean at $n %", .Label, t.c.green) }
+        }
+        if on { kit.buttons(mut v, t, "acts", [kit.Choice { label: "Practice", look: kit.Btn {}, msg: HomeMsg.Practice }, open("Options", "options", false), open("Tab", "notes", false)], w) }
+    }
+}
+
+/// Each song's one next step toward its Short.
+priv fn Home.to_do(s: Home, t: drawing.Theme, mut v: ui.View<HomeMsg>, w: f64) {
+    kit.heading(mut v, t, "head", "Songs")
+    if s.songs.is_empty() { kit.say(mut v, t, "none", "Each song you add shows up here with its next step, up to a finished Short.", .Body, t.c.light) }
+    for i in 0..std.num.min(SHOWN_HERE, s.songs.len()) {
+        let x = s.songs[i]
+        let does = drawing.calm(x.next.text_at("label")).replace(" section", " Section").replace(" short", " Short").replace(" take", " Take")
+        let why = if i == 0 { x.next.text_at("why") } else { x.artist.clone() }
+        if x.next.truth_at("enabled") {
+            kit.card(mut v, t, "song", i, false, "$does: ${x.title}", .Hug, .Go { next: x.next.clone() }) { mut v => song_words(t, mut v, x.title, why, does, t.c.accent) }
+        } else { kit.item(mut v, t, "song", i, false) { mut v => song_words(t, mut v, x.title, why, does, t.c.light) } }
+    }
+    let all: Vec<kit.Choice<HomeMsg>> = [open("Add a song", "studio", false)]
+    if !s.songs.is_empty() { all.push(open("Show all", "pipeline", false)) }
+    kit.buttons(mut v, t, "acts", all, w)
+}
+priv fn song_words(t: drawing.Theme, mut v: ui.View<HomeMsg>, title: str, why: str, does: str, ink: drawing.Rgba) {
+    v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        kit.say(mut v, t, "title", title, .Large, t.c.bright, true)
+        kit.say(mut v, t, "why", why, .Body, t.c.light)
+        kit.say(mut v, t, "does", does, .Body, ink, true)
+    }
+}

@@ -85,6 +85,28 @@ pub fn cut(s: str, n: u64) -> str {
     "${std.text.trim_end(s[0..i])}…"
 }
 
+/// Words in `most` lines of `n` characters, never ending in the middle of a word: what comes after a " · " goes first, then whole words.
+/// Only a single word longer than a line is cut.
+pub fn short(words: str, n: u64, most: u64) -> Vec<str> {
+    let said = words.trim()
+    loop {
+        if letters(said) <= n { return [said] }
+        let at = said.rfind(" · ") ?? break
+        said = said[0..at].clone()
+    }
+    let out: Vec<str> = []
+    let line = ""
+    for w in said.split(" ") {
+        let longer = if line == "" { w.clone() } else { "$line $w" }
+        if letters(longer) <= n || line == "" { line = longer; continue }
+        out.push(line)
+        line = w.clone()
+        if out.len() == most { break }
+    }
+    if out.len() < most && line != "" { out.push(line) }
+    [cut(x, n) for x in out]
+}
+
 pub fn fitted(words: str, w: f64, h: f64, most: f64, least: f64, advance: f64, line: f64) -> Fitted {
     let one = fit_px(letters(words), w, h, most, least, advance, line)
     let best = Fitted { lines: [words.clone()], px: one }

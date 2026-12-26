@@ -49,6 +49,8 @@ pub struct Screen {
     /// The live screens, which of them is on the window, and what they may look at.
     pub rooms: Rooms = Rooms {}
     room: Option<Room> = .None
+    /// One that has no place in the shell, over whatever is up.
+    over: Option<Room> = .None
     pub here: Here = Here {}
     owed: Vec<Owed> = []
     /// What the rig says of itself.
@@ -236,6 +238,9 @@ priv fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
                 s.owed.retain { x => !(x.timer && x.room == room && x.key == key) }
             }
             .Router(line) => out.push(.Runner { ask: .Router(line.clone()) }),
+            .Press { .. } => out.push(s.not_yet("Pressing a switch on the screen")),
+            .Bank { number } => for w in s.did(.LoadBank { bank: number.to_i64() }) { out.push(w.clone()) },
+            .Leave => { s.over = .None }
             .Go(msg) => for w in turn(mut s, .Nav { msg: msg.clone() }) { out.push(w.clone()) },
             .Say(words) => out.push(s.say(words)),
             .NotYet(what) => out.push(s.not_yet(what)),
@@ -255,9 +260,13 @@ fn Screen.kept(mut s: Screen, id: str, make: (str) -> Heard) -> Vec<Work> {
 
 /// The live screen on the window now, if any.
 priv fn Screen.room_now(s: Screen) -> Option<Room> {
-    if s.nav.doctor || s.nav.shows(.History) || sheet(s) != "" { return .None }
+    if s.nav.doctor || s.nav.shows(.History) { return .None }
+    for x in [(shell.nav.Sheet.Guitars, Room.Guitars), (.Search, .Find), (.Pitch, .Pitch), (.Setlist, .Setlist), (.Phone, .Phone)] { if s.nav.shows(x.0) { return .Some(x.1) } }
+    if s.nav.shows(.Plan) { return .None }
+    if s.over.is_some() { return s.over }
     if s.here.desk is .Some(d) && d.rig.tuning { return .Some(.Tuner) }
     let page = s.nav.page()
+    if page == "" && s.nav.mode == "learn" && !s.nav.learn_stage() { return .Some(.Home) }
     room_at(if page == "" { s.nav.mode } else { page })
 }
 
@@ -295,6 +304,7 @@ fn Screen.look(mut s: Screen) {
             s.nav.facts.up = if snap.up is .Some(n) { n.to_i64() } else { -1 }
             s.nav.facts.down = if snap.down is .Some(n) { n.to_i64() } else { -1 }
             if d.peek is .Some(b) && rigapp.peek.peek(d.rig, b, d.board, mut d.rigs, d.roots, on_desk)? is .Some(other) { snap = other.clone() }
+            s.here.snap = .Some(snap.clone())
             s.board = .Some(screens.pages.Board { snap: move snap })
         } catch { pedal.BadBands { .. } => {} }
         s.here.desk = .Some(move d)
@@ -326,6 +336,7 @@ pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
     }
     s.look()
     let more: Vec<Work> = []
+    if s.room is .Some(r) { for w in s.tell(r, .Board) { more.push(w.clone()) } }
     for r in ROOMS { for w in s.tell(r.0, .Router(line.clone())) { more.push(w.clone()) } }
     if mode is .Some(m) {
         let f = s.nav.facts.clone()
@@ -399,6 +410,14 @@ priv fn turn(mut s: Screen, move m: Msg) -> Vec<Work> {
     let out: Vec<Work> = []
     match move m {
         .Nav { msg } => {
+            // the ones without a place open over the page; Esc and any other place close them
+            if msg is .Open { name } && (name == "section" || name == "keys" || name == "band") {
+                s.over = room_at(name)
+                return []
+            }
+            let over = s.over.is_some()
+            if !(msg is .Facts { .. }) { s.over = .None }
+            if over && (msg is .Back || msg is .Key { key: "Escape" }) { return [] }
             let shown = s.nav.shows(.History)
             let setup = s.nav.page() == "setup"
             for d in shell.nav.on(mut s.nav, msg) { for w in s.did(d) { out.push(w.clone()) } }
@@ -450,11 +469,7 @@ priv fn title(place: str) -> str {
     }
 }
 
-priv fn sheet(s: Screen) -> str {
-    let all: [(shell.nav.Sheet, str); 6] = [(.Guitars, "Guitars"), (.Search, "Search"), (.Pitch, "Tuning"), (.Setlist, "The setlist"), (.Plan, "Today's plan"), (.Phone, "The phone page")]
-    for x in all { if s.nav.shows(x.0) { return x.1.clone() } }
-    ""
-}
+priv fn sheet(s: Screen) -> str { if s.nav.shows(.Plan) { "Today's plan" } else { "" } }
 
 priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
     let small = kit.narrow(t)
@@ -490,7 +505,7 @@ priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
     }
     let up = sheet(s)
     if up != "" {
-        nothing(s, t, mut v, if up.starts_with("Guitars") { "Guitars aren't drawn in Blood yet" } else { "$up isn't drawn in Blood yet" })
+        nothing(s, t, mut v, "$up isn't drawn in Blood yet")
         return
     }
     if s.room is .Some(room) {
@@ -525,6 +540,7 @@ pub fn draw(s: Screen, mut v: ui.View<Msg>) {
     v.stack("app", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
         kit.place(mut v, "top", kit.at(0.0, 0.0, s.w, s.bar()), true) { mut v => modes(s, t, mut v) }
         kit.place(mut v, "page", kit.at(0.0, s.bar(), s.w, s.h - s.bar()), true) { mut v => body(s, t, mut v) }
+        if s.rooms.banner.page.is_some() { kit.place(mut v, "banner", kit.at(0.0, s.bar(), s.w, t.ui.touch * 3.5), false) { mut v => v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(.Banner, t, mut v) } } }
         kit.toast(mut v, t, "toast", s.toast, .Warn)
         for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") }, .Nav { msg: .Key { key: k.1.clone() } }) }
     }
@@ -537,6 +553,7 @@ pub fn Screen.place(s: Screen) -> str {
     if s.nav.shows(.History) { return "history" }
     let up = sheet(s)
     if up != "" { return "$up (not drawn)" }
+    if s.room is .Some(x) { for y in [Room.Guitars, .Find, .Pitch, .Setlist, .Phone, .Section, .Keys, .Band] { if x == y { return room_name(x) } } }
     let page = s.nav.page()
     if page == "" { if s.nav.learn_stage() { "learn stage" } else { s.nav.mode.clone() } } else { "${s.nav.mode}/$page" }
 }
