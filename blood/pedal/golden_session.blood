@@ -31,7 +31,14 @@ struct Maps { heavy: Vec<Vec<std.json.Value>>, clean: Vec<Vec<std.json.Value>> }
 struct StartCase { saved: Vec<pedal.Param>, preset: Option<Vec<pedal.Param>>, tuned: Vec<pedal.Param>, globals: Vec<pedal.Param>, params: Vec<pedal.Param> }
 
 @derive(std.Json)
-struct Golden { starts: Vec<StartCase>, sessions: Vec<SessionCase>, sweeps: Vec<SweepCase>, confs: Vec<ConfCase>, scales: Vec<ScaleCase>, maps: Maps }
+struct TailCase { used: Vec<u64>, count: u64, ccs: Vec<Vec<u8>> }
+
+@derive(std.Json)
+struct Golden {
+    shown: Vec<str>
+    tails: Vec<TailCase>
+    starts: Vec<StartCase>
+    sessions: Vec<SessionCase>, sweeps: Vec<SweepCase>, confs: Vec<ConfCase>, scales: Vec<ScaleCase>, maps: Maps }
 
 priv fn pairs(ccs: Vec<pedal.CcValue>) -> Vec<Vec<u8>> {
     let out: Vec<Vec<u8>> = []
@@ -78,6 +85,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         let got = pedal.start_params(c.saved, c.preset, c.tuned, c.globals)
         pedal.golden.check(mut t, got == c.params, "start $i")?
     }
+    pedal.golden.check(mut t, pedal.show_map(false) == golden.shown[0] && pedal.show_map(true) == golden.shown[1], "map")?
+    for c in golden.tails { pedal.golden.check(mut t, pairs(pedal.tail_ccs(c.used, c.count)) == c.ccs, "${c.count} tails")? }
     for s in golden.scales { pedal.golden.check(mut t, pedal.scale_cc(s.name) == .Some(s.cc), "scale ${s.name}")? }
     pedal.golden.check(mut t, same_map(pedal.midi_map(true), golden.maps.heavy) && same_map(pedal.midi_map(false), golden.maps.clean), "MIDI maps")?
     std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?

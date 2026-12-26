@@ -4,8 +4,10 @@ made-up guitars, tails and TONE3000 states, and the CCs and Qtractor.conf it wri
     HOME=/tmp/empty python blood/pedal/golden/make_session.py [--check]
 """
 import copy
+import io
 import json
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import make
@@ -114,8 +116,28 @@ def confs():
     return out
 
 
+def shown_maps():
+    out = []
+    for on in (False, True):
+        q.CLEAN_CHAIN = [q.CLEAN_T3K, (*q.CLEAN_CHORUS[:2], on, *q.CLEAN_CHORUS[3:])]
+        text = io.StringIO()
+        with redirect_stdout(text):
+            q.show_map()
+        out.append(text.getvalue())
+    return out
+
+
+def tail_cases():
+    out = []
+    for n in range(8):
+        used = R.sample(range(n), R.randrange(n + 1))
+        got = q.tail_ccs(1, 5, {1: {"pcs": {5: used}, "convolvers": [0] * n}})
+        out.append({"used": used, "count": n, "ccs": ccs(e[2:] for e in got)})
+    return out
+
+
 def build():
-    return {"sessions": [session_case(k) for k in range(9)], "sweeps": sweeps(), "confs": confs(), "starts": start_states(),
+    return {"sessions": [session_case(k) for k in range(9)], "sweeps": sweeps(), "confs": confs(), "starts": start_states(), "shown": shown_maps(), "tails": tail_cases(),
             "scales": [{"name": s, "cc": q.scale_cc(s)} for s in q.FAT1_SCALES],
             "maps": {"heavy": ccs(q.HEAVY_MIDI_MAP), "clean": ccs(q.TONE3000_MIDI_MAP)}}
 

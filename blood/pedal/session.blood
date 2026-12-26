@@ -615,3 +615,36 @@ pub fn start_params(saved: Vec<Param>, preset: Option<Vec<Param>>, tuned: Vec<Pa
     for p in mut out { if param_named(globals, p.id) is .Some(v) { p.value = v } }
     out
 }
+
+/// The CCs that switch an instance's tails to a preset's: on for the ones it uses, off for the rest. They go out on the
+/// instance's tail channel, 8 above its own.
+pub fn tail_ccs(used: Vec<u64>, count: u64) -> Vec<CcValue> { [CcValue { cc: i.to_u8(), value: on_off(used.contains(i)) } for i in 0..count] }
+
+priv fn plugin_names(ps: Vec<Plugin>) -> Vec<str> { [if p.active { p.label.clone() } else { "${p.label} (off)" } for p in ps] }
+
+/// The chain and the footswitches in words, as `qtractor_rig.py map` prints them.
+pub fn show_map(clean_chorus_on: bool) -> str {
+    let before = std.text.join(plugin_names([wah(), vibe()]), " -> ")
+    let after = std.text.join(plugin_names([octaver(), chorus(), solo()]), " -> ")
+    let clean = std.text.join(plugin_names([clean_chorus(clean_chorus_on)]), " -> ")
+    let out = "Heavy: Guitar -> Selector -> $before -> TONE3000 Heavy -> $after -> bus Rig\n"
+    out.push("Clean: Selector send -> TONE3000 Clean -> $clean -> bus Rig\n")
+    out.push("Rig bus: ${std.text.join(plugin_names([compressor(), volume(), limiter()]), " -> ")}\n\nFCB1010:\n")
+    out.push("  SW1-5    PC 0-14   TONE3000 presets (rigs/)\n  SW6      CC 20     wah on/off (Qtractor)\n")
+    out.push("  SW7      CC 21     octaver on/off (Qtractor)\n")
+    out.push("  SW7 80s  CC $MOD_CC     chorus on/off (Qtractor); CC 89-91 its rate/depth/mix\n")
+    out.push("  SW7 LEG  CC $VIBE_CC     vibe on/off (Qtractor); CC 93-95 its rate/depth/mix\n")
+    for m in midi_map(false) { out.push("           CC ${padded("${m.cc}", 5)} TONE3000 ${m.target}\n") }
+    out.push("  EXP A    CC $WAH_SWEEP_CC     wah sweep (Qtractor)\n")
+    out.push("  EXP B    CC $VOLUME_CC      volume (Qtractor, Rig bus, before the limiter; 0 dB at the toe and until moved, heel silent)\n")
+    out.push("\nScene banks (03-09), CC 80 drive / CC 81 selector:\n")
+    for s in SCENES {
+        let loads = match s.loads {
+            .Silent => "None",
+            .Clean => "clean",
+            .Acoustic => "acoustic",
+        }
+        out.push("  ${padded(s.name, 9)} CC80=${padded("${s.drive}", 3)} CC81=${padded("${s.select}", 3)} clean instance: $loads preset\n")
+    }
+    out
+}
