@@ -98,7 +98,7 @@ priv fn ir_files(p: presets.cli.Places, j: pyjson.Json, rigs: Vec<u64>) -> Vec<p
 }
 
 /// The session in a folder of its own, or the live one.
-priv enum Job { Apart(Paths), Live { place: Place, config: bool } }
+priv enum Job { Apart(Paths), Live { place: Place, config: bool }, Greet { place: Place, what: str, port: str } }
 
 /// The fails of everything here, in one kind of words.
 priv fn plainly(job: Job) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { Broken } {
@@ -106,6 +106,7 @@ priv fn plainly(job: Job) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.
         match job {
             .Apart(to) => write_apart(to)?,
             .Live { place, config } => place.write_live(config)?,
+            .Greet { place, what, port } => place.greet(what, port)?,
         }
     } catch {
         std.sys.IoError { path, kind } => fail Broken { what: "$path: $kind" },

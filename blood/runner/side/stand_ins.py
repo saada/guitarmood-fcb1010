@@ -55,7 +55,7 @@ def program(name, *args, **kw):
 
 
 def systemd_run(args):
-    note("systemd-run")
+    note("systemd-run" + "".join(" " + a for a in args))
     if fault("no-unit"):
         sys.exit("Failed to start transient service unit: made up")
     if pid_in("unit"):

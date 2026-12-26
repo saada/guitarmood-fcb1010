@@ -71,17 +71,18 @@ priv fn read_desk(o: Options) -> Desk needs { std.sys.Fs } fails { std.sys.IoErr
 }
 
 /// The program's own tools: the router is this program again, and with `stand-ins` everything around it is made up.
-priv fn tools(o: Options, home: str, me: str, quantum: u64) -> runner.Tools {
-    let t = runner.Tools.rigd(o.repo, home, o.python, o.guard, me, quantum)
+priv fn tools(o: Options, home: str, me: str, quantum: u64) -> runner.Tools needs { std.sys.Env, std.sys.Fs } {
+    let t = rig_tools(o.repo, home, me, o.guard)
     if o.stand_ins != "" {
+        t = runner.Tools.rigd(o.repo, home, o.python, o.guard, me, quantum)
         t.presets = [o.python.clone(), o.stand_ins.clone(), "presets"]
         t.session = [[o.python.clone(), o.stand_ins.clone(), "session"]]
         t.host = ["rigd", "run", "config.json"]
         t.state = "$home/state.json"
         t.first_song = [["B0", "50", "40"]]
+        t.router = [me.clone(), "router", "run", "--hooks"]
     }
-    t.router = [me.clone(), "router", "run", "--hooks"]
-    if o.layout != "" { for x in ["--layout", o.layout.clone()] { t.router.push(x.clone()) } } else { for x in ["--repo", o.repo.clone(), "--python", o.python.clone()] { t.router.push(x.clone()) } }
+    if o.layout != "" { for x in ["--layout", o.layout.clone()] { t.router.push(x.clone()) } }
     if o.pedal != "" { for x in ["--pedal", o.pedal.clone()] { t.router.push(x.clone()) } }
     if o.own != "" { t.own = o.own.clone() }
     if o.client != "" { t.client = o.client.clone() }
@@ -227,8 +228,9 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     s.here.repo = o.repo.clone()
     s.here.python = o.python.clone()
     s.here.me = me.clone()
-    s.here.state = tools(o, home, me, quantum).state.clone()
-    s.here.client = tools(o, home, me, quantum).client.clone()
+    let rigs_tools = tools(o, home, me, quantum)
+    s.here.state = rigs_tools.state.clone()
+    s.here.client = rigs_tools.client.clone()
     s.here.store = o.store.clone()
     s.here.rig = o.rig
     s.here.film = std.sys.Fs.exists("$me-film") ?? false
@@ -236,8 +238,9 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     let a = App { s: move s, asks: move first }
     let code: u8 = 0
     // without `rig=1` the runner keeps programs for the screens, and never looks at the rig
-    let rig = shell.rig.Rig { no_rig: !o.rig }
-    let bye = runner.beside(tools(o, home, me, quantum), rig, { asks, news =>
+    let no_build = std.sys.Env.var_non_empty("GUITARMOOD_NO_BUILD").is_some()
+    let rig = shell.rig.Rig { no_rig: !o.rig, no_build, host: if o.stand_ins == "" { rig_host(o.repo, home) } else { "rigd" } }
+    let bye = runner.beside(rigs_tools, rig, { asks, news =>
         if o.rig { let _ = asks.send(.Rig(.Start)) }
         beside_lanes { mut l, answers, to_files, to_lanes => code = show(o, mut a, mut l, answers, to_files, to_lanes, asks, news) }
     }) catch { std.sys.IoError { path, kind } => {

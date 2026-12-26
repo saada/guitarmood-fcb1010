@@ -1,7 +1,7 @@
 """The real window, driven by keys and clicks on a display of its own: sway without a screen, a scratch HOME, made-up songs, and
 runner/side/stand_ins.py as rigd and TONE3000. Needs sway, wtype and grim, and installs nothing.
 
-    uv run --project ../guitarmood python golden/app/window.py APP GUARD SCRATCH     (from blood/; under a minute)
+    uv run --project ../guitarmood python golden/app/window.py APP GUARD SCRATCH     [own]     (from blood/; under a minute; own: only the rig without Python)
 
 It can't reach the desktop it's started from: sway gets a clean environment, its own config and its own XDG_RUNTIME_DIR, no input
 devices and no screen, and every key and click goes to that display's socket by its whole path. What systemd's user session has in
@@ -276,6 +276,67 @@ def real(desk):
     ok("looking writes nothing", [str(f.relative_to(home)) for f in home.rglob("*") if f.is_file() and "/.cache/" not in str(f) and "guitars" in str(f)] == [] and log.exists())
 
 
+def own(desk):
+    """The rig's life with what GuitarMood really runs, on a made-up laptop: a copy of the repo's rigs/ and a home of its own, where
+    every Python on the PATH is a trap. Only systemd, the host and aseqsend are stand-ins."""
+    import base64
+    import shutil
+    c = life.Case("own")
+    try:
+        repo, h = c.dir / "repo", c.dir
+        shutil.copytree(BLOOD.parent / "rigs", repo / "rigs")
+        for d in ("rig-host/target/release", "blood"):
+            (repo / d).mkdir(parents=True)
+        (repo / "rig-host/target/release/rigd").write_text("never run: systemd-run is a stand-in")
+        for d in (".config/TONE3000/Presets", ".config/guitarmood/guitars", ".cache/tone3000-rig", "Music/fcb-rig/rigd"):
+            (h / d).mkdir(parents=True)
+        real_home = Path(os.environ.get("HOME_REAL") or Path.home())
+        for f in (real_home / ".cache/tone3000-rig").iterdir():
+            if f.is_file():
+                (h / ".cache/tone3000-rig" / f.name).symlink_to(f)
+        if (real_home / "Music/fcb-rig/packs").exists():
+            (h / "Music/fcb-rig/packs").symlink_to(real_home / "Music/fcb-rig/packs")
+        (h / "Music/fcb-rig/rigd/state.json").symlink_to(h / "state.json")
+        sys.path.insert(0, str(BLOOD.parent))
+        import tone3000
+        saved = next(x["saved"] for x in json.loads((BLOOD / "pedal/golden/rig.json").read_text())["states"])
+        (h / ".config/TONE3000/TONE3000.settings").write_text(f'<PROPERTIES><VALUE name="filterState" val="{tone3000.juce_b64encode(base64.b64decode(saved))}"/></PROPERTIES>')
+        for name in ("python", "python3", "uv", "cargo", "pw-dump"):
+            f = c.dir / "bin" / name
+            f.write_text(f'#!/bin/sh\necho "{name} $*" >> "{c.dir}/trap"\n{"echo []" if name == "pw-dump" else "exit 1"}\n')
+            f.chmod(0o755)
+        m = Mood(desk, "own", f"repo={repo}", "python=python3", "stand-ins=", "layout=", case=c)
+        ok("the rig is live", m.until("rig live", 20), m.at())
+        ok("the pedal's router is up", m.until("pedal true", 8), m.at())
+        ok("a press reaches the rig", c.plays())
+        trap = (c.dir / "trap").read_text() if (c.dir / "trap").exists() else ""
+        ok("the traps work", "pw-dump" in trap, trap)
+        ok("no Python ran", "python" not in trap and "uv" not in trap, trap)
+        ok("every preset is installed", len(list((h / ".config/TONE3000/Presets").glob("*.t3kpreset"))) == len(tone3000.load_rigs()))
+        ok("the session and the config are there", all((h / "Music/fcb-rig" / f).stat().st_size > 1000 for f in ("rig.qtr", "rigd/config.json", "rigd/heavy.t3kb")))
+        log = c.log()
+        want = ("systemd-run --user --quiet --collect --unit=rigd -p Restart=on-abnormal -p RestartSec=1 -p StartLimitIntervalSec=300 -p StartLimitBurst=3 "
+                f"--setenv=PIPEWIRE_QUANTUM=512/48000 {repo}/rig-host/target/release/rigd run {h}/Music/fcb-rig/rigd/config.json\n")
+        ok("the unit is what `up` starts", want in log, log)
+        time.sleep(1)
+        sent = re.findall(r"aseqsend (B0 .*)", c.log())
+        song = [x for x in sent if x.split()[1] in ("55", "56", "57", "58")]
+        ok("the first song and the guitar are sent", len(song) == 4 and len(sent) == 12, sent)
+        desk.picture("own-live")
+        (repo / "rigs/tone.csv").touch()
+        time.sleep(3)
+        ok("an edit reads the layout again", m.until("pedal true", 3) and c.plays(), m.at())
+        ok("and no Python ran for it", "python" not in ((c.dir / "trap").read_text() if (c.dir / "trap").exists() else ""))
+        desk.tell("[app_id=guitarmood] kill")
+        ok("the close button ends it", m.ends(12) == 0)
+        time.sleep(0.5)
+        ok("nothing is left after close", not left(c), left(c))
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
 def left(case):
     return [" ".join(Path(w).name for w in c.split()[:4]) for c in life.ours(case.dir).values()]
 
@@ -382,7 +443,9 @@ def main():
     result = {}
     with Desk() as desk:
         ok("the display has no screen", [o["name"] for o in json.loads(desk.tell("-t", "get_outputs"))] == ["HEADLESS-1"])
-        for look in ("plain", "forge"):
+        if MODE[:1] == ["own"]:
+            own(desk)
+        for look in () if MODE else ("plain", "forge"):
             m = Mood(desk, look, f"look={look}")
             result[f"{look} opens after, s"] = round(m.until("at play |") or -1, 2)
             time.sleep(0.8)
@@ -399,10 +462,12 @@ def main():
                 desk.picture("board-forge")
             m.p.terminate()
             ok(f"{look}: SIGTERM ends it", m.ends(5) != "killed")
-        places(desk)
-        real(desk)
-        try_it(desk)
-        rig(desk, result)
+        if not MODE:
+            places(desk)
+            real(desk)
+            try_it(desk)
+            rig(desk, result)
+            own(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))
     print(f"{checks} checks, {len(wrong)} wrong")
