@@ -252,7 +252,13 @@ struct QueueCase { jobs: Vec<applogic.session.Job>, want: applogic.session.Queue
 struct RecapCase { passes: Vec<applogic.session.Pass>, want: applogic.session.Recap }
 
 @derive(std.Json)
-struct SessionCases { taps: Vec<TapCase>, jobs: Vec<QueueCase>, recaps: Vec<RecapCase> }
+struct SumCase { xs: Vec<f64>, want: f64 }
+
+@derive(std.Json)
+struct RoundCase { x: f64, digits: u64, want: f64 }
+
+@derive(std.Json)
+struct SessionCases { taps: Vec<TapCase>, jobs: Vec<QueueCase>, recaps: Vec<RecapCase>, sums: Vec<SumCase>, rounds: Vec<RoundCase> }
 
 priv fn check_session(mut r: Report, cases: SessionCases) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let g = applogic.session.Gesture.new()
@@ -260,6 +266,8 @@ priv fn check_session(mut r: Report, cases: SessionCases) needs { std.sys.Stdio 
     for k in 0..cases.jobs.len() {
         check(mut r, applogic.session.jobs_view(cases.jobs[k].jobs, 100.0) == cases.jobs[k].want, "queue $k")?
     }
+    for c in cases.sums { check(mut r, applogic.num.sum(c.xs) == c.want, "sum to ${c.want}")? }
+    for c in cases.rounds { check(mut r, applogic.num.round_to(c.x, c.digits) == c.want, "round ${c.x} to ${c.digits}")? }
     for k in 0..cases.recaps.len() {
         let got = applogic.session.practice_recap(cases.recaps[k].passes, "2026-01-31")
         check(mut r, got == cases.recaps[k].want, "recap $k: ${std.json.encode(got)}")?

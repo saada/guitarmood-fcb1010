@@ -60,10 +60,13 @@ def stats(r):
 
 def run_cases(r):
     out = []
-    for k in range(36):
-        ev = events(r, r.choice((0, 1, 5, 30, 70)), good=r.choice((.3, .8, .97, 1.0)))
+    for k in range(48):
+        ev = events(r, r.choice((0, 1, 5, 12, 12, 30, 70)), step=r.choice((.4, 2.0)), good=r.choice((.3, .8, .97, 1.0)))
         bs = bars(r, r.choice((0, 1, 2, 5, 12)))
         end = r.choice((None, 31.23456))
+        if k == 0:  # two stretches that cost the same: the earlier, shorter one is the answer
+            ev = [{"id": f"n{i}", "t": 2.0 * i + 1, "verdict": v, "dt_ms": None} for i, v in enumerate(("hit", "miss", "hit", "hit", "hit", "hit", "miss", "hit"))]
+            bs = [2.0 * i for i in range(9)]
         t, steps = gig.Tally(), []
         for e in ev:
             s = t.add(e)
@@ -98,15 +101,18 @@ def song_views(r):
     out = []
     import live_levels  # noqa: F401
     sys.modules["guitarmood.notes_bridge"] = types.SimpleNamespace(default_part=lambda s: None)
-    for k in range(45):
+    for k in range(46):
         tab, t = [], r.uniform(0, 4)
         for i in range(r.choice((0, 1, 3, 40))):
             t += r.choice((0.0, r.uniform(.05, .9)))
             tab.append({"id": f"n{i}", "t": t, "d": r.choice((None, 0.0, r.uniform(0, 1))),
                         "string": r.choice((None, 0, 1, 2, 3, 4, 5, 6, 7)), "fret": r.choice((None, -1, 0, 3, 12))})
         beats = [0.3 + i * .51 + r.gauss(0, .004) for i in range(r.choice((0, 5, 8, 60)))]
-        lines = [b + r.gauss(0, .02) for b in beats[r.randrange(4)::4] if r.random() < .5]
-        score = [{"t0": 1.9 * i + .1, "t1": 1.9 * (i + 1) + .1, "beats": r.choice((0, 3, 4, 7))} for i in range(r.choice((0, 0, 1, 9)))]
+        lines = [b + r.gauss(0, .06) for b in beats[r.randrange(4)::4] if r.random() < .5]
+        if k == 45:  # one line just inside the 0.06 s a bar line may be off, for beat 3, and one just outside for beat 2
+            beats = [i * .5 for i in range(24)]
+            lines = [beats[2] + .058, beats[1] + .062]
+        score = [{"t0": 1.9 * i + .1, "t1": 1.9 * (i + 1) + .1, "beats": r.choice((0, 3, 4, 7))} for i in range(0 if k == 45 else r.choice((0, 0, 1, 9)))]
         f = {"seconds": r.choice((0.0, t, t + .4, t + 1.1, 200.0)), "notes": tab, "score": score,
              "shown": r.choice(([], [40, 45, 50, 55, 59, 64], [35, 40, 45, 50, 55, 59, 64])), "first": r.choice((0, 1, 2)),
              "grid_beats": beats, "grid_lines": lines}
@@ -171,7 +177,7 @@ def passes(r):
     for k in range(80):
         ev = events(r, r.choice((0, 1, 6, 25, 40)), good=r.choice((.2, .5, .8, .93, 1.0)))
         at = {"speed": r.choice((None, 50, 70, 85, 100)), "level": r.randint(1, 5), "max_level": r.choice((None, 1, 5)), "best": r.choice((None, 0, 80, 100))}
-        bs, st = bars(r, r.choice((0, 1, 2, 8))), stats(r)
+        bs, st = bars(r, r.choice((0, 1, 2, 8, 20))), stats(r)
         best = None if at["best"] is None else {"accuracy": at["best"]}
         out.append({"events": ev, "bars": bs, "at": at, "stats": st, "streaks": dict(zip(("run", "best"), highway.streaks(ev))),
                     "want": highway.pass_result(ev, bs, at["speed"], at["level"], at["max_level"], best, st)})
@@ -245,7 +251,10 @@ def session_cases(r):
         v = session.practice_recap([dict(p, loop=None if p["whole"] else [0, 1]) for p in ps], date(2026, 1, 31))
         v.pop("gap")
         recaps.append({"passes": ps, "want": v})
-    return {"taps": taps, "jobs": jobs, "recaps": recaps}
+    sums = [[r.uniform(-60, 60) for _ in range(r.randint(0, 12))] for _ in range(60)] + [[1e16, 1.0, -1e16]]
+    rounds = [(r.uniform(-300, 300), n) for n in (0, 1, 3, 4) for _ in range(20)] + [(x, n) for x in (2.675, 1.005, 0.5, 1.5, 2.5, -0.5, 0.25, 0.0625, 1.0005, 33.33335) for n in (0, 1, 3, 4)]
+    return {"taps": taps, "jobs": jobs, "recaps": recaps, "sums": [{"xs": x, "want": sum(x)} for x in sums],
+            "rounds": [{"x": x, "digits": n, "want": round(x, n)} for x, n in rounds]}
 
 
 def event(e):
@@ -277,7 +286,7 @@ def drop_cases(r):
         log._write = log._rewrite = lambda *a: None
         t, evs, at = 1.7e9, [], []
         for _ in range(60):
-            t += r.choice((0.0, .0004, .5, 3.0, 7.0, 25.0, r.uniform(0, 30)))
+            t += r.choice((0.0, .0004, .5, 3.0, 5.5, 6.5, 7.0, 19.0, 25.0, r.uniform(0, 30)))
             e = drops.classify_kernel(r.choice(kernel), watched, hubs) or {"kind": r.choice(("drop", "silence")), "title": "Dropout", "detail": "", "key": r.choice(("a", "b")), "clues": r.choice(([], ["x"]))}
             e = {**e, "t": t}
             evs.append(event(e))
