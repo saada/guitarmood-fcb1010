@@ -155,6 +155,16 @@ def test_a_guitar_pro_6_file_is_read_from_its_compressed_file_system(tmp_path):
     assert tabs.keep(sc, 0)["bars"][1]["beats"][0]["notes"][0]["bend"] == 2.0
 
 
+def test_a_track_that_names_no_capo_has_none():
+    """The capo of one track of a .gp file never moves the next track's pitches."""
+    xml = gpif(RIFF).decode()
+    a, b = xml.index("<Track "), xml.rindex("</Tracks>")
+    track = xml[a:b]
+    with_capo = track.replace('<Property name="Tuning">', '<Property name="CapoFret"><Fret>3</Fret></Property><Property name="Tuning">', 1)
+    assert with_capo != track
+    assert [t["capo"] for t in tabs.read_gpif(xml[:a] + with_capo + track + xml[b:])["tracks"]] == [3, 0]
+
+
 def test_a_guitar_pro_5_file_through_pyguitarpro():
     """The bench riff (experiments/d107/make_tab.py) through tabs.py's own environment: two tracks, the
     rhythm one picked (most notes), C standard, the repeat and the tempo change kept."""

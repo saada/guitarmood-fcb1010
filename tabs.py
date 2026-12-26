@@ -441,13 +441,12 @@ def read_gpif(xml):
                      "tempos_at": tempos.get(k, [])})
     tracks = []
     for ti, t in enumerate(tracks_el):
-        tun = None
+        tun, capo = None, 0
         for prop in list(t.iterfind("Properties/Property")) + list(t.iterfind("Staves/Staff/Properties/Property")):
             if prop.get("name") == "Tuning" and tun is None:
                 tun = _ints(prop.findtext("Pitches"))
             if prop.get("name") == "CapoFret":
                 capo = int(prop.findtext("Fret") or 0)
-        capo = locals().get("capo", 0)
         percussion = (t.findtext("InstrumentSet/Type") or "").lower() == "drumkit" or tun is None
         tun = list(reversed(tun or list(reversed(STANDARD))))  # GPIF: low string first
         n_str = len(tun)
