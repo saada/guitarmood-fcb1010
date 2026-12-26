@@ -33,6 +33,7 @@ shell|shell.golden.main|golden/shell
 app|sh:golden/app/shots.sh|@
 rigfx|sh:golden/effects/quick.sh|@
 audio|sh:golden/audio.sh|@
+shell|sh:shell/side/check.sh|@
 "
 # With --full only.
 FULL="
@@ -44,6 +45,7 @@ dsp|against rigd's Rust in rigfx's line; every tuning with --full rigfx
 rigd|its ears and metronome against the Rust rigd's, two rigds on a private server: rigd/check
 screens|pictures: tools/compare in its own folder
 app|the whole rig it makes against Python's, needs numpy: golden/app/end_to_end.py
+remote|its answers against remote.py: remote/side/compare.py and limits.py, with Python
 vendor|the ui package of Blood 0.0.23, unchanged: vendor-ui.sh
 "
 

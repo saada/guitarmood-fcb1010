@@ -28,6 +28,7 @@ Workspace {
         "remote/app",
         "shell",
         "shell/golden",
+        "shell/guard",
         "tabs",
         "tabs/golden",
         "tabs/cli",

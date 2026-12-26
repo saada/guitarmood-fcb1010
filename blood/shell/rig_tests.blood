@@ -117,6 +117,7 @@ priv fn World.does(mut w: World, d: Do) {
         .Exit { .. } | .ExecAgain { .. } => {
             w.exits += 1
             if w.our_router { w.complain("the end leaves a router") }
+            if w.armed { w.complain("the end leaves the guard armed") }
         }
         _ => {}
     }
@@ -166,6 +167,7 @@ priv fn live_through(before: Before, fault: Fault, fault_at: u64, what: Msg, at:
             todo = on(mut r, m)
         } else if !closed {
             closed = true
+            if r.phase == .Live && w.armed { w.complain("the guard would take a live rig") }
             // a start that failed has cleaned up by now, with the window still open
             if r.phase == .Failed && w.left_of_ours() > 0 { w.complain("a failed start leaves its rig") }
             todo = on(mut r, .Close)

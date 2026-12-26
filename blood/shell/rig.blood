@@ -133,7 +133,7 @@ pub enum Do {
     RouterState { up: bool, why: str }
     /// The board starts from a fresh state.
     Fresh
-    /// Every part of `wiring()` that closes, last made last closed.
+    /// `shell.wiring.CLOSING`, in its order.
     CloseParts
     Exit { code: u8 }
     /// `pull`: update the checkout first. Then this program again, which presses `press` once it's live.
