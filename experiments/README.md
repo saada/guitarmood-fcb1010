@@ -8310,18 +8310,6 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result, after those changes** (with D134's guard in both): 0 of 655,360 samples differ from a Rust run through the harmony, the Selector, the tuner, an effects knob, the whammy and a take, and all 11 states and the three take files are equal. Another Rust run in the same set differed from both by up to 0.5 from the harmony's first note, so Rust doesn't always repeat itself there.
 - **Result, `host blood` when Blood dies** (`fallback.sh`, both real programs, one config folder): after a clean stop Blood plays again. After a cycle that never ended its watchdog stopped it, and the next start was the Rust rigd. The same after a config it couldn't read. systemd itself was a stand-in in the tests.
 - **Not proven:** a sound card, the live rig with the pedal and GuitarMood, the real systemd unit, any of it by ear.
-
-## D136 — A slowed practice pass: Blood is inside Python's own spread
-
-*Code:* `blood/golden/learning/check_session.py` (`spread`; its rule was committed before the run). *Data:* `blood-slowed-pass.csv`.
-
-- **Question:** one live pass at 50 % came out 2 of 145 checks apart (65 and 63 extra sounds, one note 35 ms apart). Is that Blood, or two performances?
-- **Method:** six passes each of a made-up riff, Python and Blood in turn, on an audio server without devices. For each of five numbers, the gap between the two groups against all 924 ways to split the twelve; outside is p < 0.01.
-- **Result:** inside. Start of the recording p = 0.65, extra sounds 0.84, latency 0.74, score 0.27, the notes' lateness 0.35. Python's own passes differ by up to 21 ms in start, 6 extra sounds and 276 ms in latency.
-- **The note that was 35 ms apart** goes both ways on both sides (20.3 or -14.7 ms in Python, 20.3 or -14.5 in Blood). In both, it reads late when the recording starts at most 1956 ms before the first note, and early from 1961 ms: the 50 ms poll decides the cut, and the scorer then probably picks another onset.
-- **Lost sound:** 11 ms was missing or added in one Blood pass, about 53 ms in one of each. The machine's load was 3.6, 6.7 (Python) and 9.7: other builds were running.
-- **Not measured:** a real guitar, a quiet machine throughout, and a small difference. Six passes each show only a large one.
-
 - **Real time: not measured.** At load 24 to 30 both lost most cycles, which says nothing about either. `quiet.sh` is ready: Rust, Blood, Blood, Rust, 18 s each after a warm-up, at the rig's realtime priority. Its limits, written before its first run: 0 late cycles, worst callback 10 ms of the 21.3, CPU at most 1.10 of Rust's, 0 heap calls of ours. It refuses with the rig up or a load over 3. Only its refusal and its parts were tried so far, not the whole.
 - **Not proven:** real time, a sound card, the live rig, any of it by ear.
 
