@@ -494,7 +494,10 @@ priv fn tune(p: Places, all: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.
     c.stdout = .Inherit
     c.stderr = .Inherit
     // the tune is made whatever the render says
-    let _ = std.sys.Process.run(c) catch { _ => { say("Not finished: the render that checks how it sounds (rigsim.py). tone.csv $sheet.")? } }
+    let _ = std.sys.Process.run(c) catch { _ => {
+        say("Not finished: the render that checks how it sounds (rigsim.py). tone.csv $sheet.")?
+        return
+    } }
 }
 
 /// tune --apply: rewrites these presets where they're live, so the running rig loads each on its next Program Change.

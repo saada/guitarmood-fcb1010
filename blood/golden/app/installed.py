@@ -179,13 +179,15 @@ for w in ([], ["bars", "x"], ["score", "x", "y", "1"], ["separate", "x", "y"]):
 copy = SCRATCH / "tuned"
 shutil.copytree(REPO / "rigs", copy / "rigs", ignore=shutil.ignore_patterns(".tune-history"))
 sheet = (copy / "rigs/tone.csv").read_text()
-bare = env(home) | {"RIG_REPO": str(copy), "PATH": str(BIN)}
+NONE = SCRATCH / "no-programs"
+NONE.mkdir()
+bare = env(home) | {"RIG_REPO": str(copy), "PATH": str(NONE)}
 for words, after in ((["@clean", "fatter"], "has the change"), (["--undo"], "is back as it was")):
     r = subprocess.run([OWN, "tone3000", "tune", *words], env=bare, cwd=SCRATCH, capture_output=True, text=True)
     ok(f"tune {words[0]} without uv says the render didn't run", r.returncode == 0 and r.stdout.count("Not run: the render") == 1 and after in r.stdout and "preset(s) changed" in r.stdout, r)
     ok("and the sheet is what it says", ((copy / "rigs/tone.csv").read_text() == sheet) == (words[0] == "--undo"))
-(BIN / "uv").write_text("#!/bin/sh\nexit 3\n")
-(BIN / "uv").chmod(0o755)
+(NONE / "uv").write_text("#!/bin/sh\nexit 3\n")
+(NONE / "uv").chmod(0o755)
 r = subprocess.run([OWN, "tone3000", "tune", "@clean", "fatter"], env=bare, cwd=SCRATCH, capture_output=True, text=True)
 ok("a render that fails is said too", r.returncode == 0 and "Not finished: the render" in r.stdout, r)
 print(f"{checks} checks, {wrong} wrong")
