@@ -156,6 +156,14 @@ One cause for the first two: `Follower` doesn't know that a hit is sent earlier 
 
 The slow return after a dropout is the one that's left in Python.
 
+Blood keeps two rules of its own, and 5 of the 64,508 golden checks differ by them (case and step of `golden/learning/bridges.json`):
+
+- **10, 222:** the record jumps 71 ms, and Blood is back on it after six polls. The Python's line stays 65 ms off, so it doesn't ask for the next beat when it's due.
+- **1, 18**, after a jump back: the click was due 7 ms ago, so it could only sound beside the record's beat. Blood leaves it out.
+- **4, 3**, as the metronome starts in the middle of a record: the same, 15 ms late.
+- **11, 216**, in a pause: the Python clicks 16 ms late while nothing plays, after a poll without an answer.
+- **10, 404**, as a pause ends: 51 ms late. `rigd` strikes nothing over 30 ms late, so both sound the same.
+
 ## `rigsim.py`
 
 - **Every render has the gate at -60 dB, whatever tone.csv's `gate_db` says.** `state_for` loads the preset, then writes

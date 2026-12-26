@@ -1,0 +1,10 @@
+run,busy programs on the 2 cores,wait,windows,first click lost,blank display when clicked,lost with the window drawn
+1,4,the log,17,8,not looked at,not looked at
+2,4,the log (display messages traced),11,1,not looked at,not looked at
+3,4,the log,12,3,not looked at,not looked at
+4,4,the log and sway's tree,11,3,not looked at,not looked at
+5,4,the log,28,4,5,0
+6,4,the picture,42,0,0,0
+7,6,the log,31,0,0,0
+8,4,"the log, every other window of run 9",18,3,4,0
+9,4,"the picture, every other window of run 8",17,0,0,0
