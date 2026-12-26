@@ -173,3 +173,31 @@ test "capitals turn calm, and names keep theirs" {
     assert calm("OPEN THE GUITAR INPUT") == "Open the guitar input" && calm("TAKES") == "Takes" && calm("PEDAL SETUP") == "Pedal setup" && calm("Cameras") == "Cameras"
     assert calm("RECONNECT THE FCB1010 ON USB, SW10") == "Reconnect the FCB1010 on USB, SW10" && calm("— A B") == "— A B" && calm("STUDIO: ADD") == "Studio: add" && calm("SIGN IN TO YOUTUBE") == "Sign in to YouTube" && calm("") == ""
 }
+
+test "the board's parts never touch, at any size" {
+    let sizes: [(f64, f64); 6] = [(600.0, 800.0), (700.0, 480.0), (900.0, 560.0), (1200.0, 700.0), (1920.0, 1080.0), (2560.0, 1440.0)]
+    for z in sizes {
+        let r = BoardRoom.new(z.0, z.1, 1.32)
+        let all: Vec<Rect> = [r.head, r.name, r.by, r.chain, r.setlist]
+        for sw in 1..=10u64 { all.push(r.cell(sw)) }
+        if r.steps_w > 0.0 { for low in [false, true] { all.push(r.step(low)) } }
+        if r.treadles_w > 0.0 { for low in [false, true] { all.push(r.treadle(low)) } }
+        for i in 0..all.len() {
+            let a = all[i]
+            if a.w * a.h == 0.0 { continue }
+            assert a.x >= 4.0 && a.y >= 4.0 && a.x + a.w <= z.0 - 4.0 && a.y + a.h <= z.1 - 4.0
+            for j in i + 1..all.len() { let b = all[j]; if b.w * b.h > 0.0 { assert a.x + a.w <= b.x + 0.01 || b.x + b.w <= a.x + 0.01 || a.y + a.h <= b.y + 0.01 || b.y + b.h <= a.y + 0.01 } }
+        }
+        assert r.cell(6).y < r.cell(1).y && r.cell(10).x > r.cell(6).x && r.name.h >= 40.0
+    }
+}
+
+test "words fill their box, on two lines when that's bigger, and end in an ellipsis when nothing helps" {
+    let f = fitted("Slow Machines", 300.0, 200.0, 200.0, 12.0, 0.6, 1.32)
+    assert f.lines == ["Slow", "Machines"] && f.px == 62.0
+    assert fitted("Up", 300.0, 60.0, 200.0, 12.0, 0.6, 1.32).lines == ["Up"]
+    let long = fitted("Incomprehensibilities", 80.0, 20.0, 40.0, 12.0, 0.6, 1.32)
+    assert long.lines == ["Incomprehe…"] && long.px == 12.0
+    assert fitted("Paper Lanterns Over the Harbor", 94.0, 90.0, 40.0, 12.0, 0.6, 1.32).lines == ["Paper Lanter…", "Over the Har…"]
+    assert cut("—éa", 3) == "—éa" && cut("—éab", 3) == "—é…"
+}

@@ -1,0 +1,204 @@
+/// The board (Main.qml's PLAY page and FootStrip.qml): what plays, its signal path, and every switch under the feet. It draws
+/// `applogic.rig.Snapshot`. Not here: the gear's knobs, the covers, and "On the record".
+namespace screens.pages
+
+/// `since` is the time since the last press, in seconds; `unset` shows the offer to set up the pedal.
+pub struct Board { snap: applogic.rig.Snapshot, since: f64 = 1.0e9, unset: bool = false }
+
+/// What a switch does when it's clicked: what the foot's press does, or a song for an empty one.
+pub fn pressed(s: applogic.rig.Snapshot, c: applogic.rig.Cell) -> Option<Ask> {
+    match c.kind {
+        "job" => .Some(.Job { key: c.key.clone() }),
+        "empty" => if c.sw <= 5 && s.foot.mode == .Play { .Some(.NewSong { bank: s.bank.number, sw: c.sw }) } else { .None },
+        _ => .Some(.Press { sw: c.sw }),
+    }
+}
+
+/// The sound that plays, in its switch's words.
+pub fn playing(s: applogic.rig.Snapshot) -> Option<applogic.rig.Cell> {
+    for c in s.switches { if c.on && (c.kind == "scene" || c.kind == "song") { return .Some(c.clone()) } }
+    .None
+}
+
+/// "■ STOP" is a drawn shape and "Stop"; the shape's name is "play", "stop", "record" or "".
+pub fn job_mark(label: str) -> (str, str) {
+    if label == "▶ ■" { return ("play", "Play") }
+    let marks: [(str, str); 3] = [("▶", "play"), ("■", "stop"), ("●", "record")]
+    for m in marks { if label.starts_with(m.0) { return (m.1.clone(), drawing.calm(label[m.0.len()..label.len()].trim())) } }
+    ("", drawing.calm(label))
+}
+
+/// A switch's color: what kind of thing it does. The LED and the border say whether it's on.
+priv fn hue(c: drawing.Palette, s: applogic.rig.Cell) -> drawing.Rgba {
+    if s.kind == "job" { return c.cyan }
+    if s.kind == "song" { return c.accent }
+    match s.key { "rhythm" => c.red, "solo" => c.yellow, "tuner" => c.yellow, "clean" => c.cyan, "harmony" => c.magenta, "wah" => c.magenta, "whammy" => c.magenta, _ => c.green }
+}
+
+priv fn stage_words(t: drawing.Theme, mut v: ui.View<Ask>, words: str, r: drawing.Rect, most: f64, ink: drawing.Rgba, align: ui.TextAlign) {
+    let f = drawing.fitted(words, r.w, r.h, most, t.ui.label, kit.ADVANCE, kit.LINE)
+    let line = f.px * kit.LINE
+    let y = r.y + (r.h - line * f.lines.len().to_f64()) / 2.0
+    for i in 0..f.lines.len() { kit.text(mut v, f.lines[i], kit.at(r.x, y + line * i.to_f64(), r.w, line), kit.Ink { px: f.px, color: ink, bold: true, align: align }) }
+}
+priv fn small(t: drawing.Theme, mut v: ui.View<Ask>, words: str, r: drawing.Rect, px: f64, ink: drawing.Rgba, align: ui.TextAlign, bold: bool) {
+    kit.text(mut v, drawing.cut(words, std.num.max(1, (r.w / (px * kit.ADVANCE)).floor().to_u64())), r, kit.Ink { px: px, color: ink, bold: bold, align: align })
+}
+
+pub fn Board.draw(b: Board, t: drawing.Theme, mut v: ui.View<Ask>) {
+    let s = b.snap
+    let u = t.ui
+    let c = t.c
+    let r = drawing.BoardRoom.new(u.w, u.h, kit.LINE)
+    let back = v.style(ui.Style { bg: .Some(kit.color(c.background)) })
+    v.stack("board", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        // ---- what plays: the biggest words on the screen
+        let now = playing(s)
+        let sound = if s.tuning { "Tuner" } else if now is .Some(x) { x.label.clone() } else { "Press a switch" }
+        kit.text(mut v, if s.synced { "${s.bank.number}" } else { "?" }, kit.at(r.head.x, r.head.y, 3.0 * u.title, r.head.h), kit.Ink { px: u.title, color: c.accent, bold: true })
+        let from = kit.ink_width(if s.synced { "${s.bank.number}" } else { "?" }, u.title) + u.gap_m
+        let list = if r.setlist.w == 0.0 { kit.button_width(t, "Setlist") + u.gap_m } else { 0.0 }
+        let title = if s.bank.name != "" { s.bank.name.clone() } else { s.bank.title.clone() }
+        small(t, mut v, if s.foot.mode == .Play { title } else { "$title, and the pedal is on bank ${s.foot.bank}" }, kit.at(r.head.x + from, r.head.y, r.head.w - from - list, r.head.h), u.title, c.foreground, .Left, true)
+        stage_words(t, mut v, sound, r.name, 260.0, if s.tuning { c.yellow } else if now is .Some(_) { c.bright } else { c.foreground }, .Left)
+        let by = if s.reference.starts_with("$sound: ") { s.reference[sound.len() + 2..s.reference.len()].clone() } else { s.reference.clone() }
+        small(t, mut v, by, r.by, u.title, c.light, .Left, false)
+        if list > 0.0 { kit.place(mut v, "list", kit.at(r.head.x + r.head.w - list + u.gap_m, r.head.y, list - u.gap_m, u.touch), false) { mut v => kit.button(mut v, t, "setlist", "Setlist", kit.Btn {}, .Open { panel: "setlist" }) } }
+        if r.chain.h > 0.0 { path(s, t, mut v, r.chain) }
+        if r.setlist.w > 0.0 { setlist(s, t, mut v, r.setlist) }
+        // ---- the pedal, far row first
+        let order: [u64; 10] = [6, 7, 8, 9, 10, 1, 2, 3, 4, 5]
+        for sw in order { cell(b, t, mut v, sw, r.cell(sw)) }
+        if r.steps_w > 0.0 {
+            bank_step(s, t, mut v, true, r.step(false))
+            bank_step(s, t, mut v, false, r.step(true))
+        }
+        if r.treadles_w > 0.0 {
+            treadle("EXP A", s.exp_a, t, mut v, r.treadle(false), c.magenta)
+            treadle("EXP B", s.exp_b, t, mut v, r.treadle(true), c.accent)
+        }
+        if b.unset { v.col("unset", ui.Box { w: .Fill, h: .Fill, justify: .Start, pad: ui.Insets { left: (r.by.x).to_f32(), top: (r.by.y - u.touch - u.gap_s).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+            kit.button(mut v, t, "setup", "New FCB1010? Set up the pedal", kit.Btn { tone: .Warn, primary: true }, .Open { panel: "fcb" })
+        } }
+    }
+}
+
+/// Guitar to effects: what's on is lit and wired, what's off is an empty outline with "off".
+priv fn path(s: applogic.rig.Snapshot, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
+    let c = t.c
+    let u = t.ui
+    let n = s.chain.len()
+    if n == 0 { return }
+    let gap = u.gap_s
+    let most = std.num.max(1, ((r.w + gap) / (u.dp(74.0) + gap)).floor().to_u64())
+    let shown: Vec<u64> = []  // too many for the room: what's off goes first
+    for i in 0..n { if n <= most || s.chain[i].on != .Some(false) { shown.push(i) } }
+    let k = std.num.min(shown.len(), most)
+    if k == 0 { return }
+    let w = std.f64.min(u.dp(150.0), (r.w - gap * (k - 1).to_f64()) / k.to_f64())
+    let line = u.caption * kit.LINE
+    kit.fill(mut v, kit.at(r.x, r.y + r.h / 2.0 - 1.5, (w + gap) * k.to_f64() - gap, 3.0), c.accent.alpha(0.6).on(c.background))
+    for i in 0..k {
+        let g = s.chain[shown[i]]
+        let on = g.on == .Some(true)
+        let at = kit.at(r.x + i.to_f64() * (w + gap), r.y, w, r.h)
+        kit.framed(mut v, at, if on { c.lighter } else { c.background }, u.radius_m, if on { 2.0 } else { 1.0 }, if on { c.accent.alpha(0.7).on(c.background) } else { c.selection })
+        let inside = kit.at(at.x + u.gap_xs, at.y, at.w - 2.0 * u.gap_xs, at.h)
+        let mid = at.y + at.h / 2.0
+        small(t, mut v, g.name, kit.at(inside.x, mid - line * 1.35, inside.w, line * 1.2), u.label, if on { c.bright } else { c.quiet }, .Center, true)
+        small(t, mut v, if on { if g.detail != "" { g.detail } else { g.label } } else if g.on is .None { "?" } else { "off" }, kit.at(inside.x, mid + line * 0.1, inside.w, line), u.caption, if on { c.light } else { c.quiet }, .Center, false)
+    }
+}
+
+priv fn cell(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, sw: u64, r: drawing.Rect) {
+    let c = t.c
+    let u = t.ui
+    let x = applogic.rig.Cell { sw: sw, kind: "empty" }
+    for y in b.snap.foot.cells { if y.sw == sw { x = y.clone() } }
+    let none = x.kind == "empty" || x.label == "" || x.label == "—"
+    let mine = hue(c, x)
+    let dim = b.snap.tuning && x.key != "tuner"
+    let face = if x.on { mine.alpha(if dim { 0.12 } else { 0.26 }).on(c.background) } else if none { c.background } else { c.lighter }
+    let edge = if x.on { mine } else if none { c.selection } else { face }
+    let (shape, word) = if x.kind == "job" { job_mark(x.label) } else { ("", x.label.clone()) }
+    kit.place(mut v, "sw$sw", r, false) { mut v =>
+        // a press answers at once: a ring that goes out, or none for less motion
+        let left = if x.last && t.m.on { 1.0 - drawing.part(b.since, 1.6 * t.m.swap) } else { 0.0 }
+        kit.framed(mut v, kit.at(0.0, 0.0, r.w, r.h), face, u.radius_m, if left > 0.0 { 2.0 + 4.0 * left } else { 2.0 }, if left > 0.0 { drawing.blend(edge, c.bright, left) } else { edge })
+        let line = u.label * kit.LINE
+        let inside = r.w - 2.0 * u.gap_s
+        let led = std.f64.max(10.0, u.dp(14.0))
+        kit.text(mut v, "SW$sw", kit.at(u.gap_s, u.gap_xs, inside, line), kit.Ink { px: u.label, color: if x.on { mine } else { c.quiet }, bold: true })
+        if !none { kit.framed(mut v, kit.at(r.w - u.gap_s - led, u.gap_xs + (line - led) / 2.0, led, led), if x.on { mine } else { face }, led / 2.0, 2.0, if x.on { mine } else { c.quiet }) }
+        let more = x.detail != "" && r.h - 2.0 * line - 2.0 * u.gap_xs >= u.title * 2.0 * kit.LINE
+        let h = r.h - line - 2.0 * u.gap_xs - (if more { line } else { 0.0 })
+        let ink = if none { c.quiet } else if x.on { c.bright } else if dim { c.quiet } else { c.light }
+        let glyph = if shape == "" { 0.0 } else { std.f64.min(u.title, h * 0.5) + u.gap_s }
+        stage_words(t, mut v, if none { "—" } else if x.known { word } else { "$word ?" }, kit.at(u.gap_s + glyph, u.gap_xs + line, inside - glyph, h), u.stage * 1.1, ink, .Left)
+        if more { small(t, mut v, x.detail, kit.at(u.gap_s, r.h - line - u.gap_xs, inside, line), u.label, if x.on { c.bright } else { c.foreground }, .Left, false) }
+        if shape != "" {
+            let k = glyph - u.gap_s
+            let y = u.gap_xs + line + (h - k) / 2.0
+            match shape {
+                "stop" => kit.fill(mut v, kit.at(u.gap_s, y, k, k), ink, 2.0),
+                "record" => kit.fill(mut v, kit.at(u.gap_s, y, k, k), c.red, k / 2.0),
+                _ => kit.quad(mut v, [(u.gap_s, y), (u.gap_s + k, y + k / 2.0), (u.gap_s, y + k), (u.gap_s, y + k / 2.0)], [ink, ink, ink, ink]),
+            }
+        }
+        if pressed(b.snap, x) is .Some(ask) { kit.over(mut v, t, if none { "Switch $sw, empty: ask for a song" } else { "Switch $sw, $word, ${if !x.known { "unknown" } else if x.on { "on" } else { "off" }}" }, r.w, r.h, u.radius_m, ask.clone()) }
+    }
+}
+
+priv fn bank_step(s: applogic.rig.Snapshot, t: drawing.Theme, mut v: ui.View<Ask>, up: bool, r: drawing.Rect) {
+    let c = t.c
+    let u = t.ui
+    let to = if up { s.up } else { s.down }
+    let title = ""
+    if to is .Some(n) { for x in s.banks { if x.number == n { title = if x.name != "" { x.name.clone() } else { x.title.clone() } } } }
+    kit.place(mut v, if up { "up" } else { "down" }, r, false) { mut v =>
+        kit.fill(mut v, kit.at(0.0, 0.0, r.w, r.h), if to is .Some(_) { c.lighter } else { c.background }, u.radius_m)
+        let line = u.label * kit.LINE
+        kit.text(mut v, if up { "Bank up" } else { "Bank down" }, kit.at(u.gap_s, u.gap_xs, r.w - 2.0 * u.gap_s, line), kit.Ink { px: u.label, color: c.quiet, bold: true })
+        let h = r.h - 2.0 * line - 2.0 * u.gap_xs
+        stage_words(t, mut v, if to is .Some(n) { "$n" } else { "End" }, kit.at(u.gap_s, u.gap_xs + line, r.w - 2.0 * u.gap_s, h), u.stage, if to is .Some(_) { c.bright } else { c.quiet }, .Left)
+        small(t, mut v, title, kit.at(u.gap_s, r.h - line - u.gap_xs, r.w - 2.0 * u.gap_s, line), u.label, c.light, .Left, false)
+        if to is .Some(n) { kit.over(mut v, t, "${if up { "Bank up" } else { "Bank down" }}, $title", r.w, r.h, u.radius_m, .Bank { number: n }) }
+    }
+}
+
+priv fn treadle(name: str, p: applogic.rig.Treadle, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect, mine: drawing.Rgba) {
+    let c = t.c
+    let u = t.ui
+    kit.place(mut v, name, r, false) { mut v =>
+        kit.fill(mut v, kit.at(0.0, 0.0, r.w, r.h), c.lighter, u.radius_m)
+        let line = u.label * kit.LINE
+        let w = r.w - 2.0 * u.gap_s
+        kit.text(mut v, name, kit.at(u.gap_s, u.gap_xs, w, line), kit.Ink { px: u.label, color: if p.live { mine } else { c.quiet }, bold: true })
+        let bar = std.f64.max(5.0, u.dp(7.0))
+        let said = if p.readout != "" { p.readout.clone() } else if p.value is .Some(x) { "${drawing.round(x * 100.0).to_i64()} %" } else { "—" }
+        stage_words(t, mut v, said, kit.at(u.gap_s, u.gap_xs + line, w, r.h - 2.0 * line - bar - u.gap_s - 2.0 * u.gap_xs), u.stage, if p.live { c.bright } else { c.quiet }, .Left)
+        small(t, mut v, if p.live { p.label } else { "${p.label}, off" }, kit.at(u.gap_s, r.h - bar - u.gap_s - line, w, line), u.label, c.light, .Left, false)
+        kit.fill(mut v, kit.at(u.gap_s, r.h - bar - u.gap_xs, w, bar), c.selection, bar / 2.0)
+        if p.value is .Some(x) { if x > 0.02 { kit.fill(mut v, kit.at(u.gap_s, r.h - bar - u.gap_xs, w * drawing.clamp(x, 0.0, 1.0), bar), if p.live { mine } else { c.quiet }, bar / 2.0) } }
+    }
+}
+
+priv fn setlist(s: applogic.rig.Snapshot, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
+    let c = t.c
+    let u = t.ui
+    let n = s.banks.len().to_f64()
+    let h = drawing.clamp((r.h - u.gap_xs * (n - 1.0)) / std.f64.max(1.0, n), std.f64.max(u.touch, u.dp(40.0)), u.dp(82.0))
+    kit.place(mut v, "setlist", r, true) { mut v => v.scroll("banks", ui.Box { w: .Fill, h: .Fill, gap: u.gap_xs.to_f32() }) { mut v =>
+        for i in 0..s.banks.len() {
+            let x = s.banks[i]
+            let name = if x.name != "" { x.name.clone() } else { x.title.clone() }
+            v.stack_at("bank", i, ui.Box { w: .Fill, h: kit.pt(h) }) { mut v =>
+                if x.current { kit.framed(mut v, kit.at(0.0, 0.0, r.w, h), c.accent.alpha(0.22).on(c.background), u.radius_m, 2.0, c.accent) }
+                kit.text(mut v, "${x.number}", kit.at(u.gap_s, 0.0, u.dp(24.0), h), kit.Ink { px: u.body_large, color: if x.current { c.accent } else { c.light }, bold: true, align: .Right })
+                let from = u.gap_s + u.dp(24.0) + u.gap_m
+                small(t, mut v, name, kit.at(from, 0.0, r.w - from - u.gap_s, h), u.body_large, if x.current { c.bright } else { c.light }, .Left, true)
+                kit.over(mut v, t, "Bank ${x.number}, $name", r.w, h, u.radius_m, .Bank { number: x.number })
+            }
+        }
+    } }
+}

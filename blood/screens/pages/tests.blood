@@ -80,7 +80,7 @@ test "words" {
 
 priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
     let out: Vec<str> = []
-    let sizes: [(f64, f64); 4] = [(600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    let sizes: [(f64, f64); 5] = [(420.0, 800.0), (600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
     let skins: [drawing.Skin; 2] = [.Plain, .Forge]
     let one = Lit { s: move s, t: look() }
     for z in sizes { for skin in skins {
@@ -108,5 +108,43 @@ test "no page cuts a word, and every Tab stop has the bright edge" {
     assert faults<Progress, ProgressMsg>("progress", made_progress()?) { x, mut v => x.s.draw(x.t, mut v) } == none
     assert faults<Start, StartMsg>("start", made_start(false)) { x, mut v => x.s.draw(x.t, mut v) } == none
     assert faults<Doctor, Ask>("doctor", made_doctor()) { x, mut v => x.s.draw(x.t, mut v) } == none
+    assert faults<Board, Ask>("board", made_board("")) { x, mut v => x.s.draw(x.t, mut v) } == none
+    assert faults<Board, Ask>("board job", made_board("job")) { x, mut v => x.s.draw(x.t, mut v) } == none
     assert faults<Controls, ControlsMsg>("controls", Controls {}) { x, mut v => x.s.draw(x.t, mut v) } == none
+}
+
+test "a switch on the board does what the foot's press does" {
+    let b = made_board("")
+    assert pressed(b.snap, b.snap.foot.cells[1]) == .Some(.Press { sw: 2 }) && pressed(b.snap, b.snap.foot.cells[4]) == .Some(.NewSong { bank: 2, sw: 5 })
+    let j = made_board("job")
+    assert pressed(j.snap, j.snap.foot.cells[0]) == .Some(.Job { key: "start" })
+    assert pressed(j.snap, sw(5, "empty", "", "—", "", false)) is .None
+    assert job_mark("▶ ■") == ("play", "Play") && job_mark("■ STOP") == ("stop", "Stop") && job_mark("FASTER") == ("", "Faster")
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("sw3").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("up").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked == [Ask.Press { sw: 3 }, Ask.Bank { number: 3 }]
+}
+
+test "the sound's name is the biggest thing on the board, whatever it's called" {
+    let names: [str; 3] = ["Night Lead", "Paper Lanterns Over the Harbor", "Up"]
+    let sizes: [(f64, f64); 3] = [(900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    for name in names { for z in sizes {
+        let b = made_board("")
+        b.snap.switches[0].label = name.clone()
+        let w = ui.Scene.open<Ask>(4096, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(b, mut sh, ui.OutlineText {}) { b, mut v => b.draw(drawing.Theme.new(.Forge, z.0, z.1), mut v) }
+        let r = drawing.BoardRoom.new(z.0, z.1, kit.LINE)
+        let big: f64 = 0.0
+        let other: f64 = 0.0
+        for p in w.slab.v.decl.paint_texts {
+            let mine = p.node.to_u64() == 0 && p.y.to_f64() >= r.name.y - 1.0 && p.y.to_f64() < r.by.y - 1.0
+            if mine { big = std.f64.max(big, p.size_pt.to_f64()) } else { other = std.f64.max(other, p.size_pt.to_f64()) }
+        }
+        assert big >= 1.4 * other && big >= z.1 * 0.07
+    } }
 }

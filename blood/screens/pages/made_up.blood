@@ -63,3 +63,31 @@ pub fn made_doctor() -> Doctor {
     let _ = log.add(applogic.drops.Event { kind: "drop", title: "3 samples late", key: "xrun", rank: 1, t: 11800.0, clues: ["example-browser was busy"] })
     Doctor { verdict: applogic.doctor.diagnose(f), drops: log.entries.clone(), now: 19000.0, latency_ms: .Some(6.4) }
 }
+
+priv fn sw(n: u64, kind: str, key: str, label: str, detail: str, on: bool) -> applogic.rig.Cell { applogic.rig.Cell { sw: n, kind: kind.clone(), key: key.clone(), label: label.clone(), detail: detail.clone(), on: on } }
+priv fn gear(role: str, name: str, words: str, on: bool) -> applogic.rig.Stage { applogic.rig.Stage { role: role.clone(), name: name.clone(), detail: words.clone(), on: .Some(on), gear: applogic.gear.plain(role) } }
+
+/// A made-up song on bank 2. `job` is the practice bank instead, `tuning` the tuner.
+pub fn made_board(which: str) -> Board {
+    let all: Vec<applogic.rig.Cell> = [
+        sw(1, "song", "11", "Night Lead", "Example Band · 1984", true), sw(2, "song", "12", "Glass River", "Example Band · 1991", false), sw(3, "song", "13", "Slow Machines", "The Placeholders · 2003", false),
+        sw(4, "song", "14", "Paper Lanterns Over the Harbor", "Sample Trio · 1977", false), sw(5, "empty", "", "—", "", false),
+        sw(6, "toggle", "wah", "Wah", "EXP A sweeps it", false), sw(7, "toggle", "lead", "Lead", "+3 dB · its pedal", true), sw(8, "toggle", "delay", "Delay", "380 ms", true), sw(9, "toggle", "mod", "Chorus", "0.8 Hz", false), sw(10, "toggle", "tuner", "Tuner", "mutes the rig", which == "tuner"),
+    ]
+    all[0].last = true
+    let foot = all.clone()
+    if which == "job" {
+        foot[0] = sw(1, "job", "start", "▶ ■", "Chorus, bars 9 to 16", false)
+        foot[1] = sw(2, "job", "slower", "SLOWER", "85 %", false)
+        foot[2] = sw(3, "job", "faster", "FASTER", "95 %", false)
+        foot[3] = sw(4, "job", "record", "● RECORD", "three Takes", true)
+        foot[4] = sw(5, "job", "next", "NEXT SECTION", "Bridge", false)
+    }
+    let titles: [str; 8] = ["Clean Room", "Night Shift", "Eighties Radio", "Heavy Weather", "Seven Low", "Blues Corner", "Acoustic Hour", "Example Set"]
+    let banks: Vec<applogic.rig.BankCard> = []
+    for i in 0..8u64 { banks.push(applogic.rig.BankCard { number: i, title: titles[i].clone(), subtitle: "", name: titles[i].clone(), tagline: "", current: i == 2, kind: "songs", cover: "" }) }
+    Board { snap: applogic.rig.Snapshot { foot: applogic.rig.Foot { mode: if which == "job" { .Learn } else { .Play }, bank: if which == "job" { 9 } else { 2 }, preset_bank: 2, cells: foot }, bank: banks[2].clone(), facts: [], playing: "rhythm", synced: true, switches: all,
+        exp_a: applogic.rig.Treadle { cc: 27, label: "Wah sweep", value: .Some(0.35), live: false }, exp_b: applogic.rig.Treadle { cc: 7, label: "Volume", value: .Some(0.82), live: true, readout: "-2 dB" }, tuning: which == "tuner",
+        chain: [gear("guitar", "Guitar", "JP70", true), gear("tuner", "Tuner", "", which == "tuner"), gear("gate", "Gate", "-58 dB", true), gear("wah", "Wah", "EXP A", false), gear("boost", "Boost", "Green 9", true), gear("amp", "Amp", "Plexi 100", true), gear("cab", "Cab", "4x12", true), gear("mod", "Chorus", "0.8 Hz", false), gear("delay", "Delay", "380 ms", true), gear("reverb", "Reverb", "12 %", true)],
+        cover: "", reference: "Night Lead: Example Band, Sample Album (1984)", presses: 4, last_sw: 1, last: "", up: .Some(3), down: .Some(1), banks: banks } }
+}
