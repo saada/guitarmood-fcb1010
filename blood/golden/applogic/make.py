@@ -215,6 +215,9 @@ def state_cases(r):
         f = {"name": "Riff", "hear": r.choice(("", "backing")), "text": "said", "speed": r.choice((None, .85, .925, 1.0)), "loop": r.choice(loops), "bars": n,
              "clean_run": r.choice((0, 2, 3)), "trainer": r.random() < .5, "passes": ps, "weak": weak, "plan": r.choice(("", "ready", "running", "paused")),
              "step": r.choice((0, 1, 5)), "steps": st, "counting": r.random() < .5}
+        if len(views) == 0:  # exactly the clean run the trainer asks for: 3 of 3, not 0
+            ps = [{"clean": True, "speed": .85, "loop": None, "score": 90.0, "best": "", "bars": []} for _ in range(3)]
+            f.update(passes=ps, clean_run=3, trainer=True)
         v = state.learn_view({"name": f["name"], "hear": f["hear"], "text": f["text"],
                               "coach": {"passes": ps, "bars": [0] * n, "loop": f["loop"], "clean_run": f["clean_run"], "weak": {"bars": weak}, "speed": f["speed"], "trainer": f["trainer"]},
                               "plan": {"state": f["plan"], "step": f["step"], "plan": {"steps": st}, "counting": f["counting"]}})
@@ -248,6 +251,9 @@ def session_cases(r):
         ps = [{"section": f"s{r.randrange(4)}", "name": r.choice(("", "Riff", "Solo")), "day": f"2026-01-{r.choice((29, 30, 31)):02}", "speed": r.choice((.7, .85, .9, 1.0)),
                "score": r.uniform(0, 100), "seconds": r.uniform(5, 90), "current": r.random() < .9, "clean": r.random() < .5, "whole": r.random() < .7, "take": r.random() < .2}
               for _ in range(r.choice((0, 3, 25)))]
+        if len(recaps) == 0:  # as fast as before is no gain
+            ps = [{"section": "s0", "name": "Riff", "day": d, "speed": .85, "score": 90.0, "seconds": 30.0, "current": True, "clean": True, "whole": True, "take": False}
+                  for d in ("2026-01-30", "2026-01-31")]
         v = session.practice_recap([dict(p, loop=None if p["whole"] else [0, 1]) for p in ps], date(2026, 1, 31))
         v.pop("gap")
         recaps.append({"passes": ps, "want": v})
