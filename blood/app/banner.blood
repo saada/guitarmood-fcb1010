@@ -36,6 +36,8 @@ pub fn BannerRoom.start(mut r: BannerRoom, here: Here) -> Vec<Act> {
 /// What costs nothing to know.
 priv fn BannerRoom.facts(r: BannerRoom, here: Here) -> applogic.doctor.Facts {
     let f = applogic.doctor.Facts { engine: if here.rig { here.engine.clone() } else { "demo" }, engine_detail: here.detail.clone(), rig_quantum: here.quantum.to_i64() }
+    // nothing is good before rigd has been seen
+    if f.engine == "live" && r.runs.is_none() { f.engine = "" }
     f.rig_running = if here.rig { r.runs } else { .Some(false) }
     if here.rig && here.engine == "live" {
         f.router = .Some(here.router_up)

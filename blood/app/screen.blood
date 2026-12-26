@@ -772,7 +772,7 @@ pub fn draw(s: Screen, mut v: ui.View<Msg>) {
         kit.place(mut v, "page", kit.at(0.0, s.bar(), s.w, s.room_h()), true) { mut v => body(s, drawing.Theme.new(s.skin, s.w, s.room_h(), s.still), mut v) }
         let strip = s.strip()
         if strip != .No && s.board is .Some(b) { kit.place(mut v, "strip", kit.at(0.0, s.bar() + s.room_h(), s.w, strip.high(t.ui)), true) { mut v => v.scope("foot", wrap_page) { mut v => b.draw_strip(strip, t, mut v) } } }
-        if s.rooms.banner.page.is_some() { kit.place(mut v, "banner", kit.at(0.0, s.bar(), s.w, t.ui.touch * 3.5), false) { mut v => v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(.Banner, t, mut v) } } }
+        if s.rooms.banner.page.is_some() { kit.place(mut v, "banner", kit.at(0.0, s.bar(), s.w, s.h * 0.6), false) { mut v => v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(.Banner, t, mut v) } } }
         // over the highway it takes the free end of the tools' row, or the line under it: anywhere else it would cover notes
         let free: Option<f64> = if s.toast != "" && s.room == .Some(.Practice) { s.rooms.learn.spare(t) } else { .None }
         let need = kit.toast_width(t, s.toast) + t.ui.gap_s
