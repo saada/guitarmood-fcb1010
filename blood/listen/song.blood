@@ -1,0 +1,535 @@
+/// What's where in a song: its levels, beats, bar lines and stretches. A port of `studio_analysis.py`, sharing its files.
+namespace listen
+
+const SONG_HOP: u64 = 512
+const FINE_HOP: u64 = 128
+const SNAP_S: f64 = 0.050
+const STEADY: f64 = 0.04
+const STEADY_HALF: u64 = 8
+const HIT_S: f64 = 0.025
+const PHASE_HALF: u64 = 16
+const PHASE_MARGIN: f64 = 0.15
+
+/// ffmpeg's reading of a file from `from` for `long` seconds, one channel at RATE. A .f32 or .raw file is 48 kHz floats.
+pub fn sound(path: str, from: f64, long: Option<f64>) -> Vec<f64> needs { std.sys.Process } fails { tabs.Error, std.sys.IoError } {
+    let cmd = std.sys.command("ffmpeg")
+    let args: Vec<str> = ["-nostdin", "-threads", "1", "-v", "error"]
+    let low = tabs.lower(path)
+    if low.ends_with(".f32") || low.ends_with(".raw") { for a in ["-f", "f32le", "-ar", "48000", "-ac", "1"] { args.push(a.clone()) } }
+    if from > 0.0 { for a in ["-ss", "$from"] { args.push(a.clone()) } }
+    if long is .Some(s) { for a in ["-t", "$s"] { args.push(a.clone()) } }
+    for a in ["-i", path.clone(), "-ac", "1", "-af", "aresample=22050:resampler=soxr:precision=20", "-f", "f32le", "-"] { args.push(a.clone()) }
+    for a in args { std.sys.arg(mut cmd, a.clone()) }
+    let got = std.sys.run_bytes(cmd, 1_073_741_824)?
+    if !(got.status is .Code(0)) { fail tabs.Error.NotATab("can't read the sound in $path") }
+    let out = Vec.with_capacity<f64>(got.stdout.len() / 4)
+    for i in 0..got.stdout.len() / 4 {
+        let bits: u32 = 0
+        for j in 0..4 { bits = bits * 256 + got.stdout[4 * i + 3 - j].to_u32() }
+        out.push(std.f32.from_bits(bits).to_f64())
+    }
+    out
+}
+
+/// A song's features: the level (dB, 0 the song's loudest) of it and its stems every SONG_HOP samples, its beats, one
+/// downbeat in four, and where it changes.
+pub struct Features { curves: Vec<LevelCurve>, beats: Vec<f64>, downbeats: Vec<f64>, tempo: f64, segments: Vec<f64> }
+pub struct LevelCurve { name: str, db: Vec<f64> }
+
+/// Where the features are kept, for this version of the song's file.
+priv fn features_path(song: str) -> str needs { std.sys.Env, std.sys.Fs } fails { tabs.Error, std.sys.IoError } {
+    let st = std.sys.Fs.stat(tabs.record_path(song)?)?
+    let cache = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if cache.is_empty() { cache = tabs.expand("~/.cache") }
+    "$cache/guitarmood/analysis/$song-${st.len}-${st.modified.ns}.npz"
+}
+
+priv fn grid_path(song: str) -> str needs { std.sys.Env, std.sys.Fs } fails { tabs.Error, std.sys.IoError } {
+    let key = features_path(song)?
+    let drums: i64 = if (try std.sys.Fs.stat("${tabs.stems_dir(song)}/drums.flac")).ok() is .Some(d) { d.modified.ns } else { 0 }
+    "${key[0..key.len() - 4]}-$drums-grid1.json"
+}
+
+/// The features if they were worked out before for this version of the song.
+pub fn saved_features(song: str) -> Option<Features> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = (try features_path(song)).ok() else { return .None }
+    let .Some(data) = (try std.sys.Fs.read(path)).ok() else { return .None }
+    let f = Features { curves: [], beats: [], downbeats: [], tempo: 0.0, segments: [] }
+    for name in ["song", "guitar", "vocals", "drums", "beats", "downbeats", "tempo", "segments"] {
+        let wanted = "$name.npy"
+        let .Some(entry) = (try tabs.unzip(data, { n => n == wanted })).ok() else { return .None }
+        let .Some(raw) = entry else { continue }
+        let xs = npy_numbers(raw)
+        match name {
+            "beats" => { f.beats = xs },
+            "downbeats" => { f.downbeats = xs },
+            "tempo" => { f.tempo = if xs.is_empty() { 0.0 } else { xs[0] } },
+            "segments" => { f.segments = xs },
+            _ => { f.curves.push(LevelCurve { name: name.clone(), db: xs }) },
+        }
+    }
+    .Some(f)
+}
+
+pub fn saved_downbeats(song: str) -> Vec<f64> needs { std.sys.Env, std.sys.Fs } {
+    if saved_features(song) is .Some(f) { f.downbeats.clone() } else { [] }
+}
+
+/// The numbers in a one-dimensional .npy file.
+priv fn npy_numbers(d: Vec<u8>) -> Vec<f64> {
+    if d.len() < 10 { return [] }
+    let at = 10 + d[8].to_u64() + 256 * d[9].to_u64()
+    if at > d.len() { return [] }
+    let single = (std.text.from_utf8(d[10..at].to_vec()) ?? "").contains("<f4")
+    let width: u64 = if single { 4 } else { 8 }
+    let out: Vec<f64> = []
+    for i in 0..(d.len() - at) / width {
+        let bits: u64 = 0
+        for j in 0..width { bits = bits * 256 + d[at + width * i + width - 1 - j].to_u64() }
+        out.push(if single { std.f32.from_bits(bits.to_u32()).to_f64() } else { std.f64.from_bits(bits) })
+    }
+    out
+}
+
+priv fn put(mut out: std.bytes.Bytes, v: u64, bytes: u64) {
+    let left = v
+    for _ in 0..bytes {
+        out.push_byte((left % 256).to_u8())
+        left /= 256
+    }
+}
+
+priv fn npy(xs: Vec<f64>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(0x93)
+    out.push_str("NUMPY")
+    put(mut out, 1, 2)
+    let head = "{'descr': '<f8', 'fortran_order': False, 'shape': (${xs.len()},), }"
+    while (head.len() + 11) % 64 != 0 { head.push(" ") }
+    put(mut out, head.len() + 1, 2)
+    out.push_str("$head\n")
+    for x in xs { put(mut out, x.to_bits(), 8) }
+    out.into_vec()
+}
+
+priv fn crc32(d: Vec<u8>) -> u64 {
+    let table: Vec<u64> = []
+    for i in 0..256 {
+        let c = i
+        for _ in 0..8 { c = if c % 2 == 1 { (c / 2) ^ 0xEDB88320 } else { c / 2 } }
+        table.push(c)
+    }
+    let c: u64 = 0xFFFFFFFF
+    for b in d { c = table[(c ^ b.to_u64()) & 0xFF] ^ (c / 256) }
+    c ^ 0xFFFFFFFF
+}
+
+/// numpy's .npz: a zip of .npy files, here not squeezed.
+priv fn npz(f: Features) -> Vec<u8> {
+    let names: Vec<str> = []
+    let parts: Vec<Vec<u8>> = []
+    for c in f.curves {
+        names.push("${c.name}.npy")
+        parts.push(npy(c.db))
+    }
+    for (name, xs) in [("beats", f.beats.clone()), ("downbeats", f.downbeats.clone()), ("tempo", [f.tempo]), ("segments", f.segments.clone())] {
+        names.push("$name.npy")
+        parts.push(npy(xs))
+    }
+    let out = std.bytes.Bytes.new()
+    let list = std.bytes.Bytes.new()
+    for i in 0..names.len() {
+        let at = out.len()
+        put(mut out, 0x04034B50, 4)
+        put(mut list, 0x02014B50, 4)
+        put(mut list, 20, 2)
+        let crc = crc32(parts[i])
+        zip_facts(mut out, crc, parts[i].len(), names[i].len())
+        zip_facts(mut list, crc, parts[i].len(), names[i].len())
+        put(mut list, 0, 10)
+        put(mut list, at, 4)
+        out.push_str(names[i])
+        list.push_str(names[i])
+        for b in parts[i] { out.push_byte(b) }
+    }
+    let at = out.len()
+    let size = list.len()
+    for b in list.view_of() { out.push_byte(b) }
+    put(mut out, 0x06054B50, 4)
+    put(mut out, 0, 4)
+    put(mut out, names.len(), 2)
+    put(mut out, names.len(), 2)
+    put(mut out, size, 4)
+    put(mut out, at, 4)
+    put(mut out, 0, 2)
+    out.into_vec()
+}
+
+/// What a zip says of a file in both places: version, no flags, stored, no date (1980), its sum, sizes and name's length.
+priv fn zip_facts(mut out: std.bytes.Bytes, crc: u64, size: u64, name: u64) {
+    put(mut out, 20, 2)
+    put(mut out, 0, 4)
+    put(mut out, 0x00210000, 4)
+    put(mut out, crc, 4)
+    put(mut out, size, 4)
+    put(mut out, size, 4)
+    put(mut out, name, 2)
+    put(mut out, 0, 2)
+}
+
+priv fn times_of(frames: Vec<u64>, hop: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for f in frames { out.push((f * hop).to_f64() / RATE) }
+    out
+}
+
+/// Which of four beats is the strongest on the kick, over `low` at those places.
+priv fn best_phase(kick: Vec<f64>) -> u64 {
+    let best: u64 = 0
+    let most = -1.0
+    for p in 0..4 {
+        let some: Vec<f64> = []
+        for i in 0..kick.len() { if i % 4 == p { some.push(kick[i]) } }
+        if mean(some) > most {
+            most = mean(some)
+            best = p
+        }
+    }
+    best
+}
+
+priv fn every_fourth(xs: Vec<f64>, from: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..xs.len() { if i >= from && (i - from) % 4 == 0 { out.push(xs[i]) } }
+    out
+}
+
+priv fn curve(name: str, y: Vec<f64>) -> LevelCurve {
+    let db = levels(y, 2048, SONG_HOP)
+    for v in mut db { v = db_of(v) }
+    LevelCurve { name: name.clone(), db }
+}
+
+/// Works out a song's features from its sound and its stems (name and sound; the drums find the beats).
+pub fn features_of(song: Vec<f64>, stems: Vec<(str, Vec<f64>)>) -> Features {
+    let f = Features { curves: [], beats: [], downbeats: [], tempo: 0.0, segments: [] }
+    f.curves.push(curve("song", song))
+    let source = song.clone()
+    for (name, y) in stems {
+        f.curves.push(curve(name, y))
+        if name == "drums" { source = y.clone() }
+    }
+    let onsets = onset_strength(source, RATE, 2048, SONG_HOP, RATE / 2.0)
+    let b = beats_of(onsets, RATE / SONG_HOP.to_f64())
+    f.tempo = b.tempo
+    f.beats = times_of(b.frames, SONG_HOP)
+    let low = onset_strength(source, RATE, 2048, SONG_HOP, 150.0)
+    let kick: Vec<f64> = []
+    for i in b.frames { kick.push(low[i]) }
+    f.downbeats = every_fourth(f.beats, best_phase(kick))
+
+    // the song in stretches: its notes and timbre, a column a beat
+    let notes = chroma(song, RATE, SONG_HOP)
+    let shape = timbre(song, RATE, SONG_HOP)
+    let rows = std.num.min(notes.rows(), shape.rows())
+    let edges: Vec<u64> = [0]
+    for i in b.frames { if i > edges[edges.len() - 1] && i < rows { edges.push(i) } }
+    edges.push(rows)
+    let columns: Vec<Vec<f64>> = []
+    for c in 0..edges.len() - 1 {
+        let column = Vec.filled<f64>(25, 0.0)
+        let of = (edges[c + 1] - edges[c]).to_f64()
+        for i in edges[c]..edges[c + 1] {
+            for j in 0..12 { column[j] += notes.data[12 * i + j] / of }
+            for j in 0..13 { column[12 + j] += shape.data[13 * i + j] / of }
+        }
+        columns.push(column)
+    }
+    let seconds = song.len().to_f64() / RATE
+    let k = std.num.max(4, std.num.min(40, (seconds / 15.0).to_i64())).to_u64()
+    let cuts: Vec<f64> = [0.0]
+    if !f.beats.is_empty() { for i in stretches(columns, k) { cuts.push(f.beats[std.num.min(i, f.beats.len() - 1)]) } }
+    cuts.push(seconds)
+    cuts.sort_by { a, b => tabs.by_value(a, b) }
+    for t in cuts { if f.segments.is_empty() || f.segments[f.segments.len() - 1] != t { f.segments.push(t) } }
+
+    let shortest = f.curves[0].db.len()
+    for c in f.curves { shortest = std.num.min(shortest, c.db.len()) }
+    let top = largest(f.curves[0].db[0..shortest])
+    for c in mut f.curves {
+        c.db.truncate(shortest)
+        for v in mut c.db { v -= top }
+    }
+    f
+}
+
+/// A song's features, worked out once for each version of its file.
+pub fn features(song: str) -> Features needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, std.sys.IoError } {
+    let path = features_path(song)?
+    if saved_features(song) is .Some(f) { return f.clone() }
+    let stems: Vec<(str, Vec<f64>)> = []
+    for name in ["guitar", "vocals", "drums"] {
+        let file = "${tabs.stems_dir(song)}/$name.flac"
+        if std.sys.Fs.exists(file)? { stems.push((name.clone(), sound(file, 0.0, .None)?)) }
+    }
+    let f = features_of(sound(tabs.record_path(song)?, 0.0, .None)?, stems)
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.Fs.write_atomic(path, npz(f))?
+    f
+}
+
+/// The drum hits in a stretch of the song, their strengths, the kick's curve from `from`, and how late the stem runs.
+pub struct Hits { at: Vec<f64>, strength: Vec<f64>, low: Vec<f64>, from: f64, source: str, shift: f64 }
+
+pub fn hits_of(y: Vec<f64>, from: f64, source: str, shift: f64) -> Hits {
+    let env = onset_strength(y, RATE, 2048, FINE_HOP, RATE / 2.0)
+    let out = Hits { at: [], strength: [], low: onset_strength(y, RATE, 2048, FINE_HOP, 150.0), from, source: source.clone(), shift }
+    for i in peaks(env, Picking { pre_max: 3, post_max: 3, pre_avg: 10, post_avg: 10, delta: 0.1 * largest(env), wait: 5 }) {
+        out.at.push((i * FINE_HOP).to_f64() / RATE + from)
+        out.strength.push(env[i])
+    }
+    out
+}
+
+priv fn song_hits(song: str, from: f64, to: f64) -> Hits needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, std.sys.IoError } {
+    let drums = "${tabs.stems_dir(song)}/drums.flac"
+    let has = std.sys.Fs.exists(drums)?
+    let at = std.f64.max(0.0, from)
+    let y = sound(if has { drums } else { tabs.record_path(song)? }, at, .Some(to - at))?
+    let shift = if has { tabs.stem_lag(song)? } else { 0.0 }
+    hits_of(y, at, if has { "drums" } else { "song" }, shift)
+}
+
+pub struct Snapped { beats: Vec<f64>, on_hit: Vec<bool> }
+
+/// Each beat on the strongest, closest hit within SNAP_S, the others moved by the middle of those moves, and all of them
+/// then evened out: each on the line through the beats around it.
+pub fn snapped(given: Vec<f64>, on: Hits) -> Snapped {
+    let beats = given.clone()
+    let hit = Vec.filled<bool>(beats.len(), false)
+    let moved: Vec<f64> = []
+    for i in 0..beats.len() {
+        let best = -1.0
+        let to = 0.0
+        for j in 0..on.at.len() {
+            let d = on.at[j] - given[i]
+            if d.abs() > SNAP_S { continue }
+            let w = on.strength[j] * (-0.5 * (d / 0.025).pow(2.0)).exp()
+            if w > best {
+                best = w
+                to = on.at[j]
+            }
+        }
+        if best >= 0.0 {
+            beats[i] = to
+            hit[i] = true
+            moved.push(to - given[i])
+        }
+    }
+    let lag = if moved.is_empty() { 0.0 } else { tabs.median(moved) }
+    for i in 0..beats.len() { if !hit[i] { beats[i] += lag } }
+    let out = beats.clone()
+    let n = beats.len()
+    for i in 0..n {
+        let a = if i > 3 { i - 3 } else { 0 }
+        let z = std.num.min(n, i + 4)
+        if z - a < 3 { continue }
+        // a weighted straight line; numpy squares its weights
+        let sw = 0.0
+        let sk = 0.0
+        let sb = 0.0
+        for k in a..z {
+            let w: f64 = if hit[k] { 1.0 } else { 0.0625 }
+            sw += w
+            sk += w * k.to_f64()
+            sb += w * beats[k]
+        }
+        let mk = sk / sw
+        let mb = sb / sw
+        let top = 0.0
+        let under = 0.0
+        for k in a..z {
+            let w: f64 = if hit[k] { 1.0 } else { 0.0625 }
+            top += w * (k.to_f64() - mk) * (beats[k] - mb)
+            under += w * (k.to_f64() - mk).pow(2.0)
+        }
+        out[i] = mb + top / under * (i.to_f64() - mk)
+    }
+    Snapped { beats: out, on_hit: hit }
+}
+
+priv fn kick_at(beats: Vec<f64>, on: Hits) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for b in beats {
+        let i = std.f64.round_ties_even((b - on.from) * RATE / FINE_HOP.to_f64())
+        out.push(on.low[std.num.min(on.low.len() - 1, std.f64.max(0.0, i).to_u64())])
+    }
+    out
+}
+
+@derive(std.Json)
+pub struct Grid { beats: Vec<f64>, steady: bool, spread: f64, downbeats: Vec<f64>, snapped: f64, source: str, stem_lag: f64 }
+
+priv fn gaps_of(xs: Vec<f64>) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 1..xs.len() { out.push(xs[i] - xs[i - 1]) }
+    out
+}
+
+/// The beats between two times on the drummer's hits, and the bar lines the kick suggests there.
+pub fn grid(song: str, from: f64, to: f64) -> Grid needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, std.sys.IoError } {
+    let near: Vec<f64> = []
+    for b in features(song)?.beats { if b >= from - 0.5 && b <= to + 0.5 { near.push(b) } }
+    if near.len() < 4 { return Grid { beats: [], steady: false, spread: 1.0, downbeats: [], snapped: 0.0, source: "none", stem_lag: 0.0 } }
+    let on = song_hits(song, near[0] - 0.2, near[near.len() - 1] + 0.4)?
+    let s = snapped(near, on)
+    let kick = kick_at(s.beats, on)
+    let inside: Vec<f64> = []
+    let kicks: Vec<f64> = []
+    let hit: f64 = 0.0
+    for i in 0..s.beats.len() { if s.beats[i] >= from - 0.01 && s.beats[i] <= to {
+        inside.push(s.beats[i])
+        kicks.push(kick[i])
+        if s.on_hit[i] { hit += 1.0 }
+    } }
+    let share = if inside.is_empty() { 0.0 } else { hit / inside.len().to_f64() }
+    let gaps = gaps_of(inside)
+    let uneven = if gaps.len() > 2 { spread(gaps) / tabs.median(gaps) } else { 1.0 }
+    let beats: Vec<f64> = []
+    for b in inside { beats.push(tabs.round_to(b - on.shift, 4)) }
+    Grid { steady: uneven <= STEADY && share >= 0.6, spread: tabs.round_to(uneven, 3), downbeats: every_fourth(beats, if beats.len() >= 4 { best_phase(kicks) } else { 0 }),
+        beats, snapped: tabs.round_to(share, 3), source: on.source.clone(), stem_lag: on.shift }
+}
+
+/// A bar's first beat, and whether the kick was clear about it.
+@derive(Copy, std.Json)
+pub struct BarStart { beat: u64, clear: bool }
+
+/// Bar 1s among beats whose kick strengths these are: every fourth, until the kick has clearly moved for three bars.
+pub fn bar_starts(kick: Vec<f64>) -> Vec<BarStart> {
+    let n = kick.len()
+    let out: Vec<BarStart> = []
+    if n < 8 { return out }
+    let phase: Vec<u64> = []
+    let clear: Vec<bool> = []
+    for i in 0..n {
+        let means: Vec<f64> = []
+        for p in 0..4 {
+            let some: Vec<f64> = []
+            for k in (if i > PHASE_HALF { i - PHASE_HALF } else { 0 })..std.num.min(n, i + PHASE_HALF + 1) { if k % 4 == p { some.push(kick[k]) } }
+            means.push(mean(some))
+        }
+        let best: u64 = 0
+        for p in 1..4 { if means[p] > means[best] { best = p } }
+        let second = -std.f64.INFINITY
+        for p in 0..4 { if p != best { second = std.f64.max(second, means[p]) } }
+        phase.push(best)
+        clear.push(means[best] > 0.0 && (means[best] - second) / means[best] >= PHASE_MARGIN)
+    }
+    let i: u64 = 0
+    while i < n && i % 4 != phase[i] { i += 1 }
+    if i == n { i = 0 }
+    while i < n {
+        out.push(BarStart { beat: i, clear: clear[i] })
+        let j = i + 4
+        if j < n && phase[j] != j % 4 {
+            let p = phase[j]
+            let sure = true
+            for k in [j, j + 4, j + 8] { if k < n { sure = sure && clear[k] && phase[k] == p } }
+            if sure { for c in [i + 6, i + 5, i + 3] { if c % 4 == p { j = c } } }
+        }
+        i = j
+    }
+    out
+}
+
+/// The whole song's beats, each steady or not, and its likely bar lines.
+pub struct SongGrid { beats: Vec<(f64, bool)>, bars: Vec<f64>, beat: f64, steady_share: f64, source: str, stem_lag: f64, version: i64 }
+
+/// The grid's file, where a beat is a list of its time and whether it is steady.
+@derive(std.Json)
+priv struct GridFile { beats: Vec<Vec<std.json.Value>>, bars: Vec<f64>, beat: f64, steady_share: f64, source: str, stem_lag: f64, version: i64 }
+
+pub fn SongGrid.to_json(g: SongGrid) -> str {
+    let joined = ""
+    for i in 0..g.beats.len() { joined.push("${if i > 0 { "," } else { "" }}[${g.beats[i].0},${g.beats[i].1}]") }
+    "{\"beats\":[${joined}],\"bars\":${std.json.encode(g.bars)},\"beat\":${g.beat},\"steady_share\":${g.steady_share},\"source\":\"${g.source}\",\"stem_lag\":${g.stem_lag},\"version\":${g.version}}"
+}
+
+priv fn grid_from(text: str) -> Option<SongGrid> {
+    let .Some(f) = (try std.json.decode<GridFile>(text)).ok() else { return .None }
+    let beats: Vec<(f64, bool)> = []
+    for b in f.beats {
+        if b.len() != 2 { return .None }
+        let .Some(t) = (try std.num.parse_f64(std.json.encode(b[0]))).ok() else { return .None }
+        beats.push((t, std.json.encode(b[1]) == "true"))
+    }
+    .Some(SongGrid { beats, bars: f.bars.clone(), beat: f.beat, steady_share: f.steady_share, source: f.source.clone(), stem_lag: f.stem_lag, version: f.version })
+}
+
+priv fn even(gaps: [f64]) -> bool { gaps.len() >= STEADY_HALF / 2 && spread(gaps) / tabs.median(gaps.to_vec()) <= STEADY }
+
+pub fn song_grid_of(beats: Vec<f64>, on: Hits) -> SongGrid {
+    let s = snapped(beats, on).beats
+    let n = s.len()
+    let gaps = gaps_of(s)
+    let steady: Vec<bool> = []
+    let count: f64 = 0.0
+    for i in 0..n {
+        let hit = false
+        for t in on.at { hit = hit || (t - s[i]).abs() <= HIT_S }
+        let ok = hit && (even(gaps[(if i > STEADY_HALF { i - STEADY_HALF } else { 0 })..i]) || even(gaps[i..std.num.min(gaps.len(), i + STEADY_HALF)]))
+        steady.push(ok)
+        if ok { count += 1.0 }
+    }
+    let starts = bar_starts(kick_at(s, on))
+    let out = SongGrid { beats: [], bars: [], beat: tabs.round_to(tabs.median(gaps), 4), steady_share: tabs.round_to(count / n.to_f64(), 3),
+        source: on.source.clone(), stem_lag: on.shift, version: 1 }
+    for i in 0..n { out.beats.push((tabs.round_to(s[i] - on.shift, 4), steady[i])) }
+    for k in 0..starts.len() {
+        let b = starts[k]
+        let before = k == 0 || b.beat - starts[k - 1].beat == 4
+        let after = k + 1 == starts.len() || starts[k + 1].beat - b.beat == 4
+        if b.clear && steady[b.beat] && before && after { out.bars.push(tabs.round_to(s[b.beat] - on.shift, 4)) }
+    }
+    out
+}
+
+pub fn song_grid(song: str) -> SongGrid needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, std.sys.IoError } {
+    let path = grid_path(song)?
+    if (try std.sys.Fs.read_text(path)).ok() is .Some(text) { if grid_from(text) is .Some(g) { return g } }
+    let beats = features(song)?.beats
+    let g = SongGrid { beats: [], bars: [], beat: 0.0, steady_share: 0.0, source: "none", stem_lag: 0.0, version: 1 }
+    if beats.len() >= 8 { g = song_grid_of(beats, song_hits(song, beats[0] - 0.2, beats[beats.len() - 1] + 0.4)?) }
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(g.to_json()))?
+    g
+}
+
+/// A marker at `t` moved onto the nearest beat, if that beat is steady and within half a beat and 0.3 s; else `t`.
+pub fn snap_to_beat(t: f64, beats: Vec<(f64, bool)>) -> f64 {
+    let i: u64 = 0
+    while i < beats.len() && beats[i].0 < t { i += 1 }
+    if beats.is_empty() { return t }
+    let k = if i == 0 { 0 } else if i == beats.len() || (beats[i - 1].0 - t).abs() <= (beats[i].0 - t).abs() { i - 1 } else { i }
+    let beat = if k + 1 < beats.len() { beats[k + 1].0 - beats[k].0 } else if k > 0 { beats[k].0 - beats[k - 1].0 } else { 0.0 }
+    if !beats[k].1 || beat <= 0.0 || (beats[k].0 - t).abs() > std.f64.min(0.3, 0.5 * beat) { t } else { beats[k].0 }
+}
+
+/// What the grid has at `t`: "bar", "beat" (a steady one) or "".
+pub fn grid_place(t: f64, g: SongGrid) -> str {
+    for x in g.bars { if (x - t).abs() <= 0.005 { return "bar" } }
+    for b in g.beats { if b.0 >= t - 0.005 { return if (b.0 - t).abs() <= 0.005 && b.1 { "beat" } else { "" } } }
+    ""
+}
+
+/// The level of a curve between two times, in dB.
+pub fn level(db: Vec<f64>, from: f64, to: f64) -> Option<f64> {
+    let rate = RATE / SONG_HOP.to_f64()
+    let i = (from * rate).to_u64()
+    let j = std.num.min(db.len(), std.num.max(i + 1, (to * rate).to_u64()))
+    if i >= j { return .None }
+    let sum = 0.0
+    for k in i..j { sum += 10.0f64.pow(db[k] / 10.0) }
+    .Some(10.0 * (sum / (j - i).to_f64() + 1e-12).log10())
+}

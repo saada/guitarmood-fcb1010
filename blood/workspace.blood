@@ -47,6 +47,9 @@ Workspace {
         "screens/highway",
         "screens/drawing/golden",
         "presets/bench",
+        "listen",
+        "listen/golden",
+        "listen/cli",
     ]
     toolchain: "0.0.23"
 }

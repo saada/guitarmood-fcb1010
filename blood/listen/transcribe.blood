@@ -1,0 +1,64 @@
+/// The guitar stem's notes, as basic-pitch hears them. basic-pitch stays an outside program: this starts it, reads what
+/// it prints and keeps it as the song's notes.json, like `notes.py transcribe`.
+namespace listen
+
+const SETTINGS: str = "{\"onset_threshold\": 0.45, \"frame_threshold\": 0.3, \"minimum_note_length\": 40, \"minimum_frequency\": 58.0, \"maximum_frequency\": 1400.0}"
+const PROGRAM: str = "import contextlib, json, sys
+with contextlib.redirect_stdout(sys.stderr):
+    from basic_pitch import ICASSP_2022_MODEL_PATH
+    from basic_pitch.inference import Model, predict
+    events = predict(sys.argv[1], Model(ICASSP_2022_MODEL_PATH), **json.loads(sys.argv[2]))[2]
+print(json.dumps([[float(s), float(e), int(m), float(a)] for s, e, m, a, *_ in events]))
+"
+
+@derive(std.Json)
+struct Settings { onset_threshold: f64, frame_threshold: f64, minimum_note_length: i64, minimum_frequency: f64, maximum_frequency: f64 }
+
+@derive(std.Json)
+struct NotesFile { version: i64, song: str, settings: Settings, stem_lag: f64, made: f64, seconds: f64, notes: Vec<Vec<f64>> }
+
+priv fn run(argv: Vec<str>) -> std.sys.BytesOutput needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i].clone()) }
+    std.sys.run_bytes(cmd, 1_073_741_824)?
+}
+
+/// basic-pitch's notes (start, end, pitch, level) as the song's own: on the record's clock, in order.
+pub fn on_the_record(events: Vec<Vec<f64>>, lag: f64) -> Vec<Vec<f64>> {
+    let out: Vec<Vec<f64>> = []
+    for e in events {
+        let n: Vec<f64> = [tabs.round_to(e[0] - lag, 4), tabs.round_to(e[1] - e[0], 4), e[2], tabs.round_to(e[3], 3)]
+        if n[0] + n[1] > 0.0 { out.push(n) }
+    }
+    out.sort_by { a, b =>
+        let at: u64 = 0
+        while at < 3 && a[at] == b[at] { at += 1 }
+        tabs.by_value(a[at], b[at])
+    }
+    out
+}
+
+/// Transcribes the song's guitar stem unless it was done before, and returns how many notes it has.
+pub fn transcribe(song: str, again: bool) -> u64 needs { std.sys.Host } fails { tabs.Error, std.sys.IoError } {
+    let had = tabs.heard_notes(song).len()
+    if !again && had > 0 { return had }
+    let dir = tabs.stems_dir(song)
+    let stem = "$dir/guitar.flac"
+    if !std.sys.Fs.exists(stem)? { fail tabs.Error.NotATab("$song has no guitar stem yet (its Backing makes it)") }
+    let lag = tabs.stem_lag(song)?
+    let started = std.sys.Clock.now()
+    let wav = "$dir/.guitar.part.wav" // basic-pitch reads WAV most reliably
+    let made = run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", stem, "-ac", "1", "-ar", "22050", wav.clone()])?
+    let got = try run(["uv", "run", "--quiet", "--no-project", "--python", "3.11", "--with", "basic-pitch[onnx]==0.4.0", "--with", "numpy<2", "--with",
+        "setuptools<81", "--with", "soundfile", "python", "-c", PROGRAM, wav.clone(), SETTINGS])
+    let _ = try std.sys.Fs.remove(wav)
+    let .Some(done) = got.ok() else { fail tabs.Error.NotATab("uv, which runs basic-pitch, didn't start") }
+    if !(made.status is .Code(0)) || !(done.status is .Code(0)) { fail tabs.Error.NotATab("basic-pitch couldn't read $song's guitar") }
+    let .Some(events) = (try std.json.decode<Vec<Vec<f64>>>(std.text.from_utf8(done.stdout) ?? "")).ok() else { fail tabs.Error.NotATab("basic-pitch said nothing usable") }
+    let notes = on_the_record(events, lag)
+    let settings = std.json.decode<Settings>(SETTINGS) catch { _ => fail tabs.Error.NotATab("broken settings") }
+    let file = NotesFile { version: 1, song: song.clone(), settings, stem_lag: lag, made: std.sys.Clock.wall().ns.to_f64() / 1e9,
+        seconds: tabs.round_to((std.sys.Clock.now() - started).to_f64() / 1e9, 1), notes }
+    std.sys.Fs.write_atomic("$dir/notes.json", std.bytes.of_str(std.json.encode(file)))?
+    file.notes.len()
+}
