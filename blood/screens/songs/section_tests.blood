@@ -1,0 +1,178 @@
+/// Studio's Section editor: the markers' rules, what each button asks for, and the pointer on the waveform.
+namespace screens.songs
+
+priv fn did(s: Studio) -> str {
+    let out: Vec<str> = []
+    for a in s.asks { out.push(match a {
+        .Practice { section } => "practice $section",
+        .Do { d } => match d {
+            .SaveSection { song, edit } => "save $song ${filming.py.dumps(edit)}", .Play { from, to, .. } => "play ${filming.py.fx(from, 1)} ${filming.py.fx(to, 1)}", .DeleteSection { section } => "delete $section",
+            .SetPitch { section, semitones } => "pitch $section ${match semitones { .Some(n) => "$n", .None => "none" }}", .SetSound { section, sound } => "sound $section ${sound.text_at("name")}",
+            .AddSong { path } => "song $path", .AddTab { song, path } => "tab $song $path", .Ask { song, part } => "ask $song $part", .CancelAsk { ask } => "cancel $ask", .List { .. } => "list", _ => "",
+        },
+    }) }
+    std.text.join([x.clone() for x in out if x != ""], "; ")
+}
+priv fn markers(s: Studio) -> (f64, f64, f64) { (s.draft.cue, s.draft.first, s.draft.end) }
+
+test "the first note brings a cue two bars before it, and pushes an end that's behind it" {
+    let s = made_section("new")
+    s.update(.Mark { m: .First, t: 30.1, free: false })
+    assert markers(s) == (26.0, 30.0, -1.0) && !s.draft.whole()   // no tempo yet: four seconds
+    s.draft.bpm = 120.0
+    s.update(.Mark { m: .End, t: 40.0, free: false })
+    s.update(.Mark { m: .First, t: 45.0, free: false })
+    assert markers(s) == (26.0, 45.0, 46.0)
+    s.update(.Mark { m: .First, t: 20.0, free: false })
+    assert markers(s) == (16.0, 20.0, 46.0)
+    s.update(.Mark { m: .Cue, t: 33.0, free: false })
+    assert s.draft.cue == 20.0
+    s.update(.Mark { m: .End, t: 10.0, free: false })
+    assert s.draft.end == 20.5
+    s.update(.Mark { m: .End, t: 999.0, free: false })
+    assert s.draft.end == 214.0
+}
+
+test "0.1 s is exact, and a marker takes the beat only near a steady one" {
+    let s = made_section("section")
+    s.update(.Mark { m: .End, t: 46.9, free: true })
+    assert s.draft.end == 46.9
+    s.update(.Mark { m: .End, t: 46.9, free: false })
+    assert s.draft.end == 47.0
+    s.update(.Mark { m: .End, t: 205.1, free: false })
+    assert s.draft.end == 205.1   // the grid isn't steady there
+}
+
+test "Save sends the markers, keeps the id it got, and Practice opens only after a save that worked" {
+    let s = made_section("section")
+    s.update(.Name { s: "Riff" })
+    s.update(.Save { practice: true })
+    assert did(s) == "save example-song {\"id\": \"a\", \"name\": \"Riff\", \"cue\": 21.0, \"first_note\": 25.0, \"end\": 47.0, \"remove\": \"guitar\", \"bpm\": 120.0}"
+    s.asks = []
+    s.update(.Do { m: .Saved { section: .Null, error: "the Section needs a name" } })
+    assert did(s) == "" && s.s.message == "Not saved: the Section needs a name"
+    let good = filming.py.parse("{\"id\": \"a-2\", \"name\": \"Riff\", \"first_note\": 25.0, \"end\": 47.0}") ?? .Null
+    s.update(.Do { m: .Saved { section: good.clone(), error: "" } })
+    assert s.draft.id == "a-2" && did(s) == "list"
+    s.asks = []
+    s.update(.Save { practice: true })
+    s.update(.Do { m: .Saved { section: good, error: "" } })
+    assert did(s).ends_with("list; practice a-2")
+    // half a Section isn't saved
+    let s = made_section("new")
+    s.update(.Mark { m: .First, t: 30.0, free: false })
+    s.update(.Save { practice: false })
+    assert did(s) == ""
+}
+
+test "Claude's answer fills empty markers once, on the beat, and never over the owner's own" {
+    let s = made_section("asked")
+    assert markers(s) == (138.0, 142.0, 176.0) && s.draft.id == "" && s.draft.remove == "guitar+vocals" && s.moved == "first note +0.12 s, end -0.09 s"
+    s.update(.Fresh)
+    s.update(.Do { m: .At { pos: 3.0 } })
+    assert !s.draft.whole()
+    s.update(.Propose)
+    assert s.draft.first == 142.0
+    let mine = made_section("section")
+    mine.s.ask = made_section("asked").s.ask
+    mine.update(.Do { m: .At { pos: 3.0 } })
+    assert mine.draft.id == "a" && mine.draft.first == 25.0
+}
+
+test "another song lets go of the markers" {
+    let s = made_section("section")
+    let other = made_studio(1).s.song
+    s.update(.Do { m: .Picked { song: other, sections: .List([]), suggested: .Null, ask: .Null, error: "" } })
+    assert s.draft.id == "" && !s.draft.whole() && s.from == 0.0 && s.to == 187.5
+}
+
+test "a pasted path adds a song, or a tab for the picked one" {
+    let s = made_section("file")
+    s.home = "/home/example"
+    s.update(.Take)
+    assert did(s) == "song /home/example/Music/Example Song.flac" && !s.adding && s.path == ""
+    s.asks = []
+    s.update(.Path { s: "file:///tmp/a%20tab.gp5\n~/b.flac" })
+    s.update(.Take)
+    assert did(s) == "tab example-song /tmp/a tab.gp5; song /home/example/b.flac"
+}
+
+priv fn px(r: ui.Rect, t: f64, s: Studio) -> f32 { r.x + ((t - s.from) / (s.to - s.from) * r.w.to_f64()).to_f32() }
+priv struct Held2 { s: Studio }
+priv fn draw_held(x: Held2, mut v: ui.View<StudioMsg>) { x.s.draw(drawing.Theme.new(.Plain, 1200.0, 2400.0), mut v) }
+priv fn into(mut x: Held2, mut scene: ui.Scene<StudioMsg>, i: ui.Input) { scene.input_with(mut x, i, draw_held, { mut x, move m, move c => {
+    x.s.update(move m)
+    move c
+} }) }
+priv fn right() -> ui.Id { ui.key("root").child("page").child("body").child("both").child("right") }
+
+test "a press on the waveform plays from there, once, and a drag moves the marker under it" {
+    let x = Held2 { s: made_section("section") }
+    let scene = ui.Scene.open<StudioMsg>(8192, 1200.0, 2400.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(x, mut sh, ui.OutlineText {}, draw_held)
+    let .Some(r) = scene.rect_of(right().child("sound").child("wave").child("area")) else { assert false; return }
+    let y = r.y + r.h / 2.0
+    into(mut x, mut scene, .Down { x: px(r, 35.0, x.s), y })
+    into(mut x, mut scene, .Up { x: px(r, 35.0, x.s), y })
+    assert did(x.s) == "play 35.0 214.0"
+    x.s.asks = []
+    let from = px(r, 47.0, x.s)
+    let to = px(r, 44.05, x.s)
+    into(mut x, mut scene, .Down { x: from, y })
+    into(mut x, mut scene, .Move { x: (from + to) / 2.0, y })
+    into(mut x, mut scene, .Move { x: to, y })
+    into(mut x, mut scene, .Up { x: to, y })
+    assert did(x.s) == "" && x.s.draft.end == 44.0 && x.s.grabbed.is_none()
+}
+
+test "every control of the editor asks for its own thing" {
+    let press = made_section("section")
+    let all: Vec<(str, u64, str)> = [
+        ("edit/hear", 0, "play 21.0 47.0"), ("edit/hear", 1, "play 43.0 48.5"), ("edit/other", 1, "delete a; list"), ("starts/all", 0, "sound a Example Now"), ("starts/all", 1, "sound a Example Crunch"),
+        ("starts/all", 2, "sound a "), ("starts/all", 3, "pitch a -2"), ("starts/all", 4, "pitch a 0"), ("starts/all", 5, "pitch a none"), ("find/all", 0, "ask example-song the solo"),
+    ]
+    press.part = "the solo"
+    press.playing = filming.py.parse("{\"bank\": 1, \"switch\": 1, \"name\": \"Example Now\"}") ?? .Null
+    for k in all {
+        let x = Held2 { s: press.clone() }
+        let scene = ui.Scene.open<StudioMsg>(8192, 1200.0, 2400.0)
+        let sh = ui.FakeShell {}
+        let _ = scene.step_with(x, mut sh, ui.OutlineText {}, draw_held)
+        let id = right()
+        for p in k.0.split("/") { id = id.child(p) }
+        into(mut x, mut scene, .Activate { id: id.child("spot").index(k.1).child("press") })
+        assert did(x.s) == k.2
+    }
+    let x = Held2 { s: made_section("asking") }
+    let scene = ui.Scene.open<StudioMsg>(8192, 1200.0, 2400.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(x, mut sh, ui.OutlineText {}, draw_held)
+    into(mut x, mut scene, .Activate { id: right().child("find").child("all").child("spot").index(0).child("press") })
+    assert did(x.s) == "cancel one"
+}
+
+test "a space typed in a name goes into the name, not to Play" {
+    let x = Held2 { s: made_section("section") }
+    let scene = ui.Scene.open<StudioMsg>(8192, 1200.0, 2400.0)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(x, mut sh, ui.OutlineText {}, draw_held)
+    into(mut x, mut scene, .Focus { id: right().child("edit").child("name") })
+    into(mut x, mut scene, .Key { key: .Space })
+    into(mut x, mut scene, .Commit { text: " B" })
+    assert did(x.s) == "" && x.s.draft.name.contains(" B")
+}
+
+test "nothing of the editor is cut, at five sizes in both looks" {
+    let all: Vec<str> = []
+    for skin in [drawing.Skin.Plain, .Forge] { for size in [(600.0f64, 400.0f64), (600.0, 800.0), (900.0, 600.0), (1200.0, 700.0), (1920.0, 1080.0)] { for what in ["new", "section", "asking", "asked", "refused", "file"] {
+        let t = drawing.Theme.new(skin, size.0, size.1)
+        let s = made_section(what)
+        let w = ui.Scene.open<StudioMsg>(8192, size.0.to_f32(), size.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(t, mut v) }
+        for f in kit.faults(w, size.0, size.1) { all.push("$what ${size.0} x ${size.1}: $f") }
+    } } }
+    let none: Vec<str> = []
+    assert all == none
+}

@@ -15,11 +15,12 @@ priv fn heard(m: NotesMsg) -> str {
 }
 priv fn heard_studio(m: StudioMsg) -> str {
     match m {
-        .Back => "back", .PickFile => "file",
+        .Back => "back", .PickFile => "file", .Load { id } => "load $id",
         .Do { m } => match m {
             .Select { song } => "song $song", .Queue { song } => "make $song", .Cancel { song } => "cancel $song", .Toggle => "toggle", .Source { name } => "hear $name",
             .Play { from, to } => "play ${drawing.round(from).to_i64()} ${drawing.round(to).to_i64()}", _ => "another",
         },
+        _ => "another",
     }
 }
 
@@ -171,7 +172,7 @@ test "every button in Studio says its own thing" {
     for i in 0..ids.len() { assert studio_say(s, 1200.0, 700.0, .Activate { id: nth_of(left, "song", i) }) == "song ${ids[i]}" }
     let want: Vec<str> = ["toggle", "hear song", "hear guitar", "hear guitar+vocals"]
     for i in 0..want.len() { assert studio_say(s, 1200.0, 700.0, .Activate { id: nth(right.child("sound").child("play"), i) }) == want[i] }
-    assert studio_say(s, 1200.0, 700.0, .Activate { id: nth_of(right.child("sections"), "section", 1) }) == "play 98 121"
+    assert studio_say(s, 1200.0, 700.0, .Activate { id: nth_of(right.child("sections"), "section", 1) }) == "load b"
     assert studio_say(s, 1200.0, 700.0, .Key { key: .Space }) == "toggle" && studio_say(s, 1200.0, 700.0, .Key { key: .Escape }) == "back"
     assert studio_say(s, 1200.0, 700.0, .Activate { id: nth(ui.key("root").child("page").child("foot"), 0) }) == "file"
     let job = right.child("song").child("job")
