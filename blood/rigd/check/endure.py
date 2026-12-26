@@ -50,7 +50,7 @@ def judge(d, sent):
 
 
 if __name__ == "__main__":
-    sys.path[:0] = [str(Path(__file__).resolve().parents[3])]
+    sys.path.append(str(Path(__file__).resolve().parents[3]))  # after this folder: the repo has a quiet.py too
     if sys.argv[1] == "events":
         print("\n".join(f"{k}:{m}" for k, m in events(int(sys.argv[2]))))
     else:

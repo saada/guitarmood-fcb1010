@@ -4,12 +4,13 @@
  * is on its way out, and there is no next one. (The Rust rigd finds libjack with dlopen, which this doesn't see.) At the end, for each place: how often,
  * in which cycles, and the calls that led there as MODULE+OFFSET. HEAP_FROM: count from this cycle on, not from 2.
  * HEAP_HELD=FILE: a line a second there, on any thread: seconds, and the bytes the program itself (not its libraries) has asked for
- * and not given back, from the heap and from mmap. */
+ * and not given back: from the heap, and what it has touched of its own mmaps, whose size says little (a runtime reserves gigabytes). */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <link.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,27 +52,34 @@ static void note(const char *what) {
 }
 
 /* What the program holds: its own calls, told by where they return to. */
-static struct held { struct held *next; void *p; size_t n; } *held[65536];
+static struct held { struct held *next; void *p; size_t n; int map; } *held[65536];
 static pthread_mutex_t held_lock = PTHREAD_MUTEX_INITIALIZER;
 static char *low, *high; /* the program's code and data */
 static long bytes;
 #define OURS (low && (char *)__builtin_return_address(0) >= low && (char *)__builtin_return_address(0) < high)
 static struct held **row(void *p) { return &held[((unsigned long)p >> 4) * 0x9E3779B97F4A7C15ul >> 48]; }
-static void *keep(void *p, size_t n, int ours) {
+static struct { char *p; size_t n; } maps[4096];
+static void *keep_as(void *p, size_t n, int ours, int map) {
     if (!ours || !p || p == MAP_FAILED) return p;
     struct held *h = __libc_malloc(sizeof *h);
     pthread_mutex_lock(&held_lock);
-    *h = (struct held){*row(p), p, n}, *row(p) = h, bytes += n;
+    *h = (struct held){*row(p), p, n, map}, *row(p) = h;
+    if (!map) bytes += n;
+    for (int i = 0; map && i < 4096; i++) if (!maps[i].p) { maps[i].p = p, maps[i].n = n; break; }
     pthread_mutex_unlock(&held_lock);
     return p;
 }
+static void *keep(void *p, size_t n, int ours) { return keep_as(p, n, ours, 0); }
 static void drop(void *p) {
     if (!low || !p || !*row(p)) return;
     pthread_mutex_lock(&held_lock);
     for (struct held **h = row(p); *h; h = &(*h)->next)
         if ((*h)->p == p) {
             struct held *gone = *h;
-            *h = gone->next, bytes -= gone->n, __libc_free(gone);
+            *h = gone->next;
+            if (!gone->map) bytes -= gone->n;
+            for (int i = 0; gone->map && i < 4096; i++) if (maps[i].p == p) { maps[i].p = 0; break; }
+            __libc_free(gone);
             break;
         }
     pthread_mutex_unlock(&held_lock);
@@ -86,12 +94,26 @@ static int program(struct dl_phdr_info *i, size_t n, void *x) { /* the first one
     high = b, low = a;
     return 1;
 }
+static long touched(void) { /* pages of ours in memory, in bytes */
+    static unsigned char in[65536];
+    long pages = 0;
+    pthread_mutex_lock(&held_lock);
+    for (int i = 0; i < 4096; i++)
+        for (size_t at = 0; maps[i].p && at < maps[i].n; at += sizeof in * 4096) {
+            size_t n = maps[i].n - at < sizeof in * 4096 ? maps[i].n - at : sizeof in * 4096;
+            if (!mincore(maps[i].p + at, n, in)) for (size_t k = 0; k < (n + 4095) / 4096; k++) pages += in[k] & 1;
+        }
+    pthread_mutex_unlock(&held_lock);
+    return pages * 4096;
+}
 static void *say(void *x) {
     FILE *f = fopen(getenv("HEAP_HELD"), "w");
     struct timespec t;
+    sigset_t all;
+    sigfillset(&all), pthread_sigmask(SIG_BLOCK, &all, 0); /* or it takes the SIGINT that rigd waits for */
     for (;;) {
         clock_gettime(CLOCK_REALTIME, &t);
-        fprintf(f, "%ld %ld\n", t.tv_sec, __atomic_load_n(&bytes, __ATOMIC_RELAXED)), fflush(f);
+        fprintf(f, "%ld %ld\n", t.tv_sec, __atomic_load_n(&bytes, __ATOMIC_RELAXED) + touched()), fflush(f);
         sleep(1);
     }
 }
@@ -103,7 +125,7 @@ void *memalign(size_t a, size_t n) { note("memalign"); return keep(__libc_memali
 void *aligned_alloc(size_t a, size_t n) { note("aligned_alloc"); return keep(__libc_memalign(a, n), n, OURS); }
 int posix_memalign(void **p, size_t a, size_t n) { note("posix_memalign"); *p = keep(__libc_memalign(a, n), n, OURS); return *p ? 0 : 12; }
 void free(void *p) { if (p) note("free"); drop(p); __libc_free(p); }
-void *mmap(void *at, size_t n, int prot, int flags, int fd, off_t from) { return keep((void *)syscall(SYS_mmap, at, n, prot, flags, fd, from), n, OURS); }
+void *mmap(void *at, size_t n, int prot, int flags, int fd, off_t from) { return keep_as((void *)syscall(SYS_mmap, at, n, prot, flags, fd, from), n, OURS, 1); }
 int munmap(void *p, size_t n) { drop(p); return syscall(SYS_munmap, p, n); }
 
 void *jack_port_get_buffer(void *p, unsigned n) {
