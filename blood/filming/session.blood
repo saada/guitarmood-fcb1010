@@ -12,6 +12,8 @@ pub struct Taken {
     score: Option<f64> = .None
     clean: Option<bool> = .None
     timing: Option<filming.preflight.Timing> = .None
+    /// The judge's timing, all of it, for the session's file.
+    measured: filming.py.Val = .Null
 }
 
 pub struct Session {
@@ -205,6 +207,7 @@ priv fn score_val(t: Taken) -> filming.py.Val { filming.py.opt_num(t.score) }
 priv fn clean_val(t: Taken) -> filming.py.Val { match t.clean { .Some(c) => .Bool(c), .None => .Null } }
 
 priv fn timing_val(t: Taken) -> filming.py.Val {
+    if !(t.measured is .Null) { return t.measured.clone() }
     let .Some(tm) = t.timing else { return .Null }
     let out: Vec<filming.py.Pair> = []
     if tm.within_25ms is .Some(x) { out.push(filming.py.pair("within_25ms", .Num(x))) }
