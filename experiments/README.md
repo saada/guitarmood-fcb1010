@@ -8412,3 +8412,18 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   many, at most 3.8 ms off. A song without loops or new speeds clicks as before.
 - **Conclusion.** The next round's first beats are asked for before the player is back at the start, and standing there isn't a pause.
 - **Not measured.** This Python beside a real mpv, a sound card, and any of it by ear.
+
+## D145 — A Take recorded by Blood is the Python's, sample for sample, and stays whole whatever dies; whether it makes a cycle late isn't settled
+
+- **Question.** Can Blood record a Take as `practice.py` does, so each app opens the other's? What is left when something dies? Does recording make the audio late?
+- **Said before it ran.** The same names, format and folders; the DI bit for bit, the song's samples the same. No player or recorder left, and no Take lost or without its sound. With three
+  amps at 512: 0 late cycles, no client over 7 ms, and under 0.5 ms more in the slowest hundredth of the cycles than without a Take.
+- **Method.** `blood/golden/app/take.sh`: a box without network, devices or the owner's home, PipeWire on its own, the Blood rigd, a made-up guitar and song, and the real `practice.Practice`
+  beside `guitarmood take` (`blood/app/take.blood`). `take.sh ... late CONFIG_FOLDER` counts cycles with `pw-profiler`.
+- **Result: files.** 61 checks, 0 wrong. The song is 143,999 samples in both, 0 apart; it begins 107 to 128 ms after the recording in both. A press after 0 to 0.5 s, two presses, kill -9 of the
+  app's program, of the recorder and of both, the rig killed, a disk almost full and full: the Take is whole up to there, or there is none and it's said. Builds without the lock, the
+  player's death signal, the mending or the disk watch each fail.
+- **Result: late cycles** (d145/late.csv). **The limit was missed**: 0 late alone, 1 with a Take (the profiler lists it twice), as the player was wired in and before the host recorded. The made-up
+  interface had a clock of its own, so the wiring joined two; the owner's player and rig share one. The bench now has one clock, **but wasn't run again**: the laptop stayed at a load of 4 to 11.
+  The slower cycles of the second Take came with another program's four busy loops.
+- **Not measured.** Late cycles on one clock and a quiet laptop, a real interface, the cameras beside it, Qtractor as the host.
