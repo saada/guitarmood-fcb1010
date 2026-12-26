@@ -28,6 +28,7 @@ Workspace {
         "tabs/cli",
         "audio",
         "presets/cli",
+        "app",
         "screens/first",
         "vendor/abi",
         "vendor/ui",

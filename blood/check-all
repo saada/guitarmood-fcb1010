@@ -30,6 +30,7 @@ rigfx|its samples against rigd's Rust: experiments/d126/parity.py and d130/rever
 dsp|its samples against rigd's Rust: dsp/parity, with a cargo build
 audio|a graph of its own: audio/check.sh
 screens|pictures: tools/compare in its own folder
+app|the rig it makes against Python's, needs numpy: golden/app/end_to_end.py
 vendor|the ui package of Blood 0.0.23, unchanged: vendor-ui.sh
 "
 
