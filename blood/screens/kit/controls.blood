@@ -1,0 +1,294 @@
+/// The controls and the layout of ordinary screens, in both looks. Each takes the theme, a key and what it says; clicks and keys come back
+/// as messages. Keyboard focus shows as `ui`'s ring outside the control and an accent edge on it.
+namespace kit
+
+pub fn pt(x: f64) -> ui.Sizing { ui.Sizing.Fixed { pt: x.to_f32() } }
+pub fn pad(x: f64, y: f64) -> ui.Insets { ui.Insets.xy(x.to_f32(), y.to_f32()) }
+
+/// Type by its job.
+@derive(Copy, Eq)
+pub enum Role { Caption, Label, Body, Large, Title, Headline, Stage }
+pub fn px(t: drawing.Theme, r: Role) -> f64 {
+    match r { .Caption => t.ui.caption, .Label => t.ui.label, .Body => t.ui.body, .Large => t.ui.body_large, .Title => t.ui.title, .Headline => t.ui.headline, .Stage => t.ui.stage }
+}
+
+/// Words that wrap to the width they get.
+pub fn say<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, role: Role, color: drawing.Rgba, bold: bool = false) {
+    if words == "" { return }
+    let st = v.style(ui.Style { color: .Some(kit.color(color)), font: Ink { px: px(t, role), color: color, bold: bold }.font() })
+    v.text_box(key, words, .Fill, .Hug, st)
+}
+/// Words exactly as wide as they are, on one line.
+pub fn word<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, role: Role, color: drawing.Rgba, bold: bool = false) {
+    let st = v.style(ui.Style { color: .Some(kit.color(color)), font: Ink { px: px(t, role), color: color, bold: bold }.font() })
+    v.text_box(key, words, pt(ink_width(words, px(t, role)) + 2.0), .Hug, st)
+}
+pub fn heading<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str) {
+    say(mut v, t, key, words, .Large, t.c.bright, true)
+    v.describe_heading()
+}
+
+/// Children side by side, or one under the other when `narrow`.
+@inline
+pub fn row<Msg>(mut v: ui.View<Msg>, key: str, gap: f64, body: (mut ui.View<Msg>) -> ()) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: gap.to_f32(), align: .Center }) { mut v => body(mut v) }
+}
+
+@derive(Copy)
+pub struct Btn { tone: drawing.Tone = .Calm, primary: bool = false, on: bool = false, small: bool = false, off: bool = false }
+
+/// How wide a button is: a caller lays a row out with it, and wraps before it's cut off.
+pub fn button_width(t: drawing.Theme, label: str, small: bool = false) -> f64 {
+    std.f64.max(if small { drawing.MIN_TOUCH } else { t.ui.touch }, ink_width(label, t.ui.label) + 2.0 * (if small { t.ui.gap_s } else { t.ui.gap_l }) + 2.0)
+}
+
+/// Tonal; filled when `primary`; edged when `on`; faint and dead when `off`.
+pub fn button<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, b: Btn, move msg: Msg) {
+    let u = t.ui
+    let base = t.c.background
+    let hue = if b.primary && b.tone == .Calm { t.c.accent } else { t.c.tone(b.tone) }
+    let ink = if b.primary { t.c.ink } else if b.on { t.c.bright } else if b.tone == .Calm { t.c.light } else { hue }
+    let rest = if b.primary { hue } else { hue.alpha(if b.on { 0.26 } else { 0.13 }).on(base) }
+    let over = if b.primary { drawing.blend(hue, t.c.bright, 0.25) } else { hue.alpha(if b.on { 0.36 } else { 0.24 }).on(base) }
+    let st = v.style(ui.Style {
+        radius: u.radius_s.to_f32(), bg: .Some(color(rest)), hover_bg: .Some(color(over)), pressed_bg: .Some(color(over)),
+        border_w: (if b.primary { 0.0 } else { 1.5 * u.line }).to_f32(), border: .Some(color(if b.on { hue } else { rest })), pressed_border: .Some(color(t.c.accent)),
+        color: .Some(color(ink)), font: Ink { px: u.label, color: ink, bold: true, align: .Center }.font(), text_align: .Some(.Center), opacity: if b.off { 0.45 } else { 1.0 },
+    })
+    let w = pt(button_width(t, label, b.small))
+    let h = pt(if b.small { drawing.MIN_TOUCH } else { u.touch })
+    if b.off {
+        v.stack(key, ui.Box { w: w, h: h, style: st, align: .Center, justify: .Center }) { mut v =>
+            v.describe(ui.DISABLED, "")
+            let words = v.style(ui.Style { color: .Some(color(ink)), font: Ink { px: u.label, color: ink, bold: true, align: .Center }.font() })
+            v.text_box("label", label, .Fill, .Hug, words)
+        }
+        return
+    }
+    v.button_box(key, label, w, h, st, move msg)
+    if b.on { v.describe(ui.SELECTED, "") }
+}
+
+/// A titled card, as high as what's in it.
+@inline
+pub fn panel<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, title: str, tone: Option<drawing.Tone>, body: (mut ui.View<Msg>) -> ()) {
+    let u = t.ui
+    let face = if tone is .Some(k) { t.c.tone(k).alpha(0.15).on(t.c.background) } else { t.c.lighter }
+    let edge = if tone is .Some(k) { t.c.tone(k) } else { t.c.selection }
+    let st = v.style(ui.Style { bg: .Some(color(face)), radius: u.radius_l.to_f32(), pad: pad(u.gap_l, u.gap_m), border_w: (if t.skin == .Forge { u.line } else { 0.0 }).to_f32(), border: .Some(color(edge.alpha(0.7).on(face))) })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), style: st }) { mut v =>
+        if title != "" { heading(mut v, t, "title", title) }
+        body(mut v)
+    }
+}
+
+/// A row in a list: a card with room between, `lit` when it's the one picked.
+@inline
+pub fn item<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, name: str, ix: u64, lit: bool, body: (mut ui.View<Msg>) -> ()) {
+    let u = t.ui
+    let face = if lit { t.c.accent.alpha(0.20).on(t.c.background) } else { t.c.lighter }
+    let st = v.style(ui.Style { bg: .Some(color(face)), radius: u.radius_m.to_f32(), pad: pad(u.gap_m, u.gap_s), border_w: 1.5, border: .Some(color(if lit { t.c.accent } else { face })) })
+    v.row_at(name, ix, ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center, style: st }) { mut v => body(mut v) }
+}
+
+/// One line of text to type in.
+pub fn field<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, value: str, send: (move str) -> Msg) {
+    let u = t.ui
+    let st = v.style(ui.Style {
+        bg: .Some(color(t.c.darker)), color: .Some(color(t.c.bright)), radius: u.radius_s.to_f32(), border_w: 1.5, border: .Some(color(t.c.quiet)), pressed_border: .Some(color(t.c.accent)),
+        pad: pad(u.gap_s, u.gap_xs), font: Ink { px: u.body, color: t.c.bright }.font(),
+    })
+    v.field(key, label, value, ui.FieldSpec { w: .Fill, h: pt(u.touch), style: st }) { move s => send(move s) }
+}
+
+/// A value from `lo` to `hi`: drag it, or the arrows by `step`, with Home and End for the ends.
+pub fn slider<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, value: f64, lo: f64, hi: f64, step: f64, width: f64, send: (f64) -> Msg) {
+    let u = t.ui
+    let h = u.touch
+    let knob = drawing.round(h * 0.56)
+    let k = drawing.clamp((value - lo) / (hi - lo), 0.0, 1.0)
+    let x = (width - knob) * k
+    let bar = std.f64.max(4.0, u.dp(6.0))
+    v.stack(key, ui.Box { w: pt(width), h: pt(h) }) { mut v =>
+        fill(mut v, at(0.0, (h - bar) / 2.0, width, bar), t.c.selection, bar / 2.0)
+        fill(mut v, at(0.0, (h - bar) / 2.0, x + knob / 2.0, bar), t.c.accent, bar / 2.0)
+        framed(mut v, at(x, (h - knob) / 2.0, knob, knob), t.c.bright, if t.skin == .Plain { knob / 2.0 } else { u.radius_s }, 2.0, t.c.accent)
+        let none = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), radius: u.radius_s.to_f32(), font: ui.Font.sized(0.0, 0u8) })
+        v.button_box("knob", label, pt(width), pt(h), none, send(drawing.clamp(value + step, lo, hi)))
+        v.describe_u64(0u8, (k * 100.0 + 0.5).to_u64())
+        v.on_drag { ev =>
+            if ev.kind is .Cancel { return .None }
+            let want = lo + (hi - lo) * drawing.clamp((ev.x - ev.rect.x).to_f64() / width, 0.0, 1.0)
+            .Some(send(lo + drawing.round((want - lo) / step) * step))
+        }
+        v.on_key(.Left, ui.Mods {}, send(drawing.clamp(value - step, lo, hi)))
+        v.on_key(.Right, ui.Mods {}, send(drawing.clamp(value + step, lo, hi)))
+        v.on_key(.Home, ui.Mods {}, send(lo))
+        v.on_key(.End, ui.Mods {}, send(hi))
+    }
+}
+
+/// On or off, said with a word and a place, not only a color.
+pub fn toggle<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, on: bool, move msg: Msg) {
+    let u = t.ui
+    let h = u.touch
+    let w = drawing.round(h * 1.7)
+    let knob = h - 10.0
+    let r = if t.skin == .Plain { h / 2.0 } else { u.radius_s }
+    row(mut v, key, u.gap_s) { mut v =>
+        v.stack("switch", ui.Box { w: pt(w), h: pt(h) }) { mut v =>
+            framed(mut v, at(0.0, 0.0, w, h), if on { t.c.accent } else { t.c.selection }, r, 1.5, if on { t.c.accent } else { t.c.quiet })
+            fill(mut v, at(if on { w - knob - 5.0 } else { 5.0 }, 5.0, knob, knob), if on { t.c.ink } else { t.c.light }, std.f64.max(1.0, r - 5.0))
+            let none = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), radius: r.to_f32(), font: ui.Font.sized(0.0, 0u8) })
+            v.button_box("press", label, pt(w), pt(h), none, msg.clone())
+            v.describe_switch(on)
+        }
+        word(mut v, t, "label", label, .Body, t.c.bright)
+        word(mut v, t, "state", if on { "On" } else { "Off" }, .Label, t.c.quiet, true)
+    }
+}
+
+/// Pages to pick from; the picked one has an edge under it and brighter words. Wraps like `flow`.
+pub fn tabs<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, labels: [str], picked: u64, width: f64, send: (u64) -> Msg) {
+    let u = t.ui
+    let widths: Vec<f64> = []
+    for l in labels { widths.push(button_width(t, l)) }
+    let spots = drawing.flow(widths, u.touch, u.gap_xs, u.gap_xs, width)
+    v.stack(key, ui.Box { w: .Fill, h: pt(spots.high) }) { mut v =>
+        for i in 0..labels.len() {
+            let on = i == picked
+            let p = spots.at[i]
+            let ink = if on { t.c.bright } else { t.c.foreground }
+            let st = v.style(ui.Style { bg: .Some(color(if on { t.c.accent.alpha(0.18).on(t.c.background) } else { t.c.background })), hover_bg: .Some(color(t.c.accent.alpha(0.26).on(t.c.background))),
+                pressed_bg: .Some(color(t.c.accent.alpha(0.26).on(t.c.background))), radius: u.radius_s.to_f32(), color: .Some(color(ink)), font: Ink { px: u.label, color: ink, bold: true, align: .Center }.font(), text_align: .Some(.Center) })
+            v.stack_at("tab", i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: p.x.to_f32(), top: p.y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.stack("face", ui.Box { w: pt(widths[i]), h: pt(u.touch) }) { mut v =>
+                    v.button_box("press", labels[i], pt(widths[i]), pt(u.touch), st, send(i))
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    if on { v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                        let line = v.style(ui.Style { bg: .Some(color(t.c.accent)) })
+                        v.rect("line", ui.Box { w: .Fill, h: pt(3.0), style: line })
+                    } }
+                }
+            }
+        }
+    }
+}
+
+/// Buttons in a row that wraps: `drawing.flow` says where each goes.
+pub struct Choice<Msg> { label: str, look: Btn, msg: Msg }
+pub fn buttons<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, all: Vec<Choice<Msg>>, width: f64) {
+    let u = t.ui
+    let widths: Vec<f64> = []
+    for b in all { widths.push(std.f64.min(width, button_width(t, b.label))) }
+    let spots = drawing.flow(widths, u.touch, u.gap_s, u.gap_s, width)
+    v.stack(key, ui.Box { w: .Fill, h: pt(spots.high) }) { mut v =>
+        for i in 0..all.len() {
+            let p = spots.at[i]
+            v.stack_at("spot", i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: p.x.to_f32(), top: p.y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                button(mut v, t, "press", all[i].label, all[i].look, all[i].msg.clone())
+            }
+        }
+    }
+}
+
+/// A question over the screen, which goes dark and dead behind it. Escape, and a click beside it, send `close`.
+@inline
+pub fn dialog<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, title: str, width: f64, move close: Msg, body: (mut ui.View<Msg>) -> ()) {
+    let u = t.ui
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(t.c.darker.alpha(0.82))) })
+    let card = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color(t.c.lighter)), border_w: 1.5, border: .Some(color(t.c.quiet)), radius: u.radius_l.to_f32(), pad: pad(u.gap_xl, u.gap_l) })
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("beside", ui.Box { w: .Fill, h: .Fill, style: clear })
+        v.on_click(close.clone())
+        v.decorative()
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("card", ui.Box { w: pt(std.f64.min(width, u.w - 2.0 * u.gap_l)), h: .Hug, gap: u.gap_m.to_f32(), style: card }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, close.clone())
+                say(mut v, t, "title", title, .Title, t.c.bright, true)
+                body(mut v)
+            }
+        }
+    }
+}
+
+/// A line at the bottom that says what just happened, with its mark; the screen under it still works.
+pub fn toast<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, tone: drawing.Tone) {
+    if words == "" { return }
+    let u = t.ui
+    let hue = t.c.tone(tone)
+    let face = hue.alpha(0.20).on(t.c.lighter)
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, pad: pad(u.gap_l, u.gap_l) })
+    let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(color(face)), border_w: 1.5, border: .Some(color(hue)), radius: u.radius_m.to_f32(), pad: pad(u.gap_l, u.gap_m) })
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, style: over }) { mut v =>
+        v.row("card", ui.Box { w: pt(std.f64.min(ink_width(words, u.body) + u.title + 3.0 * u.gap_l, u.w - 2.0 * u.gap_l)), h: .Hug, gap: u.gap_s.to_f32(), align: .Center, style: card }) { mut v =>
+            mark(mut v, t, "mark", tone, u.body)
+            say(mut v, t, "words", words, .Body, t.c.bright, true)
+        }
+    }
+}
+
+/// A tick, a warning, a cross or a dash: a state's shape, beside its word.
+pub fn mark<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, tone: drawing.Tone, size: f64) {
+    let c = t.c.tone(tone)
+    let n = size.to_f32()
+    let w = ui.canvas.StrokeStyle { width: std.f64.max(2.0, size * 0.14).to_f32(), ink: color(c) }
+    v.canvas(key, ui.Size { w: n, h: n }) { mut g, _t =>
+        match tone {
+            .Good => {
+                g.line(spot(n, 0.12, 0.55), spot(n, 0.40, 0.82), w)
+                g.line(spot(n, 0.40, 0.82), spot(n, 0.90, 0.22), w)
+            },
+            .Warn => {
+                g.line(spot(n, 0.5, 0.08), spot(n, 0.5, 0.62), w)
+                g.line(spot(n, 0.5, 0.84), spot(n, 0.5, 0.92), w)
+            },
+            .Bad => {
+                g.line(spot(n, 0.18, 0.18), spot(n, 0.82, 0.82), w)
+                g.line(spot(n, 0.82, 0.18), spot(n, 0.18, 0.82), w)
+            },
+            .Calm => g.line(spot(n, 0.2, 0.5), spot(n, 0.8, 0.5), w),
+            .Info => g.line(spot(n, 0.5, 0.1), spot(n, 0.5, 0.9), w),
+        }
+    }
+}
+
+priv fn spot(n: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * n, y * n) }
+
+/// How much of a job is done.
+pub fn progress<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, part: f64, width: f64, tone: drawing.Tone) {
+    let h = std.f64.max(4.0, t.ui.dp(6.0))
+    v.stack(key, ui.Box { w: pt(width), h: pt(h) }) { mut v =>
+        fill(mut v, at(0.0, 0.0, width, h), t.c.selection, h / 2.0)
+        if part > 0.0 { fill(mut v, at(0.0, 0.0, std.f64.max(h, width * drawing.clamp(part, 0.0, 1.0)), h), t.c.tone(tone), h / 2.0) }
+    }
+}
+
+/// A screen: its name and `Close` always on top, `foot` always at the bottom, and the middle scrolls. Escape closes it.
+@inline
+pub fn page<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, sub: str, move close: Msg, body: (mut ui.View<Msg>) -> (), foot: (mut ui.View<Msg>) -> ()) {
+    let u = t.ui
+    let back = v.style(ui.Style { bg: .Some(color(t.c.background)), pad: pad(margin(t), u.gap_l) })
+    v.col("page", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), style: back }) { mut v =>
+        v.key(.Escape, ui.Mods {}, close.clone())
+        v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
+            if t.skin == .Forge {
+                let hot = v.style(ui.Style { bg: .Some(color(t.c.accent)) })
+                v.rect("bar", ui.Box { w: pt(6.0), h: pt(u.headline), style: hot })
+            }
+            word(mut v, t, "title", title, .Headline, t.c.bright, true)
+            v.describe_heading()
+            say(mut v, t, "sub", sub, .Body, t.c.foreground)
+            if sub == "" { v.spacer("gap", .Fill, pt(1.0)) }
+            button(mut v, t, "close", "Close", Btn {}, close.clone())
+        }
+        v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32() }) { mut v => body(mut v) }
+        foot(mut v)
+    }
+}
+/// A page's side margin, and the width left for its content.
+pub fn margin(t: drawing.Theme) -> f64 { if t.ui.w > 1180.0 { (t.ui.w - 1100.0) / 2.0 } else { t.ui.gap_l } }
+pub fn inner(t: drawing.Theme) -> f64 { t.ui.w - 2.0 * margin(t) }
+pub fn narrow(t: drawing.Theme) -> bool { t.ui.w < 760.0 }

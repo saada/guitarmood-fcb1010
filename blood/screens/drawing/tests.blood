@@ -46,8 +46,9 @@ test "a chord's plates never touch, near or far" {
 test "more heat is always brighter, and a number is easy to read on every face" {
     for i in 0..50 {
         let a = i.to_f64() / 50.0
-        assert metal(a + 0.02).luminance() > metal(a).luminance()
-        assert contrast(face(a), rgb(0x0b0b10)) >= 10.0
+        let c = Palette.forge()
+        assert c.hot(a + 0.02).luminance() > c.hot(a).luminance()
+        for k in 1..8i64 { assert contrast(c.face(c.string(k), a), c.ink) >= 7.0 }
     }
 }
 
@@ -57,8 +58,8 @@ test "a combo heats, a slip cools, and the words follow" {
     assert cooling(0.9, 0.0) == 0.9 && cooling(0.9, 1.0) < 0.05
 }
 
-test "a plate is hot and its ring closed exactly on time" {
-    assert warmth(0.0) == 1.0 && warmth(0.6) == 0.0 && closing(0.0) == 1.0 && closing(0.5) == 1.9
+test "a plate is hot exactly on time" {
+    assert warmth(0.0) == 1.0 && warmth(0.6) == 0.0
     for i in 0..60 { assert warmth(i.to_f64() / 100.0) > warmth(i.to_f64() / 100.0 + 0.01) }
 }
 
@@ -77,3 +78,61 @@ test "a spring comes to rest" {
 }
 
 test "a cold anvil has no embers" { for i in 0..60 { assert ember(i, 3.7, 0.0).alpha == 0.0 } }
+
+test "a struck plate is gone before the next one on its string gets there" {
+    let f = Forge.new(1200.0, 700.0, seven(), 2.0)
+    let fade = Theme.new(.Forge, 1200.0, 700.0).m.fade
+    let rooms: [f64; 4] = [0.0625, 0.125, 0.25, 1.0]
+    for room in rooms {
+        assert leaving(0.0, room, fade) == 1.0 && leaving(room * 0.55, room, fade) == 0.0 && leaving(fade, room, fade) == 0.0
+    }
+    assert leaving(0.01, 1.0, 0.0) == 0.0
+    assert f.spot(0.125 * 0.45).x > f.hit_x
+}
+
+test "never more than 40 sparks" {
+    let live = 0u64
+    for _ in 0..20 { live += strikes(true, live) }
+    assert live == SPARKS && strikes(true, 0) == 10 && strikes(false, 0) == 4
+}
+
+test "every word reads on every surface, in both looks" {
+    let skins: [Skin; 2] = [.Plain, .Forge]
+    for skin in skins {
+        let c = Theme.new(skin, 1200.0, 700.0).c
+        let behind: [Rgba; 2] = [c.background, c.lighter]
+        for b in behind {
+            let words: [Rgba; 5] = [c.bright, c.light, c.foreground, c.quiet, c.accent]
+            for w in words { assert contrast(w, b) >= 4.5 }
+            let tones: [Tone; 5] = [.Calm, .Info, .Good, .Warn, .Bad]
+            for t in tones { assert contrast(c.tone(t), b) >= 4.5 }
+        }
+        assert contrast(c.ink, c.accent) >= 4.5
+    }
+}
+
+test "the forge's strings stay apart: no two hues are close" {  // plain keeps today's hues, where E and low B are only 0.22 apart
+    let c = Palette.forge()
+    for a in 1..8i64 { for b in a + 1..8 {
+        let x = c.string(a)
+        let y = c.string(b)
+        assert (x.r - y.r).abs() + (x.g - y.g).abs() + (x.b - y.b).abs() > 0.35
+    } }
+}
+
+test "less motion means none" {
+    let m = Theme.new(.Forge, 1200.0, 700.0, true).m
+    assert !m.on && m.tap + m.swap + m.fade + m.kick == 0.0
+}
+
+test "a row of buttons wraps before it's cut off" {
+    let widths: Vec<f64> = [100.0, 150.0, 80.0, 220.0]
+    let rooms: [f64; 4] = [230.0, 260.0, 400.0, 900.0]
+    for room in rooms {
+        let f = flow(widths, 32.0, 8.0, 8.0, room)
+        for i in 0..4 {
+            assert f.at[i].x + widths[i] <= room && f.at[i].y + 32.0 <= f.high
+            if i > 0 { assert f.at[i].y > f.at[i - 1].y || f.at[i].x >= f.at[i - 1].x + widths[i - 1] + 8.0 }
+        }
+    }
+}

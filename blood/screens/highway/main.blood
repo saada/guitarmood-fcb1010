@@ -39,6 +39,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
     let played = view.played((demo.get_view("played") ?? std.json.Value.Null).to_owned())
     let s = State.new(view, played, W, H)
     s.still = style.ends_with("-still")
+    s.skin = if style.starts_with("forge") { .Forge } else { .Plain }
     provide { ui.WindowHost } {
         let sh = ui.Window.open(W.to_f32(), H.to_f32(), "highway", .Dark, .Headless { scale: .Scale1x })
         if !sh.is_open() {
@@ -47,6 +48,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
         }
         defer sh.close()
         if !kit.fonts(mut sh) { say("JetBrainsMono Nerd Font isn't installed")? }
+        s.lights = kit.Lights.new(mut sh, s.theme().c)
         let w = ui.Scene.new<Msg>(W.to_f32(), H.to_f32())
         if args[a + 1] == "shot" {
             s.update(.SongAt { t: at })
