@@ -374,6 +374,8 @@ def board_cases():
     import rig as fcb
     from guitarmood import board
     b = board.Board()
+    for pc, db, mode in ((3, 0, "flanger"), (4, -1.5, "tri"), (5, 0.0, "jc120")):  # settings no song has today
+        b.rigs[pc] = {**b.rigs[pc], "fx": {"mod": {"mode": mode, "rate_hz": 0.25}, "delay": {"on": True, "time": 333.5}, "lead": {"level": {"db": db}}}}
     row = lambda x: [vars(x[sw]) for sw in sorted(x)]
     keep = ("pc", "name", "reference", "song", "fx", "scene", "instance")
     rigs = [{**{k: r[k] for k in keep if k in r}, "left": [{k: x[k] for k in ("type", "label", "enabled") if k in x} for x in r.get("left", [])[:2]]} for r in b.rigs.values()]
