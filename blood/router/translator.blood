@@ -29,11 +29,17 @@ pub struct Translator {
     preset_bank: Option<u64> = .None
     /// The mini-games' jobs by switch while they're on screen: they play on LEARN's bottom row (experiments D111).
     games: Map<u64, str> = Map.new()
+    /// The owner asked for the metronome under their foot, and its page is up: SW1 starts and stops it and SW4 taps, in every bank. No sound changes.
+    taps: bool = false
     /// SW10's tuner is on: the rig is muted.
     tuning: bool = false
     journal: Journal = Journal {}
     /// The last preset with a song's echo time and harmony: they stay for the presets that have none.
     song_pc: Option<u64> = .None
+    /// The rig's pitch shift: the owner's last press, or what the host's state file said since. Before either it's the layout's.
+    pitch: Option<i64> = .None
+    /// The rig was told `pitch` and hasn't said yet that it's there: what it says until then is older.
+    pitch_due: bool = false
 }
 
 pub fn Translator.new(move layout: Layout) -> Translator {
@@ -159,6 +165,7 @@ pub fn Translator.translate(mut t: Translator, e: Event, now: f64) -> Burst {
 
 priv fn Translator.press(mut t: Translator, at: Address, now: f64) -> Burst {
     let events: Vec<Event> = []
+    if t.taps && (at.sw == 1 || at.sw == 4) { return Burst { at: .Some(at), events: [.Metronome(if at.sw == 1 { "start" } else { "tap" })] } }
     if at.sw <= 5 && is_practice(at.bank) {
         if at.bank == LEARN_BANK && t.games.lookup(at.sw) is .Some(job) { return Burst { at: .Some(at), events: [.Game(job)] } }
         let row = if at.bank == LEARN_BANK { LEARN } else { FILM }

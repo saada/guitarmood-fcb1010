@@ -1,0 +1,11 @@
+rule,case,beats,lost,extra,farthest_ms
+before,a song,599,0,0,1.26
+before,a song at 75 %,543,0,0,0.54
+before,a loop of 8 bars,599,14,0,16.00
+before,a loop of 4 bars at 60 %,434,27,0,1.60
+before,a song with 59 changes of speed,509,0,15,22.00
+after,a song,599,0,0,0.54
+after,a song at 75 %,543,0,0,0.68
+after,a loop of 8 bars,599,0,0,2.01
+after,a loop of 4 bars at 60 %,434,0,0,1.60
+after,a song with 59 changes of speed,509,0,0,3.77

@@ -11,6 +11,8 @@ pub struct VibeRoom {
     /// Where the render that plays is, and how long each one is, so the other picks up from there.
     pos: f64 = 0.0
     lengths: Vec<(str, f64)> = []
+    /// What it was opened for: the kind, and "bank,switch".
+    wanted: Option<(str, str)> = .None
     /// The build whose log is being read.
     reading: str = ""
     /// Which sign-in this is, and whether its program runs.
@@ -95,10 +97,22 @@ priv fn VibeRoom.does(mut r: VibeRoom, d: shell.vibes.Do, playing: str, here: He
     }
 }
 
+/// From an empty switch or Add a pedal: what's typed already stays.
+pub fn VibeRoom.asked(mut r: VibeRoom, kind: str, at: str) { r.wanted = .Some((kind.clone(), at.clone())) }
+
 pub fn VibeRoom.hear(mut r: VibeRoom, h: Heard, here: Here) -> Vec<Act> {
     if h is .Shown(true) && r.page.is_none() && here.repo != "" {
         r.live = true
         r.page = .Some(screens.rig.Vibe {})
+    }
+    if h is .Shown(true) && r.wanted is .Some(w) {
+        let held = std.mem.replace(mut r.page, .None)
+        if move held is .Some(x) {
+            x.kind = w.0.clone()
+            x.at = w.1.clone()
+            r.page = .Some(move x)
+        }
+        r.wanted = .None
     }
     if !r.live { return [] }
     match h {

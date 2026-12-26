@@ -17,7 +17,7 @@ struct Answer { status: u64, kind: str, body: str }
 struct Ask { url: str, headers: Vec<str>, post: Option<str> = .None, into: str = "" , patience: u64 = 30 }
 
 /// A string as curl's config file quotes it.
-priv fn curl_quoted(s: str) -> str fails { Quit } {
+pub fn curl_quoted(s: str) -> str fails { Quit } {
     for c in std.bytes.of_str(s) { if c < 32 || c == 127 { fail Quit { text: "ValueError: a control character in a request to TONE3000" } } }
     "\"${s.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 }
@@ -62,7 +62,7 @@ priv fn send(a: Ask) -> Answer needs { std.sys.Env, std.sys.Process } fails { st
     Answer { status: std.num.parse_u64(w[0]) ?? 0, kind: if w.len() > 1 { w[1].split(";")[0].clone() } else { "" }, body }
 }
 
-priv fn curl_reason(code: str) -> str {
+pub fn curl_reason(code: str) -> str {
     match code {
         "1" => "a redirect to a site it may not follow",
         "5" | "6" => "the name isn't known",
@@ -305,7 +305,7 @@ priv fn store_tokens(p: Places, client: str, t: pyjson.Json, tokens: u64) needs 
 }
 
 /// Python's `urlencode`.
-priv fn form(fields: Vec<(str, str)>) -> str {
+pub fn form(fields: Vec<(str, str)>) -> str {
     let hex = "0123456789ABCDEF"
     let pairs: Vec<str> = []
     for f in fields {

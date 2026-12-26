@@ -8,6 +8,7 @@ the metronome's page, today's plan, and the end of the day. On window.py's priva
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -206,6 +207,7 @@ def alone(desk):
     (app.parent / "app-click").chmod(0o755)
     window.APP = app
     c = life.Case("alone")
+    window.plug(c)
     try:
         shorts = world(c.dir)
         log = c.dir / "bin/clicks"
@@ -245,6 +247,50 @@ def alone(desk):
         ok("T taps, and doesn't open the tuner", 60 <= bpm <= 135 and "metronome |" in m.at(), (said()[-5:], m.at()))
         ok("it's kept", soon(lambda: kept().get("click_beat", "").split()[0:1] == [f"{bpm:.0f}"]) and kept().get("click") == "on", kept())
         ok("and nothing started it anew", sum(x.startswith("sound") for x in said()) == 1 and "stop" not in said() and n == len(said()), said())
+        gone = lambda: subprocess.run(["pgrep", "-f", str(app.parent / "app-click")], capture_output=True).returncode == 1
+        # ---- the pedal: the owner's sounds, until its button is on
+        playing = lambda: re.search(r"plays ([^|]*)", m.at())[1]
+        foot = lambda bank, sw: (c.client.event_output(window.ProgramChangeEvent(channel=15, value=10 * bank + sw - 1), port=c.port), c.client.drain_output())
+        n, sounds = len(said()), []
+        for sw in (1, 4):
+            foot(2, sw)
+            time.sleep(1.0)
+            sounds.append(playing())
+        ok("the page open, SW1 and SW4 choose sounds, and the metronome doesn't notice", sounds[0] != sounds[1] and len(said()) == n, (sounds, said()[n:]))
+        desk.click(*PEDAL_BUTTON)
+        time.sleep(0.6)
+        desk.picture("alone-pedal")
+        for _ in range(5):
+            foot(2, 4)
+            time.sleep(0.5)
+        ok("its button on, SW4 taps", soon(lambda: 112 <= float(said()[-1].split()[1]) <= 125), said()[-5:])
+        bpm = float(said()[-1].split()[1])
+        n = len(said())
+        foot(2, 1)
+        ok("SW1 stops it", soon(gone), said()[-3:])
+        foot(2, 1)
+        ok("and starts it", soon(lambda: len(said()) > n and said()[-1].startswith(f"beat {bpm:.3f}")), said()[-3:])
+        ok("and the sound is the same", playing() == sounds[1], (sounds, playing()))
+        n = len(said())
+        desk.key("Escape")
+        ok("Escape closes the page", soon(lambda: "metronome |" not in m.at()), m.at())
+        foot(2, 1)
+        ok("and SW1 is the owner's sound again", soon(lambda: playing() == sounds[0]) and len(said()) == n, (playing(), said()[n:]))
+        desk.click(window.BAR["Learn"], 18)
+        time.sleep(1.0)
+        desk.picture("alone-learn")
+        desk.click(190, 331)  # Options
+        time.sleep(0.6)
+        desk.mouse.stdin.write("wheel 600 520 2000\n")
+        desk.mouse.stdin.flush()
+        desk.mouse.stdout.readline()
+        time.sleep(4.0)  # and the message has gone
+        desk.picture("alone-options")
+        desk.click(*METRONOME)
+        time.sleep(1.0)
+        desk.picture("alone-again")
+        foot(2, 4)
+        ok("open again, the button is off", soon(lambda: "metronome |" in m.at() and playing() == sounds[1]) and len(said()) == n, (m.at(), said()[n:]))
         # ---- a record takes the beat over
         press = lambda: (c.client.event_output(window.ProgramChangeEvent(channel=15, value=10 * LEARN), port=c.port), c.client.drain_output())
         press()  # the pedal's Learn bank, SW1: play
@@ -256,7 +302,6 @@ def alone(desk):
         ok("the record over, its own begin again, once", soon(lambda: said()[-1].startswith("beat")) and said()[-2] == "clear" and said()[-1].split()[1] == f"{bpm:.3f}", said()[-4:])
         m.p.terminate()
         ok("it ends", m.ends(12) == 0)
-        gone = lambda: subprocess.run(["pgrep", "-f", str(app.parent / "app-click")], capture_output=True).returncode == 1
         ok("and the click's process with it", soon(gone))
         time.sleep(0.5)
         ok("nothing is left", not window.left(c), window.left(c))
@@ -265,6 +310,8 @@ def alone(desk):
 
 
 LEARN = 9  # the bank with Practice's switches
+METRONOME = (161, 592)
+PEDAL_BUTTON = (770, 530)
 
 
 def main():

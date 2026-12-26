@@ -1,6 +1,6 @@
 """Today's Python, in rehearse.py's made-up home: it writes a week of state with its own code, reads it all, or adds a little more.
 
-    python rehearse_python.py write|read|more REPO      (HOME and the rest of the environment are rehearse.py's)
+    python rehearse_python.py write|read|more|install REPO      (HOME and the rest of the environment are rehearse.py's)
 
 `read` prints what it sees as one line of JSON.
 """
@@ -126,4 +126,9 @@ def more():
     minigames.Store().record("hunt", {"game": "hunt", "score": 5000, "hits": 20, "wrong": 0}, "2026-01-09T10:00:00")
 
 
-{"write": write, "read": read, "more": more}[WHAT]()
+def launcher():
+    from guitarmood import install
+    install.install()
+
+
+{"write": write, "read": read, "more": more, "install": launcher}[WHAT]()

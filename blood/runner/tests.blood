@@ -36,8 +36,16 @@ test "a router starts from what the rig plays" {
     let s = Standing {}
     s.adopted("{\"fx\": {\"preset\": 7, \"lead\": true, \"params\": {\"delay.on\": true, \"mod.on\": false}}}")
     assert s.lines() == "played pc 0 7;cc 11 110 127;cc 11 40 127;cc 11 20 0\n"
+    // it was told all it needs by the router before this one
+    assert joined("{\"fx\": {\"preset\": 7, \"params\": {}}, \"Tuner Mute\": true}") == "played pc 0 7;cc 11 110 0;cc 11 40 0;cc 11 20 0\ntuner on\n"
+    // one that has just started wasn't, until the router says so; and one that crashed is told by whichever router is there then
     s.fresh()
+    assert s.lines() == "begin\nstart\n"
+    s.heard("status told", [])
     assert s.lines() == "begin\n"
+    s.heard("status links 1 0", [])
+    assert s.lines() == "begin\nstart\n"
+    s.heard("status told", [])
     // SW6 twice is as before, once isn't
     s.heard("event 0,1|pc 0 3", [])
     s.heard("event 0,6|cc 0 20 127", [])

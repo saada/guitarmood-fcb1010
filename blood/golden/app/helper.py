@@ -68,6 +68,8 @@ class Laptop(life.Case):
             (self.dir / h).touch()
         if "fretwise" in have:
             (self.dir / FRETWISE).mkdir(parents=True)
+        (self.dir / "Music/fcb-rig/rigd").mkdir(parents=True, exist_ok=True)
+        (self.dir / "Music/fcb-rig/rigd/state.json").write_text('{"pid": 1, "plugins": {}}')  # it's up
         self.env |= {"PATH": f"{self.dir}/bin", "XDG_RUNTIME_DIR": str(window.RUN), "WAYLAND_DISPLAY": str(window.DISPLAY), "RIG_HOST": "rigd"}
         self.host = SequencerClient(self.rig)
         self.hears = self.host.create_port("FCB", PortCaps.WRITE | PortCaps.SUBS_WRITE)

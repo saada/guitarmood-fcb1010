@@ -2,7 +2,7 @@
 namespace rigwork
 
 /// The banks' titles (rig.py BANK_NAMES).
-const TITLES: [str; 8] = ["Dream Theater", "Maiden", "80s", "80s Clean", "Variety", "Modern", "80s Leads", "Legends"]
+pub const TITLES: [str; 8] = ["Dream Theater", "Maiden", "80s", "80s Clean", "Variety", "Modern", "80s Leads", "Legends"]
 
 priv fn read(path: str) -> pyjson.Json needs { std.sys.Fs } { pyjson.Json.read(std.sys.Fs.read_text(path) ?? "") ?? pyjson.Json.of_object() }
 

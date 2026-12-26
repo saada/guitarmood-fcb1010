@@ -75,18 +75,39 @@ fn Journal.heard(mut j: Journal, events: Vec<Event>) {
     }
 }
 
-/// Everything again for a rig that has just started: its preset, scene, song, switches and knobs, the volume and the tuner's mute.
-pub fn Translator.again(t: Translator) -> Vec<Event> {
+/// Everything a rig that has just started has to be told, in order: the one list, for the first start and after every crash.
+/// Not here is only what its own config has already: the presets themselves, and their levels.
+pub fn Translator.again(mut t: Translator) -> Vec<Event> {
     let out: Vec<Event> = []
+    // SW10's mute first: nothing after it may be heard
     if t.tuning { out.push(.Cc { ch: 0, cc: TUNER_MUTE_CC, value: 127 }) }
+    // the guitar in the hand: its match and its gate, then what EXP A does for it, as the pedal stands
+    append(mut out, t.layout.guitar.clone())
+    append(mut out, t.whammy.stands())
+    if t.pitch is .None { t.pitch = t.layout.pitch }
+    if t.pitch is .Some(st) {
+        out.push(.Pitch(st))
+        t.pitch_due = true
+    }
+    // the presets, every controller, the switches and the knobs
     append(mut out, t.journal.programs.clone())
-    append(mut out, t.journal.set.clone())
+    for e in t.journal.set { if !t.layout.is_guitars(e) { out.push(e.clone()) } }
     for cc in t.journal.turned { out.push(.Cc { ch: 0, cc, value: 127 }) }
     for k in t.journal.knobs { if k.pc == t.heavy_pc { append(mut out, k.events.clone()) } }
     if t.heavy_pc is .Some(pc) {
         if t.layout.presets.lookup(pc) is .Some(p) { if p.legacy.is_none() { append(mut out, t.effects.standing()) } }
     }
+    // the song's echo time and harmony, and EXP B
     append(mut out, if t.song_pc is .Some(pc) { t.layout.after_preset(pc) } else { t.layout.first_song() })
     if t.volume.value != MAX14.to_u64() { out.push(.Cc14 { ch: 0, cc: VOLUME_CC, value: t.volume.value }) }
     out
+}
+
+/// The host's state file says where its pitch shift is. Until it's where it was told to be, that's from before.
+pub fn Translator.saw_pitch(mut t: Translator, st: i64) {
+    if t.pitch_due {
+        if t.pitch == .Some(st) { t.pitch_due = false }
+        return
+    }
+    t.pitch = .Some(st)
 }

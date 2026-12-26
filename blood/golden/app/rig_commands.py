@@ -135,6 +135,13 @@ CASES = {
     "down-blood-between": (["down"], HOSTED | {"unit": "activating"}),
     "down-blood-nothing": (["down"], HOSTED | {"unit": "failed"}),
     "down-qtractor": (["down"], {"files": {"host": "qtractor\n"}, "running": "qtractor"}),
+    "map": (["map"], {}),
+    "record": (["record"], {"running": "rigd"}),
+    "record-nothing": (["record"], {}),
+    "record-qtractor": (["record"], {"files": {"host": "qtractor\n"}, "running": "qtractor"}),
+    "stop": (["stop"], {"running": "rigd", "files": {"a.wav": "1", "c.wav": "2", "b.wav": "3", "notes.txt": "4"}}),
+    "stop-no-takes": (["stop"], {"running": "rigd"}),
+    "stop-nothing": (["stop"], {}),
     "host": (["host"], {}),
     "host-file": (["host"], {"files": {"host": "qtractor\n"}}),
     "host-env": (["host"], {"files": {"host": "qtractor\n"}, "env": {"RIG_HOST": "blood"}}),
@@ -233,6 +240,8 @@ def fresh(case):
         f = home / "Music/fcb-rig" / name
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text)
+        if name.endswith(".wav"):
+            os.utime(f, (1e9 + int(text), 1e9 + int(text)))
     if case.get("blood"):
         (repo / "rig-host/target/blood").mkdir(parents=True)
         shutil.copy(stand / "sleeper/rust/rigd", repo / "rig-host/target/blood/rigd")

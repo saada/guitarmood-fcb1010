@@ -292,7 +292,7 @@ test "a phone's press goes the way of the screen's button, with Takes, Film and 
 test "an upload from the phone keeps its question: the check's no is the phone's to answer" {
     let s = provide { std.sys.Host } { window_with_phone()? }
     assert by_phone(mut s, 2, "take_upload", "a").contains("Sign in to YouTube")
-    let _ = s.tell(.Takes, spoke("account|", "{\"said\": \"Signed in: Example\"}"))
+    let _ = s.tell(.Takes, spoke("youtube status", "Signed in: Example"))
     let view = "{\"view\": {\"dir\": \"$TAKE_ONE\", \"short\": \"/s.mp4\", \"qc\": {\"ok\": false, \"problems\": [\"no hook\"]}}}"
     // the file is read first, and the phone waits for it
     assert by_phone(mut s, 2, "take_upload", "a") == "upload $TAKE_ONE"

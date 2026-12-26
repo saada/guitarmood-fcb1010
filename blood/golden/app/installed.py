@@ -79,6 +79,58 @@ for name, text in {"no Hyprland": None, "rules of their own": "-- mine\no.bind(1
             line = next(x for x in (homes[1] / ENTRY).read_text().splitlines() if x.startswith("Exec="))
             ok(f"{name}: the launcher starts this program", line == f'Exec=omarchy-launch-or-focus "^guitarmood$" "{OWN} window rig=1 repo={REPO} guard={OWN}-guard"', line)
 
+# the way back to the Python program is today's own entry, word for word
+(BIN / "uv").write_text("#!/bin/sh\n")
+(BIN / "uv").chmod(0o755)
+back = [SCRATCH / "back-python", SCRATCH / "back-blood"]
+for h in back:
+    h.mkdir()
+python(back[0], "install.install()")
+blood(back[1], "install")
+new = (back[1] / ENTRY).read_text()
+r = blood(back[1], "install", "--python")
+ok("back to the Python launcher with one command", r[0] == 0 and (back[1] / ENTRY).read_text() == (back[0] / ENTRY).read_text() and "uv run --project" in (back[1] / ENTRY).read_text(), r)
+ok("and to this one again", blood(back[1], "install")[0] == 0 and (back[1] / ENTRY).read_text() == new)
+
+# what the installed window shows of the board: the same as Python's board.py on the same rigs/
+said = """
+import json
+from guitarmood import board, covers
+from guitarmood.board import fx
+import fcb_router as pm
+b = board.Board()
+row = lambda sws: [{"sw": s.sw, "kind": s.kind, "key": s.key, "label": s.label, "detail": s.detail} for _, s in sorted(sws.items())]
+known, out = covers.albums(), []
+for pc, rig in b.rigs.items():
+    f = b.fx[pc]
+    out.append({"pc": pc, "acoustic": rig.get("scene") == "acoustic", "boost": b.block_default(pc, "boost"), "drive": b.block_default(pc, "drive"),
+        "rhythm": f["scenes"][0], "lead": f["scenes"][1], "lead_pedal": bool(f.get("boost")), "legacy": f.get("legacy"), "boost_label": b.block_label(pc, "boost"),
+        "drive_label": b.block_label(pc, "drive"), "cover": f"cover:{rig['name']}" if rig["name"] in known else "", "reference": rig.get("reference", ""), "vibe": b.vibe.get(pc)})
+p = fx.params()
+print(json.dumps({"start_bank": b.start_bank, "start_pc": b.start_pc, "cc_delay": p["delay.on"]["cc"], "cc_mod": p["mod.on"]["cc"],
+    "volume_db": [pm.volume_db(v) for v in range(128)], "travel": [pm.volume_travel(v) for v in range(128)], "presets": out,
+    "banks": [{"number": n, "title": x.title, "scenes": x.kind == "scenes", **{k: x.presets.get(k) for k in ("heavy", "clean", "harmony", "acoustic")},
+               "switches": row(x.switches), "subtitle": x.subtitle, "name": x.name, "tagline": x.tagline, "tempo": str(x.song.get("tempo_bpm") or ""),
+               "scale_note": x.song.get("harmony_scale_note", ""), "scale": x.song.get("harmony_scale", "")} for n, x in b.banks.items()],
+    "songs": [{"pc": pc, "bank": bk, "sw": sw, "switches": row(b.switches(bk, pc)), "settings": pc in b.settings} for pc, (bk, sw) in b.song_pc.items()]}))
+"""
+(SCRATCH / "board.py").write_text(f"import sys; sys.path[:0] = [{str(REPO)!r}, {str(REPO / 'guitarmood/src')!r}]\n" + said)
+home = SCRATCH / "board"
+(home / ".cache").mkdir(parents=True)
+if os.environ.get("HOME_REAL"):
+    shutil.copytree(Path(os.environ["HOME_REAL"]) / ".cache/tone3000-rig", home / ".cache/tone3000-rig", copy_function=os.symlink)  # captures, only read
+r = subprocess.run([sys.executable, SCRATCH / "board.py"], env=env(home), capture_output=True, text=True)
+p, b = json.loads(r.stdout or "{}"), blood(home, "rig", "board")
+b = json.loads(b[1]) if b[0] == 0 else {"said": b[2]}
+bare = lambda x: {k: bare(v) for k, v in x.items() if v is not None} if isinstance(x, dict) else [bare(v) for v in x] if isinstance(x, list) else round(x, 9) if isinstance(x, float) else x
+for k in p or ["board"]:
+    a, c = bare(p.get(k)), bare(b.get(k))
+    if isinstance(a, list) and isinstance(c, list) and len(a) == len(c) and a and isinstance(a[0], dict):
+        key = "pc" if "pc" in a[0] else "number"
+        a, c = ({x[key]: x for x in y} for y in (a, c))
+        a, c = ({i: x for i, x in a.items() if c.get(i) != x}, {i: x for i, x in c.items() if a.get(i) != x})
+    ok(f"the board's {k}", p and a == c, (a, c, b.get("said"), r.stderr[-300:]))
+
 home = SCRATCH / "refused"
 home.mkdir()
 Path(f"{OWN}-guard").unlink()

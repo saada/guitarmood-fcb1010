@@ -8,6 +8,7 @@ systemd are window.py's stand-ins, the display is private, the sound goes nowher
 """
 
 import json
+import shlex
 import subprocess
 import sys
 import time
@@ -101,7 +102,7 @@ def python_app(c, panel):
 
 def blood(c, *args, part=""):
     r = subprocess.run([APP + part, *map(str, args)], env=c.env | {"SHORTS_NO_WORKER": "1"}, cwd=c.dir, capture_output=True, text=True, timeout=60)
-    out = json.loads(r.stdout.splitlines()[-1]) if r.stdout.strip() else {}
+    out = json.loads(r.stdout.splitlines()[-1]) if r.stdout.lstrip()[:1] == "{" else {}
     ok(f"guitarmood {' '.join(map(str, args[:1]))} {str(args[-1])[:40]}", r.returncode == 0 and not (isinstance(out, dict) and out.get("error")), r.stderr[-300:] + r.stdout[:300])
     return out
 
@@ -193,6 +194,33 @@ def shown(desk, c):
         ears.close()
 
 
+LAUNCHER = [".local/share/applications/guitarmood.desktop", ".local/share/icons/hicolor/scalable/apps/guitarmood.svg", ".config/hypr/hyprland.lua"]
+
+
+def launcher(c):
+    return {f: (c.dir / f).read_bytes() if (c.dir / f).exists() else None for f in LAUNCHER}
+
+
+def switched(desk, c, python_entry):
+    """`install`, and the window opened by the launcher's own entry on the made-up home."""
+    blood(c, "install")
+    now = launcher(c)
+    line = shlex.split(next(x[5:] for x in now[LAUNCHER[0]].decode().splitlines() if x.startswith("Exec=")))
+    ok("install: the launcher starts Blood", APP in line[-1] and now != python_entry, line)
+    m = Mood.__new__(Mood)
+    m.desk, m.log, m.began = desk, SCRATCH / "rehearse-installed.log", time.monotonic()
+    env = window.clean(WAYLAND_DISPLAY=str(window.DISPLAY)) | c.env | {"XDG_RUNTIME_DIR": str(window.RUN), "GUITARMOOD_SYS": f"{c.dir}/sys"}
+    # the words after the entry's are our own ports: the real names are the owner's pedal and rig
+    m.p = subprocess.Popen([*shlex.split(line[-1]), f"own={c.own}", f"pedal={c.pedal}", f"client={c.rig}", "log=1"], env=env, cwd=c.dir, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=open(m.log, "w"), start_new_session=True)
+    ok("the launcher's entry opens the board, with the rig", m.until("at play | bank ", 8) and m.until("rig live", 25), m.at())
+    desk.picture("rehearse-installed")
+    trap = (c.dir / "trap").read_text() if (c.dir / "trap").exists() else ""
+    ok("and no Python runs for it", "python" not in trap and "uv" not in trap, trap)
+    desk.tell("[app_id=guitarmood] kill")
+    ok("and it closes", m.ends(15) == 0)
+
+
 def main():
     global REPO
     was = window.session()
@@ -204,10 +232,15 @@ def main():
             REPO.mkdir()
             tar = subprocess.run(["git", "-C", str(BLOOD.parent), "archive", "HEAD", "--", ".", ":!experiments", ":!blood", ":!docs"], capture_output=True, check=True).stdout
             subprocess.run(["tar", "-x", "-C", str(REPO)], input=tar, check=True)
+            window.laptop(c)
             c.env |= {"RIG_REPO": str(REPO), "RIG_QUANTUM": "128", "SHORTS_CAPTURE": f"{sys.executable} {window.HERE}/recorder.py {c.dir}/recorded"}
-            (c.dir / ".config/guitarmood").mkdir(parents=True)
             gig_world.quiet_mpv(c.dir / "bin")
             music(c.dir)
+            (c.dir / ".config/hypr").mkdir(parents=True)
+            (c.dir / LAUNCHER[2]).write_text("-- made up\no.bind(1)\n")
+            half(c, "install")
+            python_entry = launcher(c)
+            ok("the Python's own launcher is there to start with", all(python_entry.values()))
             half(c, "write")
             python_app(c, "progress")
             zero, sees = files(c.dir), half(c, "read")
@@ -219,6 +252,8 @@ def main():
             ok("and the same bests", {s["id"]: [s["best_clean"], s["best_score"]] for s in told["sections"]} == sees["bests"], sees["bests"])
             hers = blood(c, "rigwork", c.dir, REPO, "guitars")
             ok("it has the guitar and its level", "made-up-guitar" in json.dumps(hers) and "-1.5" in json.dumps(hers), str(hers)[:300])
+            switched(desk, c, python_entry)
+            compare("install, and Blood opened from the launcher", zero, files(c.dir), {})
             shown(desk, c)
 
             # Blood adds: a Section, another guitar, a kept Take, a pass and a step of the plan
@@ -233,6 +268,8 @@ def main():
             compare("Blood adds", one, two, {f"{kept}/take.json": (".keeper",), "/keeper": ("",), "guitars/active": ("",), "practice-state.json": (".speeds", ".latency", ".trainer"), "practice-plan.json": (".step", ".acc", ".since", ".saved_at", ".log", ".up", ".wraps", ".take", ".drilled", ".state", ".ended"), "shorts/section.json": ("",)})
 
             # the way back
+            blood(c, "install", "--python")
+            ok("install --python: the launcher's files are the Python's again, byte for byte", launcher(c) == python_entry, launcher(c))
             for panel in ("", "progress", "history"):
                 python_app(c, panel)
             compare("the Python opens it again", two, files(c.dir), {})

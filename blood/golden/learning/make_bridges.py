@@ -89,11 +89,14 @@ def metronome_case(seed):
             x = self.where + (clock.t - self.since) * self.speed
             a, b = self.now["a"], self.now["b"]
             early = 0.2 * self.speed  # mpv says it's back before the loop's end is heard
+            if seed >= 6 and not self.gig:  # and stands there until the new round is heard, as the real one does
+                x = a + (x - a) % (b - a)
+                return a if x >= b - early else x
             return x if self.gig or x < b - early else a - early + (x - (b - early)) % (b - a) + early
 
         def position(self):
             if clock.t not in self.jitter:
-                self.jitter[clock.t] = None if r.random() < 0.01 else self.line() + (0 if self.paused else r.choice((0, 0, r.gauss(0, 0.003))))
+                self.jitter[clock.t] = None if r.random() < 0.01 else self.line() + (0 if self.paused or (seed >= 6 and self.line() == self.now["a"]) else r.choice((0, 0, r.gauss(0, 0.003))))
             return self.jitter[clock.t]
 
     owners = [Owner("learn", False), Owner("gig", True)]
@@ -349,7 +352,7 @@ BROKEN = (("cut short", '{"id": "song", "state": "wai'), ("empty", ""), ("a job 
 
 
 def build():
-    return json.dumps({"broken": [broken_case(*x) for x in BROKEN], "session": [session_case(k) for k in range(5)], "lags": [[s / 100, mb.position_lag(s / 100)] for s in range(40, 135, 3)], "metronome": [metronome_case(k) for k in range(6)]}, separators=(",", ":")) + "\n"
+    return json.dumps({"broken": [broken_case(*x) for x in BROKEN], "session": [session_case(k) for k in range(5)], "lags": [[s / 100, mb.position_lag(s / 100)] for s in range(40, 135, 3)], "metronome": [metronome_case(k) for k in range(12)]}, separators=(",", ":")) + "\n"
 
 
 if __name__ == "__main__":

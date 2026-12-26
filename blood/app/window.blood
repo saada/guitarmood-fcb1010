@@ -122,6 +122,8 @@ priv fn App.news(mut a: App, n: runner.News) -> bool {
             a.s.router_up = up
             a.s.here.router_up = up
             a.s.here.router_why = why.clone()
+            // a new one knows nothing of what the last one was told
+            if up && a.s.rooms.learn.under_foot().is_some() { a.asks.push(.Runner { ask: .Router("taps on") }) }
         }
         .Router(line) => for w in a.s.router_said(line) { a.asks.push(w.clone()) },
         .Line { id, text } => for w in a.s.kept(id, { key => .Line { key: key.clone(), text: text.clone() } }) { a.asks.push(w.clone()) },
@@ -232,6 +234,16 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
             return 1
         } }
         s.look()
+    } else if o.repo != "" {
+        // the checkout's own. One that can't be read is said on the board's page, and the window opens all the same
+        let whole = std.sys.Fs.resolve(o.repo) ?? o.repo.clone()
+        match try own_desk(presets.cli.Places { rigs: "$whole/rigs", home: std.sys.Env.var("HOME") ?? "" }) {
+            .Ok(d) => {
+                s.here.desk = .Some(move d)
+                s.look()
+            }
+            .Err(Broken { what }) => { s.no_board = what.clone() }
+        }
     }
     if o.made_up { s.made_up() }
     let home = std.sys.Env.var("HOME") ?? ""

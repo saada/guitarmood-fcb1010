@@ -29,7 +29,7 @@ pub struct LearnRoom {
     rig_pitch: i64 = 0
     ears: str = "", hears: u64 = 0, live_kept: str = ""
     judge: Option<learning.live_screen.State> = .None
-    click: Option<learning.metronome.State> = .None, clicks: u64 = 0, click_page: bool = false, click_more: bool = false, click_now: f64 = 0.0
+    click: Option<learning.metronome.State> = .None, clicks: u64 = 0, click_page: bool = false, click_more: bool = false, click_pedal: bool = false, click_now: f64 = 0.0
     /// Each sound's line for the clicker, once its files are written.
     sounds: Map<str, str> = Map.new()
     cues: bool = true
@@ -364,7 +364,25 @@ priv fn LearnRoom.metronome(r: LearnRoom) -> Option<screens.pages.Metronome> {
     let bpm = 0.0
     if r.look is .Some(l) { bpm = l.bpm * (l.coach.speed ?? 1.0) }
     if r.over is .Some(o) && o.grid is .Some(g) && r.at is .Some(p) { bpm = listen.bpm_at(g.beats, p.pos ?? o.first, p.speed) }
-    .Some(screens.pages.Metronome { m, bpm, more: r.click_more, now: r.click_now })
+    .Some(screens.pages.Metronome { m, bpm, more: r.click_more, now: r.click_now, pedal: r.click_pedal })
+}
+
+/// SW1 and SW4 are the metronome's from here, or the owner's sounds again.
+pub fn LearnRoom.borrow(mut r: LearnRoom, yes: bool) -> Vec<Act> {
+    if r.click_pedal == yes { return [] }
+    r.click_pedal = yes
+    [.Router(if yes { "taps on" } else { "taps off" })]
+}
+
+/// While they're the metronome's: whether it goes.
+pub fn LearnRoom.under_foot(r: LearnRoom) -> Option<bool> { if r.click_pedal && r.click is .Some(s) { .Some(s.going()) } else { .None } }
+
+/// The router's line of a press on them.
+pub fn LearnRoom.stepped_on(mut r: LearnRoom, line: str, here: Here) -> Vec<Act> {
+    if !r.click_pedal { return [] }
+    if line.contains("metronome press tap") { return r.clicked(.Turn(.Tap), here.now, here) }
+    if line.contains("metronome press start") { return r.clicked(.Toggle, here.now, here) }
+    []
 }
 
 /// Its page is up and something on it moves.
@@ -561,6 +579,10 @@ pub fn LearnRoom.on_plan(mut r: LearnRoom, move m: screens.learn.PlanMsg, here: 
 
 pub fn LearnRoom.on_metronome(mut r: LearnRoom, a: screens.pages.Ask, here: Here) -> Vec<Act> {
     if a is .Close { return [.Go(.Back)] }
+    if a is .ClickPedal {
+        if !here.rig { return [.Say("The pedal needs the rig: start it first")] }
+        return r.borrow(!r.click_pedal)
+    }
     if a is .ClickMore { r.click_more = !r.click_more }
     if a is .Click && !here.rig && !r.pretends(here) { return [.Say("The metronome plays through the rig: start it first")] }
     if screens.pages.metronome_msg(a) is .Some(m) { r.clicked(m, here.now, here) } else { [] }

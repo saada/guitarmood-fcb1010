@@ -143,19 +143,18 @@ The port copies the old behavior unless a line here says otherwise. The old code
 ## `metronome_bridge.py`, the click beside a record
 
 One cause for the first two: `Follower` doesn't know that a hit is sent earlier than its beat, by how far mpv's position runs behind what's heard
-(`position_lag`: 15 ms at 100 %, 50 ms at 50 %). They are in today's app. Counted on a made-up player over five minutes (experiments D141):
-`blood run learning.bench.main -- clicks python` from `blood/` shows them, and `-- clicks` shows Blood's answer.
+(`position_lag`: 15 ms at 100 %, 50 ms at 50 %). #159 fixed all but the dropouts in today's app. Counted on a made-up player over five minutes (experiments D141):
+`blood run learning.bench.main -- clicks python` from `blood/` shows what's left of them, and `-- clicks` shows Blood's answer.
 
 | Where | What the owner hears, and how to see it | How often | The port |
 |---|---|---|---|
-| `Follower._forget` | A beat clicks twice, about 13 ms apart, like a flam. Metronome on, and change the speed (SW2, SW3) just as a beat sounds: it counts as not struck yet and is asked for again | 12 of 59 changes of speed | Differs on purpose: the lag is taken off first (`learning.metronome`, `Follower.behind`) |
-| `Follower.poll`, `reach` | One click comes up to 32 ms late just after a change of speed, or after the loop goes round, at 60 % and under. It looks 37 ms ahead there, less than the 36 to 50 ms a click has to be early | Some loops at 60 % | Differs on purpose: it looks ahead by the lag too |
-| `Follower.poll`, a loop | The first click of the count-in is missing each time round, when the loop starts right on a beat, as a loop of whole bars does. mpv stands at the loop's start for the last 0.2 s of a round, which is taken for a pause: the click is taken back. Loop bars with the metronome on and count: "2, 3, 4" | Beside a real mpv 3 of 4 rounds, and 23 ms late in the fourth (D142) | Differs on purpose: the next round's first beats are asked for before the loop ends, and that standing still is no pause |
+| `Follower._forget` | A beat clicks twice, about 13 ms apart, like a flam. Metronome on, and change the speed (SW2, SW3) just as a beat sounds: it counts as not struck yet and is asked for again | 12 of 59 changes of speed | Fixed in both: Blood first, and the Python in #159 (D144) |
+| `Follower.poll`, `reach` | One click comes up to 32 ms late just after a change of speed, or after the loop goes round, at 60 % and under. It looks 37 ms ahead there, less than the 36 to 50 ms a click has to be early | Some loops at 60 % | Fixed in both: Blood first, and the Python in #159 (D144) |
+| `Follower.poll`, a loop | The first click of the count-in is missing each time round, when the loop starts right on a beat, as a loop of whole bars does. mpv stands at the loop's start for the last 0.2 s of a round, which is taken for a pause: the click is taken back. Loop bars with the metronome on and count: "2, 3, 4" | Beside a real mpv 3 of 4 rounds, and 23 ms late in the fourth (D142) | Fixed in both: Blood first, and the Python in #159 (D144) |
 | `SongClock`, 10 s of polls | After an audio dropout the clicks stay up to 41 ms off the record for about 5 s, until half the polls are new ones. Heard when the laptop is busy | 183 clicks over 10 ms off after 14 made-up dropouts, 8 in Blood; seen beside mpv under load too (D142) | Differs on purpose for the metronome: six polls running on one side start the line anew. The live judge has the same clock and still does as the Python |
-| `Metronome`, as it starts | The first ten clicks or so are up to 10 ms early: mpv stands at the start there too, and those polls count. Heard against a record with a sharp beat | Once in the one run beside mpv (D142) | Differs on purpose: only polls of a player that moves count |
+| `Metronome`, as it starts | The first ten clicks or so are up to 10 ms early: mpv stands at the start there too, and those polls count. Heard against a record with a sharp beat | Once in the one run beside mpv (D142) | Fixed in both: Blood first, and the Python in #159 (D144) |
 
-The missing first click and the slow return after a dropout are the ones to notice. The repair in Python is the same lines in `Follower` and
-`Metronome._tick`, with `position_lag` handed to the follower.
+The slow return after a dropout is the one that's left in Python.
 
 ## `rigsim.py`
 
@@ -185,9 +184,12 @@ The missing first click and the slow return after a dropout are the ones to noti
 
 - **A rig that crashes comes back without its echo, harmony, scene and switches until the next press** (read, and shown by
   golden/app/effects.py: Python sends it only the whammy's rest). **Better on purpose in Blood**: `router/journal.blood` keeps what makes
-  the rig sound as it does, and tells a rig that's back once rigd's state file names the new process: the preset, SW6 to SW10 as they
-  stood, stored knobs, the song's echo and harmony, EXP B's volume and the tuner's mute. After `up`, without a crash, nothing more is sent
-  than before. Not kept: knobs stored on presets other than the one playing, which come from the preset files at the next `up`.
+  the rig sound as it does, and tells a rig that has started once rigd's state file names the new process: the tuner's mute, the match and
+  gate of the guitar in the hand, EXP A's job with the bar as it stands, the pitch shift, the preset, SW6 to SW10 as they stood, stored knobs,
+  the song's echo and harmony, and EXP B's volume. It's one list (`Translator.again`), also for the first start, and nothing is sent to a rig
+  that isn't up yet: a switch pressed then goes into the list. Not kept: knobs stored on presets other than the one playing, which come from the preset files at the next `up`.
+- **The helper sends the first song's echo and harmony whenever it starts**, also when systemd starts it again beside a rig that has played on
+  (read). In Blood a file beside rigd's state, `told`, names the rig that was told: that one hears only the guitar's match and the bar at rest.
 
 - **The phone page shows a folder of the laptop** (`remote.py`, the state's `text`). Without a Section, Practice says "no Section yet
   (/home/…/section.json)", and the phone gets it whole. **The Blood window leaves the file out**, on the phone and on its own screen.
