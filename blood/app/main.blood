@@ -48,6 +48,7 @@ priv fn new_name(word: str) -> str {
 priv fn rig(args: Vec<str>) -> u8 needs { std.sys.Host, router.alsa.Alsa } {
     if !args.is_empty() && args[0] == "session" { return session(args.slice(1, args.len())) }
     if !args.is_empty() && args[0] == "helper" { return helper_command(args.slice(1, args.len())) }
+    if !args.is_empty() && args[0] == "take" { return take_command(args) }
     if !args.is_empty() && is_rig_command(args[0]) { return rig_command(args) }
     if !args.is_empty() && is_pedal_command(args[0]) { return pedal_command(args) }
     if args.len() < 3 && !args.is_empty() && args[0] == "layout" || args.contains("--songs") || args.contains("--tails") || args.contains("--guitars") { return layout(args) }

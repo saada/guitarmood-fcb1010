@@ -1,0 +1,112 @@
+/// `guitarmood rig take DIR SECONDS [count-in]`: one Take's song and sound (`practice.py`'s `_record`). The Film program calls it with the
+/// Take's folder, whose take.json already names the Section, beside the cameras.
+namespace app
+
+/// How long the host's files may take to stop growing.
+const FILES_NS: u64 = 3_000_000_000
+
+/// The song plays once from the cue to the Section's end, into the headphones and the host's Record Print, while the host records.
+/// The host's new WAVs are then in the Take too, as links. 0 when it played to the end, 1 when it couldn't. SIGINT ends it early, with what there is.
+priv fn Place.take(r: Place, dir: str, count_in: bool) needs { std.sys.Host } fails { Broken } {
+    // nothing is linked, recorded or played unless a host is there to record it
+    if r.port().is_none() { fail Broken { what: "${r.host.name()} is not running — `guitarmood rig up`" } }
+    let signals = std.sys.Signals.open([.Int, .Term]) catch { _ => fail Broken { what: "no way to hear when to stop" } }
+    defer signals.close() ?? ()
+    let shorts = "${r.p.home}/Music/fcb-rig/shorts"
+    let socket = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"}/fcb-take.sock"
+    let since: i64 = 0
+    let why = ""
+    try {
+        let info = learning.json.parse(std.sys.Fs.read_text("$dir/take.json")?)?
+        let own = "$dir/.section.json"
+        std.sys.Fs.write(own, std.bytes.of_str(if info.get("section") is .Some(x) { x.dumps() } else { "{}" }))?
+        defer std.sys.Fs.remove(own) ?? ()
+        let s = learning.sections.load(own)?
+        let state = learning.practice_state.load("$shorts/section.json")
+        // a Take is played over the song itself, whatever Practice plays
+        let gain = learning.player.known_gain(state, s, s.record) ?? learning.mpv.measure(s.record, s.cue, s.end)?
+        let what = learning.player.Playback { record: s.record.clone(), cue: s.cue, end: s.end, gain_db: gain, looped: false, paused: true }
+        if count_in { if click_in(s, gain, "$shorts/section.json") is .Some(c) { what.click = .Some(c.clone()) } }
+        let m = learning.mpv.start(what, learning.player.jack(OUTPUT, std.text.parse_u64(r.quantum) ?? 512), socket, learning.player.STRETCH)?
+        let ins = r.host.record_print_in()
+        if !(linked("Practice:out_0", ins.0) && linked("Practice:out_1", ins.1)) { std.sys.Stdio.eprintln("the song isn't reaching the Record Print") }
+        since = std.sys.Clock.wall().ns
+        try {
+            r.mmc(["06", "02"])?
+            m.pause(false)?
+            while m.alive() && std.sys.Signals.try_recv(signals)?.is_none() { std.time.sleep(std.time.millis(20)) }
+        } catch {
+            Broken { what: w } => { why = w.clone() }
+            learning.mpv.NoPlayer { why: w } => { why = w.clone() }
+            _ => { why = "the Take stopped" }
+        }
+        learning.mpv.close(move m, socket)
+    } catch {
+        learning.mpv.NoPlayer { why } => fail Broken { what: why.clone() }
+        learning.sections.SectionError { message } => fail Broken { what: message.clone() }
+        std.sys.IoError { path, kind } => fail Broken { what: "$path: $kind" }
+        _ => fail Broken { what: "$dir/take.json can't be read" }
+    }
+    // a host that's gone wrote nothing whole
+    r.mmc(["01", "07"])?
+    if why != "" { fail Broken { what: why } }
+    r.gather(dir, since)
+}
+
+/// The count-in's click file, when the Section's beat is known and steady. Else its own run-in counts you in.
+priv fn click_in(s: learning.sections.Section, gain: f64, path: str) -> Option<str> needs { std.sys.Host } {
+    let grid = learning.grid.cached(s, learning.grid.folder_of(path)) ?? return .None
+    let state = learning.json.dict()
+    state.set("click", .Str("count-in"))
+    try {
+        let found = learning.player.Found { clicks: learning.files.beside(path, "clicks"), rate: learning.mpv.sample_rate(s.record)?, stems: [], metronome: false }
+        let c = learning.player.start(state, s, 1.0, gain, .Some(grid.clone()), found).click ?? return .None
+        learning.mpv.make_click(c, grid)?
+        .Some(c.path.clone())
+    } catch { _ => .None }
+}
+
+/// mpv's port wired to the host's, within 3 s. The host has made that link itself when it says so.
+priv fn linked(from: str, to: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let until = std.sys.Clock.now() + 3_000_000_000
+    loop {
+        let (code, _, err) = ran(["pw-link", from.clone(), to.clone()])
+        if code == 0 || err.contains("File exists") { return true }
+        if std.sys.Clock.now() > until || code == 127 { return false }
+        doze(100)
+    }
+}
+
+/// The host's WAVs from this Take, linked into its folder once they stop growing: they cost no second place on the disk.
+priv fn Place.gather(r: Place, dir: str, since: i64) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let until = std.sys.Clock.now() + FILES_NS
+    let last: Vec<(str, u64)> = []
+    loop {
+        let now: Vec<(str, u64)> = []
+        for e in std.sys.Fs.list(r.dir()) ?? [] {
+            if !e.name.ends_with(".wav") { continue }
+            if (try std.sys.Fs.stat("${r.dir()}/${e.name}")).ok() is .Some(s) { if s.modified.ns >= since - 1_000_000_000 { now.push((e.name.clone(), s.len)) } }
+        }
+        now.sort_by { a, b => a.0.cmp(b.0) }
+        let still = !now.is_empty() && now == last
+        last = now
+        if still || std.sys.Clock.now() > until { break }
+        doze(300)
+    }
+    for f in last { if ran(["ln", "${r.dir()}/${f.0}", dir.clone()]).0 != 0 { let _ = ran(["cp", "${r.dir()}/${f.0}", dir.clone()], 60_000_000_000) } }
+}
+
+/// The part of `guitarmood rig` that plays.
+fn take_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if args.len() < 3 || !args[1].starts_with("/") {
+        std.sys.Stdio.eprintln("guitarmood rig take DIR SECONDS [count-in]     (Film calls it)")
+        return 2
+    }
+    try {
+        place()?.take(args[1], args.slice(3, args.len()).contains("count-in"))?
+        0
+    } catch { Broken { what } => {
+        std.sys.Stdio.eprintln(what)
+        1
+    } }
+}

@@ -237,3 +237,27 @@ test "an empty screen's one button goes where its words say" {
         assert s.toast == ""
     }
 }
+
+test "the pedal's other three in FILM: SW2 takes Practice's own Take again, SW3 plays the last one, SW5 is the next Section" {
+    let h = Here { home: "/h", me: "/m", rig: true, quantum: 128, now: 10.0 }
+    let r = filming_now(h)
+    let press = "event 8,2|shorts press retake"
+    assert wants(r.hear(.Router(press.clone()), h)).contains("No Take to record again")
+    let _ = r.on(.Record { section: "lanterns-solo" }, h)
+    let _ = r.hear(.Line { key: "one1", text: "{\"session\": {\"name\": \"Lanterns\", \"takes\": [{\"take\": 4}]}}" }, h)
+    assert wants(r.hear(.Router("event 8,3|shorts press hear-last"), h)).contains("A Take is recording") && wants(r.hear(.Router("event 8,5|shorts press film-next"), h)).contains("Take 4 waits")
+    assert wants(r.hear(.Router(press.clone()), h)) == "write /w/.word redo"
+    // it starts again once the first is in the trash, and only once
+    assert wants(r.hear(.Ended { key: "one1", code: 0, err: "" }, h)).contains("keep one2 one lanterns-solo")
+    assert wants(r.hear(.Ended { key: "one2", code: 1, err: "" }, h)) == ""
+    let plays = r.hear(.Router("event 8,3|shorts press hear-last"), h)
+    assert plays.len() == 2 && plays[0] is .Shorts { action: "stop", .. } && plays[1] is .Keep { argv, .. } && argv.contains("hear-last") && argv.contains("--ao=jack") && argv.contains("PIPEWIRE_QUANTUM=128/48000")
+    assert r.hear(.Router("event 8,3|shorts press hear-last"), h)[0] is .End { key: "last take" }
+    let was = if r.page is .Some(p) { p.desk.section.clone() } else { "" }
+    let next = r.hear(.Router("event 8,5|shorts press film-next"), h)
+    let now = if r.page is .Some(p) { p.desk.section.clone() } else { "" }
+    assert next[next.len() - 1] is .Shorts { action: "select", arg } && arg == now && (now != was || r.library.len() == 1)
+    // a picture gets a window, and nothing sounds where there's no rig of ours
+    h.rig = false
+    assert player_of(h, "/a/short.mp4").contains("--force-window=immediate") && player_of(h, "/a/short.mp4").contains("--ao=null") && !player_of(h, "/a/x.wav").contains("--ao=jack")
+}

@@ -67,7 +67,7 @@ priv fn place_of(p: presets.cli.Places) -> Place needs { std.sys.Env, std.sys.Fs
 priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }
 
 /// Runs one to its end. A program that isn't there is code 127.
-priv fn ran(argv: Vec<str>, limit_ns: u64 = SHORT_NS, cwd: str = "", more: Vec<str> = []) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+fn ran(argv: Vec<str>, limit_ns: u64 = SHORT_NS, cwd: str = "", more: Vec<str> = []) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
     let c = std.sys.command(argv[0])
     c.args = argv.slice(1, argv.len())
     c.timeout_ns = limit_ns
@@ -92,7 +92,7 @@ priv fn process(name: str) -> Option<u64> needs { std.sys.Process, std.sys.Env }
 priv fn Place.pid(r: Place) -> Option<u64> needs { std.sys.Process, std.sys.Env } { process(r.host.process()) }
 
 /// The host's port on the ALSA sequencer, as aseqsend takes it.
-priv fn Place.port(r: Place) -> Option<str> needs { std.sys.Process, std.sys.Env } { port_named(r.host.name()) }
+fn Place.port(r: Place) -> Option<str> needs { std.sys.Process, std.sys.Env } { port_named(r.host.name()) }
 
 fn port_named(client: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
     for l in ran(["aconnect", "-l"]).1.split("\n") {
@@ -251,7 +251,7 @@ priv fn kind_of(pid: u64) -> str needs { std.sys.Fs } {
     if (std.path.parent(exe) ?? "").ends_with("/blood") { "Blood" } else { "Rust" }
 }
 
-priv fn doze(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+fn doze(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
 
 struct UpWays { helper: bool = true, python: Vec<str> = [] }
 
@@ -464,7 +464,7 @@ fn Place.greet(r: Place, what: str, port: str) needs { std.sys.Env, std.sys.Fs, 
 }
 
 /// MIDI Machine Control into the host's port: Qtractor's control bus, or rigd's.
-priv fn Place.mmc(r: Place, commands: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Broken } {
+fn Place.mmc(r: Place, commands: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Broken } {
     let port = r.port() ?? fail Broken { what: "${r.host.name()} is not running — `guitarmood rig up`" }
     for c in commands {
         let (code, _, err) = ran(["aseqsend", "-p", port.clone(), "F0", "7F", "7F", "06", c.clone(), "F7"])

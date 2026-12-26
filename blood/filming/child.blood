@@ -165,11 +165,11 @@ pub fn beside(argv: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails
     std.sys.spawn_io(bound(argv, "INT", false), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
 }
 
-/// SIGINT lets ffmpeg close its file; after 3 s it's killed. Whether it ended by itself.
-pub fn end(move child: std.sys.IoChild) -> bool needs { std.sys.Process } {
+/// SIGINT lets ffmpeg close its file; after `within_ns` it's killed. Whether it ended by itself.
+pub fn end(move child: std.sys.IoChild, within_ns: u64 = 3000000000) -> bool needs { std.sys.Process } {
     if (child.try_wait() ?? .None) is .None {
         let _ = signal(child.pid().to_u64(), SIGINT)
-        if (child.wait_within(3000000000) ?? .None) is .None {
+        if (child.wait_within(within_ns) ?? .None) is .None {
             child.abort()
             return false
         }

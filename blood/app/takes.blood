@@ -29,6 +29,20 @@ pub struct TakesRoom {
 /// `guitarmood youtube auth` or `status`: the tokens stay in that program.
 priv fn youtube(here: Here, word: str, limit_ms: u64) -> Act { .Run { key: "youtube $word", argv: [here.me.clone(), "youtube", word.clone()], folder: "", limit_ms } }
 
+/// The file, and the mpv that plays it (`takes_bridge.py`): a picture in a window of its own, the sound where the rig's goes. Without
+/// a rig of ours it's silent, as Studio's previews are.
+fn player_of(here: Here, file: str) -> Vec<str> {
+    let to = if here.rig { learning.player.jack(OUTPUT, here.quantum) } else { learning.player.Output { args: ["--ao=null"], env: [] } }
+    let out: Vec<str> = if file == "" { [] } else { [file.clone()] }
+    out.push("env")
+    for e in to.env { out.push(e.clone()) }
+    for a in ["mpv", "--no-config"] { out.push(a.clone()) }
+    let shows: Vec<str> = if file.ends_with(".mp4") { ["--force-window=immediate", "--keep-open=no", "--title=GuitarMood · Short"] } else { ["--no-video", "--no-terminal"] }
+    for a in shows { out.push(a.clone()) }
+    for a in to.args { out.push(a.clone()) }
+    out
+}
+
 priv fn TakesRoom.key(r: TakesRoom) -> str { "play${r.turn}" }
 
 priv fn TakesRoom.turned(mut r: TakesRoom, m: screens.film.TakesMsg, here: Here) -> Vec<Act> {
@@ -44,7 +58,7 @@ priv fn TakesRoom.turned(mut r: TakesRoom, m: screens.film.TakesMsg, here: Here)
 
 priv fn TakesRoom.play(mut r: TakesRoom, what: str, file: str, clear: bool, here: Here) -> Vec<Act> {
     r.turn += 1
-    let out: Vec<Act> = [hands_on(here, r.key(), "play", [file.clone()])]
+    let out: Vec<Act> = [hands_on(here, r.key(), "play", player_of(here, file))]
     for a in r.turned(.Do(.Playing { what: what.clone(), error: "", clear }), here) { out.push(a.clone()) }
     out
 }
