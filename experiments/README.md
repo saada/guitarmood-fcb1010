@@ -8127,3 +8127,13 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result, rebuilds:** one line of the same filter, median of three. Alone, optimized: Rust 0.09 s, Blood 0.17 s. rigd rebuilt and linked: Rust 14.4 s (9.9-20.0), Blood 15.9 s (8.9-17.5), because cargo recompiles all of rigd when a linked library changes. Check only: Blood's filter 0.03 s, all of rigd 0.53 s, which isn't like for like.
 - **Conclusion:** Blood is safe to try for audio math, and exact. Moving rigd one linked filter at a time won't bring faster rebuilds: that takes whole stages called per block, in a library rigd loads instead of links, so a change rebuilds only that library (0.19 s for this one).
 - **Not measured:** the live rig, JACK or PipeWire around the callback, 1024 frames for long enough to judge, and the loaded-library route inside rigd.
+
+## D127 — A tab whose sections are each a little off the record's tempo: In the Name of God
+
+(D125 and D126 are the Blood port's, on its branch.)
+
+- **Question:** the reader that laid As I Am on its record (D124) put In the Name of God's tab up to 2.6 s off in the first half. Why, and what fixes it?
+- **Hypothesis:** the file's tempos (72 to 218 BPM over 14 minutes) are each a little off the record's, and one offset and one scale for the whole song can't hold them.
+- **Method:** a Guitar Pro file from Ultimate Guitar, kept out of the repo. Each stretch of up to 16 bars was scored against the transcribed guitar over ±3 s and ±3 % of tempo. Then `_section_clocks`: pieces of up to 8 bars, each at its own steady tempo and starting where the last one ended (Viterbi over start and tempo, 95-105 %), used only when it finds more notes within 40 ms than bending every bar does.
+- **Result:** the best fits sat 1-3 % and up to 2.6 s away from the first placement. Notes found within 120 ms: 63 % before, 81 % after. Bars of one tempo now come out even (2.24-2.25 s through the verse). The bars ran a median 17 ms after the drums, by a different amount in each part, so the drums are read in stretches of 48 bars: bar lines within 25 ms of a drum hit went from 43 % to 51 %. As I Am comes out as before (73 %, offset -5.595 s).
+- **Not measured:** by ear or by playing; whether the fan-made tab is right note for note. The weakest stretches (around 1:04, 1:58, 2:24, 3:32 to 4:16, 5:15 and 11:06, 12 bars each) find 53-66 % of the notes, which can be the tab, the transcription or both.

@@ -569,3 +569,22 @@ def test_the_highway_draws_a_real_tab_on_its_own_strings_and_calls_it_no_guess(v
     r = hb.load_current(practice.SECTION)
     t = hw.tuning(r["tuning"])
     assert t["n"] == 7 and t["midi"] == list(tabs.OWNER)
+
+
+def test_a_file_whose_sections_are_each_a_little_off_tempo_is_laid_section_by_section():
+    """In the Name of God (D127): one tempo correction for the whole song left stretches 2 s off."""
+    rng = random.Random(7)
+    parts = [(0, 100.0, 1.02), (16, 120.0, 0.98), (32, 90.0, 1.015), (48, 110.0, 0.99)]
+    bars = [_riff(*[rng.choice((0, 1, 3, 5, 6, 8)) for _ in range(8)], tempo=next((t for a, t, _ in parts if a == i), None)) for i in range(64)]
+    tab = tabs.keep(_score([_track("Guitar", bars)], 64), 0)
+    tl = tabs.timeline(tab)
+    truth, t = [], 4.0
+    for i, b in enumerate(tl):
+        truth.append(t)
+        t += (b["s1"] - b["s0"]) * next(k for a, _, k in reversed(parts) if i >= a)
+    rec = [[truth[a["p"]] + (a["ts"] - tl[a["p"]]["s0"]) * next(k for s, _, k in reversed(parts) if a["p"] >= s) + rng.gauss(0, 0.01),
+            0.2, a["midi"], 0.6] for a in tabs.attacks(tab, tl) if rng.random() < 0.8]
+    rec += [[rng.uniform(4, t), 0.1, rng.randint(36, 70), 0.3] for _ in range(150)]
+    al = tabs.align(tab, sorted(rec))
+    assert al["method"] == "notes+sections"
+    assert max(abs(b["t0"] - x) for b, x in zip(al["bars"], truth)) < 0.06
