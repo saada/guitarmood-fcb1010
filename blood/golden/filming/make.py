@@ -69,7 +69,8 @@ def make_cues():
     old, cues.peak_db = cues.peak_db, lambda p: next(peaks)
     cmds = ran(cues.render, None, "/tmp/cues")
     cues.peak_db = old
-    n = len(cues.CHIMES)
+    n, tmp = len(cues.CHIMES), str(Path(cmds[0][-1]).parent)  # a new folder every run
+    cmds = [[a.replace(tmp, "/tmp/raw") for a in c] for c in cmds]
     for i, c in enumerate(cmds[:n]):
         case("cues.chime", {"i": i, "out": c[-1]}, c)
     for c, p in zip(cmds[n:], [-3.0, -0.13, -7.255, -20.0, -31.4]):
