@@ -20,6 +20,10 @@ pub struct State {
     streak: i64 = 0
     hits: i64 = 0
     next: f64 = 0.0
+    /// The last streak that broke, and when; and the newest hit.
+    broke: i64 = 0
+    broke_at: f64 = -1.0e9
+    hit_at: f64 = -1.0e9
 }
 
 pub fn State.new(move view: drawing.View, move played: Vec<drawing.Played>, w: f64, h: f64) -> State {
@@ -39,6 +43,8 @@ pub fn State.update(mut s: State, m: Msg) {
                 s.seen = 0
                 s.streak = 0
                 s.hits = 0
+                s.broke_at = -1.0e9
+                s.hit_at = -1.0e9
             }
             s.now = t
             while s.seen < s.played.len() && s.played[s.seen].t <= t { s.update(.Judged { i: s.seen }) }
@@ -48,7 +54,14 @@ pub fn State.update(mut s: State, m: Msg) {
             let mark = s.played[i].mark
             s.marks[s.played[i].gem] = mark
             s.seen = i + 1
-            if mark == .Hit { s.streak += 1 } else { s.streak = 0 }
+            if mark == .Hit {
+                s.streak += 1
+                s.hit_at = s.played[i].t
+            } else if s.streak > 0 {
+                s.broke = s.streak
+                s.broke_at = s.played[i].t
+                s.streak = 0
+            }
             if mark == .Hit { s.hits += 1 }
         },
         .Zoom { by } => {
@@ -64,3 +77,6 @@ pub fn State.update(mut s: State, m: Msg) {
 }
 
 pub fn State.accuracy(s: State) -> f64 { if s.seen == 0 { -1.0 } else { 100.0 * s.hits.to_f64() / s.seen.to_f64() } }
+
+/// The combo's heat, still going out after a slip.
+pub fn State.heat(s: State) -> f64 { std.f64.max(drawing.heat(s.streak), drawing.cooling(drawing.heat(s.broke), s.now - s.broke_at)) }

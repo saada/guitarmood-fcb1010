@@ -1,0 +1,279 @@
+/// The bolder highway: the forge (drawing/forge.blood says what it is). Every light has a cause: a note coming in, a hit, or the combo.
+/// Light is always drawn under the numbers.
+namespace screens.highway
+
+priv const INK: u32 = 0x0b0b10
+priv const NIGHT: u32 = 0x09090b
+priv const IRON: u32 = 0x1d1d23
+
+priv struct Stage { f: drawing.Forge, look: kit.Look, heat: f64, glow: bool, warm: drawing.Rgba }
+
+priv fn steel(a: f64) -> drawing.Rgba { drawing.rgb(drawing.STEEL).alpha(a).on(drawing.rgb(NIGHT)) }
+
+/// Seconds from now to the next note on the same string, as pixels at this one.
+priv fn gap_px(g: Stage, s: State, i: u64, k: f64) -> f64 {
+    let room = s.view.gems[i].room
+    let ahead = std.f64.max(0.0, s.view.gems[i].t - s.now)
+    std.f64.abs(g.f.spot(ahead + room).x - g.f.spot(ahead).x)
+}
+
+priv fn hud(s: State, g: Stage, mut v: ui.View<Msg>) {
+    let u = g.look.ui
+    let h = g.f.hud_h
+    let r = s.room()
+    let (here, coming) = hands(s, r)
+    let words = if coming >= 0 { "→ ${span(s.view.hands[coming.to_u64()].lo, s.view.hands[coming.to_u64()].hi)}" } else { "" }
+    let now = if here >= 0 { span(s.view.hands[here.to_u64()].lo, s.view.hands[here.to_u64()].hi) } else { "—" }
+    let line = u.label * kit.LINE
+    let left = u.gap_l
+    let wide = s.w * 0.30
+    let small = kit.Ink { px: u.label, color: steel(0.62), bold: true }
+    kit.text(mut v, if coming >= 0 { "Move the hand in ${beats_until(s, s.view.hands[coming.to_u64()].t0)}" } else { "Hand" }, kit.at(left, u.gap_xs, wide, line), small)
+    let px = drawing.fit_px(kit.chars(now) + kit.chars(words) + 1, wide, h - line - u.gap_xs, u.stage, u.label, kit.ADVANCE, kit.LINE)
+    let y = line + u.gap_xs
+    kit.text(mut v, now, kit.at(left, y, wide, h - y), kit.Ink { px: px, color: steel(1.0), bold: true })
+    kit.text(mut v, words, kit.at(left + kit.ink_width(now, px) + px * kit.ADVANCE, y, wide, h - y), kit.Ink { px: px, color: g.look.c.yellow, bold: true })
+    // the last note, in words
+    let (what, hue) = said(s)
+    let mid = s.w * 0.36
+    let most = drawing.fit_px(kit.chars(what), mid, h, u.stage, u.label, kit.ADVANCE, kit.LINE)
+    kit.text(mut v, what, kit.at(s.w * 0.32, 0.0, mid, h), kit.Ink { px: most, color: hue, bold: true, align: .Center })
+    // the combo: its number, its heat in a word
+    let n = "${s.streak}"
+    let big = drawing.fit_px(3, s.w * 0.16, h * 1.25, u.hero, u.stage, kit.ADVANCE, kit.LINE)
+    let right = s.w - u.gap_l
+    let hot = drawing.metal(std.f64.max(0.62, g.heat))
+    let kick = if s.still { 0.0 } else { drawing.spring(s.now - s.hit_at, 0.10) }
+    let num_w = kit.ink_width("000", big)
+    kit.text(mut v, n, kit.at(right - num_w, 0.0, num_w, h), kit.Ink { px: big, color: if s.streak < 10 { steel(1.0) } else { hot }, bold: true, align: .Center, scale: 1.0 + kick })
+    let side = right - num_w - u.gap_m - 160.0
+    kit.text(mut v, drawing.heat_word(drawing.heat(s.streak)), kit.at(side, h / 2.0 - u.title * kit.LINE, 160.0, u.title * kit.LINE),
+        kit.Ink { px: u.title, color: if s.streak < 10 { steel(0.8) } else { hot }, bold: true, align: .Right })
+    let pct = s.accuracy()
+    kit.text(mut v, if pct < 0.0 { "in a row" } else { "in a row, ${whole(pct)} %" }, kit.at(side, h / 2.0 + 2.0, 160.0, line), kit.Ink { px: u.label, color: steel(0.7), bold: true, align: .Right })
+}
+
+/// The dark stage, the road, and the anvil's own light.
+priv fn floor(s: State, g: Stage, mut v: ui.View<Msg>) {
+    let f = g.f
+    let n = f.strings
+    let far = f.spot(f.ahead)
+    let near = drawing.blend(drawing.rgb(IRON), g.warm, 0.16 * g.heat)
+    kit.quad(mut v, [(f.hit_x, f.y(0.5, 1.0)), (far.x, f.y(0.5, far.k)), (far.x, f.y(n + 0.5, far.k)), (f.hit_x, f.y(n + 0.5, 1.0))],
+        [near, drawing.rgb(0x101014), drawing.rgb(0x101014), near])
+    kit.quad(mut v, [(0.0, f.top), (f.hit_x, f.top), (f.hit_x, f.top + f.high), (0.0, f.top + f.high)], [drawing.rgb(NIGHT), near, near, drawing.rgb(NIGHT)])
+    if g.glow && g.heat > 0.02 {
+        kit.glow(mut v, f.hit_x, f.top + f.high * 0.55, f.lane_h * (2.0 + 4.0 * g.heat), f.high * 0.8, drawing.metal(0.5).alpha(0.30 * g.heat))
+    }
+}
+
+priv fn pt(x: f64, y: f64) -> ui.canvas.Pt { ui.canvas.Pt.new(x.to_f32(), y.to_f32()) }
+priv fn wire(w: f64, c: drawing.Rgba) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width: w.to_f32(), ink: kit.color(c) } }
+
+/// Strings, beats and bars, as strokes: their edges are smooth on the slant.
+priv fn lines(s: State, g: Stage, mut c: ui.canvas.Ctx) {
+    let f = g.f
+    let n = f.strings
+    let far = f.spot(f.ahead)
+    let bed = drawing.rgb(IRON)
+    for b in s.view.beats {
+        if b < s.now || b > s.now + f.ahead { continue }
+        let p = f.spot(b - s.now)
+        c.line(pt(p.x, f.y(0.5, p.k)), pt(p.x, f.y(n + 0.5, p.k)), wire(1.0, steel(0.16)))
+    }
+    for b in s.view.bars {
+        if b.t < s.now || b.t > s.now + f.ahead { continue }
+        let p = f.spot(b.t - s.now)
+        c.line(pt(p.x, f.y(0.5, p.k)), pt(p.x, f.y(n + 0.5, p.k)), wire(4.0 * p.k, steel(0.5)))
+    }
+    for i in 1..s.view.song.strings + 1 {
+        let hue = g.look.c.string(i)
+        let y = f.y(i.to_f64(), 1.0)
+        let end = pt(far.x, f.y(i.to_f64(), far.k))
+        let thick = 1.2 + 0.5 * i.to_f64()
+        c.line(pt(f.hit_x - f.lane_h, y), pt(f.hit_x, y), wire(thick, hue.alpha(0.55).on(bed)))
+        c.line(pt(f.hit_x, y), end, wire(thick, hue.alpha(0.45).on(bed)))
+    }
+    // the road's edges catch the heat
+    let edge = drawing.blend(steel(0.35), g.warm, g.heat)
+    for i in [0.5f64, n + 0.5] { c.line(pt(f.hit_x, f.y(i, 1.0)), pt(far.x, f.y(i, far.k)), wire(2.0, edge)) }
+}
+
+/// What glows, under every plate: tails, plates about to be struck, fresh hits, and the anvil.
+priv fn hot(s: State, g: Stage, mut v: ui.View<Msg>, first: u64, end: u64) {
+    let f = g.f
+    let c = g.look.c
+    for i in first..end {
+        let q = s.view.gems[i]
+        let y = q.s.to_f64()
+        let held = s.marks[i] == .Hit || s.marks[i] == .Early || s.marks[i] == .Late
+        let from = if held { std.f64.max(q.t, s.now) } else { q.t }
+        let a = f.spot(from - s.now)
+        let to = std.f64.min(q.t + q.d, s.now + f.ahead)
+        let b = f.spot(to - s.now)
+        let half = f.lane_h * 0.13
+        if to > from && b.x - a.x > f.lane_h * a.k {
+            let ink = if s.marks[i] == .Miss || s.marks[i] == .Wrong { steel(0.25) } else if held { drawing.metal(0.8) } else { c.string(q.s).alpha(0.6).on(drawing.rgb(IRON)) }
+            kit.quad(mut v, [(a.x, f.y(y, a.k) - half * a.k), (b.x, f.y(y, b.k) - half * b.k), (b.x, f.y(y, b.k) + half * b.k), (a.x, f.y(y, a.k) + half * a.k)], [ink, ink, ink, ink])
+        }
+        if !g.glow { continue }
+        let ahead = q.t - s.now
+        let warm = if s.marks[i] == .Open && ahead > -0.05 && q.req { drawing.warmth(ahead) } else { 0.0 }
+        if warm > 0.02 { kit.glow(mut v, a.x, f.y(y, a.k), f.lane_h * (0.8 + 0.35 * warm), f.lane_h * (0.8 + 0.2 * warm), drawing.metal(0.7).alpha(0.75 * warm)) }
+        let age = s.now - q.t
+        if held && age < 0.35 && !s.still {
+            let go = 1.0 - drawing.out_cubic(drawing.part(age, 0.35))
+            kit.glow(mut v, f.hit_x, f.y(y, 1.0), f.lane_h * (3.0 - 0.9 * go), f.lane_h * (1.3 - 0.35 * go), drawing.metal(0.6 + 0.25 * go).alpha(0.85 * go))
+        }
+    }
+    if !s.still && g.glow {
+        for i in 0..36u64 {
+            let e = drawing.ember(i, s.now, g.heat)
+            if e.alpha > 0.03 { kit.fill(mut v, kit.at(f.hit_x + e.x, f.top + f.high * (1.0 - e.y), 3.5, 3.5), g.warm.alpha(e.alpha), 1.7) }
+        }
+    }
+}
+
+/// The anvil: the line where a note is struck. It fills with the combo's heat from the bottom, so the heat is a height too.
+priv fn anvil(s: State, g: Stage, mut v: ui.View<Msg>) {
+    let f = g.f
+    let kick = if s.still { 0.0 } else { drawing.spring(s.now - s.hit_at, -5.0) }
+    let x = f.hit_x - 5.0 + kick
+    kit.fill(mut v, kit.at(x, f.top, 10.0, f.high), steel(0.55), 4.0)
+    let full = f.high * g.heat
+    if full > 8.0 { kit.fill(mut v, kit.at(x, f.top + f.high - full, 10.0, full), g.warm, 4.0) }
+    kit.fill(mut v, kit.at(x + 3.5, f.top + 3.0, 3.0, f.high - 6.0), steel(1.0), 1.5)
+    for i in 1..s.view.song.strings + 1 {
+        let y = f.y(i.to_f64(), 1.0)
+        kit.framed(mut v, kit.at(x - 4.0, y - 9.0, 18.0, 18.0), drawing.rgb(NIGHT), 9.0, 3.0, g.look.c.string(i))
+    }
+}
+
+priv fn plates(s: State, g: Stage, mut v: ui.View<Msg>, first: u64, end: u64) {
+    let f = g.f
+    let c = g.look.c
+    for i in 1..s.view.song.strings + 1 {
+        kit.text(mut v, s.view.names[(i - 1).to_u64()], kit.at(0.0, f.y(i.to_f64(), 1.0) - f.lane_h / 2.0, f.lane_h * 0.8, f.lane_h),
+            kit.Ink { px: drawing.round(f.lane_h * 0.44), color: c.string(i), bold: true, align: .Center })
+    }
+    for b in s.view.brackets {
+        let ahead = b.t - s.now
+        if ahead < -0.02 || ahead > f.ahead { continue }
+        let p = f.spot(ahead)
+        let w = f.lane_h * 0.34 * p.k
+        let top = f.y(b.lo.to_f64(), p.k)
+        kit.fill(mut v, kit.at(p.x - w / 2.0, top, w, f.y(b.hi.to_f64(), p.k) - top), drawing.blend(steel(0.45), drawing.metal(0.6), drawing.warmth(ahead)), 3.0)
+        if b.req && ahead > 0.0 && (b.t - s.next).abs() < 0.035 {
+            let size = f.lane_h * 0.94 * p.k
+            ring(s, mut v, kit.at(p.x - size / 2.0, top - size / 2.0, size, f.y(b.hi.to_f64(), p.k) - top + size), ahead)
+        }
+    }
+    let i = end
+    while i > first {  // the far ones first
+        i -= 1
+        plate(s, g, mut v, i)
+    }
+    for b in s.view.bars {
+        let p = f.spot(b.t - s.now)
+        if p.x < 0.0 || p.x > s.w { continue }
+        kit.text(mut v, "${b.n}", kit.at(p.x - 40.0, f.y(f.strings + 0.5, p.k) + 4.0, 80.0, 22.0), kit.Ink { px: g.look.ui.body, color: steel(0.7), bold: true, align: .Center })
+    }
+    for n in s.view.chords {
+        let ahead = n.t - s.now
+        if ahead < 0.0 || ahead > f.ahead { continue }
+        let p = f.spot(ahead)
+        kit.text(mut v, n.name, kit.at(p.x + 16.0, f.y(f.strings + 0.5, p.k) + 2.0, 120.0, 24.0), kit.Ink { px: g.look.ui.body_large, color: steel(1.0), bold: true })
+    }
+}
+
+/// The ring that closes on what's next: around one plate, or a whole chord.
+priv fn ring(s: State, mut v: ui.View<Msg>, r: drawing.Rect, ahead: f64) {
+    let more = 7.0 + 60.0 * (if s.still { 0.0 } else { drawing.closing(ahead) - 1.0 })
+    kit.framed(mut v, kit.at(r.x - more, r.y - more, r.w + 2.0 * more, r.h + 2.0 * more), drawing.rgb(0).alpha(0.0), 8.0 + more * 0.7, 3.0, steel(1.0))
+}
+
+priv fn in_chord(s: State, i: u64) -> bool {
+    let q = s.view.gems[i]
+    for b in s.view.brackets { if (b.t - q.t).abs() < 0.012 && b.lo <= q.s && q.s <= b.hi { return true } }
+    false
+}
+
+priv fn plate(s: State, g: Stage, mut v: ui.View<Msg>, i: u64) {
+    let f = g.f
+    let q = s.view.gems[i]
+    let mark = s.marks[i]
+    let struck = mark == .Hit || mark == .Early || mark == .Late
+    let age = s.now - q.t
+    if struck && (age > 0.17 || s.still) { return }  // struck: it leaves in sparks
+    let ahead = if struck { 0.0 } else { q.t - s.now }
+    let p = f.spot(ahead)
+    let slow = mark == .Miss || mark == .Wrong
+    let fade = if struck { 1.0 - drawing.out_quad(drawing.part(age - 0.04, 0.13)) } else if slow { 0.55 } else { 1.0 }
+    let b = f.plate(q, p.k, gap_px(g, s, i, p.k))
+    let pop = if struck { 1.0 + drawing.spring(age, 0.22) + 0.12 } else { 1.0 }
+    let w = b.w * pop
+    let h = b.h * pop
+    let x = p.x
+    let y = f.y(q.s.to_f64(), p.k) - b.thick * 0.4
+    let bed = drawing.rgb(IRON)
+    let hue = g.look.c.string(q.s)
+    let warm = if struck { 1.0 } else if slow || !q.req { 0.0 } else { drawing.warmth(std.f64.max(0.0, ahead)) }
+    let next = q.req && mark == .Open && (q.t - s.next).abs() < 0.012
+    if next && ahead > 0.0 && !in_chord(s, i) { ring(s, mut v, kit.at(x - w / 2.0, y - h / 2.0, w, h), ahead) }
+    // its thickness, in its string's color
+    kit.fill(mut v, kit.at(x - w / 2.0, y - h / 2.0 + b.thick, w, h), if slow { steel(0.3).alpha(fade).on(bed) } else { hue.alpha(fade) }, b.radius)
+    let face = if slow { drawing.rgb(0x2a2b32) } else if b.small && !struck { drawing.blend(drawing.rgb(0x2b2c34), drawing.face(warm), warm) } else if struck { drawing.metal(1.0) } else { drawing.face(warm) }
+    let lit = if slow { steel(0.45) } else { drawing.blend(face, drawing.rgb(0xffffff), 0.5) }
+    kit.framed(mut v, kit.at(x - w / 2.0, y - h / 2.0, w, h), if struck { face.alpha(fade) } else { face.alpha(fade).on(bed) }, b.radius, std.f64.max(1.0, 2.0 * p.k),
+        if struck { lit.alpha(fade) } else { lit.alpha(fade).on(bed) })
+    let ink = if slow { steel(0.75) } else if b.small && !struck && warm < 0.45 { steel(1.0) } else { drawing.rgb(INK) }
+    kit.text(mut v, "${q.f}", kit.at(x - w, y - h / 2.0, 2.0 * w, h), kit.Ink { px: b.px, color: if struck { ink.alpha(fade) } else { ink }, bold: true, align: .Center, scale: pop })
+    if slow { kit.slash(mut v, x, y, w * 1.25, std.f64.max(3.0, h * 0.09), if mark == .Wrong { mark.word_color() } else { steel(0.6) }) }
+    if (mark == .Early || mark == .Late) && !s.still {
+        kit.fill(mut v, kit.at(if mark == .Early { x - w / 2.0 - 14.0 } else { x + w / 2.0 + 6.0 }, y - h * 0.4, 8.0, h * 0.8), mark.word_color(), 4.0)
+    }
+    if q.tech && !struck && b.h > 24.0 {
+        let d = std.f64.max(15.0, b.h * 0.36)
+        let at = kit.at(x + w / 2.0 - d * 0.6, y - h / 2.0 - d * 0.45, d, d)
+        kit.framed(mut v, at, drawing.rgb(INK), d / 2.0, 1.5, steel(1.0))
+        kit.text(mut v, s.view.techs[i], at, kit.Ink { px: std.f64.max(drawing.MIN_FONT, drawing.round(d * 0.66)), color: steel(1.0), bold: true, align: .Center })
+    }
+}
+
+priv fn sparks(s: State, g: Stage, mut c: ui.canvas.Ctx) {
+    let i = s.seen
+    while i > 0 {
+        i -= 1
+        let e = s.played[i]
+        let age = s.now - e.t
+        if age > 0.53 { return }
+        if e.mark != .Hit && e.mark != .Early && e.mark != .Late { continue }
+        let y = g.f.y(s.view.gems[e.gem].s.to_f64(), 1.0)
+        for k in 0..(if e.mark == .Hit { 14u64 } else { 5u64 }) {
+            let p = drawing.spark(i, k, age)
+            if p.alpha <= 0.0 { continue }
+            let ink = drawing.metal(0.55 + 0.45 * p.alpha).alpha(p.alpha)
+            c.line(pt(g.f.hit_x + p.x - p.dx, y + p.y - p.dy), pt(g.f.hit_x + p.x, y + p.y), wire(3.2, ink))
+        }
+    }
+}
+
+pub fn draw_forge(s: State, mut v: ui.View<Msg>, glow: bool) {
+    let look = kit.Look.new(s.w, s.h)
+    let heat = s.heat()
+    let g = Stage { f: drawing.Forge.new(s.w, s.h, s.view.song, s.zoom), look: look, heat: heat, glow: glow, warm: drawing.metal(0.25 + 0.75 * heat) }
+    let first = drawing.first_from(s.view.gems, s.now - 1.2)
+    let end = drawing.first_from(s.view.gems, s.now + g.f.ahead)
+    let all = ui.Size { w: s.w.to_f32(), h: s.h.to_f32() }
+    let whole_ = kit.at(0.0, 0.0, s.w, s.h)
+    let back = v.style(ui.Style { bg: .Some(kit.color(drawing.rgb(NIGHT))) })
+    v.stack("forge", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        kit.place(mut v, "floor", whole_, true) { mut v => floor(s, g, mut v) }
+        v.canvas("lines", all) { mut c, _t => lines(s, g, mut c) }
+        kit.place(mut v, "hot", whole_, true) { mut v => hot(s, g, mut v, first, end) }
+        kit.place(mut v, "anvil", whole_, true) { mut v => anvil(s, g, mut v) }
+        if !s.still { v.canvas("sparks", all) { mut c, _t => sparks(s, g, mut c) } }
+        kit.place(mut v, "plates", whole_, true) { mut v => plates(s, g, mut v, first, end) }
+        kit.place(mut v, "hud", whole_, false) { mut v => hud(s, g, mut v) }
+    }
+}
