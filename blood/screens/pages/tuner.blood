@@ -9,7 +9,7 @@ pub struct TunerString { name: str, tuned: bool, near: bool }
 /// `rigapp.tuner`'s reading, as values.
 pub struct Reading { live: bool = false, pitched: bool = false, held: bool = false, note: str = "", cents: f64 = 0.0, a4: f64 = 440.0, strings: Vec<TunerString> = [] }
 
-pub fn Reading.from(j: pedal.Json) -> Reading {
+pub fn Reading.from(j: pyjson.Json) -> Reading {
     let out = Reading { live: j.at("live") is .Bool(true), pitched: j.at("pitched") is .Bool(true), held: j.at("held") is .Bool(true), note: j.at("note").as_text(), cents: j.at("cents").as_f64() }
     if j.has("a4") { out.a4 = j.at("a4").as_f64() }
     for s in j.at("strings").items() { out.strings.push(TunerString { name: s.at("name").as_text(), tuned: s.at("tuned") is .Bool(true), near: s.at("near") is .Bool(true) }) }
@@ -20,7 +20,7 @@ pub fn Reading.from(j: pedal.Json) -> Reading {
 pub struct Tuner { r: Reading = Reading {}, last: Option<u64> = .None, phase: f64 = 0.0, shift: str = "off", error: str = "" }
 
 /// A new reading from `rigapp.tuner`.
-pub fn Tuner.heard(mut t: Tuner, j: pedal.Json) {
+pub fn Tuner.heard(mut t: Tuner, j: pyjson.Json) {
     t.r = Reading.from(j)
     for i in 0..t.r.strings.len() { if t.r.strings[i].near { t.last = .Some(i) } }
 }

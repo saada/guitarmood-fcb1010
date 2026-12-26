@@ -128,17 +128,11 @@ The port copies the old behavior unless a line here says otherwise. The old code
 - `rig_live` counts every rigd, so Demucs also stood still for an offline render, a bench or a `--silent` test copy. The Blood worker
   uses the shared rule in `blood/quiet`: only a host the owner plays through.
 ## Practice, NOTES and "Done for today"
-<<<<<<< HEAD
-
-=======
->>>>>>> origin/blood-all
 | Where | What the owner sees | The port |
 |---|---|---|
 | `studio.job` and `session_bridge.Session._tick` | After "Done for today", a queue file that can't be read (cut short when the disk filled up, say) counts as a job that isn't there. The screen says the queue is finished and shows the recap, though a Backing or a render may still be waiting and never ran. No message | Differs on purpose: the screen stays on the queue, names the broken file and says to delete it and queue that job again (`learning.queue`, `learning.session_screen`). It goes on by itself once the file is gone |
 | `notes_bridge.ab_clip` | The listen check of a bar with a note up to 1 ms before its start plays nothing and says "listen: operands could not be broadcast together…" | Differs on purpose: it plays, with that note on the bar's start |
 | `notes_bridge.ab_clip` | The listen check of a bar that starts after the stem's end plays nothing and says "listen: zero-size array…" | Differs on purpose: it plays the tab, and nothing follows it |
-<<<<<<< HEAD
-=======
 | `board.py` `_toggle` | GuitarMood doesn't start (`KeyError: 30`) once `rig.SCENE_BANK_NUMBERS` lists a bank that has all four scene presets: a scene bank's SW9 is CC 30, which `board.TOGGLES` doesn't know | Two entries: `30: ("echo", "t3k")` in `TOGGLES`, and `"echo": "Echo"` among `_toggle`'s labels. Tried on a copy: bank 1 then loads with all ten switches | Not fixed in Python: no bank is listed. Blood names it "echo" already |
 | `tone_bridge.py`, a word or a reset whose rebuild fails | The screen shows an error, but tone.csv keeps the word, and one of two preset files can have it | All of it or none | `blood/rigapp/tone.blood` puts back the sheet's cells and the files. HISTORY keeps the entry, whose undo then changes nothing |
 | `tone_bridge.py`, A whose rebuild or MIDI send fails | The screen goes back to B while the live file can be A's until the next word, B or start | B's files back at once | Fixed in Blood |
@@ -160,4 +154,3 @@ The port copies the old behavior unless a line here says otherwise. The old code
     voices with rigsim. The one thing git can't show is a what-if sheet (`--sheet`) that tried another `gate_db` and wasn't
     committed. The notebook names none: D52's gate work was on the guitar gate before TONE3000, which rigsim doesn't render.
   - It matters from the first preset that gets its own `gate_db`: rigsim would say "no change".
->>>>>>> origin/blood-all

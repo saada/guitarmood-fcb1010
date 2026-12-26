@@ -60,11 +60,8 @@ Workspace {
         "screens/kit",
         "screens/highway",
         "screens/pages",
-<<<<<<< HEAD
         "screens/learn",
-=======
         "screens/songs",
->>>>>>> origin/blood-all
         "screens/drawing/golden",
         "presets/bench",
         "presets/sim",
