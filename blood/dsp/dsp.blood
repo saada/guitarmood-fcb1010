@@ -4,11 +4,11 @@
 ///
 ///     cd blood && $BLOOD build dsp --release --emit cdylib -o /tmp/libdsp.so
 ///
-/// Nothing loads it yet. blood/dsp/parity compares it with the Rust in rig-host/src.
+/// rigd loads it when `RIGD_DSP_LIB` names it (rig-host/src/blood.rs). blood/dsp/parity compares it with the Rust in rig-host/src.
 namespace dsp
 
 /// Raise it with every change to an entry's shape.
-priv const ABI: u32 = 1
+priv const ABI: u32 = 2
 
 @export("dsp_abi")
 pub fn abi() -> u32 { ABI }
@@ -42,7 +42,7 @@ pub fn shift_to(mut s: Shift, st: i32) -> u32 {
     1
 }
 
-/// In place, up to 4096 frames.
+/// In place, up to 8192 frames.
 @export("dsp_shift_process")
 pub fn shift(mut s: Shift, mut l: [f32], mut r: [f32]) -> u32 {
     provide { M } { shift_run(mut s, mut l, mut r) }
@@ -69,4 +69,23 @@ pub fn detect_at(mut d: Detector, speed: f64) -> u32 {
 @export("dsp_detect_feed")
 pub fn detect(mut d: Detector, start: i64, x: [f32], mut out: [Onset]) -> u64 {
     provide { M } { detect_feed(mut d, start, x, mut out) + 1 }
+}
+
+/// For the tests of rigd's way out: the next call traps.
+@export("dsp_shift_trip")
+pub fn shift_trip(mut s: Shift) -> u32 {
+    s.trip = 1
+    1
+}
+
+@export("dsp_tuner_trip")
+pub fn tuner_trip(mut t: Tuner) -> u32 {
+    t.trip = 1
+    1
+}
+
+@export("dsp_detect_trip")
+pub fn detect_trip(mut d: Detector) -> u32 {
+    d.trip = 1
+    1
 }

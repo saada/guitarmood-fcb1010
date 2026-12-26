@@ -1,7 +1,10 @@
 //! blood/dsp against rigd's own pitch.rs, shift.rs and detect.rs, on made-up plucks, chords and noise.
 //!
 //!     cd blood && $BLOOD build dsp --release --emit cdylib -o /tmp/libdsp.so
-//!     cd dsp/parity && cargo run --release --offline -- /tmp/libdsp.so
+//!     cd dsp/parity && cargo run --release --offline -- /tmp/libdsp.so [DI.wav...]
+//!
+//! With WAVs (32-bit float or 16/24-bit, 48 kHz, first channel) it compares on those instead. Allocations:
+//!     cc -O2 -shared -fPIC -o /tmp/count.so count.c && LD_PRELOAD=/tmp/count.so dsp-parity /tmp/libdsp.so allocs
 //!
 //! The limits, written before the first comparison:
 //! - Shifter: every sample the same bits. No FFT is involved.
@@ -107,6 +110,71 @@ fn same(a: &[f32], b: &[f32]) -> usize {
     a.iter().zip(b).filter(|(a, b)| a.to_bits() != b.to_bits()).count()
 }
 
+fn wav(path: &str) -> Vec<f32> {
+    let b = std::fs::read(path).expect("the WAV");
+    let u = |at: usize, n: usize| (0..n).fold(0usize, |v, k| v | (b[at + k] as usize) << (8 * k));
+    let (mut at, mut fmt) = (12, (0, 0, 0));
+    loop {
+        let (id, size) = (&b[at..at + 4], u(at + 4, 4));
+        if id == b"fmt " {
+            fmt = (u(at + 10, 2), u(at + 12, 4), u(at + 22, 2));
+        } else if id == b"data" {
+            let (channels, rate, bits) = fmt;
+            assert_eq!(rate, 48000, "{path}");
+            return b[at + 8..(at + 8 + size).min(b.len())].chunks_exact(channels * bits / 8).map(|f| match bits {
+                32 => f32::from_le_bytes([f[0], f[1], f[2], f[3]]),
+                24 => (i32::from_le_bytes([0, f[0], f[1], f[2]]) >> 8) as f32 / 8388608.0,
+                _ => i16::from_le_bytes([f[0], f[1]]) as f32 / 32768.0,
+            }).collect();
+        }
+        at += 8 + size + size % 2;
+    }
+}
+
+/// Heap allocations (count.c) inside the entries, on a thread that starts here: in its first block, and in all after it.
+fn allocs(lib: &Lib) {
+    let p = unsafe { dlsym(std::ptr::null_mut(), c"allocations".as_ptr()) };
+    assert!(!p.is_null(), "run it with LD_PRELOAD=count.so");
+    let count: extern "C" fn() -> u64 = unsafe { std::mem::transmute(p) };
+    let x = takes().swap_remove(0).1;
+    let before = count();
+    std::hint::black_box(vec![1u8; 100]);
+    assert_eq!(count() - before, 1, "the counter counts");
+    let (size, init): (Size, extern "C" fn(St) -> u32) = (lib.get("dsp_shift_size"), lib.get("dsp_shift_init"));
+    let set: extern "C" fn(St, i32) -> u32 = lib.get("dsp_shift_set");
+    let shift: extern "C" fn(St, *mut f32, usize, *mut f32, usize) -> u32 = lib.get("dsp_shift_process");
+    let (tuner_size, tuner_init): (Size, extern "C" fn(St, f64) -> u32) = (lib.get("dsp_tuner_size"), lib.get("dsp_tuner_init"));
+    let tuner: extern "C" fn(St, *const f32, usize, *mut [f64; 2], usize) -> u64 = lib.get("dsp_tuner_feed");
+    let (detect_size, detect_init): (Size, extern "C" fn(St, f64, f64) -> u32) = (lib.get("dsp_detect_size"), lib.get("dsp_detect_init"));
+    let detect: extern "C" fn(St, i64, *const f32, usize, *mut Onset, usize) -> u64 = lib.get("dsp_detect_feed");
+    let (mut a, mut b, mut c) = (state(size()), state(tuner_size()), state(detect_size()));
+    assert!(init(a.as_mut_ptr()) == 1 && tuner_init(b.as_mut_ptr(), SR) == 1 && detect_init(c.as_mut_ptr(), SR, 1.0) == 1);
+    let mut names = ["shift", "tuner", "onsets"].into_iter();
+    let mut on_new_thread = |f: &mut (dyn FnMut(usize, &[f32]) + Send)| {
+        let got = std::thread::scope(|s| s.spawn(|| {
+            let (mut first, mut rest) = (0, 0);
+            for (k, l) in x.chunks(512).enumerate() {
+                let was = count();
+                f(k, l);
+                *(if k == 0 { &mut first } else { &mut rest }) += count() - was;
+            }
+            (first, rest)
+        }).join().unwrap());
+        println!("{}: {} allocations in a thread's first block, {} in the {} after", names.next().unwrap(), got.0, got.1, x.len() / 512 - 1);
+    };
+    let (mut l, mut r) = ([0f32; 512], [0f32; 512]);
+    on_new_thread(&mut |k, x| {
+        l.copy_from_slice(x);
+        r.copy_from_slice(x);
+        assert_eq!(set(a.as_mut_ptr(), [-4, 0, -12, -1][k / 90 % 4]), 1);
+        assert_eq!(shift(a.as_mut_ptr(), l.as_mut_ptr(), 512, r.as_mut_ptr(), 512), 1);
+    });
+    let mut out = [[0f64; 2]; 4];
+    on_new_thread(&mut |_, x| assert!(tuner(b.as_mut_ptr(), x.as_ptr(), 512, out.as_mut_ptr(), 4) > 0));
+    let mut out = [Onset::default(); 256];
+    on_new_thread(&mut |k, x| assert!(detect(c.as_mut_ptr(), 512 * k as i64, x.as_ptr(), 512, out.as_mut_ptr(), 256) > 0));
+}
+
 /// The numbers in blood/dsp/dsp_tests.blood, from the Rust: `dsp-parity golden`.
 fn golden() {
     let mut rng = Rng(7);
@@ -141,7 +209,11 @@ fn main() {
     let path = CString::new(std::env::args().nth(1).expect("the library's path")).unwrap();
     let lib = Lib(unsafe { dlopen(path.as_ptr(), 2) });
     assert!(!lib.0.is_null(), "can't open the library");
-    let takes = takes();
+    let files: Vec<String> = std::env::args().skip(2).collect();
+    if files == ["allocs"] {
+        return allocs(&lib);
+    }
+    let takes = if files.is_empty() { takes() } else { files.iter().enumerate().map(|(k, f)| (["file 1", "file 2", "file 3", "file 4"][k], wav(f))).collect() };
     let mut wrong = 0;
 
     // the shifter

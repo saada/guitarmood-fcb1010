@@ -24,9 +24,9 @@ priv fn notes() -> Vec<f32> {
     x
 }
 
-priv fn no_plan() -> Plan { Plan { cos: [0.0; 16384], sin: [0.0; 16384], back: [0; 8192] } }
+priv fn no_plan() -> Plan { Plan { cos: [0.0; 8192], sin: [0.0; 8192], back: [0; 4096] } }
 
-priv fn no_work() -> Work { Work { re: [0.0; 8193], im: [0.0; 8193] } }
+priv fn no_work() -> Work { Work { re: [0.0; 4097], im: [0.0; 4097] } }
 
 priv fn no_yin() -> Yin { Yin { a: no_work(), b: no_work(), sq: [0.0; 8193], dn: [0.0; 4096] } }
 
@@ -42,7 +42,7 @@ priv fn no_shift() -> Shift {
         hann: [0.0; 2048], seg: [0.0; 2048]
     }
     Shift {
-        left: [0.0; 16384], right: [0.0; 16384], control: [0.0; 32768], now: 0, picks, attacks: [0; 64], semitones: 0
+        left: [0.0; 16384], right: [0.0; 16384], control: [0.0; 32768], now: 0, picks, attacks: [0; 64], semitones: 0, trip: 0
         on: 0, ratio: 0.0, target: 0.0, tap: 0.0, fade: no_fade(), attack: no_fade(), wet: 0.0, look: 0
     }
 }
@@ -81,7 +81,7 @@ test "no shift is the guitar itself" {
 test "the tuner reads what the Rust one reads" {
     provide { M } {
         let t = Tuner {
-            sr: 0.0, fill: 0, buf: [0.0; 8192], next: [0.0; 1024], sq: [0.0; 2048], plan: no_plan(), yin: no_yin()
+            sr: 0.0, trip: 0, fill: 0, buf: [0.0; 8192], next: [0.0; 1024], sq: [0.0; 2048], plan: no_plan(), yin: no_yin()
             short: no_spectra(), long: no_spectra()
         }
         tuner_init(mut t, 48000.0)
@@ -104,7 +104,7 @@ test "every note is an onset, with the Rust detector's pitch, level and strength
     provide { M } {
         let none = Onset { i: 0, read: 0, midi: 0.0, db: 0.0, env: 0.0 }
         let d = Detector {
-            sr: 0.0, pre_avg: 0, post_avg: 0, after: 0, norm_n: 0, loud_n: 0, wait: 0, pre_max: 0, plan: no_plan(), yin: no_yin()
+            sr: 0.0, trip: 0, pre_avg: 0, post_avg: 0, after: 0, norm_n: 0, loud_n: 0, wait: 0, pre_max: 0, plan: no_plan(), yin: no_yin()
             first: [0; 128], width: [0; 128], start: [0; 128], weights: [0.0; 2304], win: [0.0; 2048], frame: [0.0; 2048]
             work: no_work(), power: [0.0; 1025], batch: [0.0; 4352], batch_rms: [0.0; 34], prev: [0.0; 128], has_prev: 0
             diff: [0.0; 128], tape: [0.0; 262144], base: 0, processed: 0, k: 0, origin: 0, flux: [0.0; 8192], level: [0.0; 1024]

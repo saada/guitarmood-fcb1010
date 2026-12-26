@@ -38,6 +38,7 @@
 //!
 //! CONFIG comes from export.py (the rig's own states, tails and session, from qtractor_rig.py).
 
+mod blood;
 mod clap;
 mod detect;
 mod ears;
@@ -80,7 +81,7 @@ fn main() -> Result<()> {
             let speed = rest.first().map(|s| s.parse()).transpose()?.unwrap_or(1.0);
             let block = rest.get(1).map(|s| s.parse()).transpose()?.unwrap_or(RENDER_BLOCK);
             let t0 = cpu_s();
-            let got = detect::onsets(&x, RATE as f64, speed, block);
+            let got = blood::onsets(&x, RATE as f64, speed, block);
             let cpu = cpu_s() - t0;
             for (o, fed) in got {
                 let mut v = o.json();
@@ -96,7 +97,7 @@ fn main() -> Result<()> {
         }
         ["ears", "tuner", wav] => {
             let x = mono_48k(wav)?;
-            let mut est = pitch::Tuner::new(RATE as f64);
+            let mut est = blood::Tuner::new(RATE as f64);
             let mut out = vec![];
             let t0 = cpu_s();
             for b in x.chunks(RENDER_BLOCK) {
@@ -201,7 +202,7 @@ fn shift_wav(di: &str, out: &str, st: i32, block: usize) -> Result<()> {
     anyhow::ensure!((shift::LOWEST..=0).contains(&st), "{st}: rigd's own shifter plays {}..0 semitones", shift::LOWEST);
     anyhow::ensure!((1..=MAX_FRAMES).contains(&block), "block {block}: 1..{MAX_FRAMES} frames");
     let mut x = mono_48k(di)?;
-    let (mut s, mut us) = (shift::Shift::new(), vec![]);
+    let (mut s, mut us) = (blood::Shift::new(), vec![]);
     s.set(st);
     no_denormals();
     for l in x.chunks_mut(block) {
@@ -313,7 +314,7 @@ struct Chain {
     ccs: Ccs,
     pre: Stage,
     /// rigd's own downshift, right before TONE3000 where TONE3000's shifter is (config `downshift`).
-    shift: Option<shift::Shift>,
+    shift: Option<blood::Shift>,
     /// What TONE3000's own shifter must be at while rigd plays the downshifts, and whether to say so again.
     theirs: Arc<Theirs>,
     proc: clap::Processor,
@@ -374,7 +375,7 @@ impl Chain {
 
     /// Take the downshifts over from TONE3000, starting at the shift its state came with.
     fn own_downshift(&mut self, st: i32) {
-        self.shift = Some(shift::Shift::new());
+        self.shift = Some(blood::Shift::new());
         self.midi(0, &[midi::PITCH, (st + 64) as u8]);
     }
 
@@ -821,6 +822,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
             theirs.check(p.pitch_now());
         }
         host.run_workers();
+        blood::report();
         if status.fx.as_ref().is_some_and(|f| f.fell_back.swap(false, Ordering::Relaxed)) {
             println!("rigd: effects: the Blood library trapped; the Rust effects play until the next start");
         }
@@ -933,6 +935,7 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose
         }
         worker.join().expect("render thread")
     });
+    blood::report();
     let peak = write_wav(out, &l, &r)?;
     println!("rendered {} ({:.2} s, peak {:.1} dBFS, {} process errors)", out, l.len() as f32 / RATE as f32, peak, errors);
     Ok(())

@@ -40,6 +40,8 @@ pub struct Loud { k: i64, db: f64 }
 @repr(C)
 pub struct Detector {
     sr: f64
+    /// A test's request: trap in the next call.
+    trip: u64
     pre_avg: i64
     post_avg: i64
     after: i64
@@ -179,6 +181,7 @@ priv fn detect_feed(mut d: Detector, start: i64, x: [f32], mut out: [Onset]) -> 
     for j in 0..x.len() { d.tape[((d.processed + j.to_i64()) & TAPE_MASK).to_u64()] = x[j] }
     d.processed += x.len().to_i64()
     frames(mut d)
+    assert d.trip == 0
     pick(mut d)
     let count = pitches(mut d, mut out)
     // keep what later frames and pitch windows still need

@@ -58,18 +58,17 @@ priv fn mean(a: [f64]) -> f64 { pairwise(a) / a.len().to_f64() }
 /// Python's round(x, digits), ties to even; `p` is 10^digits.
 priv fn round_to(x: f64, p: f64) -> f64 { std.f64.round_ties_even(x * p) / p }
 
-/// The longest real transform, and half of it.
-priv const LONGEST: u64 = 16384
-priv const HALF: u64 = 8192
+/// The longest complex transform: a real one of twice as many samples.
+priv const HALF: u64 = 4096
 
-/// The FFT's twiddles. Those of the stage that joins halves of `h` are cis(-pi j / h), at h + j. `back` is the 13 bits of an
+/// The FFT's twiddles. Those of the stage that joins halves of `h` are cis(-pi j / h), at h + j. `back` is the 12 bits of an
 /// index the other way round.
 @repr(C)
-pub struct Plan { cos: [f64; 16384], sin: [f64; 16384], back: [u32; 8192] }
+pub struct Plan { cos: [f64; 8192], sin: [f64; 8192], back: [u32; 4096] }
 
 /// A real signal's spectrum, or on the way there its even samples and its odd ones.
 @repr(C)
-pub struct Work { re: [f64; 8193], im: [f64; 8193] }
+pub struct Work { re: [f64; 4097], im: [f64; 4097] }
 
 priv fn plan_init(mut p: Plan) needs { M } {
     let h: u64 = 1
@@ -94,7 +93,7 @@ priv fn plan_init(mut p: Plan) needs { M } {
 /// Where sample `j` of a complex transform of `m` goes before `fft`: its bits the other way round. Placed as they are
 /// loaded, because swapping them afterwards took longer than the transform.
 @inline(always) @overflow(wrap)
-priv fn place(p: Plan, m: u64, j: u64) -> u64 { p.back[j].to_u64() * m >> 13 }
+priv fn place(p: Plan, m: u64, j: u64) -> u64 { p.back[j].to_u64() * m >> 12 }
 
 /// A complex FFT in place, forward and unnormalised, of samples in `place` order. The length is a power of two from 4 to HALF.
 @overflow(wrap)

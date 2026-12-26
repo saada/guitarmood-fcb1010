@@ -162,6 +162,8 @@ pub struct Shift {
     picks: Picks
     attacks: [i64; 64]
     semitones: i32
+    /// A test's request: trap in the middle of the next block.
+    trip: u64
     on: u32
     ratio: f64
     target: f64
@@ -316,11 +318,11 @@ priv fn listen(mut s: Shift, l: [f32], r: [f32]) -> u64 {
     heard
 }
 
-/// In place, a block of up to RING / 4 frames.
+/// In place, a block of up to RING / 2 frames.
 @overflow(wrap)
 priv fn shift_run(mut s: Shift, mut l: [f32], mut r: [f32]) needs { M } {
     let n = l.len()
-    assert r.len() == n && n <= RING / 4
+    assert r.len() == n && n <= RING / 2
     let start = s.now
     let heard = listen(mut s, l, r)
     s.now = start + n.to_i64()
@@ -328,6 +330,7 @@ priv fn shift_run(mut s: Shift, mut l: [f32], mut r: [f32]) needs { M } {
     let newest = s.now.to_f64() - EDGE // no tap reads past here
     let next: u64 = 0
     for i in 0..n {
+        if s.trip == 1 && i == n / 2 { assert false }
         let t = start + i.to_i64()
         let left = s.target - s.ratio
         s.ratio = if left.abs() < 1e-6 { s.target } else { s.ratio + left * 4.0 / GLIDE }

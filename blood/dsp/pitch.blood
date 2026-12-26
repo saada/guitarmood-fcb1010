@@ -14,16 +14,18 @@ pub struct Yin { a: Work, b: Work, sq: [f64; 8193], dn: [f64; 4096] }
 @overflow(wrap)
 priv fn yin(p: Plan, mut y: Yin, x: [f64], sr: f64, threshold: f64, judge: bool) -> f64 {
     let width = x.len()
-    assert width <= HALF
+    assert width <= WINDOW
     let w = width / 2
     let tmax = std.num.min((sr / F0_MIN).to_u64() + 2, w)
     let tmin = (sr / F0_MAX).to_u64()
     if tmax < tmin + 4 { return 0.0 }
-    let m: u64 = 4 // half the transform: a power of two that holds both the window and its lags
-    while m < width { m *= 2 }
+    // Lags under tmax only ever meet the first w + tmax samples, so a transform that long is enough. Rust's is twice that.
+    let reach = w + tmax
+    let m: u64 = 4
+    while 2 * m < reach { m *= 2 }
     clear(mut y.a, m)
     clear(mut y.b, m)
-    load(p, mut y.a, m, x)
+    load(p, mut y.a, m, x[0..reach])
     load(p, mut y.b, m, x[0..w])
     y.sq[0] = 0.0
     let acc: f64 = 0.0
@@ -116,6 +118,8 @@ priv fn spectra_step(p: Plan, mut s: Spectra, buf: [f64]) {
 @repr(C)
 pub struct Tuner {
     sr: f64
+    /// A test's request: trap in the next call.
+    trip: u64
     /// How much of `next` is in.
     fill: u64
     buf: [f64; 8192]
@@ -144,6 +148,7 @@ priv fn tuner_init(mut t: Tuner, sr: f64) needs { M } {
 /// -> how many readings went to `out`, one per hop completed.
 priv fn tuner_feed(mut t: Tuner, x: [f32], mut out: [Reading]) -> u64 needs { M } {
     let count: u64 = 0
+    assert t.trip == 0
     for v in x {
         t.next[t.fill] = v.to_f64()
         t.fill += 1
