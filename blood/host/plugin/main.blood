@@ -84,6 +84,7 @@ priv fn lv2_script(json: str) -> str needs { std.Unsafe, C, Call, Lilv, Run, AtL
         let l = tones(at, n, 0)
         let r = tones(at, n, 1)
         s.process(mut l, mut r)
+        s.run_workers()
         o.push("block $k active ${s.active}\n")
         show(mut o, l, r)
         at += n

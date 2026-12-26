@@ -66,6 +66,7 @@ pub fn lv2(cfg: &str) -> anyhow::Result<()> {
         let mut l: Vec<f32> = (0..n).map(|i| tone(at + i, 0)).collect();
         let mut r: Vec<f32> = (0..n).map(|i| tone(at + i, 1)).collect();
         s.process(&mut l, &mut r);
+        host.run_workers();
         println!("block {k} active {}", s.active);
         show(&l, &r);
         at += n;
