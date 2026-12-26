@@ -57,6 +57,10 @@ def run(argv, stdin=""):
     return r.returncode, r.stdout, r.stderr, list(heard)
 
 
+# started from a script's background, Ctrl-C is off for everything below it
+signal.signal(signal.SIGINT, signal.default_int_handler)
+
+
 def listening(argv, say, until=None):
     """Starts it, plays `say` once it listens, and ends it with Ctrl-C, or waits for its own end."""
     before = connected()
@@ -82,7 +86,10 @@ def connected():
 
 
 try:
-    a, b = run([*old, "ports"]), run([*new, "ports"])
+    for _ in range(20):  # other programs' ports come and go: only a list that held still is compared
+        a, b = run([*old, "ports"]), run([*new, "ports"])
+        if a[:2] == run([*old, "ports"])[:2]:
+            break
     ok("ports", a[:2] == b[:2] and tag in a[1], (a, b))
     port = [x for x in json.loads(b[1])["out"] if tag in x]
     ok("the stand-in is one port", len(port) == 1, port)
