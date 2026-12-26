@@ -1,0 +1,2 @@
+/// Programs that end when the one that started them does.
+Package { name: "lifeline", caps: [], test_caps: [.Fs, .Process, .Clock] }

@@ -31,8 +31,8 @@ pub fn environment(more: Vec<str>) -> Vec<str> needs { std.sys.Env } {
 }
 
 /// A program that ends with this one, however that ends: nothing else would stop it.
-pub fn bound(argv: Vec<str>) -> std.sys.Command {
-    let all: Vec<str> = ["setpriv", "--pdeathsig", "KILL", "--"]
+pub fn bound(argv: Vec<str>) -> std.sys.Command needs { std.sys.Process } {
+    let all = lifeline.tied("KILL", std.sys.Process.pid())
     for a in argv { all.push(a.clone()) }
     std.sys.argv_command(all)
 }

@@ -39,6 +39,7 @@ Workspace {
         "tabs",
         "tabs/golden",
         "tabs/cli",
+        "lifeline",
         "listen",
         "listen/golden",
         "songwork",

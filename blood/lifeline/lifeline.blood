@@ -1,0 +1,17 @@
+/// What stands before a program's own words so that it ends with the program that started it, however that one ends.
+///
+/// `setpriv --pdeathsig` asks the kernel for a signal when the parent dies. One that died before the kernel was asked is never told of: the
+/// program would run on alone, a camera's light with it. So once it has been asked, a shell looks who the parent is now. It isn't `me` any
+/// more? Then the program never starts. Any later death brings the signal, to the shell or to the program that takes its place.
+namespace lifeline
+
+/// `sig`: "KILL", "INT" or "TERM". `me`: this process.
+pub fn tied(sig: str, me: u32) -> Vec<str> { ["setpriv", "--pdeathsig", sig.clone(), "--", "sh", "-c", LOOK.clone(), "$me"] }
+
+const LOOK: str = "[ \"$$PPID\" = \"$$0\" ] || exit 0; exec \"$$@\""
+
+/// `line`, a process' words with spaces between, is still one of these and not yet the program.
+pub fn starting(line: str) -> bool { line.starts_with("setpriv --pdeathsig ") || line.starts_with("sh -c $LOOK") }
+
+/// It ended with 126 or 127: these say that the program isn't there, and not the program itself. `last`: the last line on stderr.
+pub fn no_program(last: str, me: u32) -> bool { last.starts_with("setpriv: ") || last.starts_with("$me: ") }

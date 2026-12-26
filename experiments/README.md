@@ -8500,3 +8500,14 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Fix.** `filming.child.beside` starts them through `timeout --signal=INT --kill-after=3 0`, which has no time limit, passes the SIGINT on and gives the SIGKILL itself. 0 of 14 are left, and on
   the stuck pipe the real ffmpeg ended after 3.0 s.
 - **Not measured.** A real camera or phone. Whether a real camera's driver ever gets stuck like that isn't known. A starter killed in the millisecond before `setpriv` has run would still leave its recorder.
+
+## D151 — A recorder cut off in the millisecond it starts ran on alone: the kernel is only asked for the signal after the parent may have died
+
+- **Question.** D150 left one gap: GuitarMood killed before `setpriv` has run. Does its recorder stay, and can that be closed?
+- **Hypothesis.** `PR_SET_PDEATHSIG` tells of deaths that come after it, never of an earlier one, so the recorder stays. A look at the parent after asking closes the gap.
+- **Method.** `blood/golden/app/recorders.py`, `early`: a stand-in for `setpriv` waits 0.3 s before the real one, and the starter is killed in that time. All seven programs that listen or film, before and
+  after, beside the checks by TERM and by KILL.
+- **Result.** Before: 7 of 7 left theirs running (7 of 21 checks wrong). After: 0 of 21. Raw: `d151/recorders.csv`.
+- **Fix.** `blood/lifeline`, now the one place that ties a program to its starter: `setpriv --pdeathsig SIG -- sh -c '[ "$PPID" = "$0" ] || exit 0; exec "$@"' OUR_PID PROGRAM...`. The shell looks after the kernel has
+  been asked. If the parent isn't the one that started it, the program never runs; a later death brings the signal. mpv, the click and GuitarMood's other programs start through it too.
+- **Not measured.** How often it happened without the slowed `setpriv`: the gap is about a millisecond. A real camera.

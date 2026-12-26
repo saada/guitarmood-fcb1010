@@ -74,7 +74,8 @@ pub fn snapshot(tool: str, spec: filming.angles.Spec, out: str, timeout: f64) ->
     let tmp = "$dir/.${filming.files.stem(std.path.file_name(out) ?? out)}.part.jpg"
     let why = "no picture"
     for argv in filming.angles.snapshot_args(spec, tmp, timeout) {
-        let all: Vec<str> = ["setpriv", "--pdeathsig", "KILL", "--", tool.clone()]
+        let all = lifeline.tied("KILL", std.sys.Process.pid())
+        all.push(tool.clone())
         for a in argv.slice(1, argv.len()) { all.push(a.clone()) }
         let cmd = std.sys.argv_command(all)
         cmd.timeout_ns = ((timeout + 2.0) * 1e9).to_u64()

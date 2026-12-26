@@ -1,6 +1,7 @@
 """No recorder outlives the program that started it. A recorder that nothing is linked to writes nothing, so a closed pipe never ends it:
 experiments D148. Each program that listens is started on a stand-in that stays silent, then asked to end, or killed outright.
 The same for APP-film's cameras and phone relays, whose stand-in hangs: it hears no SIGINT, as ffmpeg doesn't while its camera is stuck (D150).
+`early`: it's killed before `setpriv` has asked the kernel for its signal, which a slow stand-in for `setpriv` makes long enough to hit (D151).
 
     python golden/app/recorders.py APP   (under a minute; no camera, phone, network, rig, sound server or home folder is used)
 """
@@ -70,20 +71,31 @@ with tempfile.TemporaryDirectory(prefix="blood-recorders-", dir="/dev/shm") as d
             ("a guitar's noise", [APP, "guitar", "noise", str(d), str(Path(__file__).resolve().parents[3]), "jp70", "512"], 1, []),
             ("the phones' relays", [*film, "relays"], 4, [phone]), ("a Take's camera", [*film, "one", "made"], 4, [camera]), ("a phone's recorder", [*film, "one", "made"], 4, [phone]),
             ("a camera's picture", [*film, "preflight", "made"], 1, [camera])):
-        for how in (signal.SIGTERM, signal.SIGKILL):
-            (d / "up").unlink(missing_ok=True)
+        for how in (signal.SIGTERM, signal.SIGKILL, "early"):
+            for x in ("up", "asked", "bin/setpriv"):
+                (d / x).unlink(missing_ok=True)
+            if how == "early":
+                (d / "bin/setpriv").write_text('#!/bin/sh\necho $$ >"$HOME/asked"\n/usr/bin/sleep 0.3\nexec /usr/bin/setpriv "$@"\n')
+                (d / "bin/setpriv").chmod(0o755)
             (shorts / "angles.json").write_text(json.dumps(angles))
             p = subprocess.Popen(words, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            up = until(lambda: (d / "up").exists() and (d / "up").read_text(), 5)
-            time.sleep(0.1)
-            p.send_signal(how)
-            p.wait(5)
+            if how == "early":
+                up = until((d / "asked").exists, 5)
+                p.kill()
+                p.wait(5)
+                time.sleep(0.6)  # the stand-in is through, and what it starts has started
+                up = up and not (d / "up").exists()
+            else:
+                up = until(lambda: (d / "up").exists() and (d / "up").read_text(), 5)
+                time.sleep(0.1)
+                p.send_signal(how)
+                p.wait(5)
             gone = until(lambda: not mine(mark.encode()), limit)
             left = mine(mark.encode())
             good = bool(up) and gone
             checks += 1
             wrong += not good
-            print("ok   " if good else "WRONG", f"{name}, {how.name}:", "its recorder ends too" if good else f"left {left}" if up else f"never recorded: {p.stderr.read()[-300:]}")
+            print("ok   " if good else "WRONG", f"{name}, {getattr(how, 'name', how)}:", ("it never starts" if how == "early" else "its recorder ends too") if good else f"left {left}" if left or how == "early" else f"never recorded: {p.stderr.read()[-300:]}")
             for x in left:
                 os.kill(x, signal.SIGKILL)
 print(f"{checks} checks, {wrong} wrong")

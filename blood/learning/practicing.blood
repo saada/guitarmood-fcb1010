@@ -472,7 +472,7 @@ priv fn loops(rig: Rig, s_: learning.sections.Section, first: learning.player.St
 priv fn guide_pct(rig: Rig, s: learning.sections.Section) -> i64 needs { std.sys.Fs } { learning.practice_state.mix_levels(learning.practice_state.load(rig.section), s).guitar }
 
 /// The beat finder's command, as quiet background work.
-pub fn beat_command(rig: Rig, s: learning.sections.Section) -> std.sys.Command needs { std.sys.Fs } {
+pub fn beat_command(rig: Rig, s: learning.sections.Section) -> std.sys.Command needs { std.sys.Fs, std.sys.Process } {
     let words = rig.beats.clone()
     for a in ["grid", learning.files.stem(s.record), learning.json.float_text(s.cue), learning.json.float_text(s.end)] { words.push(a.clone()) }
     let all = learning.capture.quiet(words, learning.files.is_file("/usr/bin/chrt"))

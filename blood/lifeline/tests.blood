@@ -1,0 +1,24 @@
+namespace lifeline
+
+test "it starts for the program that asked, with its words whole, and never for one that has gone" {
+    provide { std.sys.Host } {
+        let me = std.sys.Process.pid()
+        for x in [(me, "a b|$$HOME|"), (me + 1, "")] {
+            let all = tied("KILL", x.0)
+            for a in ["printf", "%s|", "a b", "$$HOME"] { all.push(a.clone()) }
+            let cmd = std.sys.argv_command(all)
+            cmd.stdout = .Capture
+            let got = std.sys.Process.run_status(cmd)?
+            assert got.stdout == x.1
+        }
+        let none = tied("TERM", me)
+        none.push("no-such-program")
+        let got = std.sys.Process.run_status(std.sys.argv_command(none))?
+        let lines = got.stderr.trim().split("\n")
+        assert got.status == (.Code { code: 127 }) && no_program(lines[lines.len() - 1], me)
+    }
+}
+
+test "the words before the program are known" {
+    assert starting("setpriv --pdeathsig KILL -- sh -c x") && starting("${std.text.join(tied("INT", 7).slice(4, 8), " ")} mpv") && !starting("sh -c mine") && !starting("mpv a")
+}
