@@ -1,0 +1,143 @@
+/// The cameras of a Take (`angles.py`): what each angles.json entry means, and the ffmpeg arguments that record it,
+/// frame it and take a picture from it.
+namespace filming.angles
+
+const UDP_BASE: i64 = 19000
+
+/// An angles.json entry.
+@derive(std.Json)
+pub struct Spec {
+    name: Option<str> = .None
+    kind: Option<str> = .None
+    role: Option<str> = .None
+    crop: Option<str> = .None
+    rotate: Option<i64> = .None
+    port: Option<i64> = .None
+    latency_ms: Option<i64> = .None
+    device: Option<str> = .None
+    size: Option<str> = .None
+    fps: Option<i64> = .None
+    audio: Option<str> = .None
+}
+
+/// An Angle's job in the edit: its role, else guessed from its name, else wide.
+pub fn role_of(spec: Spec) -> str {
+    let role = spec.role.clone() ?? ""
+    if role == "fretboard" || role == "picking" || role == "wide" { return role }
+    let name = std.text.lower(spec.name.clone() ?? "")
+    if name.contains("fret") || name.contains("neck") { "fretboard" } else if name.contains("pick") { "picking" } else { "wide" }
+}
+
+priv fn udp_port(port: i64) -> i64 { UDP_BASE + port % 1000 }
+
+/// The relay from a phone's SRT stream to a local port.
+pub fn relay_args(spec: Spec) -> Vec<str> {
+    let port = spec.port ?? 0
+    let latency = (spec.latency_ms ?? 200) * 1000
+    ["-i", "srt://0.0.0.0:$port?mode=listener&latency=$latency", "-c", "copy", "-f", "mpegts", "udp://127.0.0.1:${udp_port(port)}?pkt_size=1316"]
+}
+
+/// What records an Angle into `file`, without re-encoding.
+pub fn record_args(spec: Spec, file: str) -> Vec<str> {
+    if spec.kind == .Some("srt") {
+        let from = "udp://127.0.0.1:${udp_port(spec.port ?? 0)}?timeout=5000000&overrun_nonfatal=1&fifo_size=1000000"
+        return ["-i", from, "-map", "0", "-c", "copy", "-f", "mpegts", file.clone()]
+    }
+    let size = spec.size.clone() ?? "1920x1080"
+    let out: Vec<str> = [
+        "-f", "v4l2", "-input_format", "mjpeg", "-video_size", size, "-framerate", "${spec.fps ?? 30}",
+        "-thread_queue_size", "512", "-i", spec.device.clone() ?? "",
+    ]
+    let audio = spec.audio.clone() ?? ""
+    if !audio.is_empty() {
+        for a in ["-f", "alsa", "-thread_queue_size", "512", "-i"] { out.push(a.clone()) }
+        out.push(audio.clone())
+    }
+    out.push("-map")
+    out.push("0:v")
+    if !audio.is_empty() { for a in ["-map", "1:a", "-c:a", "flac"] { out.push(a.clone()) } }
+    out.push("-c:v")
+    out.push("copy")
+    out.push(file.clone())
+    out
+}
+
+/// An Angle's picture as the Short shows it: turned, cropped to 9:16 at its anchor, scaled.
+pub fn vertical_filter(spec: Spec, width: u64, height: u64) -> str {
+    let turn = match spec.rotate ?? 0 { 90 => "transpose=1,", 180 => "transpose=1,transpose=1,", 270 => "transpose=2,", _ => "" }
+    let anchor = spec.crop.clone() ?? ""
+    let x = if anchor == "left" { "0" } else if anchor == "right" { "iw-ow" } else { "(iw-ow)/2" }
+    let y = if anchor == "top" { "0" } else if anchor == "bottom" { "ih-oh" } else { "(ih-oh)/2" }
+    "${turn}crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':$x:$y,scale=$width:$height"
+}
+
+/// The commands that try for one frame, in order: a phone is read from its relay, else listened for.
+pub fn snapshot_args(spec: Spec, tmp: str, timeout: f64) -> Vec<Vec<str>> {
+    let sources: Vec<Vec<str>> = []
+    if spec.kind == .Some("v4l2") {
+        let size = spec.size.clone() ?? "1920x1080"
+        sources.push(["-f", "v4l2", "-input_format", "mjpeg", "-video_size", size, "-i", spec.device.clone() ?? ""])
+    } else {
+        let port = spec.port ?? 0
+        sources.push(["-i", "udp://127.0.0.1:${udp_port(port)}?timeout=${(timeout * 400000.0).to_i64()}"])
+        sources.push(["-i", "srt://0.0.0.0:$port?mode=listener&latency=200000&listen_timeout=${(timeout * 1000000.0).to_i64()}"])
+    }
+    let out: Vec<Vec<str>> = []
+    for src in sources {
+        let cmd: Vec<str> = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
+        for s in src { cmd.push(s.clone()) }
+        for s in ["-frames:v", "1", "-vf", vertical_filter(spec, 270, 480), "-q:v", "5", tmp.clone()] { cmd.push(s.clone()) }
+        out.push(cmd)
+    }
+    out
+}
+
+/// Why a snapshot failed, from ffmpeg's error text.
+pub fn snapshot_why(stderr: str) -> str {
+    let err = std.text.lower(stderr.trim())
+    let cut = 0u64
+    for i in 0..err.len() { if err.byte(i) == '\n' { cut = i + 1 } }
+    let last = if err.is_empty() { "no picture" } else { err[cut..err.len()] }
+    if last.contains("busy") { return "busy (recording a Take?)" }
+    if last.contains("timed out") || last.contains("timeout") { return "no picture yet: is the phone streaming?" }
+    if last.contains("no such file") { return "not plugged in" }
+    let from = if last.len() > 160 { last.len() - 160 } else { 0 }
+    last[from..last.len()].clone()
+}
+
+priv fn good_name(name: str) -> bool {
+    if name.is_empty() || name.byte(0) == '-' { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+/// What's wrong with a set of Angles before it's saved, or nothing.
+pub fn problem(specs: Vec<Spec>) -> Option<str> {
+    let names: Vec<str> = []
+    let ports: Vec<i64> = []
+    for spec in specs {
+        let given = spec.name.clone() ?? ""
+        let name = std.text.lower(given.trim())
+        if !good_name(name) {
+            let shown = if given.is_empty() { "None" } else { "'$given'" }
+            return .Some("an Angle's name is lowercase letters, digits and dashes, not $shown")
+        }
+        if names.contains(name) { return .Some("two Angles are called '$name'") }
+        let kind = spec.kind.clone() ?? ""
+        if kind == "srt" {
+            let port = spec.port ?? 0
+            if ports.contains(port) || port <= 1024 || port >= 65536 {
+                return .Some("Angle '$name': port $port is taken or out of range (1025-65535)")
+            }
+            ports.push(port)
+        }
+        let turn = spec.rotate ?? 0
+        if turn != 0 && turn != 90 && turn != 180 && turn != 270 { return .Some("Angle '$name': rotate is 0, 90, 180 or 270") }
+        if kind != "srt" && kind != "v4l2" { return .Some("angle '$name': kind must be one of ['srt', 'v4l2']") }
+        names.push(name)
+    }
+    .None
+}

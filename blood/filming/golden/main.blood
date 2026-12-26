@@ -1,0 +1,197 @@
+/// Runs the golden cases (blood/golden/filming/make.py) through the port and prints the mismatches: each function's
+/// count and its first one.
+///
+///     cd blood && blood run filming.golden.main -- golden/filming/cases.jsonl
+namespace filming.golden
+
+@derive(std.Json)
+struct SpecIn { spec: filming.angles.Spec, file: str = "", tmp: str = "", timeout: f64 = 0.0, w: u64 = 0, h: u64 = 0 }
+
+@derive(std.Json)
+struct SpecsIn { specs: Vec<filming.angles.Spec> }
+
+/// The plain inputs, each function reading its own.
+@derive(std.Json)
+struct In {
+    x: f64 = 0.0
+    i: u64 = 0
+    text: str = ""
+    out: str = ""
+    src: str = ""
+    dst: str = ""
+    file: str = ""
+    path: str = ""
+    target: Option<str> = .None
+    grid: Vec<f64> = []
+    a: f64 = 0.0
+    b: f64 = 0.0
+    hook: Vec<f64> = []
+    duration: Option<f64> = .None
+    first: f64 = 0.0
+    start: f64 = 0.0
+    channels: u64 = 0
+    rate: u64 = 0
+    segments: Vec<filming.render.Segment> = []
+    us: Vec<f64> = []
+    phrases: Vec<filming.render.Phrase> = []
+    angles: Vec<filming.render.Cover> = []
+    bounds: Vec<Vec<f64>> = []
+    windows: Vec<Vec<f64>> = []
+    onsets: Vec<f64> = []
+    di: Vec<f64> = []
+    expected: Option<Vec<f64>> = .None
+    clips: Vec<f64> = []
+}
+
+priv fn num(x: f64) -> filming.py.Val { .Num(x) }
+
+priv fn nums(xs: Vec<f64>) -> filming.py.Val {
+    let out: Vec<filming.py.Val> = []
+    for x in xs { out.push(.Num(x)) }
+    .List(out)
+}
+
+priv fn spans(xs: Vec<filming.render.Span>) -> filming.py.Val {
+    let out: Vec<filming.py.Val> = []
+    for s in xs { out.push(nums([s.a, s.b])) }
+    .List(out)
+}
+
+priv fn spans_in(xs: Vec<Vec<f64>>) -> Vec<filming.render.Span> {
+    let out: Vec<filming.render.Span> = []
+    for x in xs { out.push(filming.render.Span { a: x[0], b: x[1] }) }
+    out
+}
+
+priv fn segment(s: filming.render.Segment) -> filming.py.Val {
+    .Obj([filming.py.pair("out", .Num(s.out)), filming.py.pair("src", .Num(s.src)), filming.py.pair("len", .Num(s.len))])
+}
+
+priv fn hook(h: filming.render.Hook) -> filming.py.Val {
+    let known = h.expected is .Some(_)
+    let count: filming.py.Val = if known { .Int((h.expected ?? 0).to_i64()) } else { .Null }
+    let hits: filming.py.Val = if known { .Int(h.hits.to_i64()) } else { .Null }
+    let missed: filming.py.Val = if known { .Int(h.missed().to_i64()) } else { .Null }
+    let share: filming.py.Val = if known { .Num(h.share) } else { .Null }
+    .Obj([
+        filming.py.pair("start", .Num(h.start)), filming.py.pair("end", .Num(h.end)), filming.py.pair("density", .Num(h.density)),
+        filming.py.pair("expected", count), filming.py.pair("hits", hits), filming.py.pair("missed", missed), filming.py.pair("share", share),
+        filming.py.pair("clipped", .Bool(h.clipped)), filming.py.pair("score", .Num(h.score)), filming.py.pair("early", .Bool(h.early)),
+    ])
+}
+
+priv fn plan(p: filming.render.Plan) -> filming.py.Val {
+    .Obj([
+        filming.py.pair("segments", .List([segment(p.hook), segment(p.section)])), filming.py.pair("start", .Num(p.start)),
+        filming.py.pair("end", .Num(p.end)), filming.py.pair("duration", .Num(p.duration)),
+    ])
+}
+
+priv fn of_cues(f: str, x: In) -> filming.py.Val {
+    match f {
+        "cues.names" => filming.py.texts(filming.cues.names()),
+        "cues.words" => {
+            let out: Vec<filming.py.Val> = []
+            for w in filming.cues.words() { out.push(filming.py.texts([w.0.clone(), w.1.clone()])) }
+            .List(out)
+        },
+        "cues.speed" => filming.py.text(filming.cues.speed_cue(x.x)),
+        "cues.chime" => filming.py.texts(filming.cues.chime_args(filming.cues.chimes()[x.i], x.out)),
+        "cues.flac" => filming.py.texts(filming.cues.flac_args(x.src, x.dst, x.x)),
+        "cues.play" => filming.py.texts(filming.cues.play_args(x.target, x.file)),
+        _ => filming.py.text("unknown"),
+    }
+}
+
+priv fn of_angles(f: str, c: std.json.Cursor) -> filming.py.Val fails { std.json.Bad } {
+    match f {
+        "angles.role" => return filming.py.text(filming.angles.role_of(c.decode<filming.angles.Spec>()?)),
+        "angles.relay" => return filming.py.texts(filming.angles.relay_args(c.decode<filming.angles.Spec>()?)),
+        "angles.why" => return filming.py.text(filming.angles.snapshot_why(c.field("text")?.as_str()?)),
+        "angles.problem" => return match filming.angles.problem(c.decode<SpecsIn>()?.specs) { .Some(p) => filming.py.text(p), .None => .Null },
+        _ => {},
+    }
+    let x = c.decode<SpecIn>()?
+    match f {
+        "angles.record" => filming.py.texts(filming.angles.record_args(x.spec, x.file)),
+        "angles.filter" => filming.py.text(filming.angles.vertical_filter(x.spec, x.w, x.h)),
+        "angles.snapshot" => {
+            let out: Vec<filming.py.Val> = []
+            for cmd in filming.angles.snapshot_args(x.spec, x.tmp, x.timeout) { out.push(filming.py.texts(cmd)) }
+            .List(out)
+        },
+        _ => filming.py.text("unknown"),
+    }
+}
+
+priv fn of_render(f: str, x: In) -> filming.py.Val {
+    let out: Vec<filming.py.Val> = []
+    match f {
+        "render.phrases" => spans(filming.render.phrases(x.grid, x.a, x.b)),
+        "render.windows" => spans(filming.render.hook_windows(x.grid, x.a, x.b)),
+        "render.plan" => plan(filming.render.hook_plan(filming.render.Span { a: x.hook[0], b: x.hook[1] }, x.grid, x.duration ?? 0.0, x.first)),
+        "render.out" => nums(filming.render.out_downbeats(x.segments, x.grid)),
+        "render.src" => {
+            for u in x.us { out.push(num(filming.render.src_of(x.segments, u))) }
+            .List(out)
+        },
+        "render.roles" => {
+            for i in 0..x.phrases.len() { out.push(filming.py.text(filming.render.role_for(x.phrases[i], i, x.phrases.len()))) }
+            .List(out)
+        },
+        "render.cuts" => {
+            for c in filming.render.cut_list(x.phrases, x.angles) { out.push(.List([num(c.start), num(c.end), filming.py.text(c.angle)])) }
+            .List(out)
+        },
+        "render.features" => {
+            for p in filming.render.phrase_features(spans_in(x.bounds), x.onsets, x.di, x.rate.to_f64()) {
+                out.push(.Obj([
+                    filming.py.pair("start", num(p.start)), filming.py.pair("end", num(p.end)), filming.py.pair("density", num(p.density)),
+                    filming.py.pair("steady", num(p.steady)), filming.py.pair("level_db", num(p.level_db)),
+                ]))
+            }
+            .List(out)
+        },
+        "render.hooks" => {
+            for h in filming.render.rate_hooks(spans_in(x.windows), x.onsets, x.expected, x.clips, x.a) { out.push(hook(h)) }
+            .List(out)
+        },
+        "render.part" => filming.py.text(filming.render.part_of(x.text)),
+        "render.decode" => filming.py.texts(filming.render.decode_args(x.path, x.start, x.duration, x.channels, x.rate)),
+        "render.index" => filming.py.texts(filming.render.index_args(x.path, x.out)),
+        "render.master" => filming.py.text(filming.render.master_chain(x.x, x.rate)),
+        _ => filming.py.text("unknown"),
+    }
+}
+
+priv fn answer(f: str, c: std.json.Cursor) -> str fails { std.json.Bad } {
+    if f == "render.encode" { return filming.py.dumps(filming.py.texts(filming.render.encode_args(c.decode<filming.render.Encode>()?))) }
+    if f.starts_with("angles.") { return filming.py.dumps(of_angles(f, c)?) }
+    let x = c.decode<In>()?
+    filming.py.dumps(if f.starts_with("cues.") { of_cues(f, x) } else { of_render(f, x) })
+}
+
+struct Count { checked: u64 = 0, wrong: u64 = 0 }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let all = Count {}
+    let by: Map<str, u64> = Map.new()
+    let bad: Map<str, u64> = Map.new()
+    for line in std.sys.Fs.read_text(std.os.args()[0])?.lines() {
+        let c = std.json.Cursor.new(std.bytes.of_str(line))
+        let f = c.field("f")?.as_str()?
+        let want = c.field("want")?.as_str()?
+        let got = answer(f, c.field("in")?) catch { std.json.Bad { .. } => "its input couldn't be read" }
+        all.checked += 1
+        by.insert(f.clone(), (by.lookup(f) ?? 0) + 1)
+        if got != want {
+            all.wrong += 1
+            let n = (bad.lookup(f) ?? 0) + 1
+            if n == 1 { std.sys.Stdio.write_out("MISMATCH $f\n  got  $got\n  want $want\n")? }
+            bad.insert(f, n)
+        }
+    }
+    for f in by.keys_view() { std.sys.Stdio.write_out("$f ${by.lookup(f) ?? 0} checked, ${bad.lookup(f) ?? 0} wrong\n")? }
+    std.sys.Stdio.write_out("${all.checked} checks, ${all.wrong} wrong\n")?
+    if all.wrong == 0 { 0 } else { 1 }
+}
