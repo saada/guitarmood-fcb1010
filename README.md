@@ -136,7 +136,7 @@ it again only focuses the window, so there is never a second rig.
   back to steady only when all three match, and the footer says which one missed if not. While
   shifted, a yellow "−4 semitones · pitch shifted" chip sits next to the key: the shifter adds
   11–31 ms (rigd's own downshift adds none to a pick attack, D122). 0 turns it off. TUNING is the
-  whole rig's: no preset change moves it (D124).
+  whole rig's: no preset change moves it (D124), and no Section or song does (D138).
 - **Whammy (a guitar with no tremolo):** a guitar profile with `"exp_a": "whammy"` (both Boden
   profiles) turns EXP A into a pitch pedal and SW6 into its on/off, in every bank. Picking the
   guitar switches it live, and the board shows SW6 as WHAMMY and EXP A as the pitch ("-7.0 st").
@@ -376,14 +376,14 @@ SW6–10 stay the top row of the bank your preset came from, in both. `uv run ri
      ±0.1 s or set one at the playhead (◉ HERE). HEAR plays the song or a Backing. CUE (where each pass starts)
      follows FIRST NOTE with a two-bar run-in.
    - Pick what the Backing removes (guitar, or guitar + vocals) and **SAVE & PRACTICE**.
-   - **SOUND** (experiments D100): a Section remembers the preset and pitch shift it plays on. A new
+   - **SOUND** (experiments D100): a Section remembers the preset it plays on. A new
      Section gets the song's preset by itself when `rigs/songs.csv` knows the song, or its album
      (`rigs/albums/index.json`) or artist has one preset. **USE WHAT'S PLAYING** takes the preset
-     you're on, **NO PRESET** leaves whatever is on, **PITCH − / +** sets its shift (the record's
-     tuning is shown; it's opt-in, as the shifter adds 11–31 ms). Starting practice or filming on
-     the Section switches the rig there once, before the first note, never mid-pass. On rigd the
-     pitch moves live; on the Qtractor fallback GuitarMood only says it, since a retune restarts
-     the rig there.
+     you're on, **NO PRESET** leaves whatever is on. Starting practice or filming on the Section
+     loads that preset once, before the first note, never mid-pass. **RECORD'S TUNING − / +** keeps
+     how far the record is from your guitar's tuning. It's a number, not the rig's pitch: when the
+     rig is elsewhere as a Section or a GIG song starts, GuitarMood says "The record is 1 semitone
+     down: set it with the pitch buttons", and you press them or don't (experiments D138).
    - From a shell: `uv run studio.py songs | add FILE | queue ID`, and `uv run studio_analysis.py overview ID`.
 2. **Go UP to bank 9.** A Section with a SOUND loads its preset as it starts; one without plays
    whatever preset you picked (e.g. bank 0, SW3 TRAIN OF THOUGHT). Only the bottom row changes:

@@ -636,7 +636,7 @@ class Session:
         s = pm.select(self.section_id, p.section_path) if pm.current_id(section_path=p.section_path) != self.section_id \
             else pm.load_section(p.section_path)
         p.section = s
-        p._apply_sound(s)  # the Section's own preset and pitch, before the first Take (D100)
+        p._apply_sound(s)  # the Section's own preset, before the first Take (D100)
         st = p._state()
         self._restore = {"trainer": bool(st.get("trainer", False)), "click": p.click_mode()}
         key = pm.section_key(s)

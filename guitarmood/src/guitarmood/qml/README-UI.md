@@ -499,7 +499,7 @@ is what the live judge and the note highway read. Fields older than D107 keep th
 | `shown`, `first` | the strings the notes are fingered on (MIDI, string 1 = the high one, first): the record's as recorded, B E A D G B E in `mine`; `string` k is `shown[k - first]`. Draw lanes from these, not from `tuning` (the highway does: `highway_bridge.load_current`) |
 | `score` | the drawn bars (a real tab's, or the AUTO guess quantised to the beat grid): `{bars, strings, labels, first}` |
 | `file`, `track_name`, `align` | the tab's file, its track, and `{offset, scale, error_ms, found, method}` |
-| `pitch_st` | the Section's own pitch shift (studio.set_section_sound), or null |
+| `pitch_st` | the record's distance from the guitar's tuning, as kept with the Section (studio.set_section_sound), or null. It never moves the rig |
 
 - `midi` is always the **record's** pitch. `di` is what the owner's guitar sounds at that string and fret
   before the rig's pitch stage: `midi - plan.shift` in `recorded` mode, `midi` in `mine`. Judge the DI
