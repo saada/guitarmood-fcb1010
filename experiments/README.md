@@ -8221,3 +8221,15 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result, the hang:** rigd said the callback was stuck for 1 s and aborted. The second start loaded neither library, was still up 4 s after it was ready, and stopped with code 0. No third start. The machine was busy (load 33), so the start times mean nothing.
 - **Result, the xrun callback:** three 60 ms naps in a player gave 2 calls, and none before the naps. PipeWire's libjack keeps the first xrun to itself. PipeWire's null sink never reports a late cycle, so `late.c` adds the report a sound card's driver makes.
 - **Not measured:** a sound card's own xrun, TONE3000 beside a hanging shifter, anything on the live rig, the sound by ear.
+
+## D134 — The Octaver's first switch-on can be a +122 dBFS burst, and the limiter lets +39 dBFS of it out; rigd now mutes such a block
+
+*Data:* `octaver-spike.csv`. *Code:* `mute_if_wild` in `rig-host/src/lv2.rs`, called there and in `bus_process`.
+
+- **Question:** one offline render with the Octaver peaked at +122 dBFS. Is it real, where does it come from, and would it reach the speakers?
+- **Method:** `rigd render` of the heavy instance (48 kHz, 512-frame blocks, made-up guitar), Octaver switched on by CC 106 at 0.5 s, many times. Then the plugin (guitarix 0.47.0's gx_detune) alone in a small C host, and rigd again with only the plugin's own object (421,840 bytes) filled with a chosen byte.
+- **Result, the cause:** 3 plain renders of 20 spiked. Alone, with no rigd around it, the plugin does the same: one value in its object, within bytes 291,968-291,984, is never set. With the object zeroed 0 of 10 spiked, with 0x7E or 0xFF 5 of 5. It lasts 511 samples, only at the first switch-on after a start; 19 more switch-ons in the same run were clean.
+- **Result, the speakers:** through the high cut, the effects, the volume and the limiter, 39.4 dBFS came out for about 1 ms, although the limiter's ceiling is -1 dBFS. A sound card clips that to a full-scale click. The plugin alone also gave NaN (fill 0xFF); after the high cut nothing was NaN.
+- **The guard:** a block that holds NaN, infinity or 16 (+24 dBFS) or more is silenced after each plugin, before the effects and at the rig's output. The test gives a peak of 5e34 without it. Six presets with changes render the same with and without it, 0 of 2,064,000 samples different.
+- **Not covered:** the bad value can also be moderate, and then up to +24 dBFS still reaches the limiter. The real fix is in gx_detune, or another octaver.
+- **Not measured:** the live rig, a real sound card, the owner's actual quantum, how often it happens live.

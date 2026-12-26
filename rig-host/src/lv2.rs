@@ -372,7 +372,7 @@ impl Slot {
         let ok = if self.insts.len() == 1 {
             let ports = livi::EmptyPortConnections::new()
                 .with_audio_inputs([&s0[..n], &s1[..n]].into_iter())
-                .with_audio_outputs([l, r].into_iter())
+                .with_audio_outputs([&mut *l, &mut *r].into_iter())
                 .with_atom_sequence_inputs(self.atoms_in[0].iter())
                 .with_atom_sequence_outputs(self.atoms_out[0].iter_mut());
             unsafe { self.insts[0].run(n, ports) }.is_ok()
@@ -382,20 +382,34 @@ impl Slot {
             let (ao, bo) = self.atoms_out.split_at_mut(1);
             let p0 = livi::EmptyPortConnections::new()
                 .with_audio_inputs(std::iter::once(&s0[..n]))
-                .with_audio_outputs(std::iter::once(l))
+                .with_audio_outputs(std::iter::once(&mut *l))
                 .with_atom_sequence_inputs(ai[0].iter())
                 .with_atom_sequence_outputs(ao[0].iter_mut());
             let p1 = livi::EmptyPortConnections::new()
                 .with_audio_inputs(std::iter::once(&s1[..n]))
-                .with_audio_outputs(std::iter::once(r))
+                .with_audio_outputs(std::iter::once(&mut *r))
                 .with_atom_sequence_inputs(bi[0].iter())
                 .with_atom_sequence_outputs(bo[0].iter_mut());
             unsafe { a[0].run(n, p0).is_ok() & b[0].run(n, p1).is_ok() }
         };
-        if !ok {
+        if !ok | mute_if_wild(l, r) {
             self.errors += 1;
         }
     }
+}
+
+/// +24 dBFS. The rig's sound stays far below it, between its plugins too.
+const WILD: f32 = 16.0;
+
+/// Silences a block that holds NaN, infinity or a level no guitar makes, and says whether it did; any other block keeps
+/// every bit. A plugin's fault (D134) must not reach the speakers, or ring on in the echoes after it.
+pub fn mute_if_wild(l: &mut [f32], r: &mut [f32]) -> bool {
+    let wild = !l.iter().chain(r.iter()).all(|v| v.abs() < WILD); // NaN is never below
+    if wild {
+        l.fill(0.0);
+        r.fill(0.0);
+    }
+    wild
 }
 
 #[cfg(test)]
@@ -474,5 +488,57 @@ mod tests {
         b.kind = Kind::PitchBend;
         assert_eq!(b.value(&[0xE0, 0, 64]), Some((8192, 0x3FFF)));
         assert_eq!(b.value(&[0xE1, 0, 64]), None); // another channel
+    }
+
+    #[test]
+    fn a_wild_block_is_silent_and_any_other_keeps_its_bits() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 16.0, -1e6] {
+            for side in 0..2 {
+                let mut x = [vec![0.5f32; 64], vec![-0.5f32; 64]];
+                x[side][63] = bad;
+                let [l, r] = &mut x;
+                assert!(mute_if_wild(l, r));
+                assert!(l.iter().chain(r.iter()).all(|v| *v == 0.0), "{bad}");
+            }
+        }
+        let sound = [0.0, -0.0, 1.0e-42, 0.7, -1.0, 3.9, -15.99];
+        let (mut l, mut r) = (sound, sound);
+        assert!(!mute_if_wild(&mut l, &mut r));
+        assert!(l.iter().chain(&r).zip(sound.iter().chain(&sound)).all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+
+    /// D134: gx_detune never clears one value of its own, so what the Octaver's first block holds is whatever the memory
+    /// held: +122 dBFS in 2 renders of 14. `mallopt` fills new memory with such bytes, so here it happens every time.
+    #[test]
+    fn the_octavers_first_block_is_never_a_spike() {
+        extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        const M_PERTURB: i32 = -6;
+        let host = Host::new(512).unwrap();
+        let cfg: SlotCfg = serde_json::from_value(serde_json::json!({
+            "uri": "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_", "label": "Octaver", "activated": true,
+            "params": {"2": -12.0, "6": 45.0, "7": 80.0}, "bindings": []
+        }))
+        .unwrap();
+        for fill in [1, 129, 128] {
+            unsafe { mallopt(M_PERTURB, fill) };
+            let slot = host.slot(&cfg, 48000.0);
+            unsafe { mallopt(M_PERTURB, 0) };
+            let Ok(mut slot) = slot else {
+                eprintln!("gx_detune isn't installed: skipped");
+                return;
+            };
+            let mut heard = 0.0f32;
+            for _ in 0..40 {
+                let mut l: Vec<f32> = (0..512).map(|i| 0.5 * (i as f32 * std::f32::consts::TAU / 64.0).sin()).collect();
+                let mut r = l.clone();
+                slot.process(&mut l, &mut r);
+                let peak = l.iter().chain(&r).fold(0.0f32, |m, v| if v.is_finite() { m.max(v.abs()) } else { f32::INFINITY });
+                assert!(peak < 2.0, "fill {fill}: a peak of {peak}");
+                heard = heard.max(peak);
+            }
+            assert!(heard > 0.1, "fill {fill}: the Octaver is silent for good");
+        }
     }
 }
