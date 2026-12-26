@@ -2,7 +2,7 @@
 /// that). The state is `learning.metronome`'s; `bpm` is the record's, at the speed it plays.
 namespace screens.pages
 
-pub struct Metronome { m: learning.metronome.State, bpm: f64 = 0.0, more: bool = false, now: f64 = 0.0 }
+pub struct Metronome { m: learning.metronome.State, bpm: f64 = 0.0, more: bool = false, now: f64 = 0.0, pedal: bool = false }
 
 /// The message `learning.metronome` takes for an ask of this page.
 pub fn metronome_msg(a: Ask) -> Option<learning.metronome.Msg> {
@@ -58,11 +58,15 @@ pub fn Metronome.draw(s: Metronome, t: drawing.Theme, mut v: ui.View<Ask>) {
             row.push(kit.Choice { label: "Tap (T)", look: kit.Btn {}, msg: turned(.Tap) })
             for n in [-5i64, -1, 1, 5] { row.push(kit.Choice { label: if n < 0 { "−${-n}" } else { "+$n" }, look: kit.Btn {}, msg: turned(.By(n)) }) }
         }
+        row.push(kit.Choice { label: "Tap with the pedal", look: kit.Btn { on: s.pedal }, msg: .ClickPedal })
         row.push(kit.Choice { label: if s.more { "Less" } else { "More" }, look: kit.Btn { on: s.more }, msg: .ClickMore })
         let long = -u.gap_s
         for b in row { long += kit.button_width(t, b.label) + u.gap_s }
         long = std.f64.min(w, long + 1.0)
         v.row("middle", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v => v.col("in", ui.Box { w: kit.pt(long), h: .Hug }) { mut v => kit.buttons(mut v, t, "do", row, long) } }
+        if s.pedal {
+            v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v => kit.word(mut v, t, "words", "SW4 taps, SW1 starts and stops", .Body, c.light) }
+        }
         if s.more { more(s, t, mut v, w, own) }
     }, { mut _v => })
 }

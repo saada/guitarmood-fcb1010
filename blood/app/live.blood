@@ -249,10 +249,12 @@ fn Rooms.hear(mut r: Rooms, room: Room, h: Heard, here: Here) -> Vec<Act> {
         .Metronome => match h {
             .Shown(yes) => {
                 let out = r.learn.hear(h, here)
-                if yes { for a in r.learn.sound_ahead(here) { out.push(a.clone()) } }
+                // the pedal is the owner's again as soon as the page is gone
+                for a in if yes { r.learn.sound_ahead(here) } else { r.learn.borrow(false) } { out.push(a.clone()) }
                 out
             }
             .Tick(_) => r.learn.look_at_click(here),
+            .Router(line) => r.learn.stepped_on(line, here),
             _ => []
         },
     }

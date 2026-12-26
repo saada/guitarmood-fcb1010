@@ -106,3 +106,22 @@ test "two decimals round from the exact value" {
     assert round2(2.675) == 2.67
     assert round2(-23.996) == -24.0
 }
+
+test "only while they're asked for, SW1 and SW4 are the metronome's, and no sound changes" {
+    let t = Translator.new(Layout.parse(TINY)?)
+    let one: Address = Address { bank: 0, sw: 1 }
+    let sound: Vec<Event> = [.Pc { ch: 0, program: 5 }]
+    assert t.translate(one.message(), 0.0).events == sound
+    t.apply(parse_command("taps on")?, 0.0)
+    for bank in [0u64, 4, 8, 9] {
+        assert t.translate(Address { bank, sw: 1 }.message(), 0.0).text() == "$bank,1|metronome press start"
+        assert t.translate(Address { bank, sw: 4 }.message(), 0.0).text() == "$bank,4|metronome press tap"
+    }
+    assert t.preset_bank == .Some(0) && t.heavy_pc == .Some(5)
+    // the other switches are as they were
+    assert t.translate(Address { bank: 9, sw: 2 }.message(), 0.0).events[0] is .Practice(_)
+    assert !t.translate(Address { bank: 0, sw: 7 }.message(), 0.0).events.is_empty()
+    t.apply(parse_command("taps off")?, 0.0)
+    assert t.translate(one.message(), 0.0).events == sound
+    assert t.translate(Address { bank: 9, sw: 4 }.message(), 0.0).events[0] is .Practice(_)
+}

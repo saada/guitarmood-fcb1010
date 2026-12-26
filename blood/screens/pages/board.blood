@@ -4,7 +4,10 @@ namespace screens.pages
 
 /// `since` is the time since the last press, in seconds; `unset` shows the offer to set up the pedal.
 /// `record` is `applogic.rig.Rig.record`'s. `turned` is the knob in the hand: keep it from the `Turn` asks until the snapshot has it.
-pub struct Board { snap: applogic.rig.Snapshot, since: f64 = 1.0e9, unset: bool = false, covers: Vec<Cover> = [], record: Option<applogic.rig.Record> = .None, turned: Option<(str, f64)> = .None }
+pub struct Board { snap: applogic.rig.Snapshot, since: f64 = 1.0e9, unset: bool = false, covers: Vec<Cover> = [], record: Option<applogic.rig.Record> = .None, turned: Option<(str, f64)> = .None
+    /// SW1 and SW4 are the metronome's, and whether it goes.
+    click: Option<bool> = .None
+}
 
 /// A loaded picture, by the path the snapshot has.
 pub struct Cover { name: str, image: ui.ImageId }
@@ -266,7 +269,11 @@ priv fn Board.face(b: Board, c: drawing.Palette, x: applogic.rig.Cell) -> Face {
     let face = if x.on { mine.alpha(if dim { 0.12 } else { 0.26 }).on(c.background) } else if none { c.background } else { c.lighter }
     Face { mine: mine, face: face, edge: if x.on { mine } else if none { c.selection } else { face }, none: none, dim: dim }
 }
-priv fn Board.at_foot(b: Board, sw: u64) -> applogic.rig.Cell {
+fn Board.at_foot(b: Board, sw: u64) -> applogic.rig.Cell {
+    if b.click is .Some(goes) {
+        if sw == 1 { return applogic.rig.Cell { sw: sw, kind: "toggle", label: if goes { "Stop click" } else { "Start click" }, on: goes } }
+        if sw == 4 { return applogic.rig.Cell { sw: sw, kind: "toggle", label: "Tap tempo" } }
+    }
     for y in b.snap.foot.cells { if y.sw == sw { return y.clone() } }
     applogic.rig.Cell { sw: sw, kind: "empty" }
 }

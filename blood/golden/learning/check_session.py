@@ -884,7 +884,7 @@ def seam():
     lost, alone = int((np.abs(off[keep]) > 100).sum()), int((np.abs(c[:, None] - a[None, :]).min(1) > .1).sum())
     pairs = keep & (np.abs(off) <= 100)
     d, at = off[pairs], a[pairs] - a[pairs][0]
-    strong = lambda v: np.array(v) > (min(v) + max(v)) / 2
+    strong = lambda v: np.array(v) > (np.quantile(v, .1) + np.quantile(v, .95)) / 2  # not of the extremes: a dropout cuts a tick short
     accents = int((strong([x[1] for x in ticks])[pairs] != strong([x[1] for x in clicks])[near_[pairs]]).sum())
     drift = d[at > at[-1] - 60].mean() - d[at < 60].mean()
     gaps = np.flatnonzero(np.abs(np.diff(a) * speed - beat) > .003)
@@ -892,6 +892,16 @@ def seam():
     print(f"seam: off {d.mean():+.2f} ms on average, {np.abs(d).max():.2f} at most, 95 % within {np.quantile(np.abs(d), .95):.2f}; drift {drift:+.3f} ms; {lost} lost, {alone} alone, {accents} accents wrong")
     print("seam: without a click, s:", [round(float(x - a[pairs][0]), 2) for x in a[keep & (np.abs(off) > 100)]][:12])
     print("seam: the farthest, s and ms:", [(round(float(at[i]), 1), round(float(d[i]), 2)) for i in np.argsort(-np.abs(d))[:8]])
+    # Whose fault a far click is. Asks even with the one before: the player's position didn't mislead. Then the sound moved: by whole cycles of 512
+    # samples (10.67 ms) when the server missed some, which holds up the record and not the click that was already asked for.
+    asked = [float(x.split()[2]) for x in (home / "lines.txt").read_text().splitlines() if x.split()[1] == "hit"]
+    if len(asked) == len(c):
+        asked = np.array(asked)
+        for i in np.flatnonzero(pairs & (np.abs(off) >= 5)):
+            k = near_[i]
+            if k:
+                even, heard = 1000 * (asked[k] - asked[k - 1] - beat / speed), 1000 * ((c[k] - c[k - 1]) - (asked[k] - asked[k - 1]))
+                print(f"seam: {a[i] - a[pairs][0]:.1f} s, {off[i]:+.2f} ms: asked for {even:+.2f} ms from even, heard {heard:+.2f} ms from that, {heard / 512 * 48:.2f} cycles")
     ok(at[-1] > seconds - 15, f"seam: only {at[-1]:.0f} s")
     ok(lost == alone == 0, "seam: a tick without its click, or a click without a tick")
     ok(accents == 0, "seam: the accents")
