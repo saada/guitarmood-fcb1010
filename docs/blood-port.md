@@ -193,8 +193,8 @@ the retired `biasfx2.py` aren't listed.
 | partly ported | 3 | 2637 |
 | partly proven | 24 | 18018 |
 | partly wired in | 2 | 1328 |
-| proven | 35 | 13839 |
-| wired in | 5 | 1583 |
+| proven | 34 | 13650 |
+| wired in | 6 | 1772 |
 | QML, not started | 72 | 15745 |
 
 | File | Lines | State | In `blood/` | Missing |
@@ -204,7 +204,7 @@ the retired `biasfx2.py` aren't listed.
 | `cues.py` | 209 | partly proven | filming/cues.blood | running its ffmpeg commands |
 | `coach.py` | 530 | not started |  | all of it |
 | `coach_worker.py` | 58 | not started |  | all of it |
-| `fcb_router.py` | 827 | partly wired in | router/translator.blood, router/volume.blood, router/alsa/client.blood, router/app/main.blood | its layout still comes from rig.py |
+| `fcb_router.py` | 827 | partly wired in | router/translator.blood, router/volume.blood, router/alsa/client.blood, router/app/main.blood | taking its layout from `guitarmood rig layout` and not rig.py |
 | `blood_router.py` | 315 | not started |  | goes when GuitarMood is Blood |
 | `filming.py` | 938 | partly proven | filming/session.blood, filming/preflight.blood | running ffmpeg, the cameras and the player |
 | `fx.py` | 349 | proven | presets/fx.blood, router/fx.blood |  |
@@ -227,7 +227,7 @@ the retired `biasfx2.py` aren't listed.
 | `qtractor_rig.py` | 1267 | partly proven | pedal/session.blood, pedal/state.blood, pedal/tails.blood, pedal/chains.blood, pedal/updown.blood, app/session.blood | doing `up` and `down` (their steps are worked out), the audio links |
 | `quiet.py` | 61 | not started |  | all of it |
 | `render.py` | 1641 | partly proven | filming/render.blood, filming/tab.blood, filming/measure.blood, filming/media.blood | running ffmpeg |
-| `rig.py` | 729 | partly proven | pedal/board.blood, pedal/tables.blood, pedal/titles.blood, pedal/cli.blood | sending SysEx |
+| `rig.py` | 729 | partly proven | pedal/board.blood, pedal/tables.blood, pedal/titles.blood, pedal/cli.blood, app/layout.blood | sending SysEx |
 | `rig_ears.py` | 132 | not started |  | the socket client |
 | `rig_host.py` | 130 | proven | pedal/host.blood |  |
 | `rig-host/export.py` | 174 | proven | pedal/export.blood, app/session.blood |  |
@@ -238,7 +238,7 @@ the retired `biasfx2.py` aren't listed.
 | `tabs.py` | 1887 | proven | tabs/model.blood, tabs/align.blood, tabs/gp5.blood, tabs/gpif.blood, tabs/musicxml.blood, tabs/song.blood, tabs/cli/main.blood |  |
 | `tone3000.py` | 2424 | partly proven | presets/build.blood, presets/sheet.blood, presets/t3kb.blood, presets/tails.blood, presets/tune.blood, presets/cli/main.blood | `build` into the live folder, `tune --apply`, configure, search, models, auth, csv --init, downloads |
 | `weak_spots.py` | 300 | proven | learning/weak_spots.blood |  |
-| `whammy.py` | 189 | proven | pedal/whammy.blood, router/whammy.blood |  |
+| `whammy.py` | 189 | wired in | router/whammy.blood, pedal/whammy.blood |  |
 | `youtube.py` | 591 | not started |  | all of it |
 | `guitarmood/src/guitarmood/app.py` | 1397 | partly ported | app/main.blood, app/work.blood | the window; the loop runs only its own test |
 | `guitarmood/src/guitarmood/board.py` | 306 | proven | applogic/state.blood, applogic/snapshot.blood |  |
@@ -305,6 +305,16 @@ the retired `biasfx2.py` aren't listed.
 | `rig-host/src/fx/params.rs` | 347 | partly proven | presets/fx.blood | reading a preset inside rigd |
 | `rig-host/src/fx/reverb.rs` | 265 | wired in | rigfx/reverb.blood |  |
 <!-- end port-table -->
+
+### Copies still to merge
+
+Whammy and the pedal's addresses are the router's now, and `presets` owns TONE3000's file format. Left, because their parts are being changed:
+
+- JSON as Python writes it: `presets/json`, `learning/json`, `pedal/pyjson`, `filming/py`. One owner for all four.
+- Python's rounding and number formats: `applogic/num`, `learning/num`, `pedal/numbers`, `filming/py`, `presets/text`, `router`'s `round2`.
+- FFTs: `rigfx/fft` (f32), `dsp/math`, `tabs/fft`.
+- The board in `presets/tails` (`layout_board`) repeats part of `pedal/tables`.
+- `pedal.cli layout REPO FACTS` is the stand-in; `guitarmood rig layout` makes the same from rigs/.
 
 ## The order
 

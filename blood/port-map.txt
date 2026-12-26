@@ -5,7 +5,7 @@ bootstrap.sh||||stays a script
 cues.py|filming/cues.blood|golden/filming/make.py||running its ffmpeg commands
 coach.py||||all of it
 coach_worker.py||||all of it
-fcb_router.py|router/translator.blood router/volume.blood router/alsa/client.blood router/app/main.blood|golden/router/make.py|blood_router.py:class BloodRouter|its layout still comes from rig.py
+fcb_router.py|router/translator.blood router/volume.blood router/alsa/client.blood router/app/main.blood|golden/router/make.py|blood_router.py:class BloodRouter|taking its layout from `guitarmood rig layout` and not rig.py
 blood_router.py||||goes when GuitarMood is Blood
 filming.py|filming/session.blood filming/preflight.blood|golden/filming/make.py||running ffmpeg, the cameras and the player
 fx.py|presets/fx.blood router/fx.blood|golden/presets/make.py||
@@ -28,7 +28,7 @@ qc.py|filming/qc.blood filming/measure.blood filming/media.blood|golden/filming/
 qtractor_rig.py|pedal/session.blood pedal/state.blood pedal/tails.blood pedal/chains.blood pedal/updown.blood app/session.blood|golden/app/end_to_end.py||doing `up` and `down` (their steps are worked out), the audio links
 quiet.py||||all of it
 render.py|filming/render.blood filming/tab.blood filming/measure.blood filming/media.blood|golden/filming/make.py||running ffmpeg
-rig.py|pedal/board.blood pedal/tables.blood pedal/titles.blood pedal/cli.blood|pedal/golden/make.py||sending SysEx
+rig.py|pedal/board.blood pedal/tables.blood pedal/titles.blood pedal/cli.blood app/layout.blood|pedal/golden/make.py||sending SysEx
 rig_ears.py||||the socket client
 rig_host.py|pedal/host.blood|pedal/golden/make.py||
 rig-host/export.py|pedal/export.blood app/session.blood|golden/app/end_to_end.py||
@@ -39,7 +39,7 @@ studio_analysis.py||||the models it runs
 tabs.py|tabs/model.blood tabs/align.blood tabs/gp5.blood tabs/gpif.blood tabs/musicxml.blood tabs/song.blood tabs/cli/main.blood|golden/tabs/make.py||
 tone3000.py|presets/build.blood presets/sheet.blood presets/t3kb.blood presets/tails.blood presets/tune.blood presets/cli/main.blood|golden/presets/real.py||`build` into the live folder, `tune --apply`, configure, search, models, auth, csv --init, downloads
 weak_spots.py|learning/weak_spots.blood|golden/learning/make.py||
-whammy.py|pedal/whammy.blood router/whammy.blood|pedal/golden/make.py||
+whammy.py|router/whammy.blood pedal/whammy.blood|pedal/golden/make.py|blood_router.py:class BloodRouter|
 youtube.py||||all of it
 guitarmood/src/guitarmood/app.py|app/main.blood app/work.blood|||the window; the loop runs only its own test
 guitarmood/src/guitarmood/board.py|applogic/state.blood applogic/snapshot.blood|golden/applogic/make.py||

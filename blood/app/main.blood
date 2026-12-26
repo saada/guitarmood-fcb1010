@@ -3,7 +3,7 @@ namespace app
 
 const USAGE: str = """
     guitarmood rig show|verify REPO        the pedalboard, and its SysEx checks
-    guitarmood rig layout REPO FACTS       what the FCB router reads
+    guitarmood rig layout                  what every switch sends, for the FCB router
     guitarmood rig session ...             presets, session and rigd's config from rigs/, into a folder of its own
     guitarmood tone3000 check|build|docs|csv|map|tune ...
     guitarmood knobs STEM [knob=value ...]
@@ -13,6 +13,7 @@ const USAGE: str = """
 
 priv fn rig(args: Vec<str>) -> u8 needs { std.sys.Host } {
     if !args.is_empty() && args[0] == "session" { return session(args.slice(1, args.len())) }
+    if args.len() < 3 && !args.is_empty() && args[0] == "layout" || args.contains("--tails") || args.contains("--guitars") { return layout(args) }
     pedal.cli.command(args) catch {
         std.sys.IoError { path, kind } => {
             std.sys.Stdio.eprintln("$path: $kind")

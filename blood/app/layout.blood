@@ -1,0 +1,87 @@
+/// `rig layout`: what every switch sends, as the router and the app read it (rig.py's `layout`), straight from rigs/.
+namespace app
+
+/// One of a preset's own effect blocks over its defaults.
+priv fn sweep(j: presets.Json, rig: u64, key: str, depth: str, base: pedal.Sweep) -> pedal.Sweep {
+    let .Some(b) = j.get(rig, key) else { return base }
+    pedal.Sweep { rate_hz: j.number(b, "rate_hz", .F(base.rate_hz)).f(), depth: j.number(b, depth, .F(base.depth)).f(), mix: j.number(b, "mix", .F(base.mix)).f() }
+}
+
+/// What the DAW needs after each preset's Program Change on each of the three channels.
+priv fn after_presets(j: presets.Json, rigs: Vec<u64>, tails: pedal.Json) -> Vec<pedal.AfterPc> {
+    let chorus = pedal.Sweep { rate_hz: 0.6, depth: 4.0, mix: 0.5 }
+    let vibe = pedal.Sweep { rate_hz: 1.5, depth: 1.0, mix: 1.0 }
+    let out: Vec<pedal.AfterPc> = []
+    for r in rigs {
+        let pc = presets.pc_of(j, r)
+        let scene = j.text(r, "scene")
+        let song: Vec<pedal.CcValue> = []
+        if j.has(r, "chorus") && !j.has(r, "fx") {
+            song = pedal.chorus_ccs(if scene.is_empty() || scene == "heavy" { sweep(j, r, "chorus", "depth_ms", chorus) } else { chorus })
+        }
+        if (scene.is_empty() || scene == "heavy") && j.has(r, "vibe") { for c in pedal.vibe_ccs(.Some(sweep(j, r, "vibe", "depth", vibe))) { song.push(c) } }
+        let clean: Option<pedal.Sweep> = .None
+        if (scene == "clean" || scene == "acoustic" || j.text(r, "instance") == "clean") && j.has(r, "chorus") { clean = .Some(sweep(j, r, "chorus", "depth_ms", chorus)) }
+        for ch in 0..3u64 {
+            let t = tails.at("$ch")
+            let used: Vec<u64> = []
+            for i in t.at("pcs").at("$pc").items() { used.push(i.as_f64().to_u64()) }
+            out.push(pedal.AfterPc {
+                ch: ch.to_u8(), pc: pc.to_u8(), song: if ch == 0 { song.clone() } else { [] }
+                tail_ch: (8 + ch).to_u8(), tails: pedal.tail_ccs(used, t.at("convolvers").items().len())
+                high_cut: pedal.hicut_ccs(ch, hicut(j, .Some(r))), clean_chorus: if ch == 1 { pedal.clean_chorus_ccs(clean) } else { [] }
+            })
+        }
+    }
+    out
+}
+
+/// Each preset's lamps for SW7 to SW9 (fx.py `pedal_presets`).
+priv fn lamps(mut j: presets.Json, rigs: Vec<u64>) -> std.json.Value fails { std.json.Bad } {
+    let rows: Vec<str> = []
+    for p in presets.pedal_presets(mut j, rigs, presets.layout_board(), 24) {
+        let scenes: Vec<str> = []
+        for s in p.scenes { scenes.push("{\"delay\": ${s.delay}, \"mod\": ${s.modulation}}") }
+        let rest = if p.legacy is .Some(l) { "\"legacy\": {\"lead\": ${l.lead}, \"delay\": ${l.delay}, \"mod\": ${l.modulation}}" } else { "\"boost\": ${p.boost}" }
+        rows.push("\"${p.pc}\": {\"scenes\": [${std.text.join(scenes, ", ")}], $rest}")
+    }
+    std.json.Value.parse("{${std.text.join(rows, ", ")}}")?
+}
+
+/// layout [--guitars DIR] [--tails FILE]
+pub fn layout(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let said = ""
+    try {
+        let p = presets.cli.find_places()?
+        let folder = "${p.home}/.config/guitarmood/guitars"
+        if !presets.cli.env("GUITARMOOD_GUITARS").is_empty() { folder = presets.cli.env("GUITARMOOD_GUITARS") }
+        let tail_file = "${p.home}/Music/fcb-rig/tails/tails.json"
+        for i in 1..args.len() {
+            if args[i - 1] == "--guitars" { folder = args[i].clone() }
+            if args[i - 1] == "--tails" { tail_file = args[i].clone() }
+        }
+        // no file is no tails: the session has none before its first build
+        let tails = pedal.Json.parse(std.sys.Fs.read_text(tail_file) ?? "{}") ?? pedal.Json.Object([])
+        let j = presets.Json.new()
+        let rigs = presets.cli.resolved(mut j, p, presets.cli.rig_files(p)?, presets.cli.read_lines(p.csv())?)?
+        let g = active_guitar(p, folder)?
+        let facts = pedal.cli.Facts { after: after_presets(j, rigs, tails), exp_a: if pedal.plays_whammy(g) { "whammy" } else { "wah" }, fx: lamps(mut j, rigs)? }
+        let repo = std.path.parent(p.rigs) ?? "."
+        let infos = pedal.cli.read_rigs(repo)?
+        let songs: Vec<pedal.Song> = []
+        for s in pedal.SONGS { songs.push(s.clone()) }
+        let b = pedal.Board.new(move songs, infos, [])?
+        std.sys.Stdio.write_out(pedal.cli.layout_line(b, infos, facts)?)?
+    } catch {
+        std.sys.IoError { path, kind } => { said = "$path: $kind" }
+        std.Malformed { at } => { said = "a file that can't be read, at byte $at" }
+        std.json.Bad { .. } => { said = "a file that isn't JSON" }
+        presets.cli.Quit { text, .. } => { said = text.clone() }
+        pedal.BadBands { found } => { said = "eq_db needs 6 bands, got $found" }
+        pedal.Wrong { what } => { said = what.clone() }
+        Broken { what } => { said = what.clone() }
+    }
+    if said.is_empty() { return 0 }
+    std.sys.Stdio.eprintln(said)
+    1
+}
