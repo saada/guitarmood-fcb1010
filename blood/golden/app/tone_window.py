@@ -70,27 +70,27 @@ def main():
             live = next((c.dir / ".config/TONE3000/Presets").iterdir())
             file = live.read_bytes()
             entries = lambda: [json.loads((d / "meta.json").read_text()) for d in sorted(store.iterdir())]
-            desk.click(700, 200)  # "brighter"
+            desk.click(700, 185)  # "brighter"
             ok("a word goes into tone.csv", changed(), m.at())
             time.sleep(4)  # the stand-in never says it loaded, so the word waits its whole 2.5 s for that
             desk.picture("tone-brighter")
             word = sheet.read_bytes()
             ok("and into the preset's file and History", live.read_bytes() != file and entries()[-1]["word"] == "brighter", entries())
             ok("the rig is told", "aseqsend" in c.log(), c.log()[-300:])
-            desk.click(168, 457)  # Before
+            desk.click(168, 377)  # Before
             time.sleep(0.6)
             ok("Before never writes tone.csv", sheet.read_bytes() == word)
             ok("and leaves its marker", (store.parent / "tone-ab.json").exists())
             time.sleep(3)
             desk.picture("tone-before")
-            desk.click(414, 457)  # Now
+            desk.click(414, 377)  # Now
             time.sleep(3.6)
             ok("Now takes the marker away", not (store.parent / "tone-ab.json").exists())
-            desk.click(81, 670)  # Undo
+            desk.click(81, 497)  # Undo
             ok("Undo puts tone.csv back", back(), m.at())
             time.sleep(4)
             desk.picture("tone-undone")
-            desk.click(310, 670)  # Knobs
+            desk.click(310, 497)  # Knobs
             time.sleep(1.5)
             desk.picture("gear-live")
             ok("Undo left the sheet as shipped", sheet.read_bytes() == shipped)

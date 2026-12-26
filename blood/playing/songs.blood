@@ -3,10 +3,10 @@
 namespace playing
 
 /// Where things are. `gig` holds gains.json.
-pub struct Place { csv: str, gig: str, studio: filming.files.Studio }
+pub struct Place { repo: str, csv: str, gig: str, studio: filming.files.Studio }
 
 pub fn place(repo: str) -> Place needs { std.sys.Env } {
-    Place { csv: std.path.join(repo, "rigs/songs.csv"), gig: tabs.expand(std.sys.Env.var("GUITARMOOD_GIG") ?? "~/.config/guitarmood/gig"), studio: listen.studio() }
+    Place { repo: repo.clone(), csv: std.path.join(repo, "rigs/songs.csv"), gig: tabs.expand(std.sys.Env.var("GUITARMOOD_GIG") ?? "~/.config/guitarmood/gig"), studio: listen.studio() }
 }
 
 pub fn Place.section(p: Place) -> str { "${p.studio.shorts}/section.json" }
@@ -152,7 +152,7 @@ priv fn bar_lines(song: str, record: str) -> Vec<f64> needs { std.sys.Env, std.s
 }
 
 /// A word that starts with "solo" or "lead": the rhythm part under it isn't what you're learning.
-fn is_lead(name: str) -> bool {
+pub fn is_lead(name: str) -> bool {
     let word = ""
     for c in "${tabs.lower(name)} ".chars() {
         if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c >= 128 {
@@ -167,8 +167,8 @@ fn is_lead(name: str) -> bool {
 
 /// A song with its notes, bars, tuning and preset. `shift` is the rig's pitch shift, when it's known: a guessed tab's frets fit it.
 /// The pitch shift is one setting for the whole rig (D124), so a pitch saved with a Section is not read here.
-pub fn load(p: Place, song: str, shift: Option<i64>) -> Packet needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, std.sys.IoError } {
-    let record = tabs.record_path(song)?
+pub fn load(p: Place, song: str, shift: Option<i64>, lead: bool = false) -> Packet needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, std.sys.IoError } {
+    let record = tabs.record_path(song) catch { _ => fail tabs.Error.NotATab("its record isn't in your songs folder any more") }
     let n = named(read(p.csv), song, record)
     let sound = sound_of(p, record)
     let tab = tabs.load(song)
@@ -191,7 +191,7 @@ pub fn load(p: Place, song: str, shift: Option<i64>) -> Packet needs { std.sys.E
         // a guessed tab's frets fit the rig's pitch (D115), over NOTES' own choice
         let wanted = tabs.fitting_mode(plan, shift)
         if wanted == "" { wanted = settings.mode ?? "mine" }
-        how = .Some(tabs.auto_notes(tabs.heard_notes(song), 0.0, to, fixes, is_lead(n.title), wanted, tuning, plan))
+        how = .Some(tabs.auto_notes(tabs.heard_notes(song), 0.0, to, fixes, lead || is_lead(n.title), wanted, tuning, plan))
     }
     if how is .Some(sn) {
         source = sn.source.clone()
@@ -212,7 +212,7 @@ pub fn load(p: Place, song: str, shift: Option<i64>) -> Packet needs { std.sys.E
     let loaded = applogic.gig_screen.Loaded {
         song: song.clone(), title: n.title.clone(), artist: n.artist.clone(), tab: !view.tab.is_empty(), source, backing: has, status: view.status.clone()
         beats: view.beats.clone(), bars: view.bars.clone(), first_note: view.first_note, end: view.to, to: .Some(view.to)
-        sound: if sound.truthy_at("sound") { sound_line(sound) } else { "" }
+        sound: if sound.truthy_at("sound") { sound_line(sound) } else { suggested_line(p, song, record) }
     }
     let out = Packet { loaded, view, notes, shift: shift ?? 0, file: if has { backing } else { record } }
     if mode == "recorded" { for r in plan.retune { out.retune.push([r.string.to_i64(), r.to_midi]) } }
@@ -221,7 +221,7 @@ pub fn load(p: Place, song: str, shift: Option<i64>) -> Packet needs { std.sys.E
 
 /// The router's words for a Section's preset (router/README.md, "Commands"): "PC BANK SW PITCH NAME", "-" for what isn't there. PITCH
 /// is always "-": no song moves the rig's pitch (D124).
-priv fn sound_line(s: learning.json.Value) -> str {
+pub fn sound_line(s: learning.json.Value) -> str {
     let v = learning.json.dict()
     if s.get("sound") is .Some(x) { v = x.to_owned() }
     let words: Vec<str> = []
@@ -230,6 +230,15 @@ priv fn sound_line(s: learning.json.Value) -> str {
     let name = v.text_at("name") ?? ""
     words.push(if name == "" { "-" } else { name })
     std.text.join(words, " ")
+}
+
+/// The preset Studio would suggest for the song, for one that no Section has given a preset. "" for none.
+priv fn suggested_line(p: Place, song: str, record: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let studio = songwork.Place { at: p.studio.clone(), section: p.section(), repo: p.repo.clone(), me: [] }
+    let v = studio.suggested(song, record)
+    if v.at("pc") is .None { return "" }
+    let name = v.text_at("name")
+    "${v.int_at("pc") ?? 0} ${v.int_at("bank") ?? 0} ${v.int_at("switch") ?? 0} - ${if name == "" { "-" } else { name }}"
 }
 
 /// The gain that brings the file to Practice's level, measured once for each version of it (gains.json).

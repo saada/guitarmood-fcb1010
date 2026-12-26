@@ -25,6 +25,8 @@ def main():
     result = {}
     with Desk() as desk:
         c = life.Case("games")
+        c.env["RIG_QUANTUM"] = "128"
+        c.env["SHORTS_CAPTURE"] = f"{sys.executable} {window.HERE}/recorder.py {c.dir}/recorded"
         ears = None
         try:
             gig_world.make(c.dir, str(window.APP), window.BLOOD.parent)
@@ -98,7 +100,10 @@ def main():
             ok("the games, in order", [r["game"] for r in kept["rounds"]] == ["hunt", "pocket", "shapes"], kept["rounds"])
             ok("what else was in the file stays", kept.get("mine") == 1)
             ok("the best is the round's", kept["best"]["hunt"]["score"] == max(1, kept["rounds"][0]["score"]), kept["best"])
-            ok("the ears are left alone after each round", ears.said.count("judge 1.0") == 3 and sum(x in ("quit", "gone") for x in ears.said) == 3, ears.said)
+            ok("Pocket hears rigd's ears, once", ears.said.count("judge 1.0") == 1 and sum(x in ("quit", "gone") for x in ears.said) == 1, ears.said)
+            took = (c.dir / "recorded").read_text().split()
+            ok("the others a recorder each, which is stopped", took == ["on", "off", "on", "off"], took)
+            ok("and notes are read in it", kept["rounds"][0]["hits"] + kept["rounds"][0]["wrong"] > 5, kept["rounds"][0])
             result["memory, MB"] = m.memory()
             ok("no player is left", not [x for x in window.left(c) if "mpv" in x], window.left(c))
             m.p.terminate()

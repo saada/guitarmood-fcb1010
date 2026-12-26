@@ -110,6 +110,7 @@ priv fn App.news(mut a: App, n: runner.News) -> bool {
         .Engine { engine, detail } => {
             a.s.engine = engine.clone()
             a.s.detail = detail.clone()
+            for w in a.s.settle() { a.asks.push(w.clone()) }
         }
         .Warning(w) => a.asks.push(a.s.say(w)),
         .RouterState { up, .. } => { a.s.router_up = up }
@@ -233,6 +234,7 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     s.here.client = rigs_tools.client.clone()
     s.here.store = o.store.clone()
     s.here.rig = o.rig
+    if o.pedal != "" { s.here.pedal = o.pedal.clone() }
     s.here.film = std.sys.Fs.exists("$me-film") ?? false
     let first: Vec<Work> = if o.open != "" { s.open_at(o.open) } else { [] }
     let a = App { s: move s, asks: move first }

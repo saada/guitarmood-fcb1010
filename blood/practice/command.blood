@@ -1,0 +1,101 @@
+/// `guitarmood practice ...`: LEARN's work for the window. Every answer is a line of JSON.
+namespace practice
+
+const HOW: str = """
+    guitarmood practice REPO serve QUANTUM SOCKET [AUDIO.json]   Practice itself, told what to do on its stdin
+    guitarmood practice REPO look [plan] [playing]               what Practice's screens show
+    guitarmood practice REPO road [PITCH]                        the Section's notes for the highway and the judge
+    guitarmood practice REPO day [queue]                         what was practiced today, and the queue
+    guitarmood practice REPO click SOUND                         writes a click's two sounds, a beat's and beat 1's. Prints their files
+    guitarmood practice REPO wake                                the queue's worker looks for work now
+    """
+
+/// Where the sound goes and the guitar comes from, when it isn't the rig's interface: for the checks.
+@derive(std.Json)
+struct Audio { guitar: Vec<str>, args: Vec<str>, env: Vec<str> = [] }
+
+const OUT: str = "Scarlett 2i2 3rd Gen Headphones / Line 1-2"
+const GUITAR: str = "Scarlett 2i2 3rd Gen Input 2 Mic/Inst/Line"
+
+/// PipeWire's name for the guitar's input, "" when it isn't plugged in.
+priv fn guitar_source() -> str needs { std.sys.Process } {
+    let c = std.sys.command("pactl")
+    c.args = ["list", "sources"]
+    let out = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return "" }
+    let name = ""
+    for l in out.stdout.lines() {
+        let x = l.trim()
+        if x.starts_with("Name: ") { name = x[6..].clone() }
+        if x == "Description: $GUITAR" { return name }
+    }
+    ""
+}
+
+priv fn rig_of(p: playing.Place, me: str, quantum: u64, socket: str, audio: str) -> learning.practicing.Rig needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let out = learning.player.jack(OUT, quantum)
+    let serves = socket != "" && audio == ""
+    let guitar: Vec<str> = ["pw-record", "--target", if serves { guitar_source() } else { "" }, "--rate", "48000", "--channels", "1", "--format", "f32", "--latency", "$quantum", "--raw", "-"]
+    if audio != "" {
+        let a = std.json.decode<Audio>(std.sys.Fs.read_text(audio)?)?
+        out = learning.player.Output { args: a.args.clone(), env: a.env.clone() }
+        guitar = a.guitar.clone()
+    }
+    learning.practicing.Rig { section: p.section(), guitar, scorer: [me.clone(), "listen"], out, socket: socket.clone(), stems: "${p.studio.records}/stems", beats: [me.clone(), "listen"], metronome: true }
+}
+
+/// `me` is this program, whose other parts score passes, find beats and work the queue.
+pub fn command(args: Vec<str>, me: str) -> u8 needs { std.sys.Host } {
+    let why = ""
+    try { if run(args, me)? { return 0 } } catch {
+        std.sys.IoError { path, kind } => { why = "$path: $kind" }
+        learning.sections.SectionError { message } => { why = message.clone() }
+        tabs.Error.NotATab(w) => { why = w.clone() }
+        _ => { why = "a file there can't be read" }
+    }
+    std.sys.Stdio.eprintln(if why == "" { HOW.clone() } else { why })
+    if why == "" { 2 } else { 1 }
+}
+
+priv fn run(args: Vec<str>, me: str) -> bool needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Overflow, learning.sections.SectionError, tabs.Error } {
+    let n = args.len()
+    if n < 2 { return false }
+    let p = playing.place(args[0])
+    match args[1] {
+        "serve" if n >= 4 => serve(rig_of(p, me, std.num.parse_i64(args[2])?.to_u64(), args[3], if n > 4 { args[4].clone() } else { "" })?)?,
+        "look" => std.sys.Stdio.write_out("${std.json.encode(look(rig_of(p, me, 512, "", "")?, args.contains("plan"), args.contains("playing")))}\n")?,
+        "road" => std.sys.Stdio.write_out("${std.json.encode(road(p, p.section(), if n > 2 { .Some(std.num.parse_i64(args[2])?) } else { .None })?)}\n")?,
+        "day" => std.sys.Stdio.write_out("${std.json.encode(day(p.section(), n > 2))}\n")?,
+        "click" if n == 3 => {
+            if !listen.sounds().contains(args[2]) { return false }
+            std.sys.Stdio.write_out("${click(args[2])?}\n")?
+        }
+        "wake" => {
+            for j in filming.files.jobs(p.studio, listen.worker_alive(p.studio)) {
+                if ["waiting", "running", "paused"].any({ x => x == j.text_at("state") }) {
+                    let _ = listen.ensure_worker(p.studio, [me.clone(), "songs", "worker", args[0].clone()], args[0])
+                    break
+                }
+            }
+            listen.wake(p.studio)?
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// As `rigd metronome` is told them: learning.metronome.sound_line.
+priv fn click(sound: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let cache = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if cache == "" { cache = tabs.expand("~/.cache") }
+    let dir = "$cache/guitarmood/clicks"
+    std.sys.Fs.make_dir_all(dir)?
+    let out: Vec<str> = []
+    for accent in [false, true] {
+        let path = "$dir/$sound-${if accent { "1" } else { "0" }}.wav"
+        out.push(path.clone())
+        let pcm: Vec<i16> = []
+        for x in listen.hit(sound, accent, 48000) { pcm.push((x * 32767.0).to_i16()) }
+        std.sys.Fs.write_atomic(path, listen.wav(pcm, 48000))?
+    }
+    learning.metronome.sound_line(out[0], out[1])
+}

@@ -97,6 +97,11 @@ def failed():
     (keeper / "qc.json").write_text(json.dumps(q | {"ok": False, "problems": ["The loop bumps"]}))
     film("settle")
     ok("a Short its check refuses moves nothing", where(had) == (len(had), 0))
+    rec = json.loads(file.read_text())
+    ok("the session says why, and is looked at again", rec["state"] == "rendering" and rec["stays"] == "the Short hasn't passed its check", rec)
+    (keeper / "qc.json").write_text(json.dumps(q))
+    film("settle")
+    ok("and they go once it passes", where(had) == (0, len(had)) and "stays" not in json.loads(file.read_text()))
     file, keeper, had = fresh()
     (keeper / "qc.json").unlink()
     film("settle")
@@ -133,8 +138,10 @@ def killed(times=40):
         ok("undo brings back what had moved", where(had) == (len(had), 0))
     print(f"  killed {times} times, {halfway} of them halfway")
     ok("many were halfway", halfway >= 10, halfway)
+    moved = set(json.loads(file.read_text()).get("trashed", []))
     film("settle")
-    ok("afterward it finishes", where(had) == (0, len(had)))
+    here, there = where(had)
+    ok("afterward it finishes, but what was brought back stays", here == len(moved) and there == len(had) - here and moved, (here, there, len(moved)))
 
 
 def inside():

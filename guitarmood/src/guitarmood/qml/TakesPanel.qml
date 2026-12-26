@@ -262,7 +262,7 @@ Item {
                                 CardButton { visible: !card.t.keeper && card.step.word !== "Keep"; text: "Keep"; onClicked: takes.keep(card.t.dir) }
                                 CardButton { visible: !card.rendering && card.step.word !== "Render its Short"; text: card.t.short ? "Render again" : "Render its Short"
                                              onClicked: takes.renderShort(card.t.dir) }
-                                CardButton { text: panel.st.confirm === card.t.dir ? "Delete for good" : "Delete"; tone: "bad"
+                                CardButton { text: panel.st.confirm === card.t.dir ? "Move to trash" : "Delete"; tone: "bad"
                                              primary: panel.st.confirm === card.t.dir; onClicked: takes.remove(card.t.dir) }
                             }
                             Item { Layout.fillHeight: true }

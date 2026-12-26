@@ -62,7 +62,7 @@ def plan(packet):
         if i % 6 == 5:
             continue
         pitch = max(at[t], key=lambda x: x["midi"])["di"]
-        out.append((t + (0.062 if i % 11 == 10 else 0.004), pitch + (1 if i % 13 == 12 else 0)))
+        out.append((t + (0.066 if i % 11 == 10 else 0.014), pitch + (1 if i % 13 == 12 else 0)))
     return out
 
 
@@ -102,6 +102,7 @@ class Ears:
     def __init__(self, path, notes, find, sweep=False):
         """`sweep`: with nothing playing, every pitch in turn, one each 0.3 s."""
         self.notes, self.find, self.sweep, self.said, self.on = notes, find, sweep, [], True
+        self.by_hand = []  # pitches to pluck now, whatever the player does
         self.server = socket.socket(socket.AF_UNIX)
         self.server.bind(str(path))
         self.server.listen(4)
@@ -152,6 +153,8 @@ class Ears:
             if self.sweep and player is None and now - swept > 0.3:
                 swept, k = now, k + 1
                 line["o"] = [{"i": int((now - 0.07) * SR), "midi": 48 + k % 12, "db": -20.0}]
+            if self.by_hand:
+                line["o"] = [{"i": int((now - 0.07) * SR), "midi": self.by_hand.pop(0), "db": -20.0}]
             try:
                 c.sendall((json.dumps(line) + "\n").encode())
             except OSError:

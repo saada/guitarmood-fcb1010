@@ -1,0 +1,98 @@
+namespace app
+
+const NOW_S: f64 = 10.0
+
+priv fn learning_here(rig: bool) -> Here { Here { home: "/h", config: "/h/c", state: "/run/x/state.json", repo: "/repo", me: "gm", rig, now: NOW_S, wall_ns: 1_767_225_600_000_000_000 } }
+
+priv fn told_all(acts: Vec<Act>) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in acts { if a is .Tell { key, text } { out.push("$key ${text.trim()}") } }
+    out
+}
+
+/// The program is there, and what waited for it went in.
+priv fn running(mut r: LearnRoom, here: Here) -> Vec<Act> { r.hear(.Started { key: "practice1" }, here) }
+
+test "another screen's Practice call starts the program once, and says which Section and bars" {
+    let h = learning_here(true)
+    let r = LearnRoom {}
+    let first = r.practice("riff", .Some((2, 5)), h)
+    assert first[0] is .Keep { key, argv, .. } && key == "practice1" && argv.slice(0, 4) == ["gm", "practice", "/repo", "serve"]
+    // the second waits with it, and starts no other
+    for a in r.practice("verse", .None, h) { assert !(a is .Keep { .. }) }
+    assert told_all(running(mut r, h)) == ["practice1 practice riff 2-5", "practice1 practice verse"]
+    assert told_all(r.practice("riff", .None, h)) == ["practice1 practice riff"]
+}
+
+test "nothing in Practice, the plan or a Section's sound moves the rig's pitch" {
+    let h = learning_here(true)
+    let r = LearnRoom {}
+    let o = Out {}
+    o.add(r.practice("riff", .None, h))
+    o.add(running(mut r, h))
+    // even a program that named one
+    o.add(r.hear(.Line { key: "practice1", text: "{\"sound\": \"7 1 2 -3 Made Up\"}" }, h))
+    for line in ["{\"on\": true}", "{\"say\": \"Practice 75 %\", \"cues\": [\"speed-75\"]}", "{\"playing\": {\"key\": \"k\", \"from\": 1.0, \"first\": 2.0, \"to\": 7.0}}"
+        "{\"at\": {\"t\": 10.0, \"pos\": 1.5, \"speed\": 0.75}}", "{\"changed\": true, \"planning\": true}", "{\"film\": \"riff\"}", "{\"on\": false}"] { o.add(r.hear(.Line { key: "practice1", text: line.clone() }, h)) }
+    for a in ["play", "slower", "faster", "drill-cycle", "next"] { o.add(r.hear(.Router("event 9,1|shorts press $a"), h)) }
+    let asks: Vec<screens.learn.Ask> = [.Play, .Stop, .Speed { pct: 80 }, .Loop { first: 0, last: 1 }, .Whole, .Drill, .Next, .Pick { id: "verse" }, .Plan { what: "start" }, .Plan { what: "next" }, .Level { n: 2 }, .Hear { what: "backing" }, .Done]
+    for a in asks { o.add(r.ask(a, h)) }
+    assert o.retunes == 0
+    assert o.router == ["sound 7 1 2 - Made Up"]
+}
+
+test "without the rig nothing plays, and what's only kept still goes through" {
+    let h = learning_here(false)
+    let r = LearnRoom {}
+    for a in r.ask(.Play, h) { assert a is .Say(_) }
+    for a in r.practice("riff", .None, h) { assert a is .Say(_) }
+    let _ = r.ask(.Trainer { on: true }, h)
+    assert told_all(running(mut r, h)) == ["practice1 trainer on"]
+}
+
+test "the pedal's Learn bank is Practice's, and any press keeps playing when the day was about to end" {
+    let h = learning_here(true)
+    let r = LearnRoom {}
+    let _ = r.ask(.Trainer { on: true }, h)
+    let _ = running(mut r, h)
+    assert told_all(r.hear(.Router("event 9,3|shorts press faster"), h)) == ["practice1 faster"]
+    for k in 0..3u64 {
+        h.now = NOW_S + 0.3 * k.to_f64()
+        let _ = r.day_on(.TunerTap, h)
+    }
+    assert r.recap() == "arming"
+    // a rocked pedal is no press
+    let _ = r.hear(.Router("event -|cc 0 27 64"), h)
+    assert r.recap() == "arming"
+    let _ = r.hear(.Router("event 1,2|pc 0 5"), h)
+    assert r.recap() == "idle"
+}
+
+test "the day ends: the rig rests, the queue runs, the recap shows, and playing again brings the rig back" {
+    let h = learning_here(true)
+    let r = LearnRoom {}
+    let acts = r.ask(.Done, h)
+    assert acts.any({ a => a is .Rig(.Rest) }) && r.recap() == "stopping"
+    let off = r.engine_is("off", "", h)
+    assert r.recap() == "finishing" && off.any({ a => a is .Keep { argv, .. } && argv[0] == "aseqdump" })
+    let _ = r.hear(.Line { key: "jobs", text: "{}" }, h)
+    let _ = r.hear(.Line { key: "day", text: "{\"head\": \"No scored pass today\", \"recap\": {\"minutes\": 0.0, \"passes\": 0, \"clean\": 0, \"sections\": [], \"gains\": [], \"takes\": 0}}" }, h)
+    assert r.recap() == "recap"
+    assert r.ask(.PlayAgain, h).any({ a => a is .Rig(.PlayAgain) }) && r.recap() == "starting"
+    let _ = r.engine_is("live", "", h)
+    assert r.recap() == "idle"
+}
+
+test "the shell shows Practice where it plays, and the end of the day over everything" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.here = learning_here(true)
+    let _ = s.act(.Gig, [.Practice { section: "riff", bars: .Some((0, 1)) }])
+    let _ = s.settle()
+    assert s.place() == "learn stage" && s.room == .Some(.Practice)
+    let _ = on(mut s, .Nav { msg: .Open { name: "metronome" } })
+    assert s.room == .Some(.Metronome)
+    let _ = on(mut s, .Nav { msg: .Open { name: "plan" } })
+    assert s.place() == "plan"
+    let _ = on(mut s, .Nav { msg: .Open { name: "done" } })
+    assert s.place() == "day" && s.nav.facts.recap == "stopping"
+}

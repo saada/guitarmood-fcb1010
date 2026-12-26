@@ -1,5 +1,5 @@
 Package {
     name: "learning.bench"
     entry: "learning.bench.main"
-    deps: [Dep { name: "learning" }, Dep { name: "tabs" }]
+    deps: [Dep { name: "learning" }, Dep { name: "host", caps: [.Fs] }, Dep { name: "tabs" }]
 }

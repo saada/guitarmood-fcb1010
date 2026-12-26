@@ -1,0 +1,7 @@
+/// LEARN's work behind the window: Practice's loop as a program that stays, and what its screens read from the files.
+Package {
+    name: "practice"
+    deps: [
+        Dep { name: "applogic" }, Dep { name: "learning" }, Dep { name: "listen" }, Dep { name: "filming" }, Dep { name: "playing" }, Dep { name: "tabs" }, Dep { name: "live_levels" }, Dep { name: "drawing" }
+    ]
+}

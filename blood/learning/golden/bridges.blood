@@ -53,6 +53,7 @@ fn written(all: Vec<learning.metronome.Effect>) -> Vec<Vec<str>> {
 
 fn run_metronome(c: MetronomeCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
     let state = learning.metronome.State.new(learning.json.parse(c.kept)?)
+    state.as_python = true
     let grids: Vec<learning.grid.Grid> = []
     for g in c.grids { grids.push(learning.grid.of_json(learning.json.parse(g)?)) }
     let view: Option<MetronomeView> = .None

@@ -16,6 +16,8 @@ Package {
         Dep { name: "screens.highway", caps: [.Clock, .Env, .Fs, .Stdio] }
         Dep { name: "screens.pages", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
         Dep { name: "screens.play", caps: [.Fs, .Env, .Stdio, .Clock], allow_ffi: true }
+        Dep { name: "screens.learn", caps: [.Fs, .Env, .Stdio, .Clock], allow_ffi: true }
+        Dep { name: "live_levels" }
         Dep { name: "screens.songs", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
         Dep { name: "screens.rig", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
         Dep { name: "screens.film", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
@@ -24,6 +26,11 @@ Package {
         Dep { name: "applogic" }
         Dep { name: "learning" }
         Dep { name: "playing" }
+        Dep { name: "ear", allow_ffi: true }
+        Dep { name: "dsp", allow_ffi: true }
+        Dep { name: "practice" }
+        Dep { name: "listen" }
+        Dep { name: "listen.cli" }
         Dep { name: "rigapp" }
         Dep { name: "rigwork", caps: [.Fs, .Clock, .Env, .Stdio] }
         Dep { name: "window", caps: [.Fs, .Env], allow_ffi: true }

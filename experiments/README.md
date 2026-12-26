@@ -3562,6 +3562,7 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
   - The fixture's passes, Takes, QC results and uploads are **simulated** files, used only for the
     renders and `twelve.csv`. The phone list is checked through its snapshot and the page's source, not
     rendered in a browser.
+
 ## D76 — FILM IT: a pre-flight, 3 Takes back to back, the best kept and rendered by itself
 - **Question:** filming a Short takes a dozen steps: cameras up and framed, disk, rig, tuning, Practice at
   100 % with the trainer off, a Take, SW4 keep, again, pick the best, render, clean up. Each step can ruin
@@ -3698,6 +3699,7 @@ the palm bench (`palm.csv`) and CPU (`callback-cost.csv`).
     set on the fixtures and the owner's 13 passes. Real lighting and a re-framed phone may need them
     moved.
   - **8 s between Takes** is a guess. SW4 skips it, and the owner may want it longer.
+
 ## D77 — SHORT QC: check the Short before it can leave the laptop, then one UPLOAD · PRIVATE
 - **Question:** a rendered Short (D58) went straight to PUBLISH. What in a Short would embarrass the owner
   on YouTube, can a machine find it in seconds right after the render, and can the preview say each
@@ -8253,7 +8255,7 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 
 ## D135 — `rigd run` in Blood: one amp and three amps play as in Rust, where Rust repeats itself
 
-*Code:* `blood/rigd/{run,player,sequencer,watch,state}.blood`; the check is `blood/rigd/check/{box.sh,live.sh,live.py,live_ears.py,guitar.c,heap.c,stall.c,quiet.sh,quiet.py,fallback.sh,endure.sh,endure.py}`.
+*Code:* `blood/rigd/{run,player,sequencer,watch,state}.blood`; the check is `blood/rigd/check/{box.sh,live.sh,live.py,live_ears.py,guitar.c,heap.c,stall.c,quiet.sh,quiet.py,fallback.sh,endure.sh,endure.py,all.sh}`.
 
 - **Question:** does the whole live rig work with every audio thread owning its Blood chain, and is it the same rig?
 - **Method:** in a sandbox with an empty home, no sign-in files, no network and no audio device, both programs hosted the real TONE3000 with cached captures. The same guitar file and MIDI, both counted in cycles of 1,024 frames, on a clock that waits for late clients (`FREEWHEEL`), because on the busy laptop both rigds missed cycles in real time.
@@ -8267,12 +8269,14 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   - *What the owner would notice:* the sound had stopped and a take was closed already. A crash notice may show, and state.json and ears.sock stay behind. `systemctl stop` doesn't start it again.
   - *Blood can't do it:* it sets no such callbacks, and never sets one to null.
   - *Proposed fix, not tried:* at the end of `run`, call libjack's `jack_deactivate` directly and `std::mem::forget` the clients, so their callbacks stay valid until the process ends.
-- **Result, real time** (`quiet.sh`, a quiet laptop, no sound card): Rust, Blood, Blood, Rust, 18 s each, at the rig's realtime priority. Limits written before: 0 late cycles, worst callback 10 ms of the 21.3, CPU at most 1.10 of Rust's, 0 heap calls of ours. Got 0 late in all four, 5.31 ms, 1.08 and 0.
-- **Result, where the 8 % is:** mostly which processor got the slowest amp. This laptop has fast and slow cores, and the same Rust rigd's clean amp took 2.7 ms in one run and 4.2 in the next. With both held to the slow cores (`CPUS=4-11`), one pair took 80.3 % of a core in Rust and 80.6 in Blood. A second pair was spoiled by other work on the machine. Two real savings: state.json's text is made only when something changed, and the helpers of the front and the bus wake once a second, not 100 times.
+- **Result, real time at 1,024 frames** (`quiet.sh`, a quiet laptop, no sound card): Rust, Blood, Blood, Rust, 18 s each, at the rig's realtime priority. Limits written before: 0 late cycles, worst callback 10 ms of the 21.3, CPU at most 1.10 of Rust's, 0 heap calls of ours. Got 0 late in all four, 5.31 ms, 1.08 and 0.
+- **Result, where the 8 % is:** mostly which processor got the slowest amp. This laptop has fast and slow cores, and the same Rust rigd's clean amp took 2.7 ms in one run and 4.2 in the next. With both held to the slow cores (`CPUS=4-11`): one pair at 80.3 % of a core in Rust and 80.6 in Blood on a busy laptop, and in a quieter set Rust 72.6 and 76.8, Blood 82.0, so what's left is somewhere between nothing and 1.10. That set as a whole missed its limits (71 late cycles in the last Blood run) because other compiles began during it: it isn't a verdict on either. Two real savings: state.json's text is made only when something changed, and the helpers of the front and the bus wake once a second, not 100 times.
 - **Result, after those changes** (with D134's guard in both): 0 of 655,360 samples differ from a Rust run through the harmony, the Selector, the tuner, an effects knob, the whammy and a take, and all 11 states and the three take files are equal. Another Rust run in the same set differed from both by up to 0.5 from the harmony's first note, so Rust doesn't always repeat itself there.
 - **Result, `host blood` when Blood dies** (`fallback.sh`, both real programs, one config folder): after a clean stop Blood plays again. After a cycle that never ended its watchdog stopped it, and the next start was the Rust rigd. The same after a config it couldn't read. systemd itself was a stand-in in the tests.
+- **Result, five minutes in real time at 1,024 frames** (`endure.sh`, load 2.9 falling to 1.5, limits written before): 14,061 cycles, 719 messages with 99 preset changes, every effect on and off, a retune and back, two takes. 0 late cycles, the worst callback 7.78 ms and the worst whole cycle 8.12 of 21.33, 0 heap calls of ours in a cycle, and what rigd itself holds grew by 104 bytes from the second minute to the last (limit 4,096). It ended when asked.
+- **At the rig's own 512 frames** (a cycle of 10.67 ms), the sound: 0 of 819,200 samples differ with one amp, and 0 of 573,440 with three amps, the harmony, the Selector, the tuner, an effects knob, the whammy and a take, with the 11 states and the take files equal. A second Rust run was up to 0.03 from both, from the harmony's first note.
+- **At 512 frames, the timing: not measured yet.** All the times above are from 1,024 frames, twice the rig's cycle, so a worst callback of 7.78 ms there promises nothing at 512. `quiet.sh` and `endure.sh` now take the size from `qtractor_rig.QUANTUMS`. Limits, written before the first run: 0 late cycles, no callback over 7 ms, no whole cycle over 9, 0 heap calls of ours, Rust held to the same and reported beside it. `all.sh` runs all of it, and the CPU of both by turns on the same processors.
 - **Not proven:** a sound card, the live rig with the pedal and GuitarMood, the real systemd unit, any of it by ear.
-
 
 ## D136 — A slowed practice pass: Blood is inside Python's own spread
 
@@ -8285,7 +8289,6 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Lost sound:** 11 ms was missing or added in one Blood pass, about 53 ms in one of each. The machine's load was 3.6, 6.7 (Python) and 9.7: other builds were running.
 - **Not measured:** a real guitar, a quiet machine throughout, and a small difference. Six passes each show only a large one.
 
-
 ## D137 — Loop, click, trainer and the chain while Practice plays: Blood does what Python does, except at a recording's first sound
 
 *Code:* `blood/learning/practicing.blood`, `blood/golden/learning/check_session.py` (`controls`, `edge`; both rules were committed before they ran).
@@ -8297,6 +8300,16 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Why, probably:** the test links each new player to the "guitar" after the player starts. Five starts each: 11, 32, 21, 7 and 21 ms of silence in Python, 0, 22, 22, 11 and 0 in Blood, so it happens on both sides. None came near 95 ms; the load was about 14 in that run and 5 here. The other two failures (load 5) weren't looked into.
 - **Deliberate break:** saving a press without starting the loop again fails 31 of 82.
 - **Not measured:** the drill, a speed change by hand during a pass, a real guitar, the click by ear, the rig itself.
+
+## D138 — A Section or a GIG song with a saved pitch moved the whole rig's tuning, for good. Now it's only said
+
+- **Question:** the pitch shift is the owner's one setting for the whole rig (D124). Does anything else still move it?
+- **Method:** every caller of `setTuning`, `engine.retune` and `retune.write_star` read. Then the real Practice, router and bridge on a scratch tone.csv at -4 st, with a stand-in for the engine's retune that writes that sheet (`guitarmood/tests/test_record_pitch.py`). No rig, no MIDI.
+- **Result, before:** two D100 paths did. Practice or filming on a Section with a `pitch_st` of -1 took the rig from -4 to -1 and wrote the `*` row, and so did a GIG song. Nothing put it back, so the next start came up at -1 too. 7 of the 10 tests failed, with the Python router's event and with the Blood router's `pitch` line.
+- **The change:** the saved number is what the record is at. When the rig is elsewhere, a note says "The record is 1 semitone down: set it with the pitch buttons". The preset part of the sound loads as before. STUDIO's and NOTES' buttons, which only ever saved the number, now call it the record's tuning.
+- **What still moves the pitch:** the owner's own presses: `[` and `]`, the pitch sheet, the tuner page's pitch buttons, and GIG's "Set pitch … for this record". Besides those, `tone3000.py tune --undo` puts a whole older tone.csv back, its `*` pitch included; it's a command nobody runs by itself, and it isn't changed here.
+- **Not changed:** a guessed tab's frets still fit the Section's saved number and not the rig's pitch when they differ (`notes.py`, D115).
+- **Not measured:** the live rig. The note was read as text, not on the screen.
 
 ## D139 — D137's failures were the test's own, and hear first, the mixer, beats, the drill and speed by hand match too
 
@@ -8313,38 +8326,31 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Deliberate breaks:** the guide's level not sent 8 of 44 wrong, the speed not sent 11 of 22, the drill not looping 6 of 52, no new start once the beat is found 1 of 12.
 - **Not measured:** a real guitar or record, the sound by ear, the rig itself, and more than one or two runs of each. Other builds ran at the same time (load 5 to 13).
 
-## D135 — `rigd run` in Blood: one amp and three amps play as in Rust, where Rust repeats itself
+## D140 — The other Takes were really deleted, without a look at the Short's check. Now they go to the trash, after it passed
 
-*Code:* `blood/rigd/{run,player,sequencer,watch,state}.blood`; the check is `blood/rigd/check/{box.sh,live.sh,live.py,live_ears.py,guitar.c,heap.c,stall.c,quiet.sh,quiet.py,fallback.sh,endure.sh,endure.py}`.
+*Data:* `d140/kill.csv`. *Code:* `trash.py`, `filming.settle`, `render.delete`, `experiments/d140/kill.py`.
 
-- **Question:** does the whole live rig work with every audio thread owning its Blood chain, and is it the same rig?
-- **Method:** in a sandbox with an empty home, no sign-in files, no network and no audio device, both programs hosted the real TONE3000 with cached captures. The same guitar file and MIDI, both counted in cycles of 1,024 frames, on a clock that waits for late clients (`FREEWHEEL`), because on the busy laptop both rigds missed cycles in real time.
-- **Result, one amp:** 0 of 409,600 samples differ with the effects section on. The same state.json, log, exit code and files left.
-- **Result, three amps with MIDI:** all samples equal for the first 120 cycles, through the harmony switch and the Selector. From the retune on they differ. They do in two Rust runs as well: with one amp and two retunes, Rust against Rust was up to 0.22 apart in one pair, and Blood against one of those two Rust runs 0.00016. state.json at the end is the same but for paths. Its steps in between were compared with one amp only, and were equal.
-- **Result, three amps with a take, the ears and two preset changes** (`live.py`, counted in cycles): up to the first preset change 0 samples differ, with the harmony, the Selector, the tuner, an effects knob, the whammy and a take in between. The same over the whole run: all 12 states of state.json on the way, the log, the take's DI and record-print files byte for byte, the judge's 24 onsets with every number, and the tuner's 306 readings.
-- **Result, preset changes:** TONE3000 loads a preset beside the sound, so no two runs switch alike: right after a change Rust against Rust was up to 0.38 apart, Blood against Rust 0.06. Both then come together. 60 cycles after the second change Rust and Rust were equal, Blood and Rust at most 1.3e-7 apart (-138 dBFS). The take's rig print differs with the sound.
-- **Result, heap calls:** 0 in a cycle are ours, from the second cycle on (8,204 cycles, three amps, preset changes). 58 are TONE3000's: 56 around its first block, 2 at a preset change. None come from libjack or Blood's runtime. Blood's 53 come after the last cycle, when each audio thread puts its things away. The first count of 39 couldn't tell these apart. Nothing had to be removed.
-- **Result, the watchdog's stop at load 36:** not settled. The old log says only that clean's cycle lasted over 1 s, not whether its thread waited for a core. The log now has what the thread did in that second. With `stall.c` it was right three times: a loop ("ran 897 of 901 ms"), a sleep ("slept 901, in __do_sys_pause") and a thread without a core ("waited for a core 821"). The limit is as strict as before.
-- **Result, Rust's two crashes while stopping:** both core dumps say the same. rigd's jack crate (0.14) deactivates a client and then sets its callbacks to null. PipeWire's libjack has a second thread that tells clients about ports and clients that come and go. It checks the callback, lets go of its lock, and calls it: null by then. Several rigd clients leaving one after the other make such news. It isn't TONE3000's teardown or the test setup, though the busy machine makes it likelier.
-  - *What the owner would notice:* the sound had stopped and a take was closed already. A crash notice may show, and state.json and ears.sock stay behind. `systemctl stop` doesn't start it again.
-  - *Blood can't do it:* it sets no such callbacks, and never sets one to null.
-  - *Proposed fix, not tried:* at the end of `run`, call libjack's `jack_deactivate` directly and `std::mem::forget` the clients, so their callbacks stay valid until the process ends.
-- **Result, real time** (`quiet.sh`, a quiet laptop, no sound card): Rust, Blood, Blood, Rust, 18 s each, at the rig's realtime priority. Limits written before: 0 late cycles, worst callback 10 ms of the 21.3, CPU at most 1.10 of Rust's, 0 heap calls of ours. Got 0 late in all four, 5.31 ms, 1.08 and 0.
-- **Result, where the 8 % is:** mostly which processor got the slowest amp. This laptop has fast and slow cores, and the same Rust rigd's clean amp took 2.7 ms in one run and 4.2 in the next. With both held to the slow cores (`CPUS=4-11`), one pair took 80.3 % of a core in Rust and 80.6 in Blood. A second pair was spoiled by other work on the machine. Two real savings: state.json's text is made only when something changed, and the helpers of the front and the bus wake once a second, not 100 times.
-- **Result, after those changes** (with D134's guard in both): 0 of 655,360 samples differ from a Rust run through the harmony, the Selector, the tuner, an effects knob, the whammy and a take, and all 11 states and the three take files are equal. Another Rust run in the same set differed from both by up to 0.5 from the harmony's first note, so Rust doesn't always repeat itself there.
-- **Result, `host blood` when Blood dies** (`fallback.sh`, both real programs, one config folder): after a clean stop Blood plays again. After a cycle that never ended its watchdog stopped it, and the next start was the Rust rigd. The same after a config it couldn't read. systemd itself was a stand-in in the tests.
-- **Not proven:** a sound card, the live rig with the pedal and GuitarMood, the real systemd unit, any of it by ear.
+- **Question:** FILM IT keeps the best Take and `settle` clears the others. Can that lose one the owner still needs?
+- **Before:** yes. It called `shutil.rmtree` as soon as `short.mp4` was there and the render's job was done. A Short that its check refused (`qc.json`) still cost the other Takes, for good.
+- **Now:** the others move to the desktop's trash (`gio trash`, or the freedesktop.org rules without gio), and only if the check passed for this very render. Otherwise they stay, the panel says why once, and `settle` looks again every 30 s. One brought back from the trash stays. DELETE in TAKES and on the phone, pressed twice, goes to the trash too, and never further.
+- **Method:** made-up Takes, with a scratch trash (`GUITARMOOD_TRASH`). The new tests ran on the old code first: 11 failed. Then no check, a failed, stale or unreadable one, a gio that refuses, one that says yes and does nothing, no gio, and a real 4 MB disk filled to the last byte. `kill.py` sends SIGKILL to `settle` and its gio at a random moment, 40 times each way, with 30 Takes.
+- **Result:** no Take lost or doubled in 80 kills, 69 of them halfway through. On the full disk both stayed whole, and went once there was room. A move is a rename on the same disk, so it copies nothing.
+- **Known limits:** the trash frees no disk space until it is emptied. Sessions whose Short was never checked keep their Takes until it is.
+- **Not measured:** the owner's own Takes and trash, a power cut, Takes on a second disk (that way of the no-gio code has no test).
 
-## D136 — A slowed practice pass: Blood is inside Python's own spread
+## D141 — The metronome in Blood strikes every beat once through loops and new speeds, where the Python's rule doubles, delays or drops some
 
-*Code:* `blood/golden/learning/check_session.py` (`spread`; its rule was committed before the run). *Data:* `blood-slowed-pass.csv`.
-
-- **Question:** one live pass at 50 % came out 2 of 145 checks apart (65 and 63 extra sounds, one note 35 ms apart). Is that Blood, or two performances?
-- **Method:** six passes each of a made-up riff, Python and Blood in turn, on an audio server without devices. For each of five numbers, the gap between the two groups against all 924 ways to split the twelve; outside is p < 0.01.
-- **Result:** inside. Start of the recording p = 0.65, extra sounds 0.84, latency 0.74, score 0.27, the notes' lateness 0.35. Python's own passes differ by up to 21 ms in start, 6 extra sounds and 276 ms in latency.
-- **The note that was 35 ms apart** goes both ways on both sides (20.3 or -14.7 ms in Python, 20.3 or -14.5 in Blood). In both, it reads late when the recording starts at most 1956 ms before the first note, and early from 1961 ms: the 50 ms poll decides the cut, and the scorer then probably picks another onset.
-- **Lost sound:** 11 ms was missing or added in one Blood pass, about 53 ms in one of each. The machine's load was 3.6, 6.7 (Python) and 9.7: other builds were running.
-- **Not measured:** a real guitar, a quiet machine throughout, and a small difference. Six passes each show only a large one.
-
-- **Real time: not measured.** At load 24 to 30 both lost most cycles, which says nothing about either. `quiet.sh` is ready: Rust, Blood, Blood, Rust, 18 s each after a warm-up, at the rig's realtime priority. Its limits, written before its first run: 0 late cycles, worst callback 10 ms of the 21.3, CPU at most 1.10 of Rust's, 0 heap calls of ours. It refuses with the rig up or a load over 3. Only its refusal and its parts were tried so far, not the whole.
-- **Not proven:** real time, a sound card, the live rig, any of it by ear.
+- **Question.** Are the clicks the same sound, and does the click stay on the beat for five minutes, round a loop and at a new speed?
+- **Said before it ran.** Clicks: the same length, every 16-bit sample equal but for one step of rounding. Beats: each struck once and none without a
+  beat, the accent on beat 1 only, within 10 ms and 3 ms on average, under 1 ms of drift between the first and last minute, gaps within 15 ms.
+- **Method.** `golden/listen/check_clicks.py` compares the eight files with `metronome.py`'s. `learning.bench.main clicks` lets `learning.metronome`
+  follow a made-up player (a poll every 25 ms, up to 4 ms off, D116's lag) and gives its lines to `host.Clicker`, in blocks of 128 samples.
+- **Result.** 64,320 samples, 0 different. The port as it was kept to the limits only while nothing changed (d141/clicks.csv, `python`): with 59
+  changes of speed 12 beats were struck twice, 13 ms apart, and one came 27 ms late; a beat right on a loop's start was never struck (18 of 599, 23 of 435).
+  The follower didn't know that a hit is sent earlier than its beat by mpv's lag. Now that it does (`blood`): 2,685 beats, 0 lost, 0 double, 0 wrong accents, at most
+  3.6 ms off, drift at most 0.13 ms.
+- **The Section in the middle of a pass.** On an audio server of its own, against practice.py: the same words, state and logged passes (38 checks, 0
+  wrong), the next one plays 0.2 and 0.4 s after the press. It found that Blood kept a learned latency without saying so: fixed.
+- **Conclusion.** Blood's follower is on purpose not the Python's here. `State.as_python` keeps the old rule for the golden cases (43,582 checks, 0
+  wrong), and that rule fails this bench.
+- **Not measured.** The player is made up: the click beside real mpv, above all at a loop's seam, a sound card, and any of it by ear.

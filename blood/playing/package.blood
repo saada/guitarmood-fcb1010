@@ -3,6 +3,6 @@
 Package {
     name: "playing"
     deps: [
-        Dep { name: "applogic" }, Dep { name: "live_levels" }, Dep { name: "learning" }, Dep { name: "tabs" }, Dep { name: "filming" }, Dep { name: "listen" }, Dep { name: "drawing" }
+        Dep { name: "applogic" }, Dep { name: "live_levels" }, Dep { name: "learning" }, Dep { name: "tabs" }, Dep { name: "filming" }, Dep { name: "listen" }, Dep { name: "songwork" }, Dep { name: "drawing" }
     ]
 }
