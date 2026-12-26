@@ -39,6 +39,7 @@ Workspace {
         "tabs/cli",
         "listen",
         "listen/golden",
+        "songwork",
         "listen/cli",
         "listen/studio",
         "quiet",
