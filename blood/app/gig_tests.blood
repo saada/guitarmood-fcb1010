@@ -1,0 +1,104 @@
+namespace app
+
+/// What went out while a room was driven: the router's lines, and anything that retunes.
+struct Out { router: Vec<str> = [], retunes: u64 = 0, wrote: Vec<str> = [], all: Vec<Act> = [] }
+
+priv fn Out.add(mut o: Out, acts: Vec<Act>) {
+    for a in acts {
+        match a {
+            .Router(line) => o.router.push(line.clone()),
+            .Go(.Retune { .. }) | .Go(.RetuneTo { .. }) => { o.retunes += 1 }
+            .Write { key, text, .. } => o.wrote.push("$key $text"),
+            _ => {}
+        }
+        o.all.push(a.clone())
+    }
+}
+
+/// A song a semitone down with a preset, two bars of one note.
+priv fn pitched_song() -> str {
+    let loaded = applogic.gig_screen.Loaded { song: "a", title: "A", source: "file", beats: [0.0, 0.5, 1.0, 1.5], bars: [0.0], first_note: 0.5, end: 2.0, to: .Some(2.0), sound: "7 1 2 -3 Made Up", pitch_st: .Some(-1) }
+    let view = applogic.gig.SongView { to: 2.0, first_note: 0.5, bars: [0.0], beats: [0.0, 0.5, 1.0, 1.5], tab: [applogic.gig.TabNote { id: "n", t: 0.5, d: .Some(0.2), string: .Some(1), fret: .Some(3) }], status: "" }
+    std.json.encode(playing.Packet { loaded, view, notes: [playing.Note { id: "n", t: 0.5, d: 0.2, midi: 67, di: .Some(67), string: 1, fret: 3 }], file: "/a.flac" })
+}
+
+priv fn started(rig: bool) -> (GigRoom, Out, Here) {
+    let h = Here { home: "/h", config: "/h/c", state: "/run/x/state.json", repo: "/repo", rig, now: 10.0 }
+    let r = GigRoom {}
+    let o = Out {}
+    o.add(r.hear(.Shown(true), h))
+    o.add(r.hear(.Text { key: "state", text: "{\"ears\": \"/run/x/ears.sock\", \"pitch\": 2}", error: "" }, h))
+    o.add(r.hear(.Text { key: "records", text: "{\"version\": 1, \"records\": {}, \"runs\": [], \"mine\": 4}", error: "" }, h))
+    o.add(r.hear(.Line { key: "songs", text: "{\"songs\": [{\"id\": \"a\", \"title\": \"A\", \"artist\": \"\", \"tab\": \"file\"}], \"facts\": [{\"id\": \"a\", \"seconds\": 2.0, \"pitch\": -1}]}" }, h))
+    (move r, move o, move h)
+}
+
+/// The song read, the player there, and the count-in over.
+priv fn counted(mut r: GigRoom, mut o: Out, here: Here) {
+    o.add(r.hear(.Line { key: r.load_key(), text: pitched_song() }, here))
+    if here.rig {
+        o.add(r.hear(.Fired { key: "connect" }, here))
+        o.add(r.hear(.Line { key: r.wire(), text: "{\"data\": 0.0, \"error\": \"success\"}" }, here))
+    }
+    for _ in 0..4u64 { o.add(r.hear(.Fired { key: "count" }, here)) }
+}
+
+test "no song, start, pause, restart or end moves the rig's pitch: only the preset is asked for" {
+    let (r, o, h) = started(true)
+    o.add(r.on(.Do(.Start), h))
+    counted(mut r, mut o, h)
+    assert r.page is .Some(g) && g.s.phase is .Playing
+    o.add(r.on(.Do(.Pause), h))
+    o.add(r.on(.Do(.Resume), h))
+    o.add(r.on(.Do(.Restart), h))
+    counted(mut r, mut o, h)
+    o.add(r.on(.Do(.SongEnded), h))
+    o.add(r.hear(.Fired { key: "settle" }, h))
+    assert r.page is .Some(g) && g.s.phase is .Done
+    // the preset, once for each start, and never with a pitch: "PC BANK SW PITCH NAME"
+    assert o.router.len() == 2 && o.retunes == 0
+    for line in o.router { assert line == "sound 7 1 2 - Made Up" }
+}
+
+test "the note about the record's pitch opens Pitch shift and changes nothing" {
+    let (r, o, h) = started(true)
+    assert r.page is .Some(g) && g.rig_pitch == 2 && g.wants_pitch() == .Some(-1)
+    o.add(r.on(.Pitch, h))
+    assert o.all[o.all.len() - 1] is .Go(.Open { name }) && name == "pitch"
+    assert o.retunes == 0 && o.router.is_empty()
+}
+
+test "without the rig nothing plays, listens or reaches the router, and a run is still kept beside what else is in the file" {
+    let (r, o, h) = started(false)
+    o.add(r.on(.Do(.Start), h))
+    counted(mut r, mut o, h)
+    h.now += 1.0
+    o.add(r.hear(.Tick(0.016), h))
+    assert r.page is .Some(g) && g.road is .Some(road) && road.now == 1.0
+    h.now += 1.0
+    o.add(r.hear(.Fired { key: "poll" }, h))
+    o.add(r.hear(.Fired { key: "settle" }, h))
+    assert r.page is .Some(g) && g.s.phase is .Done
+    for a in o.all { assert !(a is .Keep { .. } | .Wire { .. } | .Tell { .. } | .Router(_)) }
+    let kept = learning.json.parse(o.wrote[o.wrote.len() - 1][8..]) ?? learning.json.Value.Null
+    assert kept.int_at("mine") == .Some(4) && kept.get("runs") is .Some(x) && x is .List(all) && all.len() == 1
+}
+
+test "a made-up page plays a made-up song to its end, scored, and writes nothing" {
+    let r = GigRoom { page: .Some(screens.play.made_gig()) }
+    let h = Here { home: "/h", config: "/h/c", state: "/run/x/state.json", repo: "/repo", now: 10.0 }
+    let o = Out {}
+    o.add(r.hear(.Shown(true), h))
+    o.add(r.on(.Do(.Start), h))
+    o.add(r.hear(.Fired { key: "made up" }, h))
+    assert r.page is .Some(g) && g.s.phase is .CountIn
+    for _ in 0..4u64 { o.add(r.hear(.Fired { key: "count" }, h)) }
+    for _ in 0..1500u64 {
+        h.now += 0.025
+        o.add(r.hear(.Fired { key: "poll" }, h))
+    }
+    o.add(r.hear(.Fired { key: "settle" }, h))
+    assert r.page is .Some(g) && g.s.phase is .Done && g.s.tally.counts.hit > 60 && g.s.tally.counts.late > 0
+    assert o.wrote.is_empty() && o.router.is_empty()
+    for a in o.all { assert !(a is .Run { .. }) && !(a is .Keep { .. }) }
+}

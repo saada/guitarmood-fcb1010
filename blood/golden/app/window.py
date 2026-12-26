@@ -25,8 +25,11 @@ APP, GUARD, SCRATCH = (Path(p).resolve() for p in sys.argv[1:4])
 MODE = sys.argv[4:]
 sys.argv = [sys.argv[0], str(APP), str(GUARD), str(APP)]  # as life.py reads them: SIDE GUARD ROUTER
 sys.path[:0] = [str(BLOOD / "runner/side"), str(HERE)]
+try:
+    from alsa_midi import ControlChangeEvent, ProgramChangeEvent  # noqa: E402
+except ImportError:
+    sys.exit("this Python has no alsa_midi. Run it from blood/ with `uv run --project ../guitarmood python golden/app/window.py ...`")
 import life  # noqa: E402
-from alsa_midi import ControlChangeEvent, ProgramChangeEvent  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
@@ -319,6 +322,12 @@ def try_it(desk):
         time.sleep(0.05)
     time.sleep(0.8)
     desk.picture("try-it")
+    # the made-up song plays, and its player's score climbs
+    desk.key("Return")
+    time.sleep(5.5)
+    desk.picture("try-it-gig")
+    roads = [desk.pixels("300,150 600x450") for _ in range(2) if not time.sleep(0.3)]
+    ok("Gig plays in try-it", roads[0] != roads[1])
     ok("try-it has a home of its own", len(list(tmp.iterdir())) == 1, list(tmp.iterdir()))
     desk.tell("[app_id=guitarmood] kill")
     try:

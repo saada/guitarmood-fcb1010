@@ -1,0 +1,49 @@
+/// GIG's made-up song and the player who plays it, for looking around without a rig or anyone's files (`blood/try-it`).
+namespace app
+
+const MADE_END_S: f64 = 34.0
+
+/// Sixteen bars at 120: a riff on the low strings with a two-note chord on each bar.
+fn made_packet(song: str) -> playing.Packet {
+    let open = [64i64, 59, 55, 50, 45, 40]
+    let walk = [(6i64, 3i64), (6, 5), (5, 3), (5, 5), (4, 3), (5, 5), (5, 3), (6, 5)]
+    let notes: Vec<playing.Note> = []
+    let tab: Vec<applogic.gig.TabNote> = []
+    for i in 0..112u64 {
+        let t = 2.0 + 0.25 * i.to_f64()
+        let (s, f) = walk[i % 8]
+        for k in 0..(if i % 8 == 0 { 2i64 } else { 1 }) {
+            let string = s - k
+            let id = "n$i.$k"
+            let midi = open[(string - 1).to_u64()] + f
+            notes.push(playing.Note { id: id.clone(), t, d: 0.2, midi, di: .Some(midi), string, fret: f })
+            tab.push(applogic.gig.TabNote { id, t, d: .Some(0.2), string: .Some(string), fret: .Some(f) })
+        }
+    }
+    let beats: Vec<f64> = [0.5 * i.to_f64() for i in 0..68u64]
+    let bars: Vec<f64> = [2.0 * i.to_f64() for i in 0..17u64]
+    let title = match song { "alpha" => "Alpha Song", "beta" => "Beta in Seven", "gamma" => "A Longer Made-up Title for a Song", _ => "Delta" }
+    playing.Packet {
+        loaded: applogic.gig_screen.Loaded { song: song.clone(), title: title.clone(), artist: "Nobody", source: "file", beats: beats.clone(), bars: bars.clone(), first_note: 2.0, end: MADE_END_S, to: .Some(MADE_END_S) }
+        view: applogic.gig.SongView { to: MADE_END_S, first_note: 2.0, bars, beats, tab, status: "" }
+        notes, file: ""
+    }
+}
+
+/// How the made-up player plays note `i`: now and then late, and one in a while left out.
+fn made_verdict(i: u64) -> learning.live_judge.Verdict { if i % 29 == 17 { .Miss } else if i % 13 == 7 { .Late } else { .Hit } }
+
+/// The notes asked for that have gone by since `from`, as judged.
+fn made_judged(p: playing.Packet, from: f64, to: f64) -> Vec<learning.live_judge.Judged> {
+    let out: Vec<learning.live_judge.Judged> = []
+    for i in 0..p.notes.len() {
+        let n = p.notes[i]
+        if n.t < from || n.t >= to { continue }
+        let verdict = made_verdict(i)
+        out.push(learning.live_judge.Judged {
+            id: n.id.clone(), t: n.t, string: n.string, fret: n.fret, midi: .Some(n.midi), verdict, dt_ms: if verdict is .Late { .Some(70.0) } else { .Some(6.0) }
+            cents: .None, played_midi: .None, at: n.t, pluck_at: .None, pitch_judged: true
+        })
+    }
+    out
+}

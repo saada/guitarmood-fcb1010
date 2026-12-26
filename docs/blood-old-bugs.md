@@ -155,4 +155,3 @@ The port copies the old behavior unless a line here says otherwise. The old code
     voices with rigsim. The one thing git can't show is a what-if sheet (`--sheet`) that tried another `gate_db` and wasn't
     committed. The notebook names none: D52's gate work was on the guitar gate before TONE3000, which rigsim doesn't render.
   - It matters from the first preset that gets its own `gate_db`: rigsim would say "no change".
-

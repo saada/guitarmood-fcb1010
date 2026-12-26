@@ -37,7 +37,7 @@ pub fn guards<Msg>(all: Vec<learning.plan.GuardLine>, t: drawing.Theme, mut v: u
         let tone = guard_tone(all[i].tone)
         v.row_at("guard", i, ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32(), align: .Center }) { mut v =>
             kit.mark(mut v, t, "mark", tone, t.ui.body_large)
-            kit.say(mut v, t, "words", all[i].text, .Body, t.c.tone(tone), tone == .Warn)
+            kit.say(mut v, t, "words", plain(all[i].text), .Body, t.c.tone(tone), tone == .Warn)
         }
     }
 }
@@ -62,7 +62,7 @@ pub fn steps<Msg: std.Clone>(all: Vec<learning.plan.Step>, states: Vec<str>, ope
                 kit.say(mut v, t, "title", "${say(x.title)}${if x.optional { " (optional)" } else { "" }}", .Large, c.bright, true)
                 kit.say(mut v, t, "what", std.text.join(parts(x.what), ", "), .Body, c.light)
                 kit.say(mut v, t, "amount", "${amount(x)}${if state == "done" { ", done" } else if state == "skipped" { ", skipped" } else if now { ", now" } else { "" }}", .Label, if now { c.accent } else { c.light })
-                if shown { kit.say(mut v, t, "why", x.why, .Body, c.light) }
+                if shown { kit.say(mut v, t, "why", plain(x.why), .Body, c.light) }
             }
             if asks && x.why != "" { kit.button(mut v, t, "ask", "Why", kit.Btn { on: shown }, why(i)) }
         }
@@ -78,14 +78,14 @@ pub fn Plan.draw(s: Plan, t: drawing.Theme, mut v: ui.View<PlanMsg>) {
     let sub = if s.st.state == "done" { "Done for today" } else if over { "Stopped" } else if going { left_words(s.st, s.now) } else if p.steps.is_empty() { "" } else { "${screens.pages.minutes(p.minutes)} on ${if p.main_name == "" { "your Section" } else { p.main_name }}, hands-free" }
     kit.page(mut v, t, "Today's plan", sub, .Do(.Close), { mut v =>
         guards(p.guards, t, mut v)
-        kit.say(mut v, t, "note", p.note, .Body, c.light)
+        kit.say(mut v, t, "note", plain(p.note), .Body, c.light)
         if s.st.recap is .Some(r) {
             kit.panel(mut v, t, "recap", "", .Some(.Good)) { mut v =>
                 for i in 0..r.bests.len() { v.row_at("best", i, ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32(), align: .Center }) { mut v =>
                     kit.mark(mut v, t, "mark", .Good, t.ui.title)
                     kit.say(mut v, t, "words", r.bests[i], .Large, c.green, true)
                 } }
-                for i in 0..r.lines.len() { v.col_at("line", i, ui.Box { w: .Fill, h: .Hug }) { mut v => kit.say(mut v, t, "words", r.lines[i], if i == 0 { .Large } else { .Body }, if i == 0 { c.bright } else { c.light }, i == 0) } }
+                for i in 0..r.lines.len() { v.col_at("line", i, ui.Box { w: .Fill, h: .Hug }) { mut v => kit.say(mut v, t, "words", plain(r.lines[i]), if i == 0 { .Large } else { .Body }, if i == 0 { c.bright } else { c.light }, i == 0) } }
             }
         }
         steps<PlanMsg>(p.steps, s.st.states, s.open, t, mut v, true) { i => PlanMsg.Why { i: i } }
