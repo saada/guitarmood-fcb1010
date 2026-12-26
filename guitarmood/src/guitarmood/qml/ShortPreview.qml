@@ -40,7 +40,7 @@ UiModal {
         if (rendering) return job.state === "paused" ? "Render paused while the rig plays"
                             : job.state === "waiting" ? "Render queued: it runs when you're done for today"
                             : "Rendering " + Math.round(job.progress * 100) + " %"
-        if (job && job.state === "failed" && !s.short) return "Render failed: " + (job.error || job.note || "see TAKES")
+        if (job && job.state === "failed" && !s.short) return "Render failed: " + (job.error || job.note || "see Takes")
         if (!s.short) return "No Short yet"
         if (s.checking) return "Checking the Short…"
         if (!q) return "Not checked yet"
@@ -53,7 +53,7 @@ UiModal {
                                         : !q.ok ? Ui.c.red : q.warnings.length ? Ui.c.yellow : Ui.c.green
     readonly property var shownChecks: !q ? [] : q.checks.filter(x => showAll || x.level !== "ok")
 
-    title: "SHORT"
+    title: "Your Short"
     subtitle: "Take " + (s.take || "") + " of " + (s.name || "")
     accent: Ui.c.red
     maxWidth: 1300
@@ -65,8 +65,8 @@ UiModal {
     footerText: s.youtube ? "Uploaded, private: " + s.youtube.url + ". Make it public in the YouTube app when you're happy with it."
               : st.message ? st.message
               : s.uploading ? s.uploading
-              : needsSetup ? "YouTube: one-time setup first (uv run youtube.py setup-help). Nothing leaves this laptop until you press UPLOAD."
-              : "Nothing leaves this laptop until you press UPLOAD. It always goes up private."
+              : needsSetup ? "YouTube: one-time setup first (uv run youtube.py setup-help). Nothing leaves this laptop until you press Upload."
+              : "Nothing leaves this laptop until you press Upload. It always goes up private."
     footerTone: s.youtube ? "good" : confirming ? "bad" : ""
     footerRole: "body"
     footerInline: !confirming  // "upload anyway?" gets the whole width
@@ -75,15 +75,15 @@ UiModal {
         UiButton { visible: sp.rendering && sp.job.state !== "running" && !!session && session.state.phase === "idle"; action: true
                    text: "Done for today"; hint: "SW10 ×3"; tone: "green"; primary: true; onClicked: session.done("button") },
         UiButton { visible: !sp.s.youtube && !sp.confirming && !sp.rendering && (!sp.yt || sp.yt.signed_in); action: true
-                   text: sp.s.uploading ? "UPLOADING…" : "UPLOAD · PRIVATE"; tone: "bad"; primary: true
+                   text: sp.s.uploading ? "Uploading…" : "Upload (private)"; tone: "bad"; primary: true
                    enabled: !!sp.s.short && !sp.s.uploading && !sp.rendering && !!sp.yt && sp.yt.signed_in && !sp.s.meta_error
                    onClicked: takes.upload(sp.s.dir, false) },
         UiButton { visible: !sp.s.youtube && !sp.confirming && !!sp.yt && !sp.yt.signed_in && !!sp.yt.client_secret; action: true
                    text: sp.st.busy && sp.st.busy.youtube ? "Signing in…" : "Sign in to YouTube"; tone: "bad"; primary: true
                    onClicked: takes.signIn() },
-        UiButton { visible: sp.confirming; action: true; text: "UPLOAD ANYWAY · PRIVATE"; tone: "bad"; primary: true
+        UiButton { visible: sp.confirming; action: true; text: "Upload anyway (private)"; tone: "bad"; primary: true
                    onClicked: takes.upload(sp.s.dir, true) },
-        UiButton { visible: sp.confirming; action: true; text: "CANCEL"; onClicked: takes.cancelUpload() },
+        UiButton { visible: sp.confirming; action: true; text: "Cancel"; onClicked: takes.cancelUpload() },
         UiButton { visible: !!sp.s.youtube; action: true; text: "Open on YouTube"; tone: "bad"; primary: true
                    onClicked: Qt.openUrlExternally(sp.s.youtube.url) }
     ]

@@ -54,7 +54,7 @@ UiModal {
         var j = se && se.job
         if (!j) return "Its Short comes next"
         if (j.short) return "Its Short is ready"
-        if (j.state === "failed") return "Its Short failed to render: " + (j.error || j.note || "see TAKES")
+        if (j.state === "failed") return "Its Short failed to render: " + (j.error || j.note || "see Takes")
         if (j.state === "running") return "Rendering its Short: " + Math.round((j.progress || 0) * 100) + " %"
         if (j.state === "paused") return "Its Short waits while the rig plays"
         return "Its Short renders when you're done for today"
@@ -70,17 +70,17 @@ UiModal {
         if (se.state === "deciding") return { word: "Choosing", line: "The best whole Take wins", hue: Ui.c.cyan, solid: false }
         if (se.state === "done") return { word: se.keeper && se.keeper.n ? "Take " + se.keeper.n + " wins" : "Kept", line: renderLine, hue: Ui.c.green, solid: false }
         if (se.state === "failed") return { word: "Stopped", line: se.message || "Something stopped the filming", hue: Ui.c.red, solid: false }
-        return { word: "Nothing kept", line: "No Take ran to its end. They're all still in TAKES.", hue: Ui.c.orange, solid: false }
+        return { word: "Nothing kept", line: "No Take ran to its end. They're all still in Takes.", hue: Ui.c.orange, solid: false }
     }
 
-    title: "FILM IT"
+    title: Ui.short || !page ? "Film it" : ""  // else the lit tab above says it
     readonly property bool picker: !sessionView && (st.sections || []).length > 1  // its lit chip names the Section
     subtitle: picker ? "" : st.name || ""
     accent: Ui.c.red
     maxWidth: 1400
     scrollBody: false
     dismissOnScrim: true
-    footerText: done ? (st.handoff_in !== null && st.handoff_in !== undefined ? "TAKES opens in " + st.handoff_in + " s. " : "")
+    footerText: done ? (st.handoff_in !== null && st.handoff_in !== undefined ? "Takes opens in " + st.handoff_in + " s. " : "")
                        + "The other Takes are deleted once its Short has rendered, never before."
               : sessionView || !checks.length ? "" : st.message ? st.message : preHead.visible ? "" : headline
     footerTone: sessionView || st.message ? "" : v.can_start ? "good" : "bad"
@@ -96,7 +96,7 @@ UiModal {
                    size: panel.bigButton; onClicked: filming.stop() },
         UiButton { visible: panel.active && !!panel.se && panel.se.state === "between"; text: "Start the next Take now"
                    size: panel.bigButton; action: true; onClicked: filming.next() },
-        UiButton { visible: panel.done; text: "Open in TAKES"; primary: true
+        UiButton { visible: panel.done; text: "Open Takes"; primary: true
                    size: panel.bigButton; tone: "good"; action: true; onClicked: filming.handoff() },
         UiButton { visible: panel.sessionView && !panel.active; text: "Film again"; action: true; primary: !panel.done; tone: panel.done ? "neutral" : "bad"
                    size: panel.bigButton; onClicked: filming.filmSection(panel.st.section) },

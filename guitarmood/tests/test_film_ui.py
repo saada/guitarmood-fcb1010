@@ -28,7 +28,7 @@ def test_every_view_has_at_most_one_filled_button_and_no_dotted_strings(seen):
     assert {k: v for k, v in seen["primaries"].items() if len(v) > 1} == {}
     assert {k: v for k, v in seen["dotted"].items() if v} == {}
     assert seen["primaries"]["film-ready"] == ["Start filming"] and seen["primaries"]["film-recording"] == ["Stop filming"]
-    assert seen["primaries"]["film-kept"] == ["Open in TAKES"]
+    assert seen["primaries"]["film-kept"] == ["Open Takes"]
 
 
 def test_the_lamps_light_one_by_one_once_and_all_at_once_with_motion_off(seen):
@@ -58,19 +58,19 @@ def test_nothing_repaints_while_a_take_records_or_takes_rests(seen):
 def test_a_takes_rare_actions_are_a_press_away_and_delete_asks_first(seen):
     assert seen["before_more"] == [] and seen["keeper_step"] == "Check and upload"
     assert seen["delete_first"][-1] == ["remove", "/x/take-4"]
-    assert seen["delete_asks"] == ["Delete for good", "DELETE again to delete this Take for good (its Short too)"]
+    assert seen["delete_asks"] == ["Delete for good", "Press Delete again to delete this Take for good (its Short too)"]
     assert seen["delete_second"] == [["remove", "/x/take-4"]]
     assert ["cancelConfirm"] in seen["delete_back"]
 
 
 def test_an_upload_is_private_and_a_short_with_problems_asks_again(seen):
-    assert "Nothing leaves this laptop until you press UPLOAD. It always goes up private." in seen["short_texts"]
-    assert seen["confirm_buttons"] == ["CANCEL", "UPLOAD ANYWAY · PRIVATE"]
+    assert "Nothing leaves this laptop until you press Upload. It always goes up private." in seen["short_texts"]
+    assert seen["confirm_buttons"] == ["Cancel", "Upload anyway (private)"]
     assert seen["upload_calls"] == [["upload", "/x/take-3", False], ["cancelUpload"], ["upload", "/x/take-3", True]]
 
 
 def test_empty_screens_say_what_to_do_next(seen):
-    for scene, words in (("pipeline-none", "Add a song in STUDIO"), ("studio-none", "Add a song"), ("cameras-none", "Add a phone"),
+    for scene, words in (("pipeline-none", "Add a song and this page takes it step by step to a public Short."), ("studio-none", "Add a song"), ("cameras-none", "Add a phone"),
                          ("drops-none", "No drops or cuts")):
         assert words in seen[scene], scene
 

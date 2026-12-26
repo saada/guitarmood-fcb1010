@@ -22,7 +22,7 @@ UiModal {
     readonly property bool tight: Ui.short || Ui.narrow
     signal go(var action)
 
-    title: "PIPELINE"
+    title: "Songs"
     maxWidth: 1180
     scrollBody: false
     dismissOnScrim: true
@@ -152,7 +152,7 @@ UiModal {
         UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; role: "title"; text: "No songs yet" }
         UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; role: "bodyLarge"
                  text: "Add a song and this page takes it step by step to a public Short." }
-        UiButton { Layout.alignment: Qt.AlignHCenter; size: "l"; text: "Add a song in STUDIO"; primary: true; tone: "cyan"
+        UiButton { Layout.alignment: Qt.AlignHCenter; size: "l"; text: "Add a song"; primary: true; tone: "cyan"
                    onClicked: panel.go({ kind: "studio", song: "", enabled: true }) }
     }
 

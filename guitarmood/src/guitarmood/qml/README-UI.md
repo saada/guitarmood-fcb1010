@@ -569,3 +569,19 @@ live_judge's frames. A port of the judge that keeps those seams (D112: rigd) dro
 or `end:G` (G: `hunt`, `hunt-string`, `pocket`, `shapes`), built by the real rules on scripted notes. A pinned
 state ignores the pedal and never writes a score. The audit fixtures are `games`, `games-card-*`,
 `games-hunt` (ON A STRING), `games-pocket`, `games-shapes` and `games-end-*`.
+
+## The arcade pass (D119)
+
+`docs/arcade.md` has the rules for look and motion. Added or changed since the sections above:
+
+| file | what |
+|---|---|
+| `GigArt` `GigButton` `GigSongRow` `GigStars` | GIG's cover (or a poster drawn from the title), its buttons, a song's row, the stars. Keys: left / right choose, Enter plays |
+| `MiniGameArt`, `MiniGameCard` | a game's picture; the whole tile is the button (`quiet`: a row beside GIG's songs; `startWords` is gone) |
+| `LearnQuest`, `words.js` | today's plan as a line of stops; a step's name in plain words |
+| `HighwayView` tools row | speed, bars shown, metronome; the metronome's sound and level are under More |
+| `Pedalboard` | draws the model's list in its order, unknown blocks too; a lit cable runs through what is on |
+| `ToneView` | `shape` (the faders), `vocab`, and each word's `to`: where it would push them |
+| `TunerView` | one note, one instruction; the needle is the reading itself, never eased |
+
+FILM's two pages have no title while their tabs are on screen: the lit tab says it.

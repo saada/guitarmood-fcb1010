@@ -257,8 +257,8 @@ def test_the_view_flashes_says_and_shows_the_card():
     steps = {s["step"]: s for s in res["steps"]}
     assert steps["seek"]["streak"] not in ("", "0") or steps["seek"]["callout"]
     assert steps["seek"]["accuracy"].endswith("%") and steps["seek"]["accuracy"] != "— %"
-    assert steps["wrong"]["callout"].startswith("PLAYED ") and "WANTED" in steps["wrong"]["callout"]
-    assert steps["late"]["callout"] == "LATE 31 ms ▸"
+    assert steps["wrong"]["callout"].startswith("Played ") and "wanted" in steps["wrong"]["callout"]
+    assert steps["late"]["callout"] == "Late 31 ms"
     assert not steps["late"]["card"] and steps["finish"]["card"]
     r = steps["finish"]["results"]
     assert r["pass_no"] == 1 and r["total"] > 100 and 0 < r["accuracy"] < 100

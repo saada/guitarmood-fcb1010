@@ -174,7 +174,7 @@ Rectangle {
             visible: !view.sideSongs
             Layout.fillWidth: true
             spacing: Ui.gapM
-            UiText { role: "title"; text: "STUDIO"; color: Ui.c.cyan; font.letterSpacing: 3 * Ui.scale; visible: !Ui.narrow }
+            UiText { role: "title"; text: "Studio"; color: Ui.c.bright_foreground; visible: !Ui.narrow }
             ListView {  // the songs as chips: slides sideways
                 id: songStrip
                 Layout.fillWidth: true
@@ -233,7 +233,7 @@ Rectangle {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Ui.gapS
-                    UiText { Layout.fillWidth: true; role: "title"; text: "STUDIO"; color: Ui.c.cyan; font.letterSpacing: 3 * Ui.scale }
+                    UiText { Layout.fillWidth: true; role: "title"; text: "Studio"; color: Ui.c.bright_foreground }
                     UiButton { text: "Close"; hint: "Esc"; action: true; onClicked: view.close() }
                 }
                 UiButton { Layout.fillWidth: true; visible: studio.songs.length > 0; text: "Add a song"; icon: "plus"; tone: "cyan"; onClicked: picker.open() }
@@ -691,7 +691,7 @@ Rectangle {
                             UiButton { size: "s"; text: "No preset"; enabled: !!soundRow.snd.name; onClicked: studio.setSectionSound(view.editId, "none") }
                             UiButton { size: "s"; text: "Pitch −"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch - 1) }
                             UiButton { size: "s"; text: "Pitch +"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch + 1) }
-                            UiButton { size: "s"; text: "Pitch as in TUNING"; enabled: !!soundRow.sec && soundRow.sec.hasPitch; onClicked: studio.clearSectionPitch(view.editId) }
+                            UiButton { size: "s"; text: "Pitch as in the tuning"; enabled: !!soundRow.sec && soundRow.sec.hasPitch; onClicked: studio.clearSectionPitch(view.editId) }
                         }
                     }
                 }

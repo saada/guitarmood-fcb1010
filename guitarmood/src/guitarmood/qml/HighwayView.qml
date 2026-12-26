@@ -329,7 +329,7 @@ Item {
         countMove()
     }
     function frets(h) { return !h ? "" : h.lo === h.hi ? String(h.lo) : h.lo + "–" + h.hi }
-    function span(h) { return !h ? "" : h.lo === h.hi ? "FRET " + h.lo : "FRETS " + h.lo + "–" + h.hi }
+    function span(h) { return !h ? "" : h.lo === h.hi ? "Fret " + h.lo : "Frets " + h.lo + "–" + h.hi }
 
     // ---- the results card after each pass
     property bool cardOpen: false
@@ -386,7 +386,7 @@ Item {
             Layout.minimumWidth: Ui.label * 4
             spacing: 0
             UiText { Layout.fillWidth: true; role: "label"; color: Ui.c.dark_foreground; visible: hw.hudH >= Ui.label * 3
-                     text: hw.game && hw.game.nextMult ? "×" + hw.game.nextMult + " IN " + hw.game.toNext : "TOP ×" }
+                     text: hw.game && hw.game.nextMult ? "×" + hw.game.nextMult + " in " + hw.game.toNext : "Top" }
             UiStageText {
                 id: multText
                 objectName: "gigMult"
@@ -439,13 +439,13 @@ Item {
                 Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.preferredHeight: 1
                 max: Ui.stage; min: Ui.label; fitHeight: true
                 property bool fresh: false
-                text: hw.waiting && hw.nextWanted ? "PLAY " + hw.nextWanted
+                text: hw.waiting && hw.nextWanted ? "Play " + hw.nextWanted
                       : !hw.lastCall ? (hw.feed ? "" : "no live listening yet")
-                      : hw.lastCall.verdict === "hit" ? "HIT"
-                      : hw.lastCall.verdict === "early" ? "◂ EARLY " + Math.abs(Math.round(hw.lastCall.dt || 0)) + " ms"
-                      : hw.lastCall.verdict === "late" ? "LATE " + Math.abs(Math.round(hw.lastCall.dt || 0)) + " ms ▸"
-                      : hw.lastCall.verdict === "wrong" ? (hw.lastCall.played ? "PLAYED " + hw.lastCall.played + " · WANTED " + hw.lastCall.f : "WRONG NOTE · WANTED " + hw.lastCall.f)
-                      : "MISSED " + hw.lastCall.f + " ON " + hw.names[hw.lastCall.s - 1]
+                      : hw.lastCall.verdict === "hit" ? "Hit"
+                      : hw.lastCall.verdict === "early" ? "Early " + Math.abs(Math.round(hw.lastCall.dt || 0)) + " ms"
+                      : hw.lastCall.verdict === "late" ? "Late " + Math.abs(Math.round(hw.lastCall.dt || 0)) + " ms"
+                      : hw.lastCall.verdict === "wrong" ? (hw.lastCall.played ? "Played " + hw.lastCall.played + ", wanted " + hw.lastCall.f : "Wrong note, wanted " + hw.lastCall.f)
+                      : "Missed " + hw.lastCall.f + " ON " + hw.names[hw.lastCall.s - 1]
                 color: hw.waiting ? Ui.c.cyan : !hw.lastCall ? Ui.c.dark_foreground : hw.markHue[hw.lastCall.verdict] || Ui.c.foreground
                 opacity: fresh || hw.waiting ? 1 : 0.8
                 Behavior on opacity { enabled: hw.moves; NumberAnimation { duration: 400 } }
@@ -564,7 +564,7 @@ Item {
         spacing: Ui.gapXs
         visible: chips.visible && hw.width >= Ui.dp(700) && hw.controls
         UiButton { objectName: "highwayHome"; visible: hw.homeButton && (!Ui.short || Ui.width >= 1100); size: "s"; icon: "back"; text: "Home"; hint: Ui.level >= 2 ? "Esc" : ""
-                   Accessible.name: "Back to LEARN's home"; onClicked: hw.close() }
+                   Accessible.name: "Back to Learn"; onClicked: hw.close() }
         // with the tools row there, the level and WAIT are under its MORE; a short window has them here
         UiButton { visible: !hw.toolsFit && (hw.v.maxLevel || 0) > 1; size: "s"; text: "Fewer notes"; Accessible.name: "Fewer notes (level down)"
                    enabled: (hw.v.level || 1) > 1; onClicked: hw.model.setLevel((hw.v.level || 1) - 1) }
@@ -1090,7 +1090,7 @@ Item {
         if (!waiting) return ""
         for (let i = gLo; i < gHi; i++) {
             const g = gemsAll[i]
-            if (g.req && g.t >= now - 0.05 && !verdicts[i]) return g.f + " ON " + names[g.s - 1] + (g.ch >= 0 ? " (CHORD)" : "")
+            if (g.req && g.t >= now - 0.05 && !verdicts[i]) return g.f + " on " + names[g.s - 1] + (g.ch >= 0 ? " (chord)" : "")
         }
         return ""
     }

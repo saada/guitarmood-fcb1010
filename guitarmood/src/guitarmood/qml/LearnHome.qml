@@ -25,7 +25,6 @@ Item {
     readonly property var pipe: pipeline ? pipeline.data : ({})
     readonly property var prog: progressView ? progressView.data : ({})
     readonly property var stageV: s.stage || ({})
-    property var learnBank: null          // the LEARN bank, from the router's tables (rig.state.modeBanks)
     readonly property bool two: width >= Ui.dp(900) && !Ui.narrow
     readonly property int listMax: Ui.short ? 4 : Ui.level >= 3 ? 9 : 6
     signal go(var action)                 // a PIPELINE action: Main.qml's pipelineGo

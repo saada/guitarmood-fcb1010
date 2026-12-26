@@ -16,7 +16,7 @@ UiModal {
         .filter(function (p) { const x = panel.h[p[0]]; return !!x && (x.level === "warn" || x.level === "bad") })
         .map(function (p) { return p[1] + ": " + (panel.h[p[0]].detail || "needs a look") })
 
-    title: "DROPS & CUTS"
+    title: "Dropouts"
     maxWidth: 1100
     scrollBody: false
     accent: Ui.c.orange

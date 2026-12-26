@@ -509,7 +509,7 @@ def test_upload_asks_first_on_a_fail_and_only_anyway_uploads(qapp, take, monkeyp
     tk.openShort(str(take))
     tk.upload(str(take), False)
     assert started == [] and tk.state["upload_confirm"] == str(take)
-    assert tk.state["message"].startswith("Upload anyway? QC found 1 problem: Wrong picture format")
+    assert tk.state["message"].startswith("Upload anyway? The check found 1 problem: Wrong picture format")
     tk.cancelUpload()
     assert tk.state["upload_confirm"] == "" and started == []
     tk.upload(str(take), True)

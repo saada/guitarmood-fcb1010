@@ -19,9 +19,24 @@ Item {
     readonly property string drawn: Icons.nameOf(name)
     implicitWidth: size; implicitHeight: size
 
+    // Qt's software renderer (offscreen renders) draws a Shape outside a list's clip: there, the same drawing as an image
+    readonly property bool soft: GraphicsInfo.api === GraphicsInfo.Software
+    Image {
+        visible: root.soft && root.known
+        anchors.centerIn: parent
+        width: Math.min(root.width, root.height); height: width
+        sourceSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(width)))
+        source: visible ? "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            + path(Icons.line(root.drawn), 'fill="none" stroke="' + root.hex + '" stroke-width="' + root.weight + '" stroke-linecap="round" stroke-linejoin="round"')
+            + path(Icons.solid(root.drawn), 'fill="' + root.hex + '"') + '</svg>') : ""
+        function path(d, how) { return d ? '<path ' + how + ' d="' + d + '"/>' : "" }
+        opacity: root.color.a
+    }
+    readonly property string hex: "#" + [color.r, color.g, color.b].map(v => ("0" + Math.round(v * 255).toString(16)).slice(-2)).join("")
+
     Shape {
         readonly property real k: Math.min(root.width, root.height) / 24
-        visible: root.known
+        visible: root.known && !root.soft
         width: 24; height: 24
         x: (root.width - 24 * k) / 2; y: (root.height - 24 * k) / 2
         scale: k

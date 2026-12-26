@@ -765,7 +765,7 @@ UiModal {
                     visible: !!barItem.weak && implicitWidth <= headBox.free
                     anchors.verticalCenter: parent.verticalCenter
                     role: "caption"; elide: Text.ElideNone; font.bold: true; font.letterSpacing: Ui.tracking * 0.6
-                    text: barItem.weak ? "WEAK " + barItem.weak.rank : ""
+                    text: barItem.weak ? "Weak " + barItem.weak.rank : ""
                     color: barItem.weak ? panel.weakHues[barItem.weak.level] : "transparent"
                 }
                 Rectangle {  // the last pass: the share of this bar's notes not right, longer means more
@@ -1065,7 +1065,7 @@ UiModal {
         role: "caption"
         text: (panel.sbars.length && panel.st.status ? panel.st.status + ". " : "")
               + (panel.sec && panel.sec.marks && panel.sec.marks.length
-                 ? "▲: a note you missed in at least half of your last " + panel.sec.weak_passes + " passes; WEAK 1–3: your weakest bars. " : "")
+                 ? "▲: a note you missed in at least half of your last " + panel.sec.weak_passes + " passes; Weak 1–3: your weakest bars. " : "")
               + (panel.live ? "Following Practice. " : "SW1 in bank 9 plays it. ")
               + "Tap a bar's number to loop it (again: wider); ♪ plays it, then the record; ✓ marks it checked by ear. Click a note to correct it, double-click a string to add one."
     }

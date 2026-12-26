@@ -72,7 +72,8 @@ Item {
     UiModal {
         id: modal
         anchors.fill: parent
-        title: "TAKES"
+        title: Ui.short || !page ? "Takes" : ""  // else the lit tab above says it
+        closable: Ui.short || !page   // the tabs are the way back too, and Esc
         accent: Ui.c.magenta
         maxWidth: 1300
         scrollBody: false

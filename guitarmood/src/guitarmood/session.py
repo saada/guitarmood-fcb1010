@@ -142,8 +142,8 @@ def shorts_ready(takes, today, limit=6):
         out.append({"dir": str(d), "name": t["name"], "take": t.get("take") or 0, "recorded": t.get("recorded") or "",
                     "today": str(t.get("recorded") or "").startswith(today.isoformat()), "thumb": t.get("thumb") or "",
                     "qc": state, "asks": state in ("none", "stale", "fail"),
-                    "line": {"ok": "QC passed", "warn": f"QC passed with {len(q.get('warnings') or [])} warning(s)" if q else "",
-                             "fail": "QC found problems: UPLOAD asks first", "stale": "checked before its last render",
+                    "line": {"ok": "checked, no problems", "warn": f"checked, with {len(q.get('warnings') or [])} warning(s)" if q else "",
+                             "fail": "The check found problems: uploading asks first", "stale": "checked before its last render",
                              "none": "not checked yet"}[state]})
     kept_today = sum(1 for t in takes if t.get("keeper") and str(t.get("recorded") or "").startswith(today.isoformat()))
     return out[:limit], kept_today

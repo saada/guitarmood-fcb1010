@@ -16,7 +16,7 @@ UiModal {
     readonly property var angles: st.angles || []
     readonly property bool typing: false
 
-    title: "CAMERAS"
+    title: "Cameras"
     accent: Ui.c.yellow
     maxWidth: 1100
     fitContent: true

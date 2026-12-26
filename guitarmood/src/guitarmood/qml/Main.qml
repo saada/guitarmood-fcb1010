@@ -752,7 +752,6 @@ Window {
                     id: learnHome
                     anchors.fill: parent
                     visible: win.mode === "learn" && win.page === "" && !win.learnStage
-                    learnBank: (win.st.modeBanks || {}).learn
                     onGo: a => win.pipelineGo(a)
                     onOpenPage: p => win.push(p)
                     onStage: win.learnPick = "stage"

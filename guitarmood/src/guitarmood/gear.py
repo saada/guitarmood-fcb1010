@@ -158,7 +158,7 @@ def describe(block, rig=None, daw_settings=None):
     if role == "guitar":
         return {"type": "jack", "brand": "", "model": label, "sub": block.get("detail", ""), "knobs": []}
     if role == "tuner":  # a chromatic tuner pedal: its LED meter, no knobs
-        return {"type": "stomp", "brand": "mutes the rig", "model": "TUNER", "sub": "", "body": "#2a2b30",
+        return {"type": "stomp", "brand": "", "model": "TUNER", "sub": "", "body": "#2a2b30",
                 "ink": "#e6e6e6", "knobs": [], "meter": True}
     if role in ("amp", "stereo"):
         text = raw.get("label") or label
@@ -221,7 +221,7 @@ def describe(block, rig=None, daw_settings=None):
         elif role == "gate" and daw_settings:  # the Guitar Gate's threshold: -90 dB = 0 .. -30 dB = 10 (D45)
             t = daw_settings["threshold_db"]
             knobs = [{"name": "Thresh", "value": max(0.0, min(10.0, (t + 90) / 6)), "text": f"{t:g}dB"}]
-            sub = "measured" if daw_settings.get("measured") else "default"
+            sub = "measured" if daw_settings.get("measured") else ""
         elif role == "hicut" and daw_settings:  # the low-pass every pedalboard ends with, live (D91)
             hz = float(daw_settings["hz"])
             knobs = [{"name": "Freq", "value": 0, "text": f"{hz / 1000:g}k", "live": turns.spec("hicut.freq", hz)}]

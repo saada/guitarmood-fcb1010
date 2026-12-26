@@ -7786,3 +7786,36 @@ any theme (they were 2.8:1 on the owner's).
 
 **Simulated / not measured.** The sync was measured on virtual outputs, not the interface, and its table at 0.5x is a
 middle value between two materials (28 and 50 ms). Nobody has played it on the live rig yet.
+
+## D119 — The app as a video game: one effect kit, every screen redrawn, reviewed against deslop-ui and impeccable
+
+**Question.** The owner: "make the layout feel like a video game, with animations and effects", then a review of the final
+UI with their deslop-ui skill. Can that be done without costing the audio anything?
+
+**Method.** One contract (`docs/arcade.md`, the `Fx*` files), then five parts built side by side on it: shell and kit, note
+lanes and LEARN, GIG and mini-games, pedalboard / tone / tuner / guitars, FILM and STUDIO. Then every screen's render read
+against both skills. Frame costs offscreen, old against new, on a busy laptop.
+
+**Result.**
+
+| | before | after |
+|---|---|---|
+| a still screen repaints (PLAY, the lanes; 3 s) | 0 frames | 0 frames |
+| TAKES at rest | 50-63 repaints a second | 0.5 |
+| lanes moving with sparks, 1080p, GPU path, CPU per frame | 1.35-2.31 ms | 1.74-2.62 ms |
+| the same on the software renderer | 6.6-11.5 ms | 8.7-16.7 ms |
+| GIG mid-song, everything animating, GPU path, median | 0.63 ms | 0.81 ms |
+| a knob or pedal change on the board | 27-60 ms | 1.5-4 ms |
+| layout audit, 53 panels x 10 sizes | | 0 hard, 0 soft |
+
+**The review found what the audit can't see:** page names in capitals beside others in sentence case, FILM's tab and heading
+saying the same thing, one action under two names ("UPLOAD · PRIVATE", "Upload (private)"), "QC" and labels that no longer
+exist in hints, "default" on a pedal. All fixed. The skill's "no glows" gives way to the owner's own ask where light says
+something (pressed, chosen, hit, won); nothing glows or moves as decoration at rest.
+
+**The audit had a hole.** TONE scored 100 while it failed to load and drew nothing. A QML load error is now a hard finding.
+
+**Simulated / not measured.** All offscreen: not seen on the owner's screen, no real pedal press, no real camera, no upload,
+and no dropout count with the animations running beside the live rig.
+
+**Tests.** `pytest`: 1,145 passed, 9 skipped.

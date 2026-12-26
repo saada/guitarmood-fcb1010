@@ -117,6 +117,7 @@ Rectangle {
             spacing: Ui.gapM
 
             RowLayout {  // header: title (and subtitle), Close
+                visible: modal.closable || modal.title !== "" || modal.subtitle !== ""
                 Layout.fillWidth: true
                 Layout.fillHeight: false
                 spacing: Ui.gapM
@@ -124,7 +125,7 @@ Rectangle {
                     id: heading
                     Layout.fillWidth: true
                     spacing: 0
-                    UiText { Layout.fillWidth: true; role: "title"; font.pixelSize: Ui.short ? Ui.title : Math.round(Ui.title * 1.25); text: modal.title }
+                    UiText { Layout.fillWidth: true; role: "title"; font.pixelSize: Ui.short ? Ui.title : Math.round(Ui.title * 1.25); text: modal.title; visible: text !== "" }
                     UiText { Layout.fillWidth: true; role: "body"; text: modal.subtitle; visible: text !== ""
                              wrapMode: Text.WordWrap; maximumLineCount: Ui.short ? 1 : 2 }
                 }

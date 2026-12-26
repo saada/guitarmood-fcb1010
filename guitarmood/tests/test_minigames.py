@@ -79,7 +79,7 @@ def test_hunt_any_octave_scores_and_the_timer_shortens_with_the_streak():
         limits.append(r.target["limit"])
         at = 100.5 + k
         (e,) = r.onset({"midi": 36 + 12 * (k % 3) + pc + 0.3, "pluck_at": at}, at + 0.1)
-        assert e["kind"] == "hit" and e["text"] == "FOUND " + mg.NAMES[pc] and e["latency_ms"] == 100.0
+        assert e["kind"] == "hit" and e["text"] == "Found " + mg.NAMES[pc] and e["latency_ms"] == 100.0
     assert limits == [6.0, 5.65, 5.3, 4.95, 4.6]
     assert r.combo == 5 and r.hits == 5 and r.score > 5 * 100
 
@@ -136,7 +136,7 @@ def test_pocket_tight_ok_off_and_miss():
     (t,) = r.onset({"t": b[0]["t"] + 0.010, "pluck_at": 1.0, "db": -20, "env": 5}, 1.09)
     (o,) = r.onset({"t": b[1]["t"] - 0.045, "db": -20, "env": 5}, 2)
     assert (t["kind"], t["points"], o["kind"], o["points"]) == ("tight", 300, "ok", 100)
-    assert t["text"] == "TIGHT 10 ms LATE" and o["text"] == "OK 45 ms EARLY"
+    assert t["text"] == "Tight 10 ms late" and o["text"] == "OK 45 ms early"
     assert r.onset({"t": b[1]["t"] + 0.01, "db": -20, "env": 5}, 2) == []  # the beat's taken: a strum's tail
     mid = (b[2]["t"] + b[3]["t"]) / 2
     assert r.onset({"t": mid, "db": -50, "env": 9}, 3) == []    # under the floor: hiss

@@ -48,7 +48,7 @@ UiModal {
         wrapMode: Text.WordWrap
         role: "bodyLarge"
         color: Ui.c.dark_foreground
-        text: "Nothing to take back yet. Turn a knob or say a word in TONE and it shows up here."
+        text: "Nothing to take back yet. Turn a knob or say a word in Tone and it shows up here."
     }
     UiList {
         id: list
