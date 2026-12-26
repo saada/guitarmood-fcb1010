@@ -695,7 +695,8 @@ CC 102–106 with value `b`; EXP A/B stay CC 27/7 on channel 1). `blood/router/`
 ALSA sequencer client ("FCB Router"), sits between the FCB and Qtractor's "FCB" bus: it turns
 each address into exactly what `blood/pedal/tables.blood`'s layout defines for that switch (plus the song's
 own settings after its PC; SW7-SW9's effects as absolute values, `fx.Pedal`), passes everything else through, and reloads the layout within a
-second of any edit to `blood/pedal/tables.blood`, `blood/presets/` or `rigs/`. **A layout change never needs a flash.**
+second of any edit to `rigs/`. The switches themselves are in the program: after an edit to `blood/pedal/tables.blood`, run `blood/build-app` and
+open GuitarMood again. **A layout change never needs a flash.**
 
 ```
 FCB1010 ──ch16 address──► FCB Router ──the layout──► the host's "FCB" port ──► TONE3000s, DAW plugins

@@ -2,9 +2,10 @@
 
 The Python, the QML and the Rust rigd are out of the tree. Git has them under the tag `old-python`, the last commit with all of it.
 
-**The tag isn't made yet.** The commit it names is the one right before the removal, `ac90b89` on `blood-switch`:
+**The tag isn't made yet.** It names main's last commit before this branch is merged, not a commit of this branch: `ac90b89` here has already moved
+two files that the Python needs. Today that is `6ae02ba`, once it's on main. Right before the merge:
 ```
-git tag -a old-python ac90b89 -m "The last commit with the Python, the QML and the Rust rigd" && git push origin old-python
+git fetch origin && git tag -a old-python origin/main -m "The last commit with the Python, the QML and the Rust rigd" && git push origin old-python
 ```
 To run something from it: `git worktree add ../old-python old-python`. The owner's way back is docs/blood-trial.md.
 
@@ -28,6 +29,14 @@ To run something from it: `git worktree add ../old-python old-python`. The owner
   (three renders, bit for bit), and `window.py`, which presses the same things in the real window.
 - **`rigd/check/box.sh`, `endure.sh` and `golden/app/take.sh late|taps`** play three real amps from a folder that the tag's
   `blood/host/plugin/golden/tone3000/rig.py` makes. They run here on such a folder.
+
+- **The board, once it's edited.** The old answers for the board hold only for `pedal/tables.blood` as it was at the switch. After an edit the pedal's
+  golden check says so and leaves the board out; `blood/check-board` checks the new one.
+
+## The board is compiled in
+
+The router and the app read the board from the program, not from a file. After an edit to `blood/pedal/tables.blood`: `blood/build-app`, then open GuitarMood again.
+Its own Install does both (`blood/update`).
 
 ## The owner decides
 

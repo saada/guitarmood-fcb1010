@@ -340,7 +340,6 @@ def real(desk):
 
 def laptop(c):
     """A made-up laptop in the case's folder: a copy of the repo's rigs/, a home of its own, and a trap for every Python. -> repo, home"""
-    import base64
     import shutil
     repo, h = c.dir / "repo", c.dir
     if not repo.exists():
@@ -351,8 +350,7 @@ def laptop(c):
         (h / d).mkdir(parents=True)
     files.captures(h)
     (h / "Music/fcb-rig/rigd/state.json").symlink_to(h / "state.json")
-    saved = next(x["saved"] for x in json.loads((BLOOD / "pedal/golden/rig.json").read_text())["states"])
-    (h / ".config/TONE3000/TONE3000.settings").write_text(f'<PROPERTIES><VALUE name="filterState" val="{files.juce(base64.b64decode(saved))}"/></PROPERTIES>')
+    files.settings(h)
     for name in ("python", "python3", "uv", "cargo", "pw-dump"):
         f = c.dir / "bin" / name
         f.write_text(f'#!/bin/sh\necho "{name} $*" >> "{c.dir}/trap"\n{"echo []" if name == "pw-dump" else "exit 1"}\n')

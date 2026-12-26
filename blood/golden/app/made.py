@@ -1,6 +1,7 @@
 """Made-up files as the app itself keeps them, for the checks in this folder: TONE3000's base64, presets on a made-up laptop, a Section's beats,
 Pocket's clicks and a take of plucked strings."""
 
+import base64
 import hashlib
 import json
 import os
@@ -42,6 +43,13 @@ def captures(home):
         (home / "Music/fcb-rig/packs").symlink_to(REAL / "Music/fcb-rig/packs")
 
 
+def settings(home):
+    """TONE3000's settings as its first run writes them."""
+    saved = next(x["saved"] for x in json.loads((RIGS.parent / "blood/pedal/golden/rig.json").read_text())["states"])
+    (home / ".config/TONE3000/Presets").mkdir(parents=True, exist_ok=True)
+    (home / ".config/TONE3000/TONE3000.settings").write_text(f'<PROPERTIES><VALUE name="filterState" val="{juce(base64.b64decode(saved))}"/></PROPERTIES>')
+
+
 def repo(to):
     """A copy of rigs/ in a folder of its own."""
     shutil.copytree(RIGS, to / "repo/rigs", ignore=shutil.ignore_patterns(".tune-history"))
@@ -51,9 +59,9 @@ def repo(to):
 def build(app, home, repo):
     """Every preset of rigs/ in a home of its own, as `tone3000 build` writes them."""
     captures(home)
-    (home / ".config/TONE3000/Presets").mkdir(parents=True, exist_ok=True)
+    settings(home)
     r = subprocess.run([app, "tone3000", "build"], env={"HOME": str(home), "RIG_REPO": str(repo), "PATH": "/usr/bin", "LANG": "C.UTF-8", "T3K_BUILD_CACHE": "0"}, cwd=repo, capture_output=True, text=True, timeout=100)
-    assert r.returncode == 0, r.stdout[-600:] + r.stderr[-600:]
+    assert r.returncode == 0, r.stderr[-600:]
 
 
 def grid_file(section, folder):

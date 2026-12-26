@@ -22,7 +22,8 @@ the same way every time and nobody clicks.
   host, chosen with `guitarmood rig host qtractor`. Code that names the rig's ports, process or MIDI client
   reads them from `pedal.Host`, so both hosts keep working. A rigd change: `blood/check-all rigd host rigfx dsp ear` (docs/rigd.md).
 - The FCB layout lives in `blood/pedal/tables.blood` and changes often, so read it fresh each time from
-  `guitarmood rig show` and the README practice guide.
+  `guitarmood rig show` and the README practice guide. It's compiled in: `blood/check-board` checks an edit, and it plays after
+  `blood/build-app` and a new start (GuitarMood's own Install does both, `blood/update`).
 - Layout changes never need a flash. The pedal holds the universal address map for good, and
   `blood/router/` maps addresses to the layout live (README "FCB1010 side"). Never ask
   the owner to flash for a layout change.

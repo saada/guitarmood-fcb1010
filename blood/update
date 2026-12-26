@@ -1,0 +1,8 @@
+#!/bin/bash
+# blood/update APP: takes in what was merged to main and, when the programs' own source changed, builds them again as APP. GuitarMood runs it
+# before it starts again after an install, because the board's songs are part of the program. A build that fails leaves the old APP as it was.
+set -eu
+cd "$(dirname "$(realpath "$0")")"
+was=$(git rev-parse HEAD)
+git pull --ff-only --autostash -q origin main
+git diff --quiet "$was" HEAD -- . ':!golden' || ./build-app "$1"

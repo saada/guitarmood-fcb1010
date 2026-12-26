@@ -5,7 +5,7 @@ Everything the FCB1010 needs is uploaded over MIDI — no front-panel programmin
 **Since the router (October 2026) the pedal is flashed once, with the universal address map,
 and never again.** Every switch sends only its own address on MIDI channel 16; `blood/router/`
 turns each address into the messages `blood/pedal/tables.blood`'s layout defines, live. Edit the layout
-(`SONGS` / `TOGGLES` / banks in `blood/pedal/tables.blood`, `rigs/`) and it plays at once: no upload.
+(`SONGS` / `TOGGLES` / banks in `blood/pedal/tables.blood`, `rigs/`), build the app if the tables changed, and it plays: no upload.
 
 | Switch | The FCB sends (ch 16) | The router sends |
 |---|---|---|

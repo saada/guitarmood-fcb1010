@@ -312,7 +312,7 @@ priv fn Service.go_on(mut s: Service, g: Got, news: std.sync.Channel<News>) need
         .StopRig { host, pid } => s.stopping(j, host, pid, g, news),
         .KillRig { pid, .. } => s.killing(j, pid, g, news),
         .ExecAgain { press, pull } => {
-            if g.first && pull { if s.run(s.tools.pull.clone(), 60000, news) { return } }
+            if g.first && pull { if s.run(s.tools.pull.clone(), 900000, news) { return } }
             s.bye = .Some(Bye { again: true, press: press.clone() })
             s.job = .None
         }
