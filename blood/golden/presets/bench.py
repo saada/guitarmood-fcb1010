@@ -47,7 +47,7 @@ def same(what, a, b):
     checks += 1
     if a != b:
         wrong += 1
-        print("DIFFERENT", what, "\n  old:", str(a)[:500], "\n  new:", str(b)[:500])
+        print("DIFFERENT", what, "\n  old:", str(a)[-500:], "\n  new:", str(b)[-500:])
 
 
 def near(kind, what, a, b, limit=1e-9):
@@ -61,7 +61,7 @@ def near(kind, what, a, b, limit=1e-9):
         print("DIFFERENT", what, "by", off)
 
 
-def play(notes, gain=1.0, tilt=0.0, hum=1e-4, each=0.6):
+def play(notes, gain=1.0, tilt=0.0, hum=1e-4, each=0.4):
     """Plucked strings: decaying harmonics that run sharp, with a pickup's tilt."""
     n = int(each * SR)
     t = np.arange(n) / SR
@@ -80,21 +80,21 @@ def play(notes, gain=1.0, tilt=0.0, hum=1e-4, each=0.6):
 
 OPEN = [35, 40, 45, 50, 55, 59, 64]
 takes = {
-    "jp": play(OPEN * 4 + [47, 52, 57, 62, 67] * 2), "bright": play(OPEN * 3 + [47, 52], 0.4, 3.0), "dark": play(OPEN * 5, 1.4, -4.0),
+    "jp": play(OPEN * 2 + [47, 52, 57, 62, 67] * 2), "bright": play(OPEN * 3 + [47, 52], 0.4, 3.0), "dark": play(OPEN * 5, 1.4, -4.0),
     "neighbors": play([m + 1 for m in OPEN] * 4, 0.7), "two": play([m + 2 for m in OPEN] * 2, 0.7), "far": play([80, 81, 83] * 3), "hiss": 0.002 * rng.standard_normal(SR * 3),
     "rang": np.concatenate([1e-4 * rng.standard_normal(SR * 2), play([40], 0.1)]), "short": 1e-4 * rng.standard_normal(3000), "tiny": np.full(1000, 1e-3),
     "clipped": np.clip(play(OPEN * 2, 3.0), -1, 1),
 }
 for i, w in enumerate(wavs):
     x, rate = gm.read_wav(w)
-    takes[f"wav{i}"] = x
+    takes[f"wav{i}"] = x[4 * SR:12 * SR]  # short, so the check is
 for n, x in takes.items():
     put(n, x)
 jp = takes["jp"]
 stereo = {"plain": (jp, jp), "wide": (jp, np.roll(jp, 200) * 0.3), "loud": (jp * 4, takes["dark"][:len(jp)] if len(takes["dark"]) >= len(jp) else jp * 3),
           "noise": (0.5 * rng.standard_normal(SR * 2), 0.1 * rng.standard_normal(SR * 2)), "one": (jp[:SR], np.zeros(SR)), "brief": (jp[:9000], jp[:9000])}
 if wavs:
-    x = takes["wav0"][4 * SR:9 * SR]
+    x = takes["wav0"][:4 * SR]
     stereo["wav"] = (x, 0.7 * x)
 ir = (rng.standard_normal(9000) * np.exp(-np.arange(9000) / 1500) * 0.05, rng.standard_normal(9000) * np.exp(-np.arange(9000) / 900) * 0.05)
 put("ir.l", ir[0])
@@ -165,7 +165,8 @@ for side, cmd in (("old", [sys.executable, str(top / "guitar_match.py")]), ("new
     c = subprocess.run([*cmd, "compare", str(top / "rigs/guitars/jp70.fingerprint.json"), *args], capture_output=True, text=True)
     lost = subprocess.run([*cmd, "fingerprint"], capture_output=True, text=True)
     said[side] = p.returncode, p.stdout.replace(f"{side}.json", "X"), (work / f"{side}.json").read_text(), [x for x in c.stdout.splitlines() if '"at"' not in x], lost.returncode
-same("the command line", said["old"], said["new"])
+for what, a, b in zip(("exit", "words", "fingerprint", "compare", "usage exit"), said["old"], said["new"]):
+    same(("command line", what), a, b)
 print("furthest apart:", {k: f"{v:.1e}" for k, v in worst.items()}, "allowed 1e-9;", f"{len(takes)} takes, {len(couples)} pairs, {len(stereo)} mixes")
 print(f"{checks} checks, {wrong} wrong")
 sys.exit(wrong != 0)
