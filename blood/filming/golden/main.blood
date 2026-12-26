@@ -616,7 +616,7 @@ priv fn of_board(b: Board) -> filming.py.Val needs { std.sys.Fs } fails { std.sy
 
 struct Count { checked: u64 = 0, wrong: u64 = 0 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let all = Count {}
     let by: Map<str, u64> = Map.new()
     let bad: Map<str, u64> = Map.new()
@@ -628,6 +628,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         let want = c.field("want")?.as_str()?
         let got = if f == "files.studio" {
             filming.py.dumps(of_files(filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null)?)
+        } else if f.starts_with("media.") {
+            let same = near(filming.py.parse(want) ?? .Null, of_media(f, c.field("in")?)?, if f == "media.balance" { 0.11 } else { 0.0 })
+            if same { want.clone() } else { filming.py.dumps(of_media(f, c.field("in")?)?) }
         } else if f == "board.snapshot" { filming.py.dumps(of_board(c.field("in")?.decode<Board>()?)?) } else if f == "session.run" { filming.py.dumps(of_film(c.field("in")?.decode<Film>()?)) } else { answer(f, c.field("in")?) catch { std.json.Bad { .. } => "its input couldn't be read" } }
         all.checked += 1
         by.insert(f.clone(), (by.lookup(f) ?? 0) + 1)

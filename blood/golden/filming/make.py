@@ -776,22 +776,146 @@ def make_session():
     sh.rmtree(ROOT, ignore_errors=True)
 
 
+# The media math's tolerances, set before the first comparison (blood/filming/golden/media.blood applies them):
+#   times, lags, confidences   1e-5 of the value, or 1e-7: numpy transforms and adds float32 frames in float32, the
+#                              port in float64, so a sum of 1025 bins differs in the seventh digit
+#   the guitar over the Backing   0.11 dB: ebur128 prints one decimal, and two loudnesses are subtracted
+#   text, counts, frames, names and every ffmpeg command   exact
+def synth(spec):
+    """The same made-up sound both sides make, in whole numbers: triangle waves that die away, over noise."""
+    n, out, seed = spec["n"], np.zeros(spec["n"], np.int64), spec["seed"]
+    for at, long, period, amp in spec["notes"]:
+        k = np.arange(min(long, n - at), dtype=np.int64)
+        q = amp * np.abs(2 * (k % period) - period) // period
+        out[at:at + len(k)] += 2 * q * (long - k) // long - amp * (long - k) // long
+    for i in range(n if spec["noise"] else 0):
+        seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+        out[i] += (seed >> 16) % (2 * spec["noise"] + 1) - spec["noise"]
+    return (out / 32768.0).astype(np.float32)
+
+
+def notes(n, rate, every=None, count=6):
+    at = [int(k * every * rate) for k in range(int(n / rate / every) + 1)] if every else [R.randrange(n) for _ in range(count)]
+    return [[a, R.randint(rate // 20, rate // 2), R.choice([37, 53, 91, 160]) * rate // 16000, R.randint(2000, 9000)] for a in at if a < n]
+
+
+def sound(n, rate, noise=60, **kw):
+    return {"n": n, "seed": R.randrange(1 << 30), "noise": noise, "notes": notes(n, rate, **kw)}
+
+
+def make_media():
+    for rate, n in ((48000, 96000), (48000, 70000), (16000, 32000), (16000, 24000), (48000, 48000), (48000, 2000), (48000, 5000)):
+        a = sound(n, rate, noise=R.choice([0, 60, 400]))
+        case("media.onsets", {"a": a, "rate": rate}, list(render.onsets(synth(a), rate)))
+    quiet_ = {"n": 9000, "seed": 1, "noise": 0, "notes": []}
+    case("media.onsets", {"a": quiet_, "rate": 48000}, list(render.onsets(synth(quiet_))))
+    for k in range(8):
+        a, rate = sound(24000, 16000), 16000
+        shift = R.choice([0, 1600, 4000, -2400])
+        b = {**a, "seed": 5, "n": R.choice([24000, 20000]), "notes": [[x[0] - shift, *x[1:]] for x in a["notes"] if 0 <= x[0] - shift < 20000]}
+        case("media.xcorr", {"a": a, "b": b, "rate": rate, "lag": R.choice([0.25, 1.0, 10.0])}, None)
+        d = json.loads(CASES.pop())
+        d["want"] = dumps(list(render.xcorr(synth(a), synth(b), rate, d["in"]["lag"])))
+        CASES.append(json.dumps(d, separators=(",", ":"), ensure_ascii=False))
+    for beat in (0.5, 0.41, 0.6667):
+        for n in (48000 * 3, 48000 * 2):
+            a = sound(n, 48000, every=beat)
+            case("media.beat", {"a": a, "rate": 48000, "beat": beat, "window": 1.0}, [list(qc.beat_phase(synth(a), 48000, beat)), list(qc.seam_beat_jump_ms(synth(a), 48000, beat, 1.0))])
+    case("media.beat", {"a": sound(1500, 48000), "rate": 48000, "beat": 0.5, "window": 1.0}, [None, None])
+    for shift in (0, 700, -900):
+        g, b = sound(48000, 48000), sound(48000, 48000, every=0.25)
+        master = np.zeros((48000, 2), np.float32)
+        back = np.stack([synth(b), synth(b) / 2], 1)
+        master[max(0, shift):48000 + min(0, shift)] = back[max(0, -shift):48000 - max(0, shift)] * np.float32(0.5)
+        master += synth(g)[:, None]
+        case("media.balance", {"a": g, "b": b, "shift": shift}, list(qc.measure_balance(master, back)))
+    make_clips()
+    make_thumbs()
+
+
+def make_clips():
+    """Tiny clips made by one ffmpeg command, the same on both sides, then read back."""
+    import shutil as sh
+    ff = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", "1"]
+    enc = ["-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p"]
+    clips = [
+        [*ff, "-f", "lavfi", "-i", "testsrc=s=90x160:r=60:d=0.7", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.8", "-c:a", "pcm_s16le", *enc, f"{ROOT}/clip.mkv"],
+        [*ff, "-f", "lavfi", "-i", "testsrc=s=90x160:r=30:d=0.3[a];color=black:s=90x160:r=30:d=0.4[b];color=gray:s=90x160:r=30:d=0.3[c];[a][b][c]concat=n=3", *enc, "-r", "60", f"{ROOT}/clip.mp4"],
+        [*ff, "-f", "lavfi", "-i", "sine=f=330:r=44100:d=0.5", "-metadata", "title=Été “x”", "-metadata", "ARTIST=Nobody", f"{ROOT}/clip.flac"],
+    ]
+    for clip in clips:
+        sh.rmtree(ROOT, ignore_errors=True)
+        Path(ROOT).mkdir()
+        subprocess.run(clip, check=True)
+        path = clip[-1]
+        p = render.probe(path)
+        got = {"probe": p, "tags": studio.meta(path)}
+        if p["audio"]:
+            for start, dur, ch, rate in ((0, None, 1, 16000), (0.21, 0.4, 2, 48000), (0.4, 1.0, 1, 48000)):
+                x = render.decode(path, start, dur, ch, rate).astype(np.float64).reshape(-1)
+                got[f"decode{rate}{ch}"] = [len(x), float(np.abs(x * 32768).astype(np.int64).sum()), float(x[len(x) // 3])]
+        if p["video"]:
+            cuts = [(0.0, 0.3, "wide"), (0.3, 0.6, "neck")]
+            v = qc.scan_video(path, cuts, Path(ROOT) / "shots", size=(54, 96), poll=0.05)
+            got["scan"] = [v["frames"], [bool(b) for b in v["black"]], [float(d) for d in v["diff"][1:]], v["shots"]]
+            got["times"] = [float(t) for t in qc.frame_times(path)]
+        else:
+            got["times"] = None
+        case("media.clip", {"make": clip}, got)
+    sh.rmtree(ROOT, ignore_errors=True)
+    old = subprocess.run
+    subprocess.run = record
+    case("media.args", {"path": "/t/é x.mp4"}, [ran(render.probe, "/t/é x.mp4")[0], ran(qc.frame_times, "/t/é x.mp4")[0]])
+    subprocess.run = old
+    real = subprocess.Popen
+
+    def popen(cmd, **_):
+        RAN.append([str(c) for c in cmd])
+        raise OSError
+    subprocess.Popen = popen
+    for cuts, shots in (([(0, 1.5, "a"), (1.5, 2.9, "b")], ROOT + "/s"), ([], ROOT + "/s"), ([(0, 1.5, "a")], "")):
+        case("media.scan_args", {"path": "/t/a.mp4", "cuts": [{"a": a, "b": b, "angle": c} for a, b, c in cuts], "shots": shots}, ran(qc.scan_video, "/t/a.mp4", cuts, shots or None)[0])
+    subprocess.Popen = real
+    sh.rmtree(ROOT, ignore_errors=True)
+
+
+def make_thumbs():
+    import shutil as sh
+    old = subprocess.run, render.decode
+    Path(ROOT).mkdir(exist_ok=True)
+    subprocess.run = record
+    for k in range(24):
+        a = sound(48000, 48000, noise=0, count=3)
+        render.decode = lambda *_a, a=a, **_k: synth(a)[:, None]
+        at = R.choice([None, None, u(0, 3)])
+        names = R.sample(["wide", "neck", "pick", "odd"], R.choice([1, 2, 3, 4]))
+        roles = {"wide": "wide", "neck": "fretboard", "pick": "picking", "odd": "other"}
+        angs = {n: {"name": n, "role": roles[n], "used": R.random() < 0.8, "start": u(0, 0.5), "end": u(0.5, 9), "offset": u(-1, 1), "path": f"/a/{n}.mkv", "spec": {"name": n, "kind": "srt", "crop": R.choice(["left", "center"]), "rotate": R.choice([0, 90])}} for n in names}
+        shots = [(0.0, 0.6, R.choice(names), u(0, 3)), (0.6, 1.4, R.choice(names), u(0, 3))]
+        (Path(ROOT) / "thumb.jpg").touch()
+        RAN.clear()
+        got = render._thumb(Path(ROOT) / "out", {"take_start": 0.5}, shots, angs, "m", Path(ROOT), at=at, out=Path(ROOT) / "o.jpg")
+        case("media.thumb", {"a": a, "at": at, "take_start": 0.5, "shots": [{"start": s[0], "end": s[1], "angle": s[2], "src": s[3]} for s in shots], "angles": list(angs.values())}, [got["time"], got["angle"], RAN[-1]])
+    subprocess.run, render.decode = old
+    sh.rmtree(ROOT, ignore_errors=True)
+
+
 def build():
     old, subprocess.run = subprocess.run, record
     make_cues()
     make_angles()
     subprocess.run = old
     make_render()
-    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session"):
+    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk"):
         if name in globals():
-            if name == "make_reach":
+            if name in ("make_reach", "make_media"):
                 SPLIT.append(len(CASES))
             globals()[name]()
 
 
 if __name__ == "__main__":
     build()
-    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:]}
+    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:]}
     if "--check" in sys.argv:
         same = all((HERE / f).read_text() == "\n".join(c) + "\n" for f, c in half.items())
         print("the cases match the Python" if same else "the cases differ from the Python")
