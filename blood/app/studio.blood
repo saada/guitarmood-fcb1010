@@ -181,10 +181,7 @@ priv fn StudioRoom.asked(mut r: StudioRoom, here: Here, mut out: Vec<Act>) {
     }
     for a in asks {
         match a {
-            .Practice { section } => {
-                out.push(r.desk.quick("practice", [word("section", section)]))
-                out.push(.NotYet("Practice"))
-            }
+            .Practice { section } => out.push(r.desk.quick("practice", [word("section", section)])),
             .Do { d } => r.does(d, here, mut out),
         }
     }
@@ -228,6 +225,10 @@ priv fn StudioRoom.does(mut r: StudioRoom, d: filming.desk.Do, here: Here, mut o
 
 priv fn part_of(a: filming.py.Val, key: str) -> filming.py.Val { a.at(key) ?? .Null }
 
+/// "Save and practice", once Practice's Section is the saved one: opens the practice stage, whose screen starts the learning loop on it.
+/// This is the one call for it.
+priv fn start_practice() -> Act { .Go(.Open { name: "learn-stage" }) }
+
 /// What came of something asked for.
 priv fn StudioRoom.answer(mut r: StudioRoom, a: filming.py.Val, here: Here, mut out: Vec<Act>) {
     let song = a.text_at("song")
@@ -255,6 +256,10 @@ priv fn StudioRoom.answer(mut r: StudioRoom, a: filming.py.Val, here: Here, mut 
         "read-ask" => .AskRead { ask: part_of(a, "ask") },
         "save" => .Saved { section: part_of(a, "section"), error },
         "sound" | "pitch" => .SoundSet { section: part_of(a, "section").text_at("id"), now: part_of(a, "section"), error },
+        "practice" if error == "" => {
+            out.push(start_practice())
+            return
+        }
         "cancel" | "delete" | "practice" | "cancel-ask" => if error == "" { return } else { .Say { text: error } },
         _ => return,
     }
@@ -301,6 +306,7 @@ fn acts_said(acts: Vec<Act>) -> Vec<str> {
             .Go(.Back) => "back",
             .NotYet(x) => "not yet $x",
             .Router(x) => "RIG router $x",
+            .Go(.Open { name: "learn-stage" }) => "open the practice stage",
             .Go(_) => "RIG go",
             _ => "RIG other",
         })
@@ -385,7 +391,11 @@ test "opening, playing or picking a song or a Section with a pitch note never to
         for m in [screens.songs.StudioMsg.Load { id: "a-riff" }, .Do { m: .Play { from: 4.0, to: 12.0 } }, .Do { m: .Toggle }, .Do { m: .Toggle }, .Do { m: .Source { name: "guitar" } }, .Do { m: .Stop }, .Do { m: .Select { song: "a" } }, .Zoom, .Whole] {
             for x in acts_said(r.on(m.clone(), h)) { all.push(x.clone()) }
         }
-        if r.page is .Some(_) { r.does_practice("a-riff", h, mut all) }
+        r.does_practice("a-riff", h, mut all)
+        // the stage opens after the Section is Practice's, not before
+        assert all[all.len() - 1] == "studio1 {\"do\":\"practice\",\"section\":\"a-riff\"}"
+        for x in acts_said(r.hear(.Line { key: "studio1", text: "{\"do\":\"practice\",\"section\":\"a-riff\",\"error\":\"\"}" }, h)) { all.push(x.clone()) }
+        assert all[all.len() - 1] == "open the practice stage"
         for x in acts_said(r.hear(.Shown(false), h)) { all.push(x.clone()) }
         assert all.len() > 10
         assert std.text.join(moves_the_rig(all), "; ") == ""

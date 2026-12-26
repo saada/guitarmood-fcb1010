@@ -221,7 +221,9 @@ pub fn Notes.draw(s: Notes, t: drawing.Theme, mut v: ui.View<NotesMsg>) {
                 s.pass(t, mut v)
             }
         }, { mut v =>
-            kit.say(mut v, t, "words", s.words(real, kit.narrow(t)), .Label, if s.editing() { t.c.bright } else { t.c.light })
+            // how the tab lies on the record is said once, in the box over it
+            let told = !s.editing() && real && off(s.about) && s.s.message.starts_with("Tab: ") && s.s.message.contains("aligned")
+            kit.say(mut v, t, "words", if told { "Pick a note to correct it, or an empty place on a string to add one." } else { s.words(real, kit.narrow(t)) }, .Label, if s.editing() { t.c.bright } else { t.c.light })
             let all: Vec<kit.Choice<NotesMsg>> = []
             choice(mut all, if real { "Another tab…" } else { "Import a tab…" }, kit.Btn { primary: !real, on: s.adding }, .PickFile)
             if real { choice(mut all, "Use the guess", kit.Btn {}, tell(.RemoveTab)) }
@@ -302,17 +304,20 @@ priv fn Notes.number(s: Notes, cb: i64) -> str {
     "${cb + 1}"
 }
 
+/// So few of the tab's notes are on the record that it may be another song's, or another track.
+priv fn off(a: About) -> bool { (a.found ?? 1.0) < 0.6 }
+
 /// How a real tab lies on the record, and its place; or the record's tuning, for a guess. Shown when asked for, or when the tab fits badly.
 priv fn Notes.source(s: Notes, t: drawing.Theme, w: f64, real: bool, mut v: ui.View<NotesMsg>) {
     let a = s.about
-    let off = real && (a.found ?? 1.0) < 0.6
+    let off = real && off(a)
     if s.s.view.is_none() || !(s.more || off) { return }
     kit.panel(mut v, t, "source", if real { "Where this tab is from" } else { "The record's tuning" }, if off { .Some(.Warn) } else { .None }) { mut v =>
         let all: Vec<kit.Choice<NotesMsg>> = []
         if real {
             let lies = if a.error_ms is .Some(e) { "On the record ±${drawing.round(e).to_i64()} ms, with ${drawing.round(100.0 * (a.found ?? 0.0)).to_i64()} % of its notes heard." } else { "Not laid on the record yet." }
             kit.say(mut v, t, "file", "${a.file}, ${a.track}", .Body, t.c.light)
-            kit.say(mut v, t, "lies", if off { "$lies Is it the right song and track?" } else { lies }, .Body, if off { t.c.yellow } else { t.c.light })
+            kit.say(mut v, t, "lies", if off { "Only ${drawing.round(100.0 * (a.found ?? 0.0)).to_i64()} % of these notes were heard on the record. Is it the right track?" } else { lies }, .Body, if off { t.c.yellow } else { t.c.light })
             choice(mut all, "10 ms earlier", kit.Btn {}, tell(.Nudge(-10)))
             choice(mut all, "10 ms later", kit.Btn {}, tell(.Nudge(10)))
         } else { for name in TUNINGS { choice(mut all, name, kit.Btn { on: a.tuning == name, tone: .Info }, tell(.Tuning(name.clone()))) } }
@@ -327,7 +332,7 @@ priv fn Notes.pass(s: Notes, t: drawing.Theme, mut v: ui.View<NotesMsg>) {
     let n = p.summary.counts
     let score = if p.score is .Some(k) { ": ${drawing.round(k).to_i64()} %" } else { "" }
     kit.panel(mut v, t, "pass", "The last pass${if p.when == "" { "" } else { " at ${p.when}" }}$score", .None) { mut v =>
-        kit.say(mut v, t, "counts", "${n.hit} right, ${n.early} early (E), ${n.late} late (L), ${n.wrong} wrong (W), ${n.missed} missed (M). Dots under a number are the passes before.", .Label, t.c.light)
+        kit.say(mut v, t, "counts", "${n.hit} right, ${n.early} early (E), ${n.late} late (L), ${n.wrong} wrong (W), ${n.missed} missed (M). Dots under a number are the passes before. A pass hears a chord as one stroke, not string by string, so a chord has one mark, on its left.", .Label, t.c.light)
         for i in 0..p.lines.len() { kit.say(mut v, t, "line$i", p.lines[i], .Body, t.c.bright) }
     }
 }

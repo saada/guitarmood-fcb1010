@@ -1,7 +1,7 @@
 """Studio and Notes in the real window, by clicks and keys on a private display (golden/app/window.py's, and its rules), on a made-up
 song in a scratch HOME. The programs beside it are check.py's stand-ins, and what plays goes to a null output.
 
-    PYTHONPATH=<repo>:<repo>/guitarmood/src python golden/songwork/see.py APP SCRATCH     (from blood/)
+    PYTHONPATH=<repo>:<repo>/guitarmood/src python golden/songwork/see.py APP SCRATCH songs|jobs     (from blood/)
 
 Pictures stay in SCRATCH.
 """
@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-APP, SCRATCH = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+APP, SCRATCH, WHICH = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
 sys.argv = [sys.argv[0], str(APP), str(APP), str(SCRATCH)]
 sys.path[:0] = [str(HERE), str(HERE.parent / "app")]
 import check  # noqa: E402
@@ -79,7 +79,7 @@ def main():
         m.until("at learn/studio |")
         time.sleep(1)
         desk.picture("1-empty")
-        steps(desk, m)
+        {"songs": songs, "jobs": jobs}[WHICH](desk, m)
         m.p.terminate()
         window.ok("SIGTERM ends it", m.ends(5) != "killed")
     window.ok("the user session's environment is as it was", window.session() == was)
@@ -93,7 +93,8 @@ def type_in(desk, text):
     subprocess.run(["wtype", "-s", "60", text, "-s", "60"], env=desk.env, check=True)
 
 
-def steps(desk, m):
+def songs(desk, m):
+    """A song added and played, a note corrected and put back, a tab imported."""
     desk.click(103, 669)
     time.sleep(0.4)
     desk.click(400, 127)
@@ -126,7 +127,7 @@ def steps(desk, m):
     time.sleep(1.5)
     desk.picture("6-notes")
     fixes = stems / "notes.corrections.json"
-    desk.click(149, 283)
+    desk.click(141, 302)
     time.sleep(0.3)
     desk.key("5")
     window.ok("a note is corrected", until(lambda: fixes.exists() and '"fret": 5' in fixes.read_text().replace('":5', '": 5'), 3))
@@ -149,6 +150,85 @@ def steps(desk, m):
     window.ok("a picked track is kept", until(lambda: (stems / "tab.json").exists(), 8))
     time.sleep(1.5)
     desk.picture("9-tab")
+
+
+def jobs(desk, m):
+    """A Backing cancelled, failed and made; Ask Claude; Save and practice; a bar looped and checked."""
+    # a page tall enough to have all of Studio on it. The pointer's own space stays 700 high, so its y is half
+    desk.tell("output", "HEADLESS-1", "resolution", "1200x1400")
+    time.sleep(0.6)
+    click = lambda x, y: desk.click(x, y // 2)
+    queue = SHORTS / f"backing-queue/{SONG}.json"
+    state = lambda: json.loads(queue.read_text())["state"] if queue.exists() else "gone"
+    (HOME / "live").touch()
+    click(103, 1369)
+    time.sleep(0.4)
+    click(400, 127)
+    type_in(desk, str(HOME / "in.flac"))
+    time.sleep(0.4)
+    click(1100, 127)
+    window.ok("a pasted path adds the song", until(lambda: (RECORDS / f"{SONG}.flac").exists(), 5))
+    window.ok("its Backing waits while the rig is live", until(lambda: queue.exists() and "waits" in queue.read_text(), 8))
+    time.sleep(2.5)
+    desk.picture("a1-waiting")
+    click(*CANCEL)
+    window.ok("Cancel takes it off the queue", until(lambda: state() == "gone", 3), state())
+    (HOME / "live").unlink()
+    (HOME / "break").touch()
+    time.sleep(6)  # the worker looks again every five seconds, and ends
+    desk.picture("a2-cancelled")
+    click(*MAKE)
+    window.ok("a model run that fails is said", until(lambda: state() == "failed", 12), state())
+    time.sleep(2.5)
+    desk.picture("a3-failed")
+    (HOME / "break").unlink()
+    click(*AGAIN)
+    window.ok("and can be tried again", until(lambda: len(list((RECORDS / "backing").glob("*.flac"))) == 2, 25))
+    time.sleep(2.5)
+    desk.picture("a4-song")
+    click(800, 953)
+    type_in(desk, "the solo")
+    time.sleep(0.4)
+    click(551, 989)
+    window.ok("Ask Claude starts its command", until(lambda: list((HOME / ".cache/guitarmood/suggest").glob("*/job.json")), 5))
+    time.sleep(0.4)
+    desk.picture("b1-asking")
+    time.sleep(5)
+    desk.picture("b2-answer")
+    click(*SAVE)
+    window.ok("Save and practice makes it Practice's Section", until(lambda: (SHORTS / "section.json").exists(), 5))
+    window.ok("and opens the practice stage", m.until("at learn stage |", 3), m.at())
+    time.sleep(0.5)
+    desk.picture("b3-practice")
+    # its beats and the song's notes, as the analysis would have found them
+    sec = json.loads((SHORTS / "section.json").read_text())
+    beats = [round(12.5 + 0.5 * i, 3) for i in range(16)]
+    import practice_coach
+    f = practice_coach._grid_file(sec, SHORTS / "grids")
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": 12.5, "steady": True}))
+    stems = RECORDS / "stems" / SONG
+    (stems / "notes.json").write_text(json.dumps({"version": 1, "song": SONG, "notes": [[round(0.5 + 0.25 * i, 4), 0.2, 40 + i * 7 % 24, 0.6] for i in range(100)]}))
+    desk.key("Escape")
+    desk.click(82, 9)
+    m.until("at learn |")
+    desk.key("n")
+    window.ok("N opens Notes", m.until("at learn/notes |"))
+    time.sleep(1.5)
+    desk.picture("c1-notes")
+    click(*BAR)
+    state_file = SHORTS / "practice-state.json"
+    window.ok("a bar's number loops it", until(lambda: state_file.exists() and "[0, 0]" in " ".join(state_file.read_text().split()).replace("[ ", "[").replace(" ]", "]"), 3), state_file.exists() and state_file.read_text())
+    time.sleep(0.8)
+    click(*CHECK)
+    fixes = stems / "notes.corrections.json"
+    window.ok("Check keeps the bar as checked", until(lambda: fixes.exists() and json.loads(fixes.read_text())["verified"] == [12.5], 3), fixes.exists() and fixes.read_text())
+    time.sleep(0.8)
+    desk.picture("c2-checked")
+
+
+CANCEL = MAKE = AGAIN = (575, 210)
+SAVE, BAR, CHECK = (300, 1369), (105, 170), (210, 144)
 
 
 if __name__ == "__main__":
