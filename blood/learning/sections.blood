@@ -1,5 +1,5 @@
 /// The Section being practiced (section.json) and the library beside it (sections/<id>.json). A port of the reading
-/// and writing in `practice.py`; its messages are the same, but for the system's own words on why a file won't read.
+/// and writing in `practice.py`; its messages are the same, but for why a file won't read: that names what to do about it.
 namespace learning.sections
 
 pub struct SectionError { message: str }
@@ -42,10 +42,18 @@ pub fn whole_number(v: learning.json.Value) -> Option<i64> {
     }
 }
 
+/// A Section's file, or what to do about one that won't read.
+priv fn read(path: str) -> learning.json.Value needs { std.sys.Fs } fails { SectionError } {
+    match (try learning.files.read_why(path)) {
+        .Ok(v) => v,
+        .Err(e) => fail SectionError { message: "can't read $path: ${e.why}" },
+    }
+}
+
 /// Reads and checks a Section's file.
 pub fn load(path: str) -> Section needs { std.sys.Fs } fails { SectionError } {
     if !(std.sys.Fs.exists(path) ?? false) { fail SectionError { message: "no Section yet ($path)" } }
-    let .Some(s) = learning.files.read_json(path) else { fail SectionError { message: "can't read $path" } }
+    let s = read(path)?
     let record = needed(s, "record", path)?.to_text()
     let name = if s.truthy_at("name") { needed(s, "name", path)?.to_text() } else { learning.files.stem(record) }
     let cue = time_of(needed(s, "cue", path)?)?
@@ -86,6 +94,10 @@ pub fn Section.to_json(s: Section) -> learning.json.Value {
     if s.id is .Some(id) { out.set("id", .Str(id.clone())) }
     for m in s.extra { out.set(m.key, m.value.clone()) }
     out
+}
+
+pub fn Section.span(s: Section) -> learning.practice.Span {
+    learning.practice.Span { cue: s.cue, end: s.end, first_note: s.first_note }
 }
 
 pub fn key_of(record: str, cue: f64, end: f64) -> str { "$record|${learning.num.fixed(cue, 3)}|${learning.num.fixed(end, 3)}" }
@@ -153,7 +165,7 @@ pub fn select(id: str, path: str) -> Section needs { std.sys.Fs } fails { Sectio
     if !learning.files.is_file(file) {
         fail SectionError { message: "no Section ${learning.json.Value.Str(id.clone()).to_repr()} in ${library_dir(path)}" }
     }
-    let .Some(s) = learning.files.read_json(file) else { fail SectionError { message: "can't read $file" } }
+    let s = read(file)?
     let chosen = s.clone()
     chosen.set("id", .Str(id.clone()))
     learning.files.replace(path, learning.files.with_suffix(path, ".tmp"), "${chosen.indented()}\n")?

@@ -129,7 +129,7 @@ pub fn mix_graph(click: bool, gain_db: f64, guide: Option<f64>, main: f64, stems
 }
 
 /// The mixer's levels, percent.
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Levels { guitar: i64, drums: i64, bass: i64, vocals: i64 }
 
 /// What each file plays at: the Backing at the band's level, and each stem adding its difference.
