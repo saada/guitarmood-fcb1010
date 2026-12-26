@@ -4,7 +4,10 @@ namespace app
 
 const USAGE: str = """
     guitarmood rig show|verify REPO        the pedalboard, and its SysEx checks
-    guitarmood rig layout                  what every switch sends, for the FCB router
+    guitarmood rig layout [--songs]        what every switch sends, for the FCB router; --songs: and what each song needs after its preset
+    guitarmood rig build|up|down|host|router|status     the rig itself: the live session, and what runs
+    guitarmood rig helper                  the pedal's side of a rig without GuitarMood, as `up` starts it
+    guitarmood rig syx|ports|monitor|pull|send     the FCB1010 itself, over MIDI
     guitarmood rig session ...             presets, session and rigd's config from rigs/, into a folder of its own
     guitarmood tone3000 check|build|docs|csv|map|tune ...
     guitarmood knobs STEM [knob=value ...]
@@ -22,9 +25,12 @@ const USAGE: str = """
     guitarmood shot OUT.png ...            a picture of the window, without opening one
     """
 
-priv fn rig(args: Vec<str>) -> u8 needs { std.sys.Host } {
+priv fn rig(args: Vec<str>) -> u8 needs { std.sys.Host, router.alsa.Alsa } {
     if !args.is_empty() && args[0] == "session" { return session(args.slice(1, args.len())) }
-    if args.len() < 3 && !args.is_empty() && args[0] == "layout" || args.contains("--tails") || args.contains("--guitars") { return layout(args) }
+    if !args.is_empty() && args[0] == "helper" { return helper_command(args.slice(1, args.len())) }
+    if !args.is_empty() && is_rig_command(args[0]) { return rig_command(args) }
+    if !args.is_empty() && is_pedal_command(args[0]) { return pedal_command(args) }
+    if args.len() < 3 && !args.is_empty() && args[0] == "layout" || args.contains("--songs") || args.contains("--tails") || args.contains("--guitars") { return layout(args) }
     pedal.cli.command(args) catch {
         std.sys.IoError { path, kind } => {
             std.sys.Stdio.eprintln("$path: $kind")
@@ -41,7 +47,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
     let rest = if args.is_empty() { args.clone() } else { args.slice(1, args.len()) }
     match if args.is_empty() { "" } else { args[0].clone() } {
-        "rig" => rig(rest),
+        "rig" => provide { router.alsa.Alsa } { rig(rest) },
         "tone3000" => presets.cli.command(rest),
         "knobs" => presets.cli.command(args),
         "tabs" => tabs.cli.command(rest),

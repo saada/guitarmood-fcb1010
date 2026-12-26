@@ -13,10 +13,12 @@ pub struct Preset { rhythm: Scene = Scene {}, lead: Scene = Scene {}, boost: boo
 priv struct Row { at: Address, events: Vec<Event> }
 
 /// What `rig.py layout` prints: every address's messages, a song's own toggles by (heavy PC, switch), each preset's
-/// effects and whammy dive, and EXP A's job.
+/// effects and whammy dive, and EXP A's job. GuitarMood's own `rig layout --songs` adds what each song needs after its preset.
 pub struct Layout {
     priv rows: Vec<Row> = []
     priv songs: Vec<Row> = []
+    /// Each song's echo time and harmony, by heavy PC. None when someone else sends them (today's Python): then the tuner's mute is theirs too.
+    priv needs_after: Option<Vec<Row>> = .None
     presets: Map<u64, Preset> = Map.new()
     dives: Map<u64, f64> = Map.new()
     whammy: bool = false
@@ -31,6 +33,12 @@ priv fn find(rows: Vec<Row>, at: Address) -> Vec<Event> {
 pub fn Layout.events(l: Layout, at: Address) -> Vec<Event> { find(l.rows, at) }
 
 pub fn Layout.song_events(l: Layout, pc: u64, sw: u64) -> Vec<Event> { find(l.songs, Address { bank: pc, sw }) }
+
+/// What a heavy PC's song needs after its preset: its echo time and its harmony's scale.
+pub fn Layout.after_preset(l: Layout, pc: u64) -> Vec<Event> { if l.needs_after is .Some(rows) { find(rows, Address { bank: pc, sw: 0 }) } else { [] } }
+
+/// Whether the router does the per-song helper's work.
+pub fn Layout.helps(l: Layout) -> bool { l.needs_after.is_some() }
 
 pub fn Layout.len(l: Layout) -> u64 { l.rows.len() }
 
@@ -92,6 +100,7 @@ pub fn Layout.parse(json: str) -> Layout fails { std.json.Bad, std.Malformed, st
     let c = std.json.Cursor.new(json)
     let l = Layout { rows: read_rows(c.field("layout")?)?, whammy: c.str_or("exp_a", "wah")? == "whammy" }
     if c.get_field("song_toggles")? is .Some(s) { l.songs = read_rows(s)? }
+    if c.get_field("songs")? is .Some(s) { l.needs_after = .Some(read_rows(s)?) }
     if c.get_field("fx")? is .Some(found) {
         let presets = found
         while presets.next_field()? is .Some(f) { l.presets.insert(key_number(f.key_raw)?, read_preset(f.value)?) }

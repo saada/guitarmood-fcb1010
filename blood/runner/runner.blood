@@ -119,6 +119,11 @@ pub struct Tools {
     /// As `aseqsend` takes them: one message a list.
     pub first_song: Vec<Vec<str>> = []
     pub guitar: Vec<Vec<str>> = []
+    /// Or programs that send them, with the port as their last word: they read the song and the guitar as they are then.
+    pub first_song_by: Vec<str> = []
+    pub guitar_by: Vec<str> = []
+    /// systemd starts the host again after any end of its own: one look without a process isn't its end yet.
+    pub revives: bool = false
     /// LEARN's and FILM's banks, whose switches pick no preset (fcb_router.py, PRACTICE_BANKS).
     pub practice: Vec<str> = ["8", "9"]
     pub clients: str = "/proc/asound/seq/clients"

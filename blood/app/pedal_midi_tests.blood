@@ -1,0 +1,30 @@
+namespace app
+
+test "a pedal message in words and as the setup guide's JSON line" {
+    assert message_line([0xCF, 3], .Some((0, 4)), false) == "ch16  Program Change 3   = bank 0 SW4"
+    assert message_line([0xBF, 102, 7], .Some((7, 6)), true) == "{\"kind\": \"cc\", \"ch\": 16, \"num\": 102, \"val\": 7, \"bank\": 7, \"sw\": 6}"
+    assert message_line([0xB0, 7, 99], .None, true) == "{\"kind\": \"cc\", \"ch\": 1, \"num\": 7, \"val\": 99}"
+    assert message_line([0x90, 64, 5], .None, false) == "raw ['0x90', '0x40', '0x5']"
+}
+
+test "a dump in parts is one message, and what came before it is dropped" {
+    let d = Dump {}
+    assert d.take([1, 2, 0xF0, 3]).is_none()
+    assert d.take([4]).is_none()
+    assert (d.take([5, 0xF7]) ?? []) == [0xF0, 3, 4, 5, 0xF7]
+    assert d.take([9, 0xF7]).is_none()
+}
+
+test "the map differs from nothing, and one other switch is named" {
+    let f = pedal.universal()
+    assert difference(f) == ""
+    f.presets[35].cc[0].value = 9
+    assert difference(f) == "Not the universal map (1 of 100 switches differ, e.g. bank 3 SW6 sends [('cc', 15, 102, 9)])."
+}
+
+test "the old configuration has no way in" {
+    let all: Vec<Vec<str>> = [["send", "--legacy"], ["send", "--port"], ["syx", "--legacy"]]
+    for words in all { assert pedal_ways(words).is_none() }
+    let .Some(w) = pedal_ways(["send"]) else { assert false }
+    assert w.port.is_none() && !w.yes
+}

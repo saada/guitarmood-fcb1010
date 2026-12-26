@@ -364,7 +364,7 @@ priv fn Preset.pedals_ok(p: Preset) -> bool {
     p.exp_a.on && p.exp_a.cc == WAH_SWEEP_CC && p.exp_b.on && p.exp_b.cc == VOLUME_CC
 }
 
-priv fn repr(ms: Vec<Msg>) -> str {
+pub fn repr(ms: Vec<Msg>) -> str {
     let parts: Vec<str> = []
     for m in ms {
         parts.push(match m {

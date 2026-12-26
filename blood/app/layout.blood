@@ -48,7 +48,24 @@ priv fn lamps(mut j: pyjson.Json, rigs: Vec<u64>) -> std.json.Value fails { std.
     std.json.Value.parse("{${std.text.join(rows, ", ")}}")?
 }
 
-/// layout [--guitars DIR] [--tails FILE]
+/// What each heavy preset's song needs after it: four messages by heavy PC.
+priv fn after_songs(j: pyjson.Json, rigs: Vec<u64>) -> str fails { std.Malformed, pedal.BadBands } {
+    let whole: Vec<pyjson.Json> = []
+    for r in rigs { whole.push(j.value(r)) }
+    let rows: Vec<str> = []
+    for s in pedal.song_settings(whole) {
+        let said: Vec<str> = []
+        for e in rigapp.engine.act(song_ask(s)?, rigapp.engine.Rig { display_only: false, has_port: true, runs: true })? {
+            if e is .Midi(b) { said.push("[\"cc\", ${b[0] & 15}, ${b[1]}, ${b[2]}]") }
+        }
+        rows.push("[${s.pc}, 0, [${std.text.join(said, ", ")}]]")
+    }
+    "[${std.text.join(rows, ", ")}]"
+}
+
+fn song_ask(s: pedal.SongSetting) -> rigapp.engine.Request fails { std.Malformed } { .Song { echo_ms: std.num.parse_f64(s.echo_ms)?, scale: s.scale.clone() } }
+
+/// layout [--songs] [--guitars DIR] [--tails FILE]
 pub fn layout(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let said = ""
     try {
@@ -71,7 +88,10 @@ pub fn layout(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
         let songs: Vec<pedal.Song> = []
         for s in pedal.SONGS { songs.push(s.clone()) }
         let b = pedal.Board.new(move songs, infos, [])?
-        std.sys.Stdio.write_out(pedal.cli.layout_line(b, infos, facts)?)?
+        let line = pedal.cli.layout_line(b, infos, facts)?
+        // rig.py's own line has no songs: they're the last key, and only for who asks
+        if args.contains("--songs") { line = "${line.trim()[..line.trim().len() - 1]}, \"songs\": ${after_songs(j, rigs)?}}\n" }
+        std.sys.Stdio.write_out(line)?
     } catch {
         std.sys.IoError { path, kind } => { said = "$path: $kind" }
         std.Malformed { at } => { said = "a file that can't be read, at byte $at" }
