@@ -615,7 +615,7 @@ class ToneBridge(QObject):
             reload = rig["name"] in wrote
             # absolute values, so sending them again is harmless: the High Cut's CC (D91) and the tail
             # mix of a reverb the build moved to rigd (D25); a reload never resets either (DAW stages)
-            events = turns.cc_messages(rig, "hicut.freq", p.get("channel", 0)) + self._tail_events(rig, p)
+            events = turns.cc_messages(rig, "hicut.freq", p.get("channel", 0)) + self._tail_events(rig, p) + turns.fx_messages(rig, p.get("fx"))
             if reload:  # one burst: the PC, then the DAW's CCs (a reload never touches those); the
                 # flipped TONE3000 toggles only after it has loaded (a PC re-applies the preset's own, D8)
                 mark = self.log_path.stat().st_size if self.log_path.exists() else 0
@@ -623,7 +623,8 @@ class ToneBridge(QObject):
                 t["sent"] = time.monotonic()
                 loaded = self._wait_loaded(mark)
                 t["loaded"] = time.monotonic()
-                events = [("cc", 0, cc, 127) for cc in p.get("toggles", [])]
+                events = [("cc", 0, cc, 127) for cc in p.get("toggles", [])] + \
+                    (turns.fx.restore_messages(p["fx"]) if p.get("fx") and qr.rig_host.RIGD else [])
                 if not loaded:
                     notes.append(f"TONE3000 logged no reload in {WAIT_S:g} s")
             if events:

@@ -17,6 +17,11 @@ practice = router.practice_mod
 LAYOUT = {(b, s): [tuple(e) for e in m] for b, s, m in fcb.layout()}
 
 
+def same(got, want):
+    """The layout's messages, an effects-section job as whatever CC it is right now (fx.Pedal, D121)."""
+    return all(e[:2] == ("cc", 11) for e in got) if want and want[0][0] == "fx" else got == want
+
+
 def press(t, bank, sw):
     return t.translate(router.address(bank, sw))
 
@@ -44,7 +49,7 @@ def test_film_banks_top_row_is_the_preset_banks_too():
     t = router.Translator(LAYOUT)
     press(t, 6, 5)  # 80s Leads: Eruption
     for sw in range(6, 11):
-        assert press(t, 8, sw)[1] == LAYOUT[(6, sw)], sw
+        assert same(press(t, 8, sw)[1], LAYOUT[(6, sw)]), sw
     assert t.preset_bank == 6  # a FILM or LEARN press never moves it
 
 
@@ -53,12 +58,11 @@ def test_top_row_is_the_preset_banks():
     assert press(t, 9, 8) == ((9, 8), [])  # no preset yet: silent
     press(t, 0, 3)  # Dream Theater: Train of Thought
     for sw in range(6, 11):
-        assert press(t, 9, sw)[1] == LAYOUT[(0, sw)], sw
-    press(t, 2, 1)  # 80s: Van Halen I, whose SW7 is the chorus
-    assert press(t, 9, 7)[1] == LAYOUT[(2, 7)]
-    assert LAYOUT[(2, 7)] != LAYOUT[(0, 7)] or LAYOUT[(2, 8)] != LAYOUT[(0, 8)]
+        assert same(press(t, 9, sw)[1], LAYOUT[(0, sw)]), sw
+    press(t, 5, 1)  # Modern: Satan Full Rig, whose SW7 is the octaver and SW9 the drive
+    assert press(t, 9, 7)[1] == LAYOUT[(5, 7)] != LAYOUT[(0, 7)]
     press(t, 0, 8)  # a top-row press elsewhere doesn't move it
-    assert press(t, 9, 8)[1] == LAYOUT[(2, 8)]
+    assert press(t, 9, 9)[1] == LAYOUT[(5, 9)] != LAYOUT[(0, 9)]
 
 
 def test_top_row_follows_a_preset_picked_on_screen():

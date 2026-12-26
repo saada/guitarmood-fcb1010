@@ -11,6 +11,7 @@ bindings, in the session's order:
   instances[].pre:  a track's plugins between its last insert and TONE3000.
   instances[].post: the plugins after TONE3000 and its tails.
   bus:              the Rig bus (compressor, volume, limiter).
+  fx:               the effects section, when a preset has an "fx" object (src/fx.rs).
 Writes ~/Music/fcb-rig/rigd/{config.json, heavy.t3kb, clean.t3kb, harmony.t3kb}.
 
 Usage: uv run rig-host/export.py [OUT_DIR]
@@ -78,6 +79,39 @@ def chains(xml):
     return out
 
 
+def ir_entry(spec):
+    """A preset's `reverb.ir` object, {"tone_id", "model_id"} or {"file"} with an optional "seconds"
+    → rigd's `irs` entry. rigd reads the original file, every channel of it, and trims it itself."""
+    if spec.get("file"):
+        path = t3k.local_path(spec)
+        name = path.stem
+    else:
+        model = t3k.model_of(spec["tone_id"], spec["model_id"])
+        t3k.model_file(model)  # into the cache, if it isn't there
+        path = t3k.CACHE / (model.get("storage_name") or model["model_url"].rsplit("/", 1)[-1])
+        name = f"{spec['tone_id']}/{spec['model_id']}"
+    seconds = float(spec.get("seconds", 2.5))
+    return {"name": f"{name}@{seconds:g}", "file": str(path), "seconds": seconds}
+
+
+def fx_section(rigs):
+    """rigd's `fx` from the presets that carry an "fx" object (rig-host/README.md, The effects
+    section), or None when none does: then rigd runs no section and sounds as it always has."""
+    irs, presets = {}, []
+    for rig in rigs:
+        if "fx" not in rig:
+            continue
+        fx = json.loads(json.dumps(rig["fx"]))
+        for scene in (fx, fx.get("lead", {})):
+            ir = scene.get("reverb", {}).get("ir")
+            if isinstance(ir, dict):
+                entry = ir_entry(ir)
+                irs[entry["name"]] = entry
+                scene["reverb"]["ir"] = entry["name"]
+        presets.append({"pc": rig["pc"], "name": rig["name"], **fx})
+    return {"irs": list(irs.values()), "presets": presets} if presets else None
+
+
 def config(out, guitar=None):
     """guitar: the guitar's JACK ports, best first (qtractor_rig.guitar_ports(): the raw capture
     channel, then the split source). rigd links the first it can (D97)."""
@@ -99,7 +133,14 @@ def config(out, guitar=None):
                       for c in tails.get(ch, {}).get("convolvers", [])],
             **lv2["instances"][scene],
         })
+    slots = [*lv2["front"], *(p for i in instances for p in i["pre"] + i["post"]), *lv2["bus"]]
+    for name, cc in qr.EFFECT_STATE.items():  # a song change's absolute off (D121), beside the switch that flips it
+        for p in (p for p in slots if p["label"].lower() == name):
+            p["bindings"].append({"port": "activate", "kind": "cc", "channel": 0, "cc": cc, "log": False,
+                                  "invert": False, "hook": False, "latch": True})
+    fx = fx_section(t3k.load_rigs())
     return {
+        **({"fx": fx} if fx else {}),
         "plugin": str(qr.TONE3000_CLAP),
         "guitar_port": ":".join(guitar[0]),
         "guitar_ports": [":".join(g) for g in guitar],
@@ -107,7 +148,7 @@ def config(out, guitar=None):
         "seq_client": "rigd",  # the router finds it by name (rig_host.MIDI_DEST)
         "record_dir": str(qr.SESSION_DIR),  # takes land where Qtractor's did (practice.py, render.py)
         "ccs": {"control_channel": 0, "select": t3k.SCENE_SELECT_CC, "tuner_mute": qr.CC_TUNER_MUTE,
-                "harmony": qr.CC_HARMONY, "volume_msb": fcb_router.VOLUME_CC, "volume_lsb": fcb_router.VOLUME_CC + 32},
+                "harmony": qr.CC_HARMONY, "harmony_state": qr.EFFECT_STATE["harmony"], "volume_msb": fcb_router.VOLUME_CC, "volume_lsb": fcb_router.VOLUME_CC + 32},
         "front": lv2["front"],
         "instances": instances,
         "bus": lv2["bus"],

@@ -16,7 +16,7 @@
     "https://www.vhnd.com/2014/09/29/eddie-van-halen-signature-sound-mxrs-phase-90-flanger-pedals/",
     "https://www.tone3000.com/tones/6220"
   ],
-  "notes": "Dual rig, same Variac'd plexi on both sides (the Slammin 1959HW at 180 V is 75% of its 240 V mains, i.e. EVH's documented 89-90 of 120 V). Left = G12M-25 Greenback 4x12 SM57, right = JBL E120 standing in for the documented JBL D120F cab. Landee panned the guitar to one side and the live chamber to the other: the 480L Large Chamber sits at 15% left and 40% right. SW8 BOOST = TS9 clean push (not on the record). SW9 DELAY = a generic 320 ms solo slap (the record has no tempo-synced delay). Phase 90 (Ain't Talkin', slow speed) and the electric-sitar double can't be modelled. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. The record is a half step down (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down.",
+  "notes": "Dual rig, same Variac'd plexi on both sides (the Slammin 1959HW at 180 V is 75% of its 240 V mains, i.e. EVH's documented 89-90 of 120 V). Left = G12M-25 Greenback 4x12 SM57, right = JBL E120 standing in for the documented JBL D120F cab. Landee panned the guitar to one side and the live chamber to the other: the 480L Large Chamber sits at 15% left and 40% right. SW8 BOOST = TS9 clean push (not on the record). SW9 DELAY = a generic 320 ms solo slap (the record has no tempo-synced delay). Phase 90 (Ain't Talkin', slow speed) and the electric-sitar double can't be modelled. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. The record is a half step down (tag eb). Opt-in record pitch: tone.csv pitch_st -1 (this row, or the @eb row for every Eb song; adds 11-31 ms latency), or tune the guitar down. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "humbucker",
   "left": [
     {
@@ -46,71 +46,42 @@
       "model_id": 239175,
       "enabled": true,
       "label": "Marshall 1960TV 4x12 G12M-25 Greenback, SM57"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 320,
-      "feedback": 0.25,
-      "cutoff_hz": 3500.0,
-      "mix": 0.18,
-      "enabled": false,
-      "label": "Solo delay 320 ms"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745820,
-      "enabled": true,
-      "label": "Lexicon 480L Large Chamber (Sunset Sound live chamber)",
-      "mix": 0.15,
-      "trim_seconds": 2.0
     }
   ],
-  "split_after": 2,
-  "right": [
-    {
-      "role": "amp",
-      "type": "nam",
-      "tone_id": 6220,
-      "model_id": 418910,
-      "enabled": true,
-      "label": "Marshall 1959HW Plexi on a Variac, 180 V (= EVH's ~90 of 120 V), dimed 10"
-    },
-    {
-      "role": "cab",
-      "type": "ir",
-      "tone_id": 5719,
-      "model_id": 59206,
-      "enabled": true,
-      "label": "JBL E120 12\" (for EVH's JBL D120F 4x12)"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 320,
+  "vibe": {
+    "rate_hz": 0.5,
+    "depth": 1.0,
+    "mix": 0.5,
+    "note": "The MXR Phase 90, documented on the record (vhnd); rate, depth and mix are estimates."
+  },
+  "fx": {
+    "delay": {
+      "on": false,
+      "type": "tape",
+      "time": 320,
       "feedback": 0.25,
-      "cutoff_hz": 3500.0,
-      "mix": 0.18,
-      "enabled": false,
-      "label": "Solo delay 320 ms"
+      "db": -9.5
     },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745820,
-      "enabled": true,
-      "label": "Lexicon 480L Large Chamber, opposite side (Landee's panning)",
-      "mix": 0.4,
-      "trim_seconds": 2.0
-    }
-  ],
-  "params": {
-    "chainPanLeft": 0.2,
-    "chainPanRight": 0.8,
-    "chainPanLinked": 1.0
+    "reverb": {
+      "ir": {
+        "tone_id": 88464,
+        "model_id": 745820,
+        "seconds": 2.0
+      },
+      "db": -12.0,
+      "predelay_ms": 15
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      },
+      "double": {
+        "on": false
+      }
+    },
+    "note": "One guitar and the live chamber around it (documented, Landee): one amp now, not two cabs. rigd can't pan the dry guitar away from the chamber."
   },
   "record": {
     "guitar": "Frankenstrat (or Ibanez Destroyer)",

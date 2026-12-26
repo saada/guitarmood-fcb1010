@@ -14,7 +14,7 @@
     "https://www.tone3000.com/tones/6222",
     "https://www.tone3000.com/tones/91844"
   ],
-  "notes": "Dual rig, hard panned as Platt screened them: left Malcolm on amalgam's 1967 Marshall Super Bass 'REX' (Crunch, Vol I 7, full rig); right Angus on Slammin's 1959HW 'ANGUS_LO' setting into a Marshall 1960A G12-65 SM57 IR (G12-65s per guitar.com). SW8 BOOST = SoloDallas Schaffer Replica (Gain 9, Boost 12 o'clock, limiter off) for the solos, off at load as Platt says; it sits before the split, so it pushes Malcolm too. Voicing: Malcolm's side (left) filtertron for the Jet Firebird's one bridge Filter'Tron, Angus's side (right) humbucker for the SG (experiments D29). Angus's SG year is contested (1971 Standard per guitar.com vs 1970 Custom per groundguitar). SW9 = an eighth-note echo at 94 BPM (Platt's 'very slight delay' is undocumented in time). 480L Small Wood Room at 10 % for Compass Point. Levelled offline with rigsim --exact to -14 LUFS (experiments D28).",
+  "notes": "Dual rig, hard panned as Platt screened them: left Malcolm on amalgam's 1967 Marshall Super Bass 'REX' (Crunch, Vol I 7, full rig); right Angus on Slammin's 1959HW 'ANGUS_LO' setting into a Marshall 1960A G12-65 SM57 IR (G12-65s per guitar.com). SW8 BOOST = SoloDallas Schaffer Replica (Gain 9, Boost 12 o'clock, limiter off) for the solos, off at load as Platt says; it sits before the split, so it pushes Malcolm too. Voicing: Malcolm's side (left) filtertron for the Jet Firebird's one bridge Filter'Tron, Angus's side (right) humbucker for the SG (experiments D29). Angus's SG year is contested (1971 Standard per guitar.com vs 1970 Custom per groundguitar). SW9 = an eighth-note echo at 94 BPM (Platt's 'very slight delay' is undocumented in time). 480L Small Wood Room at 10 % for Compass Point. Levelled offline with rigsim --exact to -14 LUFS (experiments D28). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": {
     "left": "filtertron",
     "right": "humbucker"
@@ -39,30 +39,6 @@
       "model_id": 694247,
       "enabled": true,
       "label": "Malcolm: 1967 Marshall Super Bass, Vol I 7 crunch (full rig, G12H30 4x12)"
-    },
-    {
-      "role": "cab",
-      "type": "insert"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 319,
-      "feedback": 0.15,
-      "cutoff_hz": 3500.0,
-      "mix": 0.12,
-      "enabled": false,
-      "label": "Eighth-note echo 319 ms at 94 BPM (not on the record)"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745823,
-      "enabled": true,
-      "label": "Lexicon 480L Small Wood Room (Compass Point's room)",
-      "mix": 0.1,
-      "trim_seconds": 2.0
     }
   ],
   "split_after": 2,
@@ -82,36 +58,43 @@
       "model_id": 563625,
       "enabled": true,
       "label": "Marshall 1960A 4x12 Celestion G12-65, SM57"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 319,
-      "feedback": 0.15,
-      "cutoff_hz": 3500.0,
-      "mix": 0.12,
-      "enabled": false,
-      "label": "Eighth-note echo 319 ms at 94 BPM (not on the record)"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745823,
-      "enabled": true,
-      "label": "Lexicon 480L Small Wood Room (Compass Point's room)",
-      "mix": 0.1,
-      "trim_seconds": 2.0
     }
   ],
-  "params": {
-    "chainPanLeft": 0.0,
-    "chainPanRight": 1.0,
-    "chainPanLinked": 1.0
-  },
   "vibe": {
     "rate_hz": 1.5,
     "note": "Not on the record: the default slow throb"
+  },
+  "params": {
+    "chainPanLeft": 0.0,
+    "chainPanRight": 1.0,
+    "chainPanLinked": 1.0,
+    "alignEnabled": 1.0,
+    "alignOffset": 0.485
+  },
+  "fx": {
+    "delay": {
+      "on": false,
+      "time": 319,
+      "feedback": 0.15,
+      "db": -9.3,
+      "low_cut_hz": 150
+    },
+    "reverb": {
+      "ir": {
+        "tone_id": 88464,
+        "model_id": 745823,
+        "seconds": 2.0
+      },
+      "db": -12.7
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      }
+    },
+    "note": "Two players left and right in a dead room, 'very careful with reverbs, delays' (documented): the image and nothing else."
   },
   "record": {
     "guitar": "Gretsch Jet Firebird (Malcolm)",

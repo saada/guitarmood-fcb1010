@@ -11,7 +11,7 @@
     "https://cs.uwaterloo.ca/~dtompkin/music/track/DEFLEPRD_HYS/DEFLEPRD_HYS-05.html",
     "https://www.tone3000.com/tones/30352"
   ],
-  "notes": "Amp = Slammin MXR/Rockman X100, Distortion mode at half. The Rockman's output is cab-simulated and it was a headphone amp, so the cab slot is empty (recording direct is an inference). Spread with only 0.15 wobble (the chorus was off; the only documented modulation is Green's occasional flanger) plus Align wobble 0.2 for the layering. SW8 BOOST = TS9 push (not on the record); SW9 DELAY = 529 ms solo echo (dotted eighth at Pour Some Sugar's 85 BPM; Armageddon It would be 375 ms), off by default: no echo is documented on the parts. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured.",
+  "notes": "Amp = Slammin MXR/Rockman X100, Distortion mode at half. The Rockman's output is cab-simulated and it was a headphone amp, so the cab slot is empty (recording direct is an inference). Spread with only 0.15 wobble (the chorus was off; the only documented modulation is Green's occasional flanger) plus Align wobble 0.2 for the layering. SW8 BOOST = TS9 push (not on the record); SW9 DELAY = 529 ms solo echo (dotted eighth at Pour Some Sugar's 85 BPM; Armageddon It would be 375 ms), off by default: no echo is documented on the parts. Research: the 80s-tones.md shortlist (captures and model ids checked with `tone3000.py models`). On the board (bank 1): SW8 = BOOST (slot 1), SW9 = DELAY (slot 5 / R3). Levels are unmeasured. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "humbucker",
   "left": [
     {
@@ -33,39 +33,46 @@
       "model_id": 413455,
       "enabled": true,
       "label": "MXR X100 Rockman, Distortion half"
-    },
-    {
-      "role": "cab",
-      "type": "insert"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 529,
-      "feedback": 0.25,
-      "cutoff_hz": 6000.0,
-      "mix": 0.15,
-      "enabled": false,
-      "label": "Dotted-eighth delay 529 ms (Pour Some Sugar, 85 BPM)"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745821,
-      "enabled": true,
-      "label": "Lexicon 480L Large Plate",
-      "mix": 0.15,
-      "trim_seconds": 2.0
     }
   ],
-  "params": {
-    "spreadEnabled": 1.0,
-    "spreadWobbleEnabled": 1.0,
-    "spreadWobble": 0.15,
-    "alignEnabled": 1.0,
-    "alignWobbleEnabled": 1.0,
-    "alignWobble": 0.2
+  "fx": {
+    "double": {
+      "mode": "side",
+      "ms": 19,
+      "cents": 5,
+      "db": -4
+    },
+    "delay": {
+      "on": false,
+      "time": [
+        529,
+        706
+      ],
+      "feedback": 0.25,
+      "db": -9.0,
+      "low_cut_hz": 150,
+      "high_cut_hz": 7000
+    },
+    "reverb": {
+      "ir": {
+        "tone_id": 88464,
+        "model_id": 745821,
+        "seconds": 2.0
+      },
+      "db": -12.2
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      },
+      "double": {
+        "on": false
+      },
+      "delay": {}
+    },
+    "note": "About eight parts on the chorus, the Rockman's chorus off (documented): the double replaces spread and wobble."
   },
   "record": {
     "guitar": "Strat 'Felix' (Collen) / Les Paul (Clark)",

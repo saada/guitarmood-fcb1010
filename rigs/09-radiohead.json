@@ -12,7 +12,7 @@
     "https://reverb.com/news/the-gear-of-radioheads-ok-computer",
     "https://www.tone3000.com/tones/75367"
   ],
-  "notes": "Dual-rig stereo split after slot 1 so the ShredMaster (SW9, on) hits only Jonny's Eighty-Five on the left; Ed's AC30 on the right stays clean and ambient, as on Airbag/Paranoid Android/Just. SW9 off = Jonny's side goes to the clean Eighty-Five (on OKC his cleans were really an AC30 TB, so it is brighter/stiffer than the record). ShredMaster capture 'Drive' (G10 B7 C0 T7) is close to Jonny's documented G 3 o'clock / contour min / B,T 2 o'clock. Eighty-Five capture uses his OKC settings T4M4B4. Boost = TC Spark clean boost as a stand-in for Jonny's Demeter Tremulator +6 dB (no capture). Ed's AC30 is a 1994 AC30 TB6 reissue (period-correct Korg-era) on Alnico Silvers, clean. SW8 (LEAD) echo: left = Jonny's RE-201 slap/tape (dark), right = Ed's DD-5 lead delay (~dotted 8th at 82 bpm); Ed also has an always-on subtle DD-5 wash in R4. Ambience = MIT measured hotel ballroom IR (stand-in for St Catherine's Court ballroom), wetter on Ed's side. Not possible: Whammy WH-1 octave (My Iron Lung), Mutronics Mutator, MXR phaser, Korg A2, tremolo; Align wobble gives only a light inter-rig shimmer. Voicing: left humbucker (Jonny's Telecaster Plus bridge is a Lace Dually, two Red Sensors in series), right single-coil (Ed's Rickenbacker 360 toasters on OK Computer) (experiments D29).",
+  "notes": "Dual-rig stereo split after slot 1 so the ShredMaster (SW9, on) hits only Jonny's Eighty-Five on the left; Ed's AC30 on the right stays clean and ambient, as on Airbag/Paranoid Android/Just. SW9 off = Jonny's side goes to the clean Eighty-Five (on OKC his cleans were really an AC30 TB, so it is brighter/stiffer than the record). ShredMaster capture 'Drive' (G10 B7 C0 T7) is close to Jonny's documented G 3 o'clock / contour min / B,T 2 o'clock. Eighty-Five capture uses his OKC settings T4M4B4. Boost = TC Spark clean boost as a stand-in for Jonny's Demeter Tremulator +6 dB (no capture). Ed's AC30 is a 1994 AC30 TB6 reissue (period-correct Korg-era) on Alnico Silvers, clean. SW8 (LEAD) echo: left = Jonny's RE-201 slap/tape (dark), right = Ed's DD-5 lead delay (~dotted 8th at 82 bpm); Ed also has an always-on subtle DD-5 wash in R4. Ambience = MIT measured hotel ballroom IR (stand-in for St Catherine's Court ballroom), wetter on Ed's side. Not possible: Whammy WH-1 octave (My Iron Lung), Mutronics Mutator, MXR phaser, Korg A2, tremolo; Align wobble gives only a light inter-rig shimmer. Voicing: left humbucker (Jonny's Telecaster Plus bridge is a Lace Dually, two Red Sensors in series), right single-coil (Ed's Rickenbacker 360 toasters on OK Computer) (experiments D29). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": {
     "left": "humbucker",
     "right": "single-coil"
@@ -43,30 +43,6 @@
       "enabled": true,
       "label": "1987 Fender Eighty-Five full rig, clean T4 M4 B4 (OKC), SM57 (Jonny)",
       "out_db": -7.9
-    },
-    {
-      "role": "cab",
-      "type": "insert"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 360,
-      "feedback": 0.45,
-      "cutoff_hz": 2500.0,
-      "mix": 0.3,
-      "enabled": false,
-      "label": "Roland RE-201 Space Echo (Jonny) 360 ms tape"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 41442,
-      "model_id": 207276,
-      "enabled": true,
-      "mix": 0.12,
-      "trim_seconds": 4.0,
-      "label": "MIT hotel ballroom room IR (St Catherine's Court ballroom stand-in)"
     }
   ],
   "split_after": 1,
@@ -79,51 +55,8 @@
       "enabled": true,
       "label": "1994 Vox AC30 TB6 full rig, clean, Alnico Silver 2x12, R121+U87 (Ed)",
       "out_db": -10.3
-    },
-    {
-      "role": "cab",
-      "type": "insert"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 550,
-      "feedback": 0.5,
-      "cutoff_hz": 5000.0,
-      "mix": 0.3,
-      "enabled": false,
-      "label": "Boss DD-5 lead delay (Ed) 550 ms, dotted 8th @ 82 bpm"
-    },
-    {
-      "role": "ambience",
-      "type": "echo",
-      "delay_ms": 440,
-      "feedback": 0.35,
-      "cutoff_hz": 6000.0,
-      "mix": 0.15,
-      "enabled": true,
-      "label": "Boss DD-5 always-on ambient wash (Ed) 440 ms"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 41442,
-      "model_id": 207276,
-      "enabled": true,
-      "mix": 0.25,
-      "trim_seconds": 4.0,
-      "label": "MIT hotel ballroom room IR (St Catherine's Court ballroom stand-in)"
     }
   ],
-  "params": {
-    "chainPanLeft": 0.1,
-    "chainPanRight": 0.9,
-    "chainPanLinked": 1.0,
-    "alignEnabled": 1.0,
-    "alignWobbleEnabled": 1.0,
-    "alignWobble": 0.15,
-    "spreadEnabled": 0.0
-  },
   "levels": {
     "target_lufs": -14.0,
     "measured_lufs": -3.8,
@@ -138,6 +71,44 @@
       -17.1
     ],
     "pedals": "pedal levels set from a live toggle sweep: drive on/off step ~1.5 dB, boosts raised where they measured negative"
+  },
+  "params": {
+    "chainPanLeft": 0.1,
+    "chainPanRight": 0.9,
+    "chainPanLinked": 1.0,
+    "chainInvertRight": 1.0,
+    "alignEnabled": 1.0,
+    "alignOffset": 0.505
+  },
+  "fx": {
+    "delay": {
+      "on": false,
+      "type": "tape",
+      "time": [
+        360,
+        550
+      ],
+      "feedback": 0.45,
+      "db": -10.2,
+      "high_cut_hz": 5000
+    },
+    "reverb": {
+      "ir": {
+        "tone_id": 41442,
+        "model_id": 207276,
+        "seconds": 2.5
+      },
+      "db": -11.9
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      },
+      "delay": {}
+    },
+    "note": "The two captures lined up to 0.24 ms (D121). Jonny's tape echo left and Ed's DD-5 right (documented). rigd has one delay, so both are tape-voiced and Ed's always-on 440 ms wash is gone."
   },
   "record": {
     "guitar": "Fender Telecaster Plus (Jonny)",

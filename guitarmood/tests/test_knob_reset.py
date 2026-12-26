@@ -4,8 +4,11 @@ reset is a HISTORY entry whose undo puts back its cells and plays them."""
 
 import json
 import subprocess
+from types import SimpleNamespace
 
 import pytest
+
+import old_effects
 
 from guitarmood import engine as engine_mod
 from guitarmood import turns
@@ -14,6 +17,11 @@ from guitarmood.history_bridge import History
 from guitarmood.turns import kb
 
 import history  # noqa: E402 - the repo's, on the path board.py set up
+
+
+@pytest.fixture(autouse=True)
+def _old_presets(monkeypatch, tmp_path_factory):  # their delay and room inside TONE3000 (before D121's `fx`)
+    old_effects.use(monkeypatch, tmp_path_factory)
 
 
 @pytest.fixture
@@ -264,12 +272,13 @@ def test_the_bridge_resets_the_playing_preset(monkeypatch):
     monkeypatch.setattr(turns, "defaults", lambda stem, ttl=2.0: {"delay.mix": 0.11, "hicut.freq": 9000.0})
 
     class Eng:
-        def reset_knobs(self, *a):
+        def reset_knobs(self, *a, fx=None):
             calls.append(a)
 
     class Fake:
         closing = False
         engine = Eng()
+        rig = SimpleNamespace(fx_state=lambda: None)
         _playing = lambda self: (r, "12-purple-rain", 12, 0, [24])  # noqa: E731
         _show_knob = app_mod.Bridge._show_knob
     app_mod.Bridge.resetKnobs(Fake(), ["delay.mix", "delay.time", "nope"])

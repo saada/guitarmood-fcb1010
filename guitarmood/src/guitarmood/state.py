@@ -5,6 +5,9 @@ state follows the rig's own rules:
   - DAW toggles (wah, octaver, harmony, chorus, vibe) flip on every press and survive preset loads.
   - TONE3000 block toggles (boost, drive, delay, lead) flip too, but every Program Change on
     channel 1 reloads the preset and puts the block back to the preset's saved state.
+  - The effects section's switches (lead, delay, mod) are absolute CCs on channel 12 (fx.Pedal, D121);
+    every Program Change puts them back to the preset's own.
+  - A song change sends the DAW toggles off (rig.extras: qtractor_rig.EFFECT_STATE).
   - The scene is decided by the CC 81 that ends every scene switch's burst
     (PC ch1, PC ch2, PC ch3, CC 80, CC 81): CC 81 > 63 = the clean instance, which plays
     whatever PC ch 2 loaded (clean or acoustic); otherwise CC 80 picks rhythm/solo/crunch.
@@ -21,7 +24,7 @@ import re
 import time
 
 from . import covers, gear, turns
-from .board import TOGGLES, Board, fcb, key_name, qr, short, t3k
+from .board import TOGGLES, Board, fcb, fx, key_name, qr, short, t3k
 
 LINE = re.compile(r"(Program change|Control change)\s+(\d+), (?:program (\d+)|controller (\d+), value (\d+))")
 
@@ -200,7 +203,9 @@ class RigState:
         self.drive, self.select = t3k.SCENES["rhythm"][0], 0
         self.scene = "rhythm" if start.kind == "scenes" else None
         self.song_sw = None
-        self.daw = {"wah": False, "octaver": False, "harmony": False, "chorus": False, "vibe": False}
+        self.daw = {"wah": False, "octaver": False, "harmony": False, "vibe": False}
+        self.fx = fx.Pedal(board.fx)  # LEAD, DELAY and the modulation, as rigd has them (D121)
+        self.fx.follow([("pc", 0, self.heavy_pc)])
         self.flips = {}  # t3k toggle -> presses since the last preset load
         self.t3k_known = True
         self.tuning = False
@@ -236,6 +241,10 @@ class RigState:
             else:
                 self.last, self.last_sw = f"Bank {bank} SW{sw}: nothing on it in the layout", None
             return None
+        if event[0] == "fx":  # a layout burst not resolved yet (rig.press_messages): the press it is now
+            for e in self.fx.press(event[1]):
+                self.feed(e)
+            return None
         if event[0] == "shorts":  # the router's Practice status: ("shorts", text); display-only: ("shorts", "press", action)
             self.presses += 1
             if len(event) == 2:
@@ -259,6 +268,8 @@ class RigState:
             self.whammy.update(armed=armed, st=st, dive=dive, raw=raw)
             return None
         kind, ch, *rest = event
+        if kind in ("pc", "cc"):
+            self.fx.follow([event])
         self.last_at = time.monotonic()
         if kind == "pb":  # the whammy's pitch (14-bit), when no status came with it
             if ch == 0:
@@ -274,7 +285,20 @@ class RigState:
                 self.harmony_pc = program
             return None
         cc, value = rest
+        if ch == fx.CHANNEL:
+            for tid in fx.SWITCHES:
+                if ("cc", ch, cc, value) in fx.switch_messages(tid, value >= 64):
+                    self.presses += 1
+                    self.last_sw = self._switch_for(tid)
+                    self.last = f"{self._label(tid)} {'on' if value >= 64 else 'off'}"
+            return None
         if ch != 0:
+            return None
+        if tid := next((t for t, c in qr.EFFECT_STATE.items() if c == cc), None):  # a song change's absolute state
+            self.daw[tid] = value > 63
+            return None
+        if cc == fx.Pedal.BOOST_CC and self._switch_for("boost") is None:  # LEAD's own pedal: LEAD speaks for it
+            self.flips["boost"] = self.flips.get("boost", 0) + 1
             return None
         if cc == fcb.VOLUME_CC:  # a tapered 7-bit CC (display-only logs): the pedal's travel and the dB
             self.volume_db = qr.fcb_router.volume_db(value)
@@ -408,34 +432,49 @@ class RigState:
             return self.daw[tid]
         if tid == "tuner":
             return self.tuning
+        if tid in self.fx.on:
+            return self.fx.on[tid] if self.synced or self.fx.adopted else None
         if not self.t3k_known:
             return None
         odd = self.flips.get(tid, 0) % 2 == 1
-        if tid == "lead":  # boost + echo together: "on" = switched since the preset loaded
-            return odd
         default = self.board.block_default(self.heavy_pc, tid)
         return None if default is None else default ^ odd
 
+    def row(self):
+        """The bank's switches as they are for the song playing (Board.switches)."""
+        return self.board.switches(self.bank, self.heavy_pc)
+
+    def resolve(self, events):
+        """A switch's messages with its effects-section job as the CC it is now; the state follows when
+        the messages are fed."""
+        return [m for e in events for m in (self.fx.press(e[1]) if e[0] == "fx" else [e])]
+
+    def fx_state(self):
+        """{"lead", "delay", "mod"} as they play now, or None when the board doesn't know (a joined rig)."""
+        return dict(self.fx.on) if self.toggle_on("lead") is not None else None
+
     def _switch_for(self, tid):
-        bank = self.board.banks[self.bank]
-        return next((sw for sw, s in bank.switches.items() if s.key == tid), None)
+        return next((sw for sw, s in self.row().items() if s.key == tid), None)
 
     def _label(self, tid):
         sw = self._switch_for(tid)
-        return self.board.banks[self.bank].switches[sw].label if sw else tid.title()
+        return self.row()[sw].label if sw else tid.title()
 
     def adopt(self, daw):
         """A rig that was already running: take the DAW toggles from its saved session and
         mark what only a fresh press can tell (bank, scene, TONE3000 blocks) as unknown."""
         self.daw.update({k: v for k, v in daw.items() if k in self.daw})
+        section = daw.get("fx") or []  # rigd says which preset and which scene (state.json)
+        self.fx.follow(section)
+        self.fx.adopted = bool(section)
         self.tuning = daw.get("tuner", False)
         self.t3k_known = False
         self.synced = False
         self.last = "Joined a running rig: press a scene switch to sync"
 
     # ---------------------------------------------------------------- the signal path
-    # TONE3000 blocks (left chain index) each toggle switches; "lead" = boost + echo together.
-    BLOCK_TOGGLES = {0: ("boost", "lead"), 1: ("drive",), 4: ("delay", "lead"), 5: ("delay2",)}
+    # TONE3000 blocks (left chain index) each toggle switches; LEAD's own pedal is slot 1 (CC 22 with it).
+    BLOCK_TOGGLES = {0: ("boost",), 1: ("drive",)}
     ROLE_NAMES = {"boost": "Boost", "drive": "Drive", "amp": "Amp", "cab": "Cab", "echo": "Delay", "echo2": "Delay",
                   "ambience": "Room"}
 
@@ -444,8 +483,7 @@ class RigState:
         this bank switches, the playing preset's blocks (both sides of a dual rig), each lit or
         not (None = unknown), with how it looks on the pedalboard (gear.describe)."""
         b = self.board
-        bank = b.banks[self.bank]
-        sw_of = {s.key: sw for sw, s in bank.switches.items() if s.kind == "toggle"}  # toggle id -> its footswitch
+        sw_of = {s.key: sw for sw, s in self.row().items() if s.kind == "toggle"}  # toggle id -> its footswitch
         toggles = set(sw_of)
         clean = self.select > 63
         pc = self.clean_pc if clean else self.heavy_pc
@@ -491,7 +529,8 @@ class RigState:
                 on = default
                 hits = []
                 if not clean and not side:
-                    hits = [t for t in self.BLOCK_TOGGLES.get(i, ()) if t in toggles]
+                    lead_pedal = i == 0 and "lead" in toggles and b.fx.get(pc, {}).get("boost")
+                    hits = [t for t in self.BLOCK_TOGGLES.get(i, ()) if t in toggles or lead_pedal]
                     if hits and not self.t3k_known:
                         on = None
                     elif hits:
@@ -502,11 +541,21 @@ class RigState:
                 detail = f"{blk['delay_ms']} ms" if blk.get("type") == "echo" and blk.get("delay_ms") else ""
                 add({"role": role, "name": ("R " if side else "") + self.ROLE_NAMES.get(role, role.title()),
                      "label": short_label(blk.get("label", "")), "detail": detail, "on": on, "daw": False, "side": side}, blk,
-                    sw=sw_of[hits[0]] if hits else None)
-        for tid, name in (("octaver", "Octaver"), ("chorus", "Chorus"), ("harmony", "Harmony")):
+                    sw=sw_of.get(hits[0], sw_of.get("lead")) if hits else None)
+        for tid, name in (("octaver", "Octaver"), ("harmony", "Harmony")):
             if tid in toggles:
                 add({"role": tid, "name": name, "label": "", "detail": "", "on": self.daw[tid], "daw": True},
-                    daw=b.chorus.get(self.heavy_pc) if tid == "chorus" else None, sw=sw_of[tid])
+                    sw=sw_of[tid])
+        if "fx" in rig:  # rigd's effects section, in its order (D121), as the scene playing now has it
+            scene = fx.scenes(rig["fx"])[int(self.fx.on["lead"])]
+            known = self.toggle_on("lead") is not None
+            for role in ("lead", "double", "mod", "delay", "reverb"):
+                if role != "lead" and role not in rig["fx"]:
+                    continue
+                on = self.fx.on[role] if role in self.fx.on else bool(scene[f"{role}.on"])
+                add({"role": f"fx-{role}", "name": gear.FX_NAMES[role], "label": "", "on": on if known else None, "daw": True,
+                     "detail": f"{fx.times_ms(scene)[0]:g} ms" if role == "delay" else ""},
+                    {"scene": scene, "lead": self.fx.on["lead"]}, sw=sw_of.get(role))
         if clean and "chorus" in rig:
             add({"role": "chorus", "name": "Chorus", "label": "clean", "detail": "", "on": True, "daw": True},
                 daw=qr.CHORUS_DEFAULT | rig["chorus"])
@@ -572,9 +621,9 @@ class RigState:
     def snapshot(self):
         b = self.board
         bank = b.banks[self.bank]
-        switches = []
+        switches, row = [], self.row()
         for sw in range(1, 11):
-            s = bank.switches.get(sw)
+            s = row.get(sw)
             if s is None:
                 switches.append({"sw": sw, "kind": "empty", "key": "", "label": "—", "detail": "", "on": False,
                                  "known": True, "last": False})
@@ -587,7 +636,7 @@ class RigState:
             elif s.kind == "toggle":
                 state = self.toggle_on(s.key)
                 on, known = bool(state), state is not None
-                if s.key in ("boost", "drive", "delay", "delay2") and not detail:
+                if s.key in ("boost", "drive") and not detail:
                     detail = b.block_label(self.heavy_pc, s.key)
                     if b.block_default(self.heavy_pc, s.key) is None and self.t3k_known:
                         known = True  # an empty slot: the switch does nothing in this preset

@@ -37,6 +37,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO))
+import fx as fx_mod  # noqa: E402
 import practice as practice_mod  # noqa: E402
 import rig_host  # noqa: E402
 import whammy as whammy_mod  # noqa: E402
@@ -264,6 +265,15 @@ def parse_aseqdump(line):
     return None
 
 
+class Table(dict):
+    """{(bank, sw): [events]}, plus `songs`: {(heavy PC, sw): [events]}, a toggle that is another effect
+    while that song plays (rig.SONG_TOGGLES, D121), and `fx`: {PC: fx.pedal_presets entry}."""
+
+    def __init__(self, table=(), songs=(), fx=None):
+        super().__init__(table)
+        self.songs, self.fx = dict(songs), dict(fx or {})
+
+
 def load_layout(full=False):
     """{(bank, sw): [events]} from `rig.py layout`, run in a fresh interpreter so every edit
     to rig.py, tone3000.py or rigs/ is seen, and a half-saved edit can't break this process.
@@ -273,7 +283,8 @@ def load_layout(full=False):
     if out.returncode:
         raise RuntimeError((out.stderr.strip().splitlines() or ["rig.py layout failed"])[-1])
     data = json.loads(out.stdout)
-    table = {(b, s): [tuple(e) for e in events] for b, s, events in data["layout"]}
+    table = Table({(b, s): [tuple(e) for e in events] for b, s, events in data["layout"]},
+                  {(pc, s): [tuple(e) for e in events] for pc, s, events in data.get("song_toggles", [])}, data.get("fx"))
     if not full:
         return table
     return table, {int(k): v for k, v in data.get("whammy", {}).items()}, data.get("exp_a", "wah")
@@ -303,6 +314,7 @@ class Translator:
             table, loaded_ranges, loaded_exp_a = load_layout(full=True)
             ranges = loaded_ranges if ranges is None else ranges
             exp_a = loaded_exp_a if exp_a is None else exp_a
+        self.fx = fx_mod.Pedal(getattr(table, "fx", None))  # SW7-9 of the effects section, as absolute values (D121)
         self.table = table
         self.ranges = ranges or {}
         self.whammy = Whammy(mode=exp_a == "whammy")
@@ -318,6 +330,15 @@ class Translator:
         if (job == "whammy") == self.whammy.mode:
             return []
         return self.whammy.set_mode(job == "whammy") + [self.whammy.status()]
+
+    @property
+    def table(self):
+        return self._table
+
+    @table.setter
+    def table(self, table):  # a reload keeps what's on
+        self._table = table
+        self.fx.presets = {int(k): v for k, v in getattr(table, "fx", {}).items()}
 
     def _follow(self, events, now):
         """Track which preset plays (heavy PC, clean PC, the Selector) for the dive depth."""
@@ -354,6 +375,7 @@ class Translator:
                 return None, w.pedal(ev[3], now) + [w.status()]
             if ev[1] == ADDRESS_CHANNEL:
                 return None, []
+            self.fx.follow([ev])
             return None, [ev] + self._status_if(self._follow([ev], now))
         events = list(self.table.get(addr, ()))
         bank, sw = addr
@@ -362,13 +384,24 @@ class Translator:
                 return addr, [("games", "press", self.games[sw])]
             if sw <= 5:
                 return addr, [("shorts", "press", PRACTICE_BANKS[bank][sw])]
-            events = list(self.table.get((self.shorts_row_bank(), sw), ()))
+            events = self.toggle_events(self.shorts_row_bank(), sw)
+        elif sw > 5:
+            events = self.toggle_events(bank, sw)
         elif sw <= 5 and any(e[0] == "pc" for e in events):
             self.preset_bank = bank
         if w.mode and ("cc", 0, whammy_mod.WAH_TOGGLE_CC, 127) in events:  # SW6: arm, not the wah
             events = [e for e in events if e != ("cc", 0, whammy_mod.WAH_TOGGLE_CC, 127)] + w.toggle_arm(now)
+        events = self.fx.resolve(events)
         follow = self._follow(events, now)
         return addr, events + self._status_if(follow, force=w.mode and addr[1] == 6)
+
+    def toggle_events(self, bank, sw):
+        """SW6-10 of a bank: the bank's row, or the playing song's own effect on that switch (D121),
+        when the song is this bank's."""
+        own = getattr(self.table, "songs", {}).get((self.heavy_pc, sw))
+        if own and any(("pc", 0, self.heavy_pc) in self.table.get((bank, s), ()) for s in range(1, 6)):
+            return list(own)
+        return list(self.table.get((bank, sw), ()))
 
     def shorts_row_bank(self):
         """Whose SW6-10 the Shorts bank plays: the bank of the last preset switch pressed, else the
@@ -491,6 +524,9 @@ class Router:
                 out += self.translator.set_exp_a(item[1], now)
             elif item[0] == "preset_bank":  # a preset picked on screen: bank 9's top row is that bank's
                 self.translator.preset_bank = item[1]
+            elif item[0] == "played":  # what a press on screen sent the rig: the next stomp starts from there (D121)
+                self.translator.fx.follow(item[1])
+                out += self.translator._status_if(self.translator._follow(item[1], now))
             elif item[0] == "games":  # GuitarMood's mini-games on screen or not: ("games", {sw: job} | None) (D111)
                 self.translator.games = item[1]
             elif item[0] == "shorts":  # GuitarMood's SHORTS panel: ("shorts", action[, arg])

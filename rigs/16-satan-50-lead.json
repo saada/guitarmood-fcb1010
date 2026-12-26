@@ -12,7 +12,7 @@
     "https://olaenglundshop.com/products/randall-satan-50-nam-model",
     "https://lancasteraudio.com"
   ],
-  "notes": "Solo sound: Jacovino's 'Lead' Satan 50 setting with the CHUG on his 'Weedaly Waaahh' lead setting. SW8 adds the mild Fortin and a 450 ms echo. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's \"file\" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Ulrich Wild's Albion 4x12 on an Audix D4, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): the smoothest top of the four (5-10 kHz 3.2 dB under New Old Dude), 2 dB more 250-800 Hz midrange and the tightest low end (12.8 dB less below 100 Hz, envelope spread 20.9 dB against 19.7): a singing, mid-forward lead. Without the file, check fails with its path: delete the cab's \"file\" field to fall back to New Old Dude (tone 5996).",
+  "notes": "Solo sound: Jacovino's 'Lead' Satan 50 setting with the CHUG on his 'Weedaly Waaahh' lead setting. SW8 adds the mild Fortin and a 450 ms echo. All captures are free TONE3000 catalog tones under TONE3000's standard license (t3k: free to download and play, not to redistribute, so the repo names them by id only). Ola Englund's own free NAM files (Randall Satan 50 and Solar CHUG, 0 SEK at olaenglundshop.com behind a checkout) aren't in this bank yet: saved to ~/Music/fcb-rig/packs/ola/, a block's \"file\" field swaps one in (rigs/README.md, Local files). Cab: Lancaster Audio PLAP free IR (Cameron Webb / Warren Huart / Ulrich Wild), Ulrich Wild's Albion 4x12 on an Audix D4, a local file in ~/Music/fcb-rig/packs/lancaster/ (no license text, so personal use only and never committed); picked on the DI bench against the Res New Old Dude IR (experiments D18): the smoothest top of the four (5-10 kHz 3.2 dB under New Old Dude), 2 dB more 250-800 Hz midrange and the tightest low end (12.8 dB less below 100 Hz, envelope spread 20.9 dB against 19.7): a singing, mid-forward lead. Without the file, check fails with its path: delete the cab's \"file\" field to fall back to New Old Dude (tone 5996). Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "humbucker",
   "left": [
     {
@@ -47,16 +47,6 @@
       "file": "~/Music/fcb-rig/packs/lancaster/Ulrich Wild Albion [D4].wav",
       "enabled": true,
       "label": "Ulrich Wild's Albion 4x12, Audix D4 (Lancaster PLAP)"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 450,
-      "feedback": 0.35,
-      "cutoff_hz": 4000.0,
-      "mix": 0.25,
-      "enabled": false,
-      "label": "Lead delay, 450 ms"
     }
   ],
   "levels": {
@@ -64,6 +54,27 @@
     "measured_lufs": -13.9,
     "measured_peak_dbfs": -5.0,
     "method": "bench: dry DI loop into Qtractor:Guitar/in_*, PCs into the FCB port at DI loop boundaries, 10.5 s of Qtractor:Rig/out per preset on one persistent pw-record node (compressor bypassed, limiter on); experiments D18"
+  },
+  "fx": {
+    "delay": {
+      "on": false,
+      "time": 450,
+      "feedback": 0.35,
+      "db": -9.7,
+      "low_cut_hz": 200,
+      "high_cut_hz": 6000
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      },
+      "delay": {
+        "duck_db": 4
+      }
+    },
+    "note": "Dry at load, as before; the delay comes with the lead."
   },
   "record": {
     "guitar": "",

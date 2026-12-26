@@ -15,7 +15,7 @@
     "https://www.premierguitar.com/features/artist-features/john-petrucci-still-living-the-dream",
     "https://musicradar.com/news/guitars/john-petrucci-reveals-his-almighty-live-rig-and-the-key-to-astonishing-solos-638762"
   ],
-  "notes": "One preset for the album (experiments D41; it replaces ToT Rhythm, ToT Lead and As I Am, now in rigs/archive). Rhythm at load: double-tracked hard left/right, an Ibanez TS9 at drive 0, level 10 always on (the tight push, D38) into the Road King Red channel High (left: standard input; right: hot input, 3 dB down), each into a Mesa 4x12 V30 SM57 (tone.csv: -2 dB 650 Hz and 1.6 kHz, +4 dB 3.5 kHz), tight_db -3, a short 480L Small Wood Room. LEAD (SW8, CC 26) = a hot TS808 in front with a pre-amp mid push (-2 dB 100 Hz, +3 dB 650 Hz, +2 dB 1.6 kHz, -2 dB 8 kHz: Petrucci's 'more gain and more mids' rule) plus a post-amp level lift (an echo block at mix 1 with only its dry impulse, out_db) so the solo sits about 3 dB over the rhythm as on the record; it scores 1.43 dB against the isolated As I Am solo, against 2.01 for the old ToT Lead preset (D41). DELAY (SW9, CC 30) = the solo delay, 462 ms (a quarter at 130 BPM), feedback 0.3, dark repeats. D41 also tested the interviews' suggestions against the record: a broad 650 Hz cut, a dry rhythm, no TS9 and two-mic Rectifier IRs all scored worse than this chain. Levelled offline with rigsim --exact to -14 LUFS rhythm.",
+  "notes": "One preset for the album (experiments D41; it replaces ToT Rhythm, ToT Lead and As I Am, now in rigs/archive). Rhythm at load: double-tracked hard left/right, an Ibanez TS9 at drive 0, level 10 always on (the tight push, D38) into the Road King Red channel High (left: standard input; right: hot input, 3 dB down), each into a Mesa 4x12 V30 SM57 (tone.csv: -2 dB 650 Hz and 1.6 kHz, +4 dB 3.5 kHz), tight_db -3, a short 480L Small Wood Room. LEAD (SW8, CC 26) = a hot TS808 in front with a pre-amp mid push (-2 dB 100 Hz, +3 dB 650 Hz, +2 dB 1.6 kHz, -2 dB 8 kHz: Petrucci's 'more gain and more mids' rule) plus a post-amp level lift (an echo block at mix 1 with only its dry impulse, out_db) so the solo sits about 3 dB over the rhythm as on the record; it scores 1.43 dB against the isolated As I Am solo, against 2.01 for the old ToT Lead preset (D41). DELAY (SW9, CC 30) = the solo delay, 462 ms (a quarter at 130 BPM), feedback 0.3, dark repeats. D41 also tested the interviews' suggestions against the record: a broad 650 Hz cut, a dry rhythm, no TS9 and two-mic Rectifier IRs all scored worse than this chain. Levelled offline with rigsim --exact to -14 LUFS rhythm. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": {
     "left": "humbucker",
     "right": "humbucker"
@@ -60,38 +60,6 @@
       "model_id": 239354,
       "enabled": true,
       "label": "Mesa 4x12 Celestion V30, SM57"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 5,
-      "feedback": 0.0,
-      "cutoff_hz": 8000.0,
-      "mix": 1.0,
-      "wet_db": -90.0,
-      "out_db": 21.9,
-      "enabled": false,
-      "label": "Lead lift (LEAD)"
-    },
-    {
-      "role": "echo2",
-      "type": "echo",
-      "delay_ms": 462,
-      "feedback": 0.3,
-      "cutoff_hz": 4500.0,
-      "mix": 0.18,
-      "enabled": false,
-      "label": "Solo delay 462 ms (DELAY)"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745823,
-      "enabled": true,
-      "label": "Lexicon 480L Small Wood Room",
-      "mix": 0.06,
-      "trim_seconds": 1.0
     }
   ],
   "split_after": 2,
@@ -111,48 +79,51 @@
       "model_id": 239354,
       "enabled": true,
       "label": "Mesa 4x12 Celestion V30, SM57"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 5,
-      "feedback": 0.0,
-      "cutoff_hz": 8000.0,
-      "mix": 1.0,
-      "wet_db": -90.0,
-      "out_db": 21.9,
-      "enabled": false,
-      "label": "Lead lift (LEAD)"
-    },
-    {
-      "role": "echo2",
-      "type": "echo",
-      "delay_ms": 462,
-      "feedback": 0.3,
-      "cutoff_hz": 4500.0,
-      "mix": 0.18,
-      "enabled": false,
-      "label": "Solo delay 462 ms (DELAY)"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 88464,
-      "model_id": 745823,
-      "enabled": true,
-      "label": "Lexicon 480L Small Wood Room",
-      "mix": 0.06,
-      "trim_seconds": 1.0
     }
   ],
   "params": {
     "chainPanLeft": 0.0,
     "chainPanRight": 1.0,
-    "chainPanLinked": 1.0,
-    "alignEnabled": 1.0,
-    "alignWobbleEnabled": 1.0,
-    "alignWobble": 0.25,
-    "spreadEnabled": 0.0
+    "chainPanLinked": 1.0
+  },
+  "fx": {
+    "double": {
+      "mode": "side",
+      "ms": 19,
+      "cents": 4,
+      "db": -6
+    },
+    "delay": {
+      "on": false,
+      "time": 462,
+      "feedback": 0.3,
+      "db": -9.6,
+      "low_cut_hz": 150,
+      "high_cut_hz": 6000
+    },
+    "reverb": {
+      "ir": {
+        "tone_id": 88464,
+        "model_id": 745823,
+        "seconds": 1.0
+      },
+      "db": -12.7
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      },
+      "double": {
+        "on": false
+      },
+      "delay": {
+        "db": -12,
+        "duck_db": 4
+      }
+    },
+    "note": "One head, one 4x12, mostly dry (documented, Boss): no offset, a side-only double, and a lead delay 2 dB lower than before."
   },
   "record": {
     "guitar": "Music Man JP6 / JP7",

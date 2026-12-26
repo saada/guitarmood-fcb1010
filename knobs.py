@@ -11,7 +11,7 @@ the value asked for, so the knob reads back what it was turned to.
 
   uv run knobs.py STEM                       every knob the preset has, with its value; * marks a
                                              knob off its default (the preset as shipped)
-  uv run knobs.py STEM delay.mix=0.12 hicut.freq=6000
+  uv run knobs.py STEM delay.db=-12 hicut.freq=6000
                                              turn knobs (tone.csv only; GuitarMood's pedalboard
                                              also makes the turn heard live, guitarmood turns.py)
   uv run knobs.py STEM --reset [KNOB ...]    put knobs back as shipped (all the preset's knobs if
@@ -42,14 +42,22 @@ import tone3000 as t3k
 # turn: "reload" = the preset reloads with the block patched (D90), "cc" = a DAW stage's CC (no
 # reload), None = at the next build only)
 KNOBS = {
+    # rigd's effects section (the preset's `fx`, D121): dB against the dry guitar
+    "delay.db": ("delay_db", "the delay's first repeat, dB against the guitar", 0.5, "cc"),
+    "delay.time": ("delay_ms", "the delay's time, ms (the left side's; the right keeps its ratio)", 5, "cc"),
+    "delay.feedback": ("delay_fb", "the delay's repeats (0-0.95)", 0.02, "cc"),
+    "reverb.db": ("reverb_db", "the reverb, dB against the guitar", 0.5, "cc"),
+    "double.db": ("double_db", "the double (the second guitar), dB against the guitar", 0.5, "cc"),
+    "mod.mix": ("mod_mix", "the chorus's (or flanger's) wet/dry (0-1)", 0.02, "cc"),
+    "lead.db": ("lead_db", "LEAD's level lift, dB (SW8)", 0.25, "cc"),
+    "lead.delay": ("lead_delay_db", "LEAD's own delay level, dB against the guitar", 0.5, "cc"),
+    # a preset with its effects still inside TONE3000 (no `fx`: rigs/archive, older ones)
     "delay.mix": ("echo_mix", "the delay's wet/dry (0-1), D90", 0.01, "reload"),
-    "delay.time": ("echo_ms", "the delay's time, ms", 10, None),
-    "delay.feedback": ("echo_fb", "the delay's repeats (0-0.8)", 0.02, None),
     "delay2.mix": ("echo2_mix", "the DELAY pedal's wet/dry (0-1), D90", 0.01, "reload"),
     "room.mix": ("amb_mix", "the room's wet/dry (0-1), D30/D90", 0.01, "reload"),
     "hicut.freq": ("hicut_hz", "the High Cut's cutoff, Hz: a 24 dB/oct low-pass after everything, D91", 200, "cc"),
 }
-ROLE = {"echo_mix": "echo", "echo_ms": "echo", "echo_fb": "echo", "echo2_mix": "echo2", "amb_mix": "ambience"}
+ROLE = {"echo_mix": "echo", "echo2_mix": "echo2", "amb_mix": "ambience"}
 
 
 def column(knob):
@@ -74,7 +82,7 @@ def adjustable(block):
 def targets(rig, knob):
     """[(side, index, block)]: the preset's blocks a knob's column sets, both lanes ([] for a DAW knob)."""
     col = column(knob)
-    if t3k.TONE_COLUMNS[col][5] == t3k.DAW:
+    if t3k.TONE_COLUMNS[col][5] in (t3k.DAW, t3k.FX):
         return []
     hits = {id(b) for b in t3k.tone_targets(rig, col)}
     return [(side, i, b) for side in ("left", "right") for i, b in enumerate(rig.get(side, []))
@@ -87,6 +95,10 @@ def value(rig, knob):
     field, role = t3k.TONE_COLUMNS[col][7], t3k.TONE_COLUMNS[col][5]
     if role == t3k.DAW:
         return float(rig.get("daw", {}).get(field, t3k.DAW_DEFAULTS[field]))
+    if role == t3k.FX:
+        if knob == "lead.delay" and (rig.get("fx") or {}).get("lead", {}).get("delay", {}).get("db") is None:
+            return None  # the lead's delay is the rhythm's: one knob, delay.db
+        return t3k.fx_value(rig, field)
     hit = targets(rig, knob)
     return float(hit[0][2].get(field, t3k.FIELD_DEFAULTS.get(field, 0))) if hit else None
 
