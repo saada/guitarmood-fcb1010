@@ -34,6 +34,9 @@ OUT/highway screens/highway/demo.json shot OUT.png 12.3 forge        # or today;
 python3 screens/highway/judge.py OUT/highway                          # both looks, 25 s, fails at a p99 of 8 ms
 python3 screens/highway/bench.py OUT/highway screens/highway/demo.json 600 10.5 forge
 python3 screens/highway/cost.py OUT/highway screens/highway/demo.json 20.5 forge draws.so    # draw calls and CPU a frame
+blood build screens.play.main --release -o OUT/play
+OUT/play time forge 1200 700 600                                      # Gig, a dense song at full heat; fails at a p99 of 8 ms
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json OUT/play time forge 1200 700 600      # the Intel chip
 blood build screens.pages.main --release -o OUT/pages
 OUT/pages history forge 600 800 OUT.png                               # fails when ui's layout checks find something
 ```

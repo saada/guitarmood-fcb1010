@@ -46,11 +46,13 @@ def main():
             time.sleep(1.2)
             desk.picture("gig-count")
             slowed = False
-            while time.monotonic() - began < 9:
-                time.sleep(0.02)
+            at = 0
+            while at < 6.5 and time.monotonic() - began < 20:
+                time.sleep(0.005)
                 try:
                     player = player or gig_world.Mpv(find())
-                    if not slowed and (player.get("time-pos") or 0) > 3.2:
+                    at = player.get("time-pos") or 0
+                    if not slowed and at > 3.2:
                         slowed = True
                         desk.key("comma")
                 except (OSError, StopIteration, ValueError):
