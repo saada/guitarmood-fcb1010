@@ -14,6 +14,7 @@ pub fn Event.text(e: Event) -> str {
         .Volume { raw, db } => if db is .Some(x) { "volume $raw $x" } else { "volume $raw -" },
         .Practice(job) => "shorts press $job",
         .Game(job) => "games press $job",
+        .Metronome(job) => "metronome press $job",
     }
 }
 
@@ -54,6 +55,8 @@ pub enum Command {
     /// A knob turned on the screen: these go to the rig, and the next stomp starts from there.
     Send(Vec<Event>)
     Games(Vec<Game>)
+    /// `Translator.taps`.
+    Taps(bool)
     Sound { sound: Sound, pitch: Option<i64>, name: str }
     /// Where EXP B and its stage were when the router before this one ended.
     Volume { raw: u64, value: u64 }
@@ -74,6 +77,7 @@ pub fn parse_command(line: str) -> Command fails { std.Malformed, std.Overflow }
     match w[0] {
         "exp_a" if w[1] == "whammy" || w[1] == "wah" => .ExpA(w[1] == "whammy"),
         "tuner" if w[1] == "on" || w[1] == "off" => .Tuner(w[1] == "on"),
+        "taps" if w[1] == "on" || w[1] == "off" => .Taps(w[1] == "on"),
         "preset_bank" => .PresetBank(std.num.parse_u64(w[1])?),
         "played" | "send" => {
             let events: Vec<Event> = []
@@ -126,6 +130,10 @@ pub fn Translator.apply(mut t: Translator, c: Command, now: f64) -> Reply {
         }
         .Played(events) | .Send(events) => quiet(t.played(events, now)),
         .Press(at) => Reply { burst: t.translate(at.message(), now) },
+        .Taps(on) => {
+            t.taps = on
+            Reply {}
+        }
         .Games(games) => {
             t.games = Map.new()
             for g in games { t.games.insert(g.sw, g.job.clone()) }

@@ -42,6 +42,7 @@ straight to the rig, as the Python router does.
 | `preset_bank 3` | a preset picked on screen, in that bank |
 | `played pc 0 5;cc 0 81 127` | what a press on screen sent the rig (`pc CH PROGRAM`, `cc CH CC VALUE`, channels from 0) |
 | `games 1=JOB 3=JOB` or `games off` | the mini-games came on screen, or went. A job has no spaces |
+| `taps on` or `taps off` | "Tap with the pedal" on the metronome's page: in every bank SW1 starts and stops it and SW4 taps, and neither sends the rig anything |
 | `sound PC BANK SW PITCH NAME` | a Section's sound. `-` for what isn't given; the name may have spaces |
 | `volume RAW VALUE` | where EXP B (0-127) and its stage (0-16383) stand, from the router before this one: no jump at the next move |
 | `press BANK SW` | a switch clicked on the board: just what the pedal's own press does |
@@ -79,6 +80,7 @@ Events are `pc CH PROGRAM`, `cc CH CC VALUE`, `pb CH 0-16383`, `c14 CH CC 0-1638
 - `shorts press ACTION`: LEARN's or FILM's bottom row. GuitarMood asks GIG first (`Router.gig`), then `practice.Practice.press`, and shows
   the words that come back. The Python router did that before `on_events`; here it's GuitarMood's, so a slow or failing hook can't hold a note.
 - `games press JOB`: a mini-game's switch.
+- `metronome press start` or `metronome press tap`: SW1 or SW4 after `taps on`.
 
 The router never waits for a reader: a line that stdout can't take at once is dropped, while the MIDI still goes out.
 

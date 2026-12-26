@@ -629,7 +629,7 @@ priv fn Screen.asked(mut s: Screen, a: screens.pages.Ask) -> Vec<Work> {
         }
         .TunerOff => s.press(.None, 10),
         .Shift { .. } | .SetA4 { .. } => [s.not_yet("The tuner's buttons")],
-        .Click | .ClickSound { .. } | .ClickLevel { .. } | .ClickTurn { .. } | .ClickMore => [s.not_yet("The metronome")],
+        .Click | .ClickSound { .. } | .ClickLevel { .. } | .ClickTurn { .. } | .ClickMore | .ClickPedal => [s.not_yet("The metronome")],
         .Say { .. } | .Before | .HoldBefore { .. } | .Now | .Shipped | .ToneUndo => [s.not_yet("Tone's words")],
     }
 }
@@ -841,7 +841,7 @@ pub fn draw(s: Screen, mut v: ui.View<Msg>) {
         kit.place(mut v, "top", kit.at(0.0, 0.0, s.w, s.bar()), true) { mut v => modes(s, t, mut v) }
         kit.place(mut v, "page", kit.at(0.0, s.bar(), s.w, high), true) { mut v => body(s, drawing.Theme.new(s.skin, s.w, high, s.still), mut v) }
         let strip = s.strip()
-        if strip != .No && s.board is .Some(b) { kit.place(mut v, "strip", kit.at(0.0, s.bar() + s.room_h(), s.w, strip.high(t.ui)), true) { mut v => v.scope("foot", wrap_page) { mut v => b.draw_strip(strip, t, mut v) } } }
+        if strip != .No && s.board is .Some(b) { kit.place(mut v, "strip", kit.at(0.0, s.bar() + s.room_h(), s.w, strip.high(t.ui)), true) { mut v => v.scope("foot", wrap_page) { mut v => screens.pages.Board { click: if s.room == .Some(.Metronome) { s.rooms.learn.under_foot() } else { .None }, ..b.clone() }.draw_strip(strip, t, mut v) } } }
         if s.rooms.banner.page.is_some() { kit.place(mut v, "banner", kit.at(0.0, s.bar(), s.w, s.h * 0.6), false) { mut v => v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(.Banner, t, mut v) } } }
         // over the highway it takes the free end of the tools' row, or the line under it: anywhere else it would cover notes
         // the pass's own words say again what its card says
