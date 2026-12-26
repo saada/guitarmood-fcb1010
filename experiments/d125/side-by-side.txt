@@ -1,0 +1,6 @@
+blood 64 frames, 67423 blocks: median 30.53, p99 39.37, p99.9 86.00, p99.99 188.18, worst 341.49 us, over 10 %: 9, late in run 0
+rust  64 frames, 67577 blocks: median 30.72, p99 32.63, p99.9 75.96, p99.99 135.14, worst 276.19 us, over 10 %: 7, late in run 0
+blood 128 frames, 33863 blocks: median 33.85, p99 108.06, p99.9 124.17, p99.99 162.94, worst 176.22 us, over 10 %: 0, late in run 0
+rust  128 frames, 33637 blocks: median 31.85, p99 103.57, p99.9 118.59, p99.99 189.64, worst 287.27 us, over 10 %: 1, late in run 0
+blood 1024 frames, 4236 blocks: median 65.00, p99 279.86, p99.9 434.45, p99.99 478.43, worst 478.43 us, over 10 %: 0, late in run 0
+rust  1024 frames, 4201 blocks: median 62.47, p99 277.00, p99.9 403.33, p99.99 427.85, worst 427.85 us, over 10 %: 0, late in run 0

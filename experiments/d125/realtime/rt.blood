@@ -1,0 +1,49 @@
+/// The realtime trial (docs/blood-port.md, step 2): rigd's cut filter as an audio callback that C drives.
+namespace rt
+
+pub const STAGES: u64 = 8
+
+/// Low cuts at even stages, high cuts at odd ones, two poles and two channels each.
+@repr(C)
+pub struct State { g: [f32; 8], z: [f32; 32] }
+
+@inline(always)
+priv fn pole(mut st: State, x: f32, at: u64, g: f32, high: bool) -> f32 {
+    let v = (x - st.z[at]) * g
+    let lp = v + st.z[at]
+    st.z[at] = lp + v
+    if high { lp } else { x - lp }
+}
+
+@export("rt_process")
+pub fn process(mut st: State, input: [f32], mut left: [f32], mut right: [f32]) -> u32 {
+    for i in 0..input.len() {
+        let l = input[i]
+        let r = input[i] * 0.5f32
+        for s in 0..STAGES {
+            let g = st.g[s]
+            let high = s % 2 == 1
+            l = pole(mut st, pole(mut st, l, s * 4, g, high), s * 4 + 1, g, high)
+            r = pole(mut st, pole(mut st, r, s * 4 + 2, g, high), s * 4 + 3, g, high)
+        }
+        left[i] = l
+        right[i] = r
+    }
+    1
+}
+
+/// Allocations this thread's Blood code has made.
+@export("rt_allocs")
+pub fn allocs() -> u64 { std.perf.heap_allocs() }
+
+/// Allocates on purpose, so a counter that never moves can't pass for no allocations.
+@export("rt_grow")
+pub fn grow(n: u64) -> u64 {
+    let v: Vec<u64> = []
+    for i in 0..n { v.push(i) }
+    v.len()
+}
+
+/// Reads past the end on purpose: what a trap does to the host.
+@export("rt_trap")
+pub fn trap(xs: [f32], i: u64) -> f32 { xs[i] }

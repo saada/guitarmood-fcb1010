@@ -1,0 +1,77 @@
+/// Runs the golden cases (blood/golden/live_levels/FORMAT.md) through the port and prints every mismatch.
+///
+///     cd blood && blood run live_levels.golden.main -- golden/live_levels/cases.json
+namespace live_levels.golden
+
+@derive(std.Json)
+struct NoteIn { id: str, t: f64, midi: Option<i64> = .None }
+
+@derive(std.Json)
+struct GridIn { beats: Vec<f64>, downbeats: Option<Vec<f64>> = .None }
+
+@derive(std.Json)
+struct Asked { level: i64, ids: Vec<str> }
+
+@derive(std.Json)
+struct Case { name: str, tab: Vec<NoteIn>, grid: Option<GridIn>, rank: Map<str, u64>, counts: Vec<u64>, asked: Vec<Asked> }
+
+@derive(std.Json)
+struct Guess { times: Vec<f64>, beats: Vec<f64>, downbeats: Vec<f64> }
+
+@derive(std.Json)
+struct Step { level: u64, history: Vec<f64>, next: u64 }
+
+@derive(std.Json)
+struct Golden { format: u64, module: str, levels: u64, cases: Vec<Case>, guess_grid: Vec<Guess>, next_level: Vec<Step> }
+
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+priv fn check(mut t: Tally, same: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if !same {
+        t.wrong += 1
+        std.sys.Stdio.write_out("MISMATCH $what\n")?
+    }
+}
+
+priv fn grid_of(g: Option<GridIn>) -> live_levels.Grid {
+    match g {
+        .Some(x) => live_levels.Grid { beats: x.beats.clone(), downbeats: x.downbeats.clone() ?? [] },
+        .None => live_levels.Grid { beats: [], downbeats: [] },
+    }
+}
+
+priv fn run_case(c: Case, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let tab: Vec<live_levels.Note> = []
+    for n in c.tab { tab.push(live_levels.Note { t: n.t, midi: n.midi ?? 0 }) }
+    let grid = grid_of(c.grid)
+    let rank = live_levels.ranks(tab, grid)
+    for i in 0..rank.len() {
+        let want = c.rank.lookup(c.tab[i].id) ?? 0
+        check(mut t, rank[i] == want, "${c.name}: ${c.tab[i].id} ranks ${rank[i]}, not $want")?
+    }
+    check(mut t, rank.len() == c.rank.len(), "${c.name}: number of ranks")?
+    check(mut t, live_levels.counts(tab, grid) == c.counts, "${c.name}: counts")?
+    for a in c.asked {
+        let ids: Vec<str> = []
+        for i in live_levels.notes_for(tab, a.level, grid) { ids.push(c.tab[i].id.clone()) }
+        check(mut t, ids == a.ids, "${c.name}: level ${a.level}")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let golden = std.json.decode<Golden>(std.sys.Fs.read_text(std.os.args()[0])?)?
+    let t = Tally {}
+    check(mut t, golden.levels == live_levels.LEVELS, "levels")?
+    for c in golden.cases { run_case(c, mut t)? }
+    for g in golden.guess_grid {
+        let got = live_levels.guess_grid(g.times)
+        check(mut t, got.beats == g.beats && got.downbeats == g.downbeats, "guess_grid of ${g.times.len()} times")?
+    }
+    for s in golden.next_level {
+        let got = live_levels.next_level(s.level, s.history)
+        check(mut t, got == s.next, "next_level ${s.level}: $got, not ${s.next}")?
+    }
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}

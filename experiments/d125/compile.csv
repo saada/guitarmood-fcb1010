@@ -1,0 +1,55 @@
+project,lines,build,change,run,seconds,load
+small,351,check,clean,1,0.36,2.04
+small,351,check,clean,2,0.38,2.04
+small,351,check,clean,3,0.37,2.04
+small,351,check,one line,1,0.04,2.04
+small,351,check,one line,2,0.03,2.04
+small,351,check,one line,3,0.03,2.04
+small,351,check,one line,4,0.03,2.04
+small,351,check,one line,5,0.03,2.04
+small,351,check,no change,1,0.01,
+small,351,dev build,clean,1,1.10,2.04
+small,351,dev build,clean,2,1.06,2.04
+small,351,dev build,clean,3,1.11,2.04
+small,351,dev build,one line,1,0.28,2.27
+small,351,dev build,one line,2,0.26,2.27
+small,351,dev build,one line,3,0.24,2.27
+small,351,dev build,one line,4,0.24,2.27
+small,351,dev build,one line,5,0.26,2.27
+small,351,dev build,no change,1,0.17,
+small,351,release build,clean,1,1.53,2.27
+small,351,release build,clean,2,1.50,2.27
+small,351,release build,clean,3,1.52,2.27
+small,351,release build,one line,1,0.36,2.25
+small,351,release build,one line,2,0.36,2.25
+small,351,release build,one line,3,0.35,2.25
+small,351,release build,one line,4,0.36,2.25
+small,351,release build,one line,5,0.35,2.25
+small,351,release build,no change,1,0.15,
+distinct,9812,check,clean,1,0.40,2.66
+distinct,9812,check,clean,2,0.38,2.66
+distinct,9812,check,clean,3,0.37,2.66
+distinct,9812,check,one line,1,0.03,2.66
+distinct,9812,check,one line,2,0.03,2.66
+distinct,9812,check,one line,3,0.03,2.85
+distinct,9812,check,one line,4,0.03,2.85
+distinct,9812,check,one line,5,0.03,2.85
+distinct,9812,check,no change,1,0.01,
+distinct,9812,dev build,clean,1,1.14,2.85
+distinct,9812,dev build,clean,2,1.21,2.85
+distinct,9812,dev build,clean,3,1.15,2.85
+distinct,9812,dev build,one line,1,0.30,2.85
+distinct,9812,dev build,one line,2,0.30,2.85
+distinct,9812,dev build,one line,3,0.30,2.85
+distinct,9812,dev build,one line,4,0.32,2.85
+distinct,9812,dev build,one line,5,0.30,2.70
+distinct,9812,dev build,no change,1,0.18,
+distinct,9812,release build,clean,1,2.28,2.70
+distinct,9812,release build,clean,2,2.28,2.70
+distinct,9812,release build,clean,3,2.25,3.05
+distinct,9812,release build,one line,1,0.52,3.05
+distinct,9812,release build,one line,2,0.51,3.05
+distinct,9812,release build,one line,3,0.53,3.05
+distinct,9812,release build,one line,4,0.49,3.05
+distinct,9812,release build,one line,5,0.49,3.05
+distinct,9812,release build,no change,1,0.17,

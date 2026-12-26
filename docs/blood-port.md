@@ -3,12 +3,14 @@
 The owner wants the rig in [Blood](https://github.com/anomalyco/blood), with no Python and, soon after, no Rust,
 because fast compiles matter to them. This file has the facts, the gaps, and the order of work.
 
-**Status, 25 December 2026:** nothing is ported. The v0.0.23 compiler archive is downloaded and its checksum matches,
-but it hasn't been unpacked or run: Claude Code's auto mode blocked that step. Everything about Blood below was read
-in its repository (branch `dev` at `d20adcf9`) and its v0.0.23 release, not tried. The golden data for the first
-module is ready.
+**Status, 25 December 2026:** Blood 0.0.23 runs on this laptop. The first module, `live_levels`, is ported and gives
+every golden answer. Nothing in the live app uses it: the Python is still in place and wired up. **The realtime trial
+failed the limits set for it, and so did Rust**, so step 3 waits for a decision (see "Realtime trial").
 
-**Waiting for the owner:** permission to unpack the archive into `~/.local/opt/blood-0.0.23` and run it from there.
+Facts with a link were read in Blood's repository (branch `dev` at `d20adcf9`) or its v0.0.23 release. What we measured
+ourselves is in experiments D125.
+
+**Waiting for the owner:** whether step 3 may start (see "Realtime trial").
 
 ## The compiler
 
@@ -20,12 +22,13 @@ pre-alpha, with no backward compatibility before 1.0
 |---|---|
 | File | `blood-0.0.23-linux-x86_64.tar.gz` |
 | Source | <https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz> |
-| Size | 134,322,005 bytes (128 MiB); the unpacked size isn't known yet |
+| Size | 134,322,005 bytes (128 MiB); 246 MB unpacked |
 | SHA-256 | `22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a` |
 | Checksum list | [`SHA256SUMS.txt`](https://github.com/anomalyco/blood/releases/download/v0.0.23/SHA256SUMS.txt), 631 bytes |
 | Installer | [`tools/install/install.sh`](https://github.com/anomalyco/blood/blob/dev/tools/install/install.sh), 28,821 bytes |
 
-We skip the installer and unpack the archive ourselves, so `PATH` and the shell files stay as they are. The installer is
+It lives in `~/.local/opt/blood-0.0.23`, unpacked from the archive without the installer, and is called by its full path.
+`PATH` and the shell files are unchanged. The installer is
 a shell script that needs no root. It downloads the two release files over HTTPS and refuses the
 archive if its SHA-256 or its file list looks wrong. It runs `blood --version` once, installs to
 `~/.blood/toolchains/v0.0.23`, and links `~/.blood/bin/blood`. It prints the `PATH` line and leaves shell files alone.
@@ -33,7 +36,7 @@ The checksum list comes from the same release as the archive, so it catches a da
 release. We found no signature.
 
 This laptop meets the [requirements](https://github.com/anomalyco/blood/blob/dev/README.md#get-started): glibc 2.44
-(2.27 needed), Clang 23.1.5 (16 needed, 19 for windows), and a CPU with AVX2.
+(2.27 needed), Clang 23.1.5 (16 needed, 19 to build a window), and a CPU with AVX2.
 
 Two settings to start with:
 - **Pin the version.** `toolchain: "0.0.23"` in `workspace.blood`. Each upgrade is its own commit that reruns all
@@ -54,7 +57,7 @@ Two settings to start with:
 | Be called from C, on a thread C made | An `@export` function can be called on any thread, several at once, with no setup call ([c-host](https://github.com/anomalyco/blood/blob/dev/examples/c-host/README.md)) | yes |
 | Shared and static libraries | `--emit cdylib` and `--emit staticlib` on Linux x86-64, with a generated C header ([targets](https://github.com/anomalyco/blood/blob/dev/docs/targets.md)). A Rust build can link the static one (c-host). Never unload a shared one: the host crashes when a thread ends ([#2472](https://github.com/anomalyco/blood/issues/2472)) | yes |
 | Threads and atomics | `std.sys.Threads` starts named OS threads ([source](https://github.com/anomalyco/blood/blob/dev/std/sys/thread.blood)). `std.sync.Atomic` has the usual memory orders, but only for integers and booleans ([concurrency](https://github.com/anomalyco/blood/blob/dev/docs/guide/concurrency.md)) | yes |
-| No allocation in the audio callback | No garbage collector. `heap_allocs()` counts allocations per thread, and `@budget(max_heap_allocs: 0)` traps on one ([perf](https://github.com/anomalyco/blood/blob/dev/docs/guide/perf.md)) | measurable, unproven |
+| No allocation in the audio callback | No garbage collector. `heap_allocs()` counts allocations per thread, and `@budget(max_heap_allocs: 0)` traps on one ([perf](https://github.com/anomalyco/blood/blob/dev/docs/guide/perf.md)) | yes: none after the first call (D125) |
 | Floats and SIMD | `f32`, `f64`, `fma`, the usual math functions and `std.simd`; builds use AVX2 by default (perf). We found nothing that turns denormals off, which rigd does on every audio thread, so that takes a line of C | yes |
 | Files, sockets, processes | `std.sys` has files, TCP, Unix sockets, `epoll`, signals and child processes ([list](https://github.com/anomalyco/blood/blob/dev/std/sys/README.md)) | yes |
 | JSON, regex, zip, CSV | `std.json`, [`regex`](https://github.com/anomalyco/blood/blob/dev/pkg/regex/README.md), [`zip`](https://github.com/anomalyco/blood/blob/dev/pkg/zip/README.md), [`csv`](https://github.com/anomalyco/blood/blob/dev/pkg/csv/README.md) | yes |
@@ -62,15 +65,14 @@ Two settings to start with:
 | HTTPS | Exists, but its TLS is unaudited and marked not for production ([security](https://github.com/anomalyco/blood/blob/dev/.github/SECURITY.md)) | not for sign-ins: run `curl` |
 | Tests | `blood test`: seeded and property tests, fake files and clocks, sanitizers ([testing](https://github.com/anomalyco/blood/blob/dev/docs/guide/testing.md)) | yes |
 | Audio blocks | [`audio`](https://github.com/anomalyco/blood/blob/dev/pkg/audio/README.md): FFT, partitioned convolution, resampling, WAV, YIN, loudness | useful, unproven |
-| Windows | [`ui`](https://github.com/anomalyco/blood/blob/dev/pkg/ui/README.md) draws native Wayland and X11 windows on the GPU, with layout, text, animation and PNG rendering without a display | yes, see below |
+| A window | [`ui`](https://github.com/anomalyco/blood/blob/dev/pkg/ui/README.md) draws native Wayland and X11 windows on the GPU, with layout, text, animation and PNG rendering without a display | yes, see below |
 | Qt or C++ | No Qt binding in the repository. C++ has to sit behind a C interface | our own shim |
 
 ### Blockers and risks
 
-1. **Realtime audio is unproven.** The pieces are documented, but nobody shows a JACK or CLAP host in Blood. A thread
-   keeps memory the first time it calls in, and a trap (an index out of range, an integer overflow) returns a zero
-   result and leaks what the call held. In a callback that's a dropout or silence, so step 2 measures this before any of
-   rigd's audio moves.
+1. **Realtime audio is only partly proven.** A callback works and keeps up with Rust (see "Realtime trial"), but nobody
+   shows a JACK or CLAP host in Blood, and we haven't run one. A trap (an index out of range, an integer overflow)
+   returns zero and skips the rest of the call. The program goes on, but that block is silent or cut short.
 2. **The compiler can be wrong.** v0.0.23 fixes a miscompile that v0.0.21 and v0.0.22 had
    ([release notes](https://github.com/anomalyco/blood/releases/tag/v0.0.23)), and the ownership checker still accepts some
    unsafe programs (security page). So every step compares old and new output, and keeps the old build at hand.
@@ -83,10 +85,24 @@ Two settings to start with:
 
 ### Compile times
 
-Blood says that checking a one-line change to a function in its own 3.6 million lines takes about 0.2 s (README). That
-is a check, not a build, and we haven't measured either. A release build still goes through LLVM.
+On the owner's laptop, at `nice 19`, in seconds:
 
-Our numbers to beat, for rigd (7,971 lines of Rust, `cargo` 1.100.1) on the owner's laptop, at `nice 19`:
+| Build | Blood, 9,812 lines | rigd in Rust, 7,971 lines |
+|---|---|---|
+| check, clean | 0.37 to 0.40 | 4.6 |
+| check, one line changed | 0.03 | 0.32 to 0.39 |
+| unoptimized build, clean | 1.14 to 1.21 | not measured |
+| unoptimized build, one line changed | 0.30 to 0.32 | not measured |
+| optimized build, clean | 2.25 to 2.28 | 14.5 |
+| optimized build, one line changed | 0.49 to 0.53 | 8.7, 8.8 and 17.2 |
+
+Load was 2.7 to 3.1 for Blood and 4 to 8 for Rust. **The two programs aren't alike.** The Blood one is `live_levels` 38
+times over with every function made different, and it has no dependencies. rigd is real audio code with about a hundred
+crates, which a clean build compiles too. So this shows that Blood is fast at this size, not how fast rigd itself would
+build. Our real module with its golden runner (351 lines) takes 1.5 s clean and 0.36 s after a one-line change, optimized.
+Data: `experiments/d125/compile.csv`.
+
+The Rust numbers again, with the first runs on a busier machine:
 
 | Build | Quiet machine (load 4 to 8) | Busy machine (load 10 to 18) |
 |---|---|---|
@@ -97,8 +113,6 @@ Our numbers to beat, for rigd (7,971 lines of Rust, `cargo` 1.100.1) on the owne
 
 Crates were already downloaded. "Clean" is one run, "one line" is three: a new constant in `pitch.rs`. Other programs
 were running both times, so these are upper bounds.
-
-A Blood check has little left to win over `cargo check`. The one to beat is the release build after a small change.
 
 ## What we have
 
@@ -174,9 +188,9 @@ That file is the only new Python this plan adds, and it goes in step 9.
 
 | Step | Moves | Old against new |
 |---|---|---|
-| **0. Compiler** | The pinned toolchain, `workspace.blood`, and an empty package with a test | It builds. Check, build and one-line rebuild times go in the notebook |
-| **1. `live_levels`** | The first module, and the bridge from Python to Blood | `blood/golden/live_levels/cases.json`, exactly |
-| **2. Realtime trial** | A small Blood audio client on `libjack`. Nothing ships | Same samples as rigd's cut filter. Zero allocations after warm-up, no dropouts in 10 minutes, and the callback's worst time beside Rust's. **If it fails, steps 3 and 6 wait** and the rest goes on |
+| **0. Compiler** | The pinned toolchain, `workspace.blood`, and an empty package with a test | **Done** (D125) |
+| **1. `live_levels`** | The first module, and the bridge from Python to Blood | **The port is done:** 6,060 checks, 0 wrong. The bridge isn't started |
+| **2. Realtime trial** | A small Blood audio client on `libjack`. Nothing ships | Same samples as rigd's cut filter. Zero allocations after warm-up, no dropouts in 10 minutes, and the callback's worst time beside Rust's. **If it fails, steps 3 and 6 wait** and the rest goes on. **Offline half run: failed its limits**, see below |
 | **3. rigd's audio math** | `fx/dsp`, `pitch`, `detect`, `shift`, then the effects, one per PR, linked into today's rigd as a static library | A made-up guitar signal through both: same onsets and pitches, samples within -120 dBFS, and no more CPU |
 | **4. Rig files** | `knobs`, `guitars`, `history`, `whammy`, then `fx`, `rig` and `tone3000` together, then `qtractor_rig` and `export` | Every generated file (presets, `RIGS.md`, `rig.qtr`, rigd's config, the pedal's SysEx), byte for byte, built in a scratch folder |
 | **5. Pedal router** | `fcb_router`, as its own program | The 20,807 recorded lines in `experiments/lang_bench/data/router.trace`: same messages, and no slower. First check that the trace still matches today's layout |
@@ -195,6 +209,28 @@ redrawing 72 files, and because it leaves time for Blood's `ui` to grow. The C++
   write new benches in Blood.
 - **`biasfx2.py`** belongs to the retired Wine rig. Suggestion: delete it instead of porting it.
 
+## Realtime trial
+
+An offline half of step 2, with no audio client (D125). A C program calls Blood's callback from its own realtime thread,
+once per block, at 48 kHz. The callback runs eight stereo copies of rigd's two-pole cut filter. The same filter in Rust
+runs in the same program. The limits were written down first, in `experiments/d125/realtime/limits.txt`.
+
+| Limit | Result | |
+|---|---|---|
+| No allocation after the first call | None in 140,625 blocks. The first call makes one | pass |
+| Worst call within 10 % of the block's period, no block late | 64 frames: 21 to 36 %, 1 block late. 128: 6.5 to 16 %. 1024: 2.3 % | **fail** |
+| 99.9th percentile within 1.5 times Rust's | 1.34 times at 64 frames, 0.85 at 128, 1.11 at 1024 | pass |
+| Samples within -120 dBFS of Rust's | Bit for bit the same | pass |
+
+**Verdict: fail.** Rust failed the same limit, though: 6 to 19 % at 64 frames, 9 to 11 % at 128, and 4 late blocks. So we
+ran both in one thread for 9 minutes, picking one at random each block. At 64 frames, 9 of 67,423 Blood calls went over
+10 % and 7 of 67,577 Rust calls did. The long calls seem to come from the laptop, not from Blood, but this second run
+was planned after seeing the first, so it doesn't turn the fail into a pass.
+
+**To decide:** accept "no worse than Rust in the same run" as the limit and start step 3, or first find what
+interrupts the thread. Suggestion: the first, because step 3 keeps today's Rust host and changes one filter at a time.
+Still to run: a real `libjack` client, the 10-minute test, and TONE3000 beside it.
+
 ## The first module: `live_levels`
 
 `live_levels.py` decides which notes of a tab each difficulty level asks for. It suits the first step: 159 lines, only
@@ -212,10 +248,32 @@ To test the data, we put 19 single mistakes into a copy of `live_levels.py`. It 
 rounding margins of a billionth and a millionth of a second. In 5,000 random tabs built to hit those margins, neither
 changed an answer, but a port should keep both as written.
 
+The port is [`blood/live_levels/`](../blood/live_levels/live_levels.blood), with three tests of its own. To run it:
+
+```sh
+cd blood
+BLOOD=~/.local/opt/blood-0.0.23/blood
+export BLOOD_CACHE_MAX_GB=2
+$BLOOD check && $BLOOD test
+$BLOOD build live_levels.golden.main -o /tmp/golden && /tmp/golden golden/live_levels/cases.json
+```
+
+It gives all 6,060 golden answers, and all 420,973 answers for 5,000 more made-up riffs. With the same 19 mistakes put into
+the Blood code one at a time, it fails on the same 17.
+
+## Works on this laptop
+
+Tried with small programs outside the repository, all on the first try: hello world, `blood test` (a failing test names the
+line and both values), reading a file, decoding JSON into a struct, calling `cos` from the C math library, 1,000 calls into
+Blood from a thread that C made, and a shared library loaded from C and from Python's `ctypes`. An index past the end returns
+0 and sets a trap code, and the next call works.
+
+One rough edge: a program that can't open its file says only `blood failure: std.sys.IoError`, without the file's name.
+
 ## Not confirmed
 
-- Anything that takes running Blood: that our kind of code compiles, how fast, and how fast the result runs.
-- How a Blood callback behaves on a realtime thread, including the memory a thread takes on its first call.
+- How fast real audio code like rigd's builds.
+- A Blood callback inside JACK or PipeWire, beside TONE3000.
 - Variadic C calls, beyond the parser accepting them.
 - That `ui` can draw the note highway smoothly on this laptop's Intel GPU.
 - That `basic-pitch`'s model gives the same notes through ONNX Runtime's C interface.

@@ -1,0 +1,39 @@
+namespace live_levels
+
+priv fn riff(n: u64, step: f64) -> Vec<Note> {
+    let tab: Vec<Note> = []
+    for k in 0..n { tab.push(Note { t: 1.0 + step * k.to_f64(), midi: 50 + (k % 5).to_i64() }) }
+    tab
+}
+
+priv fn grid() -> Grid {
+    let g = Grid { beats: [], downbeats: [] }
+    for k in 0..17u64 {
+        let t = 1.0 + 0.5 * k.to_f64()
+        g.beats.push(t)
+        if k % 4 == 0 { g.downbeats.push(t) }
+    }
+    g
+}
+
+test "level 1 keeps downbeats and level 2 the bar's peak and beat 3" {
+    let tab = riff(32, 0.25)
+    tab[13].midi = 70
+    let one = notes_for(tab, 1, grid())
+    let two = notes_for(tab, 2, grid())
+    for i in [0u64, 8, 16, 24] { assert one.contains(i) }
+    assert !one.contains(13) && two.contains(13) && two.contains(4)
+}
+
+test "each level keeps the one below, and the top level asks for every note" {
+    let c = counts(riff(48, 0.125), grid())
+    for i in 1..c.len() { assert c[i - 1] <= c[i] }
+    assert c[4] == 48
+}
+
+test "the adaptive level steps up and down" {
+    assert next_level(2, [92.0, 95.0]) == 3
+    assert next_level(2, [92.0, 80.0]) == 2
+    assert next_level(2, [50.0, 40.0]) == 1
+    assert next_level(5, [99.0, 99.0]) == 5 && next_level(1, [0.0, 0.0]) == 1
+}
