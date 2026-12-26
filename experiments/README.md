@@ -8248,3 +8248,15 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **What still moves the pitch:** the owner's own presses: `[` and `]`, the pitch sheet, the tuner page's pitch buttons, and GIG's "Set pitch … for this record". Besides those, `tone3000.py tune --undo` puts a whole older tone.csv back, its `*` pitch included; it's a command nobody runs by itself, and it isn't changed here.
 - **Not changed:** a guessed tab's frets still fit the Section's saved number and not the rig's pitch when they differ (`notes.py`, D115).
 - **Not measured:** the live rig. The note was read as text, not on the screen.
+
+## D140 — The other Takes were really deleted, without a look at the Short's check. Now they go to the trash, after it passed
+
+*Data:* `d140/kill.csv`. *Code:* `trash.py`, `filming.settle`, `render.delete`, `experiments/d140/kill.py`.
+
+- **Question:** FILM IT keeps the best Take and `settle` clears the others. Can that lose one the owner still needs?
+- **Before:** yes. It called `shutil.rmtree` as soon as `short.mp4` was there and the render's job was done. A Short that its check refused (`qc.json`) still cost the other Takes, for good.
+- **Now:** the others move to the desktop's trash (`gio trash`, or the freedesktop.org rules without gio), and only if the check passed for this very render. Otherwise they stay, the panel says why once, and `settle` looks again every 30 s. One brought back from the trash stays. DELETE in TAKES and on the phone, pressed twice, goes to the trash too, and never further.
+- **Method:** made-up Takes, with a scratch trash (`GUITARMOOD_TRASH`). The new tests ran on the old code first: 11 failed. Then no check, a failed, stale or unreadable one, a gio that refuses, one that says yes and does nothing, no gio, and a real 4 MB disk filled to the last byte. `kill.py` sends SIGKILL to `settle` and its gio at a random moment, 40 times each way, with 30 Takes.
+- **Result:** no Take lost or doubled in 80 kills, 69 of them halfway through. On the full disk both stayed whole, and went once there was room. A move is a rename on the same disk, so it copies nothing.
+- **Known limits:** the trash frees no disk space until it is emptied. Sessions whose Short was never checked keep their Takes until it is.
+- **Not measured:** the owner's own Takes and trash, a power cut, Takes on a second disk (that way of the no-gio code has no test).
