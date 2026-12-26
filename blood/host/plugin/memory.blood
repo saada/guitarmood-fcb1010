@@ -13,6 +13,8 @@ extern service C {
     fn poll(p: u64, n: u64, ms: i32) -> i32 = "poll";
     fn usleep(us: u32) -> i32 = "usleep";
     fn clock_gettime(clock: i32, p: u64) -> i32 = "clock_gettime";
+    fn fegetenv(at: u64) -> i32 = "fegetenv";
+    fn fesetenv(at: u64) -> i32 = "fesetenv";
     fn pthread_self() -> u64 = "pthread_self";
     fn lock(p: u64) -> i32 = "pthread_mutex_lock";
     fn unlock(p: u64) -> i32 = "pthread_mutex_unlock";
