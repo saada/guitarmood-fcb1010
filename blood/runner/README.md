@@ -28,7 +28,7 @@ isn't here: it waits for a whole command, pauses it beside a live rig, follows f
 ## Checks
 
 `blood test runner`, and the whole life with stand-ins for rigd, TONE3000 and systemd, on ALSA ports of its own and a HOME of its own.
-It needs `alsa_midi`, from GuitarMood's venv, and takes about 5 minutes:
+It needs `alsa_midi`, from GuitarMood's venv, and takes about a minute:
 
 ```
 blood build runner.side.main -o side && blood build shell.guard.main -o guard && blood build router.app.main -o fcb-router

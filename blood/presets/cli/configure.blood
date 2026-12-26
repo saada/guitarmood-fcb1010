@@ -1,0 +1,149 @@
+/// configure: the standalone TONE3000's audio device, MIDI input, input mode and calibration, and the interface's gain staging.
+namespace presets.cli
+
+const MIDI_PORT: str = "USB Midi MIDI 1"
+
+const AUDIO: str = "deviceType=\"JACK\" audioInputDeviceName=\"Scarlett 2i2 3rd Gen Input 2 Mic/Inst/Line\" audioOutputDeviceName=\"Scarlett 2i2 3rd Gen Headphones / Line 1-2\" audioDeviceRate=\"48000.0\" audioDeviceBufferSize=\"256\" audioDeviceInChans=\"1\""
+
+const QUANTUM: str = "PIPEWIRE_QUANTUM=256/48000"
+
+/// A command's output, whatever it returns.
+priv fn heard(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    std.sys.Process.run_status(c)?.stdout
+}
+
+/// Runs a command that speaks to the terminal itself.
+priv fn set_hardware(program: str, args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    c.stdout = .Inherit
+    c.stderr = .Inherit
+    let _ = std.sys.Process.run_status(c)?
+}
+
+/// JUCE's name for an ALSA MIDI input, "client-port", from what `aconnect -i` lists.
+pub fn alsa_midi_id(listing: str, port_name: str) -> Option<str> {
+    let client = "None"
+    for line in presets.split_lines(listing, false) {
+        if line.starts_with("client ") {
+            let n = digits(line[7..])
+            if n > 0 && line[7 + n..].starts_with(":") { client = line[7..7 + n].clone() }
+            continue
+        }
+        let rest = line.trim_start()
+        let n = digits(rest)
+        if rest.len() == line.len() || n == 0 || !rest[n..].starts_with(" '") { continue }
+        let name = rest[n + 2..].clone()
+        let end = name.find("'") catch { NotFound { .. } => continue }
+        if name[..end].trim_end() == port_name { return .Some("$client-${rest[..n]}") }
+    }
+    .None
+}
+
+priv fn digits(s: str) -> u64 {
+    let n: u64 = 0
+    while n < s.len() && s.byte(n) >= '0' && s.byte(n) <= '9' { n += 1 }
+    n
+}
+
+/// Every audio setup in the settings replaced by `entry`, in either form JUCE writes; added at the end when there is none.
+pub fn with_setup(text: str, entry: str) -> str {
+    let head = "<VALUE name=\"audioSetup\""
+    let out = ""
+    let at: u64 = 0
+    let found = false
+    loop {
+        let from = at + (text[at..].find(head) catch { NotFound { .. } => break })
+        let rest = text[from + head.len()..].clone()
+        let length: Option<u64> = .None
+        if rest.starts_with(">") {
+            if (rest.find("</VALUE>") catch { NotFound { .. } => rest.len() }) < rest.len() { length = .Some((rest.find("</VALUE>") ?? 0) + 8) }
+        } else if rest.starts_with(" val=\"") {
+            let end = 6 + (rest[6..].find("\"") catch { NotFound { .. } => rest.len() })
+            if end < rest.len() && rest[end..].starts_with("\"/>") { length = .Some(end + 3) }
+        }
+        let to = from + head.len() + (length ?? 0)
+        out.push(text[at..from])
+        out.push(if length.is_some() { entry } else { head })
+        found = found || length.is_some()
+        at = to
+    }
+    out.push(text[at..])
+    if found { out } else { out.replace("</PROPERTIES>", "  $entry\n</PROPERTIES>") }
+}
+
+/// The launcher's text, with each Exec line starting the program at the rig's block size.
+pub fn with_quantum(text: str) -> str {
+    let out = ""
+    for line in presets.split_lines(text, false) {
+        if !line.starts_with("Exec=") {
+            out.push("$line\n")
+            continue
+        }
+        let rest = line[5..].clone()
+        if rest.starts_with("env ") {
+            let word = presets.words(rest[4..])
+            if !word.is_empty() && rest[4..].starts_with("${word[0]} ") { rest = rest[5 + word[0].len()..].clone() }
+        }
+        out.push("Exec=env $QUANTUM $rest\n")
+    }
+    out
+}
+
+priv fn escaped(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#x27;")
+}
+
+/// The interface's output in PipeWire: its id, as pw-dump lists it.
+pub fn sink_of(j: presets.Json, dump: u64) -> Option<str> {
+    for o in j.kids(dump) {
+        if !j.truthy(o, "info") { continue }
+        let .Some(props) = j.get(j.get(o, "info") ?? o, "props") else { continue }
+        if j.text(props, "media.class") == "Audio/Sink" && j.text(props, "node.name").contains("Scarlett_2i2") { return .Some(j.py(j.get(o, "id") ?? o)) }
+    }
+    .None
+}
+
+pub fn configure(p: Places) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, Quit, presets.BadPreset } {
+    if running() { fail Quit { text: "TONE3000 is running — quit it first." } }
+    let path = "${live_folder(p)}/TONE3000.settings"
+    let text = read_lines(path)?
+    let id = alsa_midi_id(heard("aconnect", ["-i"])?, MIDI_PORT)
+    let midi = if id is .Some(i) { "<MIDIINPUT name=\"$MIDI_PORT\" identifier=\"$i\"/>" } else { "" }
+    replace_text(path, with_setup(text, "<VALUE name=\"audioSetup\" val=\"${escaped("<DEVICESETUP $AUDIO>$midi</DEVICESETUP>")}\"/>"))?
+    say("audio: JACK Scarlett 2i2 3rd Gen Input 2 Mic/Inst/Line -> Scarlett 2i2 3rd Gen Headphones / Line 1-2 @ 48000.0 Hz / 256")?
+    say("MIDI input: $MIDI_PORT (${id ?? "NOT FOUND — plug in the USB-MIDI cable"})")?
+    edit_state(p, { mut state =>
+        state.set("inputMode", .Str("left"))
+        for i in 0..state.children.len() {
+            if state.children[i].kind != "PARAMETERS" { continue }
+            for k in 0..state.children[i].children.len() {
+                let name = state.children[i].children[k].text("id")
+                let v = if name == "calibrateInput" { 1.0 } else if name == "inputCalibrationLevel" { 12.5 } else if name == "osEnabled" || name == "osFactor" { 0.0 } else { continue }
+                state.children[i].children[k].set("value", .Double(v))
+            }
+            return true
+        }
+        false
+    })?
+    say("input mode: left; NAM input calibration on at 12.5 dBu; oversampling 2x off")?
+    // the interface's output at unity, so its knob is the only volume, and a flat guitar input
+    let j = presets.Json.new()
+    let dump = j.parse(heard("pw-dump", [])?)?
+    let sink = sink_of(j, dump)
+    if sink is .Some(s) { set_hardware("wpctl", ["set-volume", s.clone(), "1.0"])? }
+    for pair in [("Line In 2 Level", "Inst"), ("Line In 2 Air", "nocap"), ("Direct Monitor", "Off")] {
+        set_hardware("amixer", ["-c", "USB", "-q", "sset", pair.0.clone(), pair.1.clone()])?
+    }
+    say("linux: interface output 100% (0 dB)${if sink.is_some() { "" } else { " — sink not found" }}; Line In 2 Level Inst, Line In 2 Air nocap, Direct Monitor Off")?
+    let prefs = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\n<PROPERTIES>\n  <VALUE name=\"namSlimSizeDefault\" val=\"1.0\"/>\n  <VALUE name=\"multiCore\" val=\"1\"/>\n</PROPERTIES>\n"
+    std.sys.Fs.write_atomic("${live_folder(p)}/preferences.settings", std.bytes.of_str(prefs))?
+    say("preferences: default NAM size A2-Full, multi-core on")?
+    let launcher = "${p.home}/.local/share/applications/tone3000.desktop"
+    if std.sys.Fs.exists(launcher)? {
+        replace_text(launcher, with_quantum(read_lines(launcher)?))?
+        say("launcher: $QUANTUM")?
+    }
+}

@@ -13,6 +13,7 @@ Workspace {
         "rigapp",
         "learning",
         "learning/golden",
+        "learning/play",
         "applogic",
         "filming",
         "filming/golden",
@@ -33,7 +34,15 @@ Workspace {
         "tabs",
         "tabs/golden",
         "tabs/cli",
+        "listen",
+        "listen/golden",
+        "listen/cli",
+        "listen/studio",
+        "quiet",
+        "quiet/cli",
         "audio",
+        "rigd",
+        "rigd/check",
         "presets/cli",
         "app",
         "screens/first",
@@ -50,6 +59,8 @@ Workspace {
         "screens/highway",
         "screens/drawing/golden",
         "presets/bench",
+        "screens/pages",
+        "presets/sim",
     ]
     toolchain: "0.0.23"
 }

@@ -119,7 +119,7 @@ priv fn word_of(name: str, path: str) -> str needs { std.sys.Env, std.sys.Fs } f
 
 /// How this run builds: what stands for the program in a cache key ("" is no cache), who plays a downshift, and
 /// whether block ids are counted and not random, so two builds can be compared.
-pub struct Works { program: str, downshifts: bool, counted: bool }
+pub struct Works { program: str, downshifts: bool, counted: bool, tails: bool = true }
 
 pub fn works(p: Places, counted: bool) -> Works needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let program = ""
@@ -128,7 +128,7 @@ pub fn works(p: Places, counted: bool) -> Works needs { std.sys.Env, std.sys.Fs 
         let st = std.sys.Fs.stat(std.sys.Fs.resolve("/proc/self/exe")?)?
         program = "${st.len} ${st.modified.ns}"
     }
-    Works { program, downshifts: rigd_downshifts(p)?, counted }
+    Works { program, downshifts: rigd_downshifts(p)?, counted, tails: env("T3K_DAW_TAILS") != "0" }
 }
 
 const KEEP: u64 = 400
@@ -137,7 +137,7 @@ const KEEP: u64 = 400
 /// the resolved preset holds; a local file is known by its size and time.
 pub fn preset_bytes(mut j: presets.Json, rig: u64, p: Places, w: Works) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     if w.program.is_empty() { return built(mut j, rig, p, w)? }
-    let key = "${w.program}|${w.downshifts}|${w.counted}|${j.dumps(rig, presets.Style { sort_keys: true })}"
+    let key = "${w.program}|${w.tails}|${w.downshifts}|${w.counted}|${j.dumps(rig, presets.Style { sort_keys: true })}"
     for path in local_files(j, rig) {
         let st = std.sys.Fs.stat(std.sys.Fs.resolve(expand(p, path))?)?
         key.push("|$path:${st.len}:${st.modified.ns}")
@@ -173,7 +173,7 @@ priv fn crc_bytes(b: [u8]) -> Vec<u8> {
     [(c & 255).to_u8(), ((c >> 8) & 255).to_u8(), ((c >> 16) & 255).to_u8(), (c >> 24).to_u8()]
 }
 
-priv fn hex(b: [u8]) -> str {
+pub fn hex(b: [u8]) -> str {
     let digits = "0123456789abcdef"
     let out = ""
     for x in b { for d in [(x >> 4).to_u64(), (x & 15).to_u64()] { out.push(digits[d..d + 1]) } }
@@ -190,19 +190,19 @@ priv fn prune(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     for i in KEEP..ages.len() { std.sys.Fs.remove("$folder/${ages[i].1}")? }
 }
 
-priv fn local_files(j: presets.Json, rig: u64) -> Vec<str> {
+pub fn local_files(j: presets.Json, rig: u64) -> Vec<str> {
     let out: Vec<str> = []
     for side in ["left", "right"] { for b in presets.chain_of(j, rig, side) { if j.truthy(b, "file") { out.push(j.text(b, "file")) } } }
     out
 }
 
 priv fn built(mut j: presets.Json, rig: u64, p: Places, w: Works) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
-    presets.dump_preset(assembled(mut j, rig, p, w)?.root)
+    presets.dump_preset(made(mut j, rig, p, w)?.root)
 }
 
-/// A preset, and the tails that the session plays instead of it.
-pub fn assembled(mut j: presets.Json, rig: u64, p: Places, w: Works) -> presets.Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
-    let shop = presets.Shop { captures: [], files: [], board: presets.layout_board(), rigd_downshifts: w.downshifts }
+/// A preset built now: its tree, and the reverbs that move out of it.
+pub fn made(mut j: presets.Json, rig: u64, p: Places, w: Works) -> presets.Built needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+    let shop = presets.Shop { captures: [], files: [], board: presets.layout_board(), tails: w.tails, rigd_downshifts: w.downshifts }
     for path in local_files(j, rig) { shop.files.push(presets.LocalFile { path: path.clone(), data: std.sys.Fs.read(expand(p, path))? }) }
     for side in ["left", "right"] { for b in presets.chain_of(j, rig, side) {
         if j.truthy(b, "reverb") { shop.captures.push(capture(p, j, j.get(b, "reverb") ?? 0)?) }
@@ -210,7 +210,7 @@ pub fn assembled(mut j: presets.Json, rig: u64, p: Places, w: Works) -> presets.
     } }
     let ids: Vec<str> = []
     for n in 0..64u64 { ids.push(if w.counted { "id$n" } else { random_id()? }) }
-    presets.build_preset(mut j, rig, shop, { n => ids[n].clone() }) catch { presets.NoBuild { why } => fail Quit { text: why } }
+    presets.build_preset(mut j, rig, shop, { n => ids[n].clone() }) catch { presets.NoBuild { why } => fail Quit { text: why.clone() } }
 }
 
 /// A version 4 UUID, without its dashes.

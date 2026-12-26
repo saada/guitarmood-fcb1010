@@ -2,7 +2,7 @@
 /// it: the worker and the default state.
 namespace host.plugin
 
-extern service Lilv {
+pub shareable extern service Lilv {
     fn world_new() -> u64 = "lilv_world_new";
     fn world_load_all(w: u64) = "lilv_world_load_all";
     fn world_free(w: u64) = "lilv_world_free";
@@ -29,7 +29,7 @@ extern service Lilv {
 }
 
 /// An LV2 plugin's own functions.
-extern service Run {
+pub shareable extern service Run {
     @indirect fn connect(fp: u64, handle: u64, port: u32, to: u64);
     @indirect fn activate(fp: u64, handle: u64);
     @indirect fn run(fp: u64, handle: u64, n: u32);
@@ -132,7 +132,7 @@ priv fn on_set_port(symbol: u64, table: u64, value: u64, size: u32, kind: u32) {
     } }
 }
 
-extern service AtLv2 {
+pub shareable extern service AtLv2 {
     @c_symbol("rigd_worker_send") fn send() -> std.ffi.CFn<fn(u64, u32, u64) -> i32>;
     @c_symbol("rigd_set_port") fn set_port() -> std.ffi.CFn<fn(u64, u64, u64, u32, u32) -> ()>;
     @c_symbol("rigd_urid_map") fn map() -> std.ffi.CFn<fn(u64, u64) -> u32>;

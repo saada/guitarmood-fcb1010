@@ -1,0 +1,7 @@
+/// The app's ordinary screens on the kit: History, Progress, Get started and Doctor, and a page with every control.
+Package {
+    name: "screens.pages"
+    entry: "screens.pages.main"
+    caps: [.Fs, .Env, .Stdio]
+    deps: [Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "ui", allow_ffi: true }]
+}

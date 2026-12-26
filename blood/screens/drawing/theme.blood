@@ -1,0 +1,164 @@
+/// The one theme file: every color, radius, type size and motion on every screen. `Theme.new(.Plain, w, h)` is today's look (Ui.qml's
+/// tokens, D93), `.Forge` the bolder one.
+namespace drawing
+
+/// Math.round: a half goes up.
+pub fn round(x: f64) -> f64 { (x + 0.5).floor() }
+priv fn max(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+priv fn min(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 { max(lo, min(hi, x)) }
+
+@derive(Copy)
+pub struct Tokens {
+    w: f64, h: f64, scale: f64
+    caption: f64, label: f64, body: f64, body_large: f64, title: f64, headline: f64, display: f64
+    /// Read from two metres, mid-song.
+    hero: f64, stage: f64
+    tracking: f64
+    gap_xs: f64, gap_s: f64, gap_m: f64, gap_l: f64, gap_xl: f64
+    radius_s: f64, radius_m: f64, radius_l: f64
+    line: f64, touch: f64
+}
+
+pub const MIN_FONT: f64 = 11.0
+pub const MIN_TOUCH: f64 = 28.0
+
+pub fn Tokens.new(w: f64, h: f64) -> Tokens {
+    let k = clamp(min(w / 1440.0, h / 900.0), 0.9, 1.6)
+    Tokens {
+        w: w, h: h, scale: k,
+        caption: px(k, 12.0), label: px(k, 13.0), body: px(k, 14.0), body_large: px(k, 16.0), title: px(k, 20.0), headline: px(k, 30.0), display: px(k, 46.0),
+        hero: round(max(56.0, min(200.0, min(h * 0.16, w * 0.12)))), stage: round(max(28.0, min(96.0, min(h * 0.075, w * 0.05)))),
+        tracking: max(0.8, 1.5 * k),
+        gap_xs: round(4.0 * k), gap_s: round(8.0 * k), gap_m: round(12.0 * k), gap_l: round(18.0 * k), gap_xl: round(24.0 * k),
+        radius_s: round(6.0 * k), radius_m: round(10.0 * k), radius_l: round(16.0 * k),
+        line: max(1.0, round(k)), touch: max(MIN_TOUCH, round(32.0 * k)),
+    }
+}
+
+priv fn px(k: f64, base: f64) -> f64 { max(MIN_FONT, round(base * k)) }
+/// A length from a 1440 x 900 window.
+pub fn Tokens.dp(t: Tokens, base: f64) -> f64 { round(base * t.scale) }
+
+/// sRGB, 0 to 1, not premultiplied.
+@derive(Copy)
+pub struct Rgba { r: f64, g: f64, b: f64, a: f64 = 1.0 }
+
+pub fn rgb(hex: u32) -> Rgba {
+    Rgba { r: ((hex >> 16) & 255).to_f64() / 255.0, g: ((hex >> 8) & 255).to_f64() / 255.0, b: (hex & 255).to_f64() / 255.0 }
+}
+pub fn Rgba.alpha(c: Rgba, a: f64) -> Rgba { Rgba { a: a, ..c } }
+
+/// What `c` looks like on an opaque `under`, mixed as Qt mixes (in sRGB).
+pub fn Rgba.on(c: Rgba, under: Rgba) -> Rgba {
+    let k = 1.0 - c.a
+    Rgba { r: c.r * c.a + under.r * k, g: c.g * c.a + under.g * k, b: c.b * c.a + under.b * k, a: c.a + under.a * k }
+}
+
+/// How bright it looks, 0 to 1 (WCAG's relative luminance).
+pub fn Rgba.luminance(c: Rgba) -> f64 { 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) }
+priv fn linear(v: f64) -> f64 { if v <= 0.03928 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) } }
+/// WCAG's contrast, 1 to 21.
+pub fn contrast(a: Rgba, b: Rgba) -> f64 {
+    let x = a.luminance()
+    let y = b.luminance()
+    (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
+@derive(Copy)
+pub struct Palette {
+    accent: Rgba, background: Rgba, darker: Rgba, lighter: Rgba, selection: Rgba
+    foreground: Rgba, dim: Rgba, light: Rgba, bright: Rgba
+    red: Rgba, yellow: Rgba, green: Rgba, cyan: Rgba, magenta: Rgba, blue: Rgba
+    /// Text that matters less, and still reads easily on `background` and `lighter`.
+    quiet: Rgba
+    /// Text on a filled `accent`, and the numbers on a plate.
+    ink: Rgba
+    /// Cold iron to white hot.
+    metal: [Rgba; 5]
+}
+
+priv const METAL: [Rgba; 5] = [rgb(0x32150f), rgb(0xa82a14), rgb(0xf0641a), rgb(0xffbb4d), rgb(0xfff1d2)]
+
+/// The forge: a dark shop, steel, and one hot color. The strings keep their own hues, stronger.
+pub fn Palette.forge() -> Palette {
+    Palette {
+        accent: rgb(0xff8a3d), background: rgb(0x09090b), darker: rgb(0x050506), lighter: rgb(0x1b1b21), selection: rgb(0x34343d),
+        foreground: rgb(0xb4bac6), dim: rgb(0x6b707c), light: rgb(0xc4cad4), bright: rgb(0xf0f2f6),
+        red: rgb(0xff5d73), yellow: rgb(0xf5b13d), green: rgb(0x86d95a), cyan: rgb(0x2fc0cf), magenta: rgb(0xbd84ff), blue: rgb(0x5c9dff),
+        quiet: rgb(0x979daa), ink: rgb(0x0b0b10), metal: METAL,
+    }
+}
+
+/// Tokyo Night: Ui.qml's fallback, until the app reads the desktop's theme.
+pub fn Palette.night() -> Palette {
+    Palette {
+        accent: rgb(0x7aa2f7), background: rgb(0x1a1b26), darker: rgb(0x0e0e14), lighter: rgb(0x24283b), selection: rgb(0x292e42),
+        foreground: rgb(0xa9b1d6), dim: rgb(0x565f89), light: rgb(0xb4bee6), bright: rgb(0xc0caf5),
+        red: rgb(0xf7768e), yellow: rgb(0xe0af68), green: rgb(0x9ece6a), cyan: rgb(0x449dab), magenta: rgb(0xad8ee6), blue: rgb(0x7aa2f7),
+        quiet: rgb(0x949cc4), ink: rgb(0x0b0b10), metal: METAL,
+    }
+}
+
+/// String 1 (the highest) to 7.
+pub fn Palette.string(p: Palette, s: i64) -> Rgba {
+    match s { 1 => p.red, 2 => p.yellow, 3 => p.green, 4 => p.cyan, 5 => p.blue, 6 => p.magenta, _ => p.foreground }
+}
+
+pub fn blend(a: Rgba, b: Rgba, t: f64) -> Rgba { Rgba { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t } }
+
+/// Metal at that heat, 0 to 1: each step brighter than the last, so it reads without its hue.
+pub fn Palette.hot(p: Palette, h: f64) -> Rgba {
+    let at: [f64; 5] = [0.0, 0.3, 0.55, 0.8, 1.0]
+    let x = clamp(h, 0.0, 1.0)
+    let i: u64 = 0
+    while i < 3 && x > at[i + 1] { i += 1 }
+    blend(p.metal[i], p.metal[i + 1], (x - at[i]) / (at[i + 1] - at[i]))
+}
+
+@derive(Copy, Eq)
+pub enum Skin { Plain, Forge }
+
+/// How long things take, in seconds, and how far a hit kicks. All 0 when the owner asked for less motion.
+@derive(Copy)
+pub struct Motion { on: bool, tap: f64, swap: f64, fade: f64, kick: f64 }
+
+@derive(Copy)
+pub struct Theme { skin: Skin, ui: Tokens, c: Palette, m: Motion }
+
+pub fn Theme.new(skin: Skin, w: f64, h: f64, still: bool = false) -> Theme {
+    let t = Tokens.new(w, h)
+    let ui = if skin == .Plain { t } else { Tokens { radius_s: round(3.0 * t.scale), radius_m: round(5.0 * t.scale), radius_l: round(8.0 * t.scale), ..t } }
+    let m = if skin == .Plain { Motion { on: true, tap: 0.09, swap: 0.18, fade: 0.40, kick: 0.0 } } else { Motion { on: true, tap: 0.06, swap: 0.14, fade: 0.17, kick: 0.10 } }
+    Theme { skin: skin, ui: ui, c: if skin == .Plain { Palette.night() } else { Palette.forge() }, m: if still { Motion { on: false, tap: 0.0, swap: 0.0, fade: 0.0, kick: 0.0 } } else { m } }
+}
+
+/// A mark's or a message's color, by what it means.
+@derive(Copy, Eq)
+pub enum Tone { Calm, Info, Good, Warn, Bad }
+pub fn Palette.tone(p: Palette, t: Tone) -> Rgba { match t { .Calm => p.foreground, .Info => p.accent, .Good => p.green, .Warn => p.yellow, .Bad => p.red } }
+
+/// How strong a round light is at (x, y) of its picture (0 to 1 each), its middle `middle` across: 1 there, 0 at the edges.
+pub fn falloff(x: f64, y: f64, middle: f64) -> f64 {
+    let dx = if x < middle { (middle - x) / middle } else { (x - middle) / (1.0 - middle) }
+    let dy = (y - 0.5) * 2.0
+    let d = max(0.0, 1.0 - std.f64.sqrt(dx * dx + dy * dy))
+    d * d * (3.0 - 2.0 * d)
+}
+
+/// Boxes side by side, a new line when one won't fit.
+pub struct Flow { at: Vec<Point>, high: f64 }
+pub fn flow(widths: Vec<f64>, high: f64, gap: f64, line_gap: f64, room: f64) -> Flow {
+    let out: Vec<Point> = []
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    for w in widths {
+        if x > 0.0 && x + w > room {
+            x = 0.0
+            y += high + line_gap
+        }
+        out.push(Point { x: x, y: y })
+        x += w + gap
+    }
+    Flow { at: out, high: y + high }
+}

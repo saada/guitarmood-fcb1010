@@ -1,0 +1,175 @@
+/// One preset, from its blocks to its numbers. The plugin itself runs in a host program; everything before and after it is here.
+namespace presets.sim
+
+/// The rig bus's level at three positions of EXP B, before its limiter.
+const VOLUMES: str = "+0 +3 +6"
+
+/// What to play: the whole take or a clip, at 48 kHz. Measured from `from` on, up to `to`.
+pub struct Take { x: Vec<f64>, from: u64, to: u64, exact: bool }
+
+/// The samples as 32-bit floats, little-endian.
+pub fn f32_bytes(x: Vec<f64>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for v in x {
+        let u = std.f32.to_bits(v.to_f32())
+        for k in 0..4u32 { out.push(((u >> (8 * k)) & 255).to_u8()) }
+    }
+    out
+}
+
+/// The state a live TONE3000 has with this preset loaded.
+pub fn state_for(mut j: presets.Json, rig: u64, base: [u8], root: presets.Node) -> Vec<u8> fails { presets.BadPreset, presets.cli.Quit } {
+    let state = presets.load_t3kb(base)?
+    let ids: Vec<str> = []
+    let values: Vec<f64> = []
+    let chain: Option<presets.Node> = .None
+    for c in root.children {
+        if c.kind == "ChainSnapshot" && chain.is_none() { chain = .Some(c.clone()) }
+        if c.kind == "Params" { for q in c.children {
+            if q.find("value") is .Some(.Double(v)) {
+                ids.push(q.text("id"))
+                values.push(v)
+            }
+        } }
+    }
+    let .Some(snapshot) = chain else { fail presets.cli.Quit { text: "the preset has no chain" } }
+    let found = false
+    for i in 0..state.children.len() {
+        if state.children[i].kind == "ChainSnapshot" { state.children[i] = snapshot.clone() }
+        if state.children[i].kind != "PARAMETERS" || found { continue }
+        found = true
+        let used: Vec<str> = []
+        for k in 0..state.children[i].children.len() {
+            let id = state.children[i].children[k].text("id")
+            for n in 0..ids.len() {
+                if ids[n] == id && !used.contains(id) {
+                    state.children[i].children[k].set("value", .Double(values[n]))
+                    used.push(id.clone())
+                }
+            }
+        }
+        for n in 0..ids.len() {
+            if used.contains(ids[n]) { continue }
+            let q = presets.Node.new("PARAM")
+            q.set("id", .Str(ids[n].clone()))
+            q.set("value", .Double(values[n]))
+            state.children[i].children.push(q)
+        }
+        // as rigsim.py: the rig's own output level and gate win, even over tone.csv's gate_db
+        for k in 0..state.children[i].children.len() {
+            let id = state.children[i].children[k].text("id")
+            let v = if id == "outputLevel" { 0.75 } else if id == "gateEnabled" { 1.0 } else if id == "gateThreshold" { -60.0 } else { continue }
+            state.children[i].children[k].set("value", .Double(v))
+        }
+    }
+    if !found { fail presets.cli.Quit { text: "TONE3000's saved state has no parameters in it" } }
+    let name = j.text(rig, "name")
+    state.set("activePresetId", .Str("user:${presets.preset_id(name)}"))
+    state.set("activePresetName", .Str(name))
+    presets.dump_t3kb(state)
+}
+
+pub struct NoRender { why: str }
+
+/// A run's settings: the host program, its patience, and where a WAV of the render goes ("" is nowhere).
+pub struct Studio { host: str, folder: str, base: Vec<u8>, load_timeout: str, works: presets.cli.Works }
+
+priv fn seconds(from: u64, to: u64) -> f64 { presets.round_to((to - from).to_f64() / 1000000000.0, 2) }
+
+/// Renders a preset and measures it, as an object of `j`.
+///
+/// The host is a program: `HOST STATE IN OUT BLOCKS SETTLE TIMEOUT`. It loads TONE3000 with the T3KB file STATE, waits up to
+/// TIMEOUT seconds for BLOCKS models and IRs, plays SETTLE samples of silence, then the mono 32-bit floats of IN to both
+/// inputs in blocks of 256, and writes both outputs, interleaved, to OUT. It prints {"loaded": true, "load_errors": []}.
+pub fn render(mut j: presets.Json, rig: u64, p: presets.cli.Places, s: Studio, take: Take, wav: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit, presets.BadPreset, NoRender } {
+    let t0 = std.sys.Clock.now()
+    let made = presets.cli.made(mut j, rig, p, s.works)?
+    let state = state_for(mut j, rig, s.base, made.root)?
+    let t1 = std.sys.Clock.now()
+    let blocks: u64 = 0
+    for side in ["left", "right"] { for b in presets.chain_of(j, rig, side) { if j.text(b, "type") != "insert" { blocks += 1 } } }
+    for st in made.stages { blocks -= std.num.min(blocks, st.labels.len()) }
+    let at = "${s.folder}/host-${std.sys.Process.pid()}"
+    std.sys.Fs.write("$at.state", state)?
+    std.sys.Fs.write("$at.in", f32_bytes(take.x))?
+    let c = std.sys.command("nice")
+    c.args = ["-n", "19", s.host.clone(), "$at.state", "$at.in", "$at.out", "$blocks", if take.exact { "24000" } else { "0" }, s.load_timeout.clone()]
+    let out = std.sys.Process.run_status(c)?
+    let raw: Vec<u8> = []
+    if out.status is .Code(0) { raw = std.sys.Fs.read("$at.out") catch { std.sys.IoError { .. } => [] } }
+    for end in ["state", "in", "out"] { if std.sys.Fs.exists("$at.$end")? { std.sys.Fs.remove("$at.$end")? } }
+    if raw.len() != take.x.len() * 8 { fail NoRender { why: "the host gave no sound: ${out.stderr.trim()}" } }
+    let said = j.parse(out.stdout)?
+    let t2 = std.sys.Clock.now()
+    let y = presets.bench.Stereo { left: [], right: [] }
+    for i in 0..take.x.len() {
+        y.left.push(float_at(raw, i * 8))
+        y.right.push(float_at(raw, i * 8 + 4))
+    }
+    presets.bench.daw_tails(mut y, made.stages)
+    let daw = j.get(rig, "daw")
+    presets.bench.high_cut(mut y, if daw is .Some(d) { j.number(d, "hicut_hz", .F(0.0)).f() } else { 0.0 })
+    let heard = cut(y, take)
+    let peak = 0.0
+    for v in heard.left { peak = std.f64.max(peak, v.abs()) }
+    for v in heard.right { peak = std.f64.max(peak, v.abs()) }
+    let volume = j.obj()
+    for name in VOLUMES.split(" ") {
+        let h = presets.bench.volume_headroom(heard, std.num.parse_f64(name[1..2])?)
+        let pair: Vec<u64> = [j.float(h.percent), j.float(h.deepest)]
+        let both = j.list(pair)
+        j.set(volume, name, both)
+    }
+    presets.bench.limiter(mut y)
+    let m = presets.bench.measure(cut(y, take))
+    let o = j.obj()
+    j.set_num(o, "lufs", .F(m.lufs))
+    j.set_num(o, "peak_dbfs", .F(m.peak))
+    j.set_num(o, "left_lufs", .F(m.left))
+    j.set_num(o, "right_lufs", .F(m.right))
+    j.set_num(o, "crest_db", .F(m.crest))
+    j.set_num(o, "centroid_hz", .I(m.centroid))
+    let bands = presets.bench.BANDS.split(",")
+    for i in 0..bands.len() { j.set_num(o, bands[i].split(" ")[0], .F(m.bands[i])) }
+    j.set_num(o, "pre_peak_dbfs", .F(presets.round_to(presets.bench.level_db(peak + 1e-20), 2)))
+    j.set(o, "volume", volume)
+    j.set_bool(o, "loaded", j.truthy(said, "loaded"))
+    let errors = j.list(j.kids(j.get(said, "load_errors") ?? volume))
+    j.set(o, "load_errors", errors)
+    let end = std.sys.Clock.now()
+    j.set_num(o, "t_build", .F(seconds(t0, t1)))
+    j.set_num(o, "t_load", .F(seconds(t1, t2)))
+    j.set_num(o, "t_render", .F(seconds(t2, end)))
+    j.set_num(o, "t_total", .F(seconds(t0, end)))
+    if !wav.is_empty() { std.sys.Fs.write_atomic(wav, float_wav(y))? }
+    o
+}
+
+priv fn float_at(b: [u8], at: u64) -> f64 {
+    let u: u32 = 0
+    for k in 0..4u64 { u = u | b[at + k].to_u32() << (8 * k.to_u32()) }
+    std.f32.from_bits(u).to_f64()
+}
+
+priv fn cut(y: presets.bench.Stereo, t: Take) -> presets.bench.Stereo { presets.bench.Stereo { left: y.left[t.from..t.to].to_vec(), right: y.right[t.from..t.to].to_vec() } }
+
+priv fn word(mut out: Vec<u8>, v: u64, n: u64) { for k in 0..n { out.push(((v >> (8 * k)) & 255).to_u8()) } }
+
+/// A stereo WAV of 32-bit floats.
+priv fn float_wav(y: presets.bench.Stereo) -> Vec<u8> {
+    let both: Vec<f64> = []
+    for i in 0..y.left.len() {
+        both.push(y.left[i])
+        both.push(y.right[i])
+    }
+    let body = f32_bytes(both)
+    let out: Vec<u8> = []
+    for b in b"RIFF" { out.push(b) }
+    word(mut out, 36 + body.len(), 4)
+    for b in b"WAVEfmt " { out.push(b) }
+    for pair in [(16u64, 4u64), (3, 2), (2, 2), (48000, 4), (384000, 4), (8, 2), (32, 2)] { word(mut out, pair.0, pair.1) }
+    for b in b"data" { out.push(b) }
+    word(mut out, body.len(), 4)
+    for b in body { out.push(b) }
+    out
+}

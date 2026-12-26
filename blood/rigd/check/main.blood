@@ -1,0 +1,101 @@
+/// Can an audio thread own Blood values? A callback can't be handed any (only flat records cross to C). Here libjack's
+/// process thread is one Blood function for as long as the client lives. It plays silence while a task of its own makes
+/// the state, takes it from a channel, and owns it from then on. rigd's instances could load TONE3000 this way.
+namespace rigd.check
+
+extern service Cycle {
+    fn on_thread(c: std.ffi.MutPtr<audio.Client>, f: std.ffi.CFn<fn(std.ffi.MutPtr<Seat>) -> ()>, s: std.ffi.MutPtr<Seat>) -> i32 = "jack_set_process_thread"
+    @c_symbol("rigd_owned")
+    fn owned() -> std.ffi.CFn<fn(std.ffi.MutPtr<Seat>) -> ()>
+}
+
+shareable extern service Turn {
+    fn wait(client: u64) -> u32 = "jack_cycle_wait"
+    fn signal(client: u64, status: i32) = "jack_cycle_signal"
+}
+
+@repr(C) @derive(Copy)
+pub struct Seat { client: u64, input: u64, output: u64, news: u64, orders: u64 }
+
+/// Not flat: vectors, made on another thread.
+struct Echo { line: Vec<f32>, at: u64, gains: Vec<Vec<f32>> }
+
+priv fn slow_to_make() -> Echo needs { std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.millis(700))
+    Echo { line: Vec.filled(480, 0.0), at: 0, gains: [[0.5], [0.25]] }
+}
+
+priv fn Echo.play(mut e: Echo, x: f32) -> f32 {
+    let old = e.line[e.at]
+    e.line[e.at] = x
+    e.at = (e.at + 1) % e.line.len()
+    x * e.gains[0][0] + old * e.gains[1][0]
+}
+
+@c_fn("rigd_owned")
+pub fn owned(at: std.ffi.MutPtr<Seat>) {
+    provide { audio.Rings, audio.Buffers, Turn, std.Unsafe, std.sys.Clock.Live, std.tasks.PoolTasks } { live(at.read()) }
+}
+
+priv fn live(s: Seat) needs { audio.Rings, audio.Buffers, Turn, std.Unsafe, std.sys.Clock, std.tasks.Tasks } {
+    let news = audio.ring_at(s.news)
+    let made: std.sync.Channel<Echo> = std.sync.Channel.new(1)
+    scope {
+        let making = fork { let _ = made.send(slow_to_make()) }
+        let state: Vec<Echo> = Vec.with_capacity(1)
+        let (silent, played) = (0u64, 0u64)
+        loop {
+            let n = Turn.wait(s.client)
+            if n == 0 { break }
+            if state.is_empty() { if made.try_recv() is .Ok(e) { state.push(e) } }
+            let from = audio.Buffers.of(audio.port_at(s.input), n)
+            let to = audio.Buffers.of(audio.port_at(s.output), n)
+            if state.is_empty() {
+                for i in 0..n.to_u64() { to.write_at(i, 0.0) }
+                silent += 1
+            } else {
+                for i in 0..n.to_u64() { to.write_at(i, state[0].play(from.read_at(i))) }
+                played += 1
+            }
+            audio.say(news, silent << 32 | played)
+            Turn.signal(s.client, 0)
+            // libjack's deactivate waits for ever for a thread that's inside jack_cycle_wait: it has to leave first
+            if audio.hear(audio.ring_at(s.orders)).is_some() { break }
+        }
+        making.join_ok()
+    }
+    std.sync.Channel.release(move made)
+    audio.say(news, std.u64.MAX)
+}
+
+extern service Room { fn seat(count: u64, bytes: u64) -> std.ffi.MutPtr<Seat> = "calloc" }
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { audio.Rings, audio.Jack, Cycle, Room, std.Unsafe } { run() } }
+
+priv fn run() -> u8 needs { audio.Rings, audio.Jack, Cycle, Room, std.Unsafe, std.sys.Host } {
+    let folder = std.sys.Env.var("PIPEWIRE_RUNTIME_DIR") ?? ""
+    if !(std.sys.Fs.exists("$folder/private-to-this-test") ?? false) { return 2 }
+    let .Some(c) = audio.Jack.open(c"owned", audio.NO_START_SERVER, .None) else { return 1 }
+    let .Some(input) = audio.Jack.port(c, c"in", c"32 bit float mono audio", audio.INPUT, 0) else { return 1 }
+    let .Some(output) = audio.Jack.port(c, c"out", c"32 bit float mono audio", audio.OUTPUT, 0) else { return 1 }
+    let .Some(news) = audio.Rings.create(65536) else { return 1 }
+    let .Some(orders) = audio.Rings.create(64) else { return 1 }
+    let s = Room.seat(1, std.mem.size_of<Seat>())
+    s.write(Seat { client: c.raw(), input: input.raw(), output: output.raw(), news: news.raw(), orders: orders.raw() })
+    if Cycle.on_thread(c, Cycle.owned(), s) != 0 || audio.Jack.activate(c) != 0 { return 1 }
+    let _ = audio.Jack.link(c, c"owned:out", c"Nowhere:playback_FL")
+    std.sys.Clock.sleep(std.time.millis(2500))
+    audio.say(orders, 1)
+    let last: u64 = 0
+    let out = false
+    for _ in 0..100u64 {
+        while audio.hear(news) is .Some(w) { if w == std.u64.MAX { out = true } else { last = w } }
+        if out { break }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    std.sys.Stdio.eprintln("silent blocks ${last >> 32}, then ${last & 0xFFFFFFFF} played by the state made elsewhere")
+    let _ = audio.Jack.deactivate(c)
+    std.sys.Stdio.eprintln("the thread ended")
+    let _ = audio.Jack.close(c)
+    if out && last >> 32 > 30 && last & 0xFFFFFFFF > 100 { 0 } else { 1 }
+}

@@ -13,7 +13,7 @@ priv fn le(d: [u8], at: u64, bytes: u64) -> u64 fails { Error } {
 pub struct ZipEntry { name: str, data: Vec<u8> }
 
 /// The first file in a zip whose name `wanted` takes, unpacked.
-priv fn unzip(d: [u8], wanted: fn(str) -> bool) -> Option<Vec<u8>> fails { Error } {
+pub fn unzip(d: [u8], wanted: str -> bool) -> Option<Vec<u8>> fails { Error } {
     if d.len() < 22 { fail .NotATab("not a zip file") }
     let end = d.len() - 22
     while le(d, end, 4)? != 0x06054B50 {

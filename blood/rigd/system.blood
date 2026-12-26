@@ -1,0 +1,57 @@
+/// The few calls rigd makes itself: sockets by number, clocks, and its background thread's class.
+namespace rigd
+
+shareable extern service Sys {
+    fn poll(@ptr mut fds: [u8], n: u64, ms: i32) -> i32 = "poll"
+    fn recv(fd: i32, @ptr mut to: [u8], n: u64, flags: i32) -> i64 = "recv"
+    fn send(fd: i32, @ptr from: [u8], n: u64, flags: i32) -> i64 = "send"
+    fn close(fd: i32) -> i32 = "close"
+    fn accept(fd: i32, address: Option<std.ffi.MutPtr<u8>>, length: Option<std.ffi.MutPtr<u32>>) -> i32 = "accept"
+    fn schedule(thread: i32, kind: i32, mut priority: i32) -> i32 = "sched_setscheduler"
+    fn clock(which: i32, @ptr mut time: [i64]) -> i32 = "clock_gettime"
+}
+
+priv const POLLIN: u8 = 1
+priv const POLLOUT: u8 = 4
+/// MSG_DONTWAIT, and that with MSG_NOSIGNAL.
+priv const NO_WAIT: i32 = 64
+priv const NO_WAIT_NO_SIGNAL: i32 = 16448
+priv const SCHED_IDLE: i32 = 5
+priv const MONOTONIC: i32 = 1
+priv const THREAD_CPU: i32 = 3
+
+/// Is `fd` ready within `ms`? `events`: POLLIN or POLLOUT.
+priv fn ready(fd: i32, events: u8, ms: i32) -> bool needs { Sys } {
+    let p = [0u8; 8]
+    let n = fd.to_u32()
+    for i in 0..4u64 { p[i] = ((n >> (8 * i).to_u32()) & 255).to_u8() }
+    p[4] = events
+    Sys.poll(mut p, 1, ms) > 0
+}
+
+/// One of the kernel's clocks, in ns.
+priv fn ns(which: i32) -> u64 needs { Sys } {
+    let t: [i64; 2] = [0; 2]
+    let _ = Sys.clock(which, mut t)
+    t[0].to_u64() * 1_000_000_000 + t[1].to_u64()
+}
+
+priv fn seconds(which: i32) -> f64 needs { Sys } {
+    let t: [i64; 2] = [0; 2]
+    let _ = Sys.clock(which, mut t)
+    t[0].to_f64() + t[1].to_f64() * 1e-9
+}
+
+/// This thread only runs when a core has nothing else to do.
+priv fn idle_class() needs { Sys } {
+    let zero: i32 = 0
+    let _ = Sys.schedule(0, SCHED_IDLE, mut zero)
+}
+
+/// An audio thread's children don't play.
+priv fn ordinary_class() needs { Sys } {
+    let zero: i32 = 0
+    let _ = Sys.schedule(0, 0, mut zero)
+}
+
+priv fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }

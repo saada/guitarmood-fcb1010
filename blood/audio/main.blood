@@ -140,8 +140,9 @@ priv fn live(dir: str) needs { Jack, Callbacks, Rings, Memory, Processing, std.U
     wait(300)
 
     let commands: std.sync.Channel<u8> = std.sync.Channel.new(16)
+    let takes: std.sync.Channel<Vec<str>> = std.sync.Channel.new(16)
     scope {
-        let taking = fork { writer(dir, 48000, wires, commands) }
+        let taking = fork { writer(dir, 48000, wires, commands, Board { armed: 0, writing: 0 }, takes) }
         for c in [PLAY, RECORD, PLAY] { let _ = commands.send(c) } // the first does nothing: not armed
         wait(1000)
         let _ = commands.send(STOP)
@@ -156,6 +157,7 @@ priv fn live(dir: str) needs { Jack, Callbacks, Rings, Memory, Processing, std.U
         taking.join_ok()
     }
     std.sync.Channel.release(move commands)
+    std.sync.Channel.release(move takes)
     let one = verify(dir, 1)?
     let two = verify(dir, 2)?
     let quiet = count(xruns)

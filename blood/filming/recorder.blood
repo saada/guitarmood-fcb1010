@@ -1,0 +1,93 @@
+/// The cameras' recorders (`angles.py`): one ffmpeg a camera for a Take, a phone's relay that comes back by itself, and one
+/// picture for the pre-flight. `tool` is the program, so a test can put a stand-in there.
+namespace filming.recorder
+
+/// A file that hasn't grown for this long has lost its camera (s).
+const DROP_AFTER: f64 = 1.5
+
+pub struct Recording { priv child: std.sys.IoChild, pub file: str, priv size: i64 = -1, priv grew: f64, priv ended: bool = false }
+
+priv fn command(tool: str, args: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = [tool.clone(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
+    for a in args { out.push(a.clone()) }
+    out
+}
+
+/// Records a camera into the Take's folder. `now` only goes forward (s).
+pub fn start(tool: str, spec: filming.angles.Spec, dir: str, now: f64) -> Recording needs { std.sys.Process } fails { std.sys.IoError } {
+    let file = "$dir/${spec.name.clone() ?? "camera"}${if spec.kind == .Some("v4l2") { ".mkv" } else { ".ts" }}"
+    Recording { child: filming.child.beside(command(tool, filming.angles.record_args(spec, file)))?, file, grew: now }
+}
+
+priv fn size_of(file: str) -> i64 needs { std.sys.Fs } { (std.sys.Fs.stat(file) catch { std.sys.IoError { .. } => return 0 }).len.to_i64() }
+
+/// Whether it stopped by itself, or its file stopped growing.
+pub fn Recording.dropped(mut r: Recording, now: f64) -> bool needs { std.sys.Fs } {
+    if !r.ended && (r.child.try_wait() ?? .None) is .Some(_) { r.ended = true }
+    if r.ended { return true }
+    let size = size_of(r.file)
+    if size != r.size {
+        r.size = size
+        r.grew = now
+    }
+    now - r.grew > DROP_AFTER
+}
+
+/// Ends it: its file, or none when nothing was recorded.
+pub fn stop(move r: Recording) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let Recording { child, file, .. } = move r
+    let _ = filming.child.end(move child)
+    if size_of(file) > 0 { .Some(file) } else { .None }
+}
+
+/// A phone's listener. When the phone goes, ffmpeg ends, and it's started again a second later.
+pub struct Relay { priv tool: str, priv spec: filming.angles.Spec, priv child: std.sys.IoChild, priv again_at: Option<f64> = .None, pub starts: u64 = 1 }
+
+pub fn open(tool: str, spec: filming.angles.Spec) -> Relay needs { std.sys.Process } fails { std.sys.IoError } {
+    Relay { child: filming.child.beside(command(tool, filming.angles.relay_args(spec)))?, tool: tool.clone(), spec: spec.clone() }
+}
+
+/// Call it twice a second.
+pub fn Relay.look(mut r: Relay, now: f64) needs { std.sys.Process } fails { std.sys.IoError } {
+    match r.again_at {
+        .None => if (r.child.try_wait() ?? .None) is .Some(_) { r.again_at = .Some(now + 1.0) },
+        .Some(t) => if now >= t {
+            let old = std.mem.replace(mut r.child, filming.child.beside(command(r.tool, filming.angles.relay_args(r.spec)))?)
+            old.abort()
+            r.again_at = .None
+            r.starts += 1
+        },
+    }
+}
+
+pub fn close(move r: Relay) needs { std.sys.Process } {
+    let Relay { child, .. } = move r
+    let _ = filming.child.end(move child)
+}
+
+/// One picture of a camera into `out`, framed as the Short shows it: "" or why there is none.
+pub fn snapshot(tool: str, spec: filming.angles.Spec, out: str, timeout: f64) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let kind = spec.kind.clone() ?? "None"
+    if kind != "srt" && kind != "v4l2" { return "kind must be srt or v4l2, not ${filming.py.quoted(kind)}" }
+    let dir = std.path.parent(out) ?? "."
+    std.sys.Fs.make_dir_all(dir)?
+    let tmp = "$dir/.${filming.files.stem(std.path.file_name(out) ?? out)}.part.jpg"
+    let why = "no picture"
+    for argv in filming.angles.snapshot_args(spec, tmp, timeout) {
+        let all: Vec<str> = ["setpriv", "--pdeathsig", "KILL", "--", tool.clone()]
+        for a in argv.slice(1, argv.len()) { all.push(a.clone()) }
+        let cmd = std.sys.argv_command(all)
+        cmd.timeout_ns = ((timeout + 2.0) * 1e9).to_u64()
+        let r = std.sys.Process.run_status(cmd) catch { std.sys.IoError { kind: .TimedOut, .. } => {
+            why = if kind == "srt" { "no picture yet: is the phone streaming?" } else { "the camera didn't answer" }
+            continue
+        }, _ => ? }
+        if r.status == (.Code { code: 0 }) && size_of(tmp) > 0 {
+            std.sys.Fs.rename(tmp, out)?
+            return ""
+        }
+        why = filming.angles.snapshot_why(r.stderr)
+    }
+    std.sys.Fs.remove(tmp) ?? ()
+    why
+}

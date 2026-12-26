@@ -1,0 +1,279 @@
+/// The level of every semitone (or third of one) over time: a constant-Q transform as librosa makes it, an octave at a
+/// time with the sound halved in rate between octaves. The halving is our own filter, not soxr's.
+namespace listen
+
+/// Filters for one octave: per pitch, the transform bins that matter.
+priv struct Octave { size: u64, rows: Vec<Row> }
+priv struct Row { bins: Vec<u64>, re: Vec<f64>, im: Vec<f64> }
+
+/// Halves the rate: a half-band low-pass, and the loudness kept as energy.
+pub fn halved(y: Vec<f64>) -> Vec<f64> {
+    let reach: i64 = 63
+    let taps: Vec<f64> = []
+    let sum = 0.5
+    for k in 1..=reach {
+        let x = k.to_f64()
+        let r = x / (reach + 1).to_f64()
+        let w = bessel(11.0 * (1.0 - r * r).sqrt()) / bessel(11.0)
+        let v = if k % 2 == 0 { 0.0 } else { (std.f64.PI * x / 2.0).sin() / (std.f64.PI * x) * w }
+        taps.push(v)
+        sum += 2.0 * v
+    }
+    let n = y.len().to_i64()
+    let gain = 2.0f64.sqrt() / sum
+    let out = Vec.with_capacity<f64>((y.len() + 1) / 2)
+    let i: i64 = 0
+    while i < n {
+        let v = 0.5 * y[i.to_u64()]
+        let k: i64 = 1
+        while k <= reach {
+            let a = if i >= k { y[(i - k).to_u64()] } else { 0.0 }
+            let b = if i + k < n { y[(i + k).to_u64()] } else { 0.0 }
+            v += taps[(k - 1).to_u64()] * (a + b)
+            k += 2
+        }
+        out.push(v * gain)
+        i += 2
+    }
+    out
+}
+
+priv fn bessel(x: f64) -> f64 {
+    let sum = 1.0
+    let term = 1.0
+    for k in 1..60 {
+        term = term * (x / 2.0) * (x / 2.0) / (k * k).to_f64()
+        sum += term
+    }
+    sum
+}
+
+/// `lengths` are the filters' in samples.
+priv fn octave(freqs: Vec<f64>, lengths: Vec<f64>, sr: f64, gain: f64) -> Octave {
+    let longest = 0.0
+    for l in lengths { longest = std.f64.max(longest, l) }
+    let size = power_of_two(longest.ceil().to_u64())
+    let plan = tabs.Fft.new(size)
+    let rows: Vec<Row> = []
+    for i in 0..freqs.len() {
+        let from = (-lengths[i] / 2.0).floor()
+        let n = ((lengths[i] / 2.0).floor() - from).to_u64()
+        let window = hann(n)
+        let whole = 0.0
+        for w in window { whole += w }
+        let re = Vec.filled<f64>(size, 0.0)
+        let im = Vec.filled<f64>(size, 0.0)
+        let pad = (size - n) / 2
+        for k in 0..n {
+            let a = (from + k.to_f64()) * std.f64.TAU * freqs[i] / sr
+            let w = window[k] / whole * lengths[i] / size.to_f64()
+            re[pad + k] = a.cos() * w
+            im[pad + k] = a.sin() * w
+        }
+        plan.run(mut re, mut im)
+        // the smallest bins, together a hundredth of the filter, don't count
+        let sizes: Vec<f64> = []
+        let total = 0.0
+        for k in 0..=size / 2 {
+            let m = (re[k] * re[k] + im[k] * im[k]).sqrt()
+            sizes.push(m)
+            total += m
+        }
+        let sorted = sizes.clone()
+        sorted.sort_by { a, b => tabs.by_value(a, b) }
+        let least = 0.0
+        let sum = 0.0
+        for m in sorted {
+            sum += m
+            least = m
+            if sum / total >= 0.01 { break }
+        }
+        let row = Row { bins: [], re: [], im: [] }
+        for k in 0..=size / 2 { if sizes[k] >= least {
+            row.bins.push(k)
+            row.re.push(re[k] * gain)
+            row.im.push(im[k] * gain)
+        } }
+        rows.push(row)
+    }
+    Octave { size, rows }
+}
+
+/// The size of each of `pitches` bins from `fmin` Hz up, `per_octave` to an octave, every `hop` samples.
+pub fn pitch_levels(y: Vec<f64>, rate: f64, hop: u64, fmin: f64, pitches: u64, per_octave: u64) -> Table {
+    let half = 1.0 / per_octave.to_f64()
+    let alpha = (2.0f64.pow(2.0 * half) - 1.0) / (2.0f64.pow(2.0 * half) + 1.0)
+    let freqs: Vec<f64> = []
+    for i in 0..pitches { freqs.push(fmin * 2.0f64.pow(i.to_f64() * half)) }
+    let octaves = (pitches + per_octave - 1) / per_octave
+    let sound = y.clone()
+    let sr = rate
+    let step = hop
+    let gain = 1.0
+    let count = 1 + y.len() / hop
+    let out = Table { width: pitches, data: Vec.filled<f64>(pitches * count, 0.0) }
+    for o in 0..octaves {
+        let top = pitches - o * per_octave
+        let low = if top > per_octave { top - per_octave } else { 0 }
+        let lengths: Vec<f64> = []
+        for f in freqs[low..top] { lengths.push(sr / (alpha * f)) }
+        let oct = octave(freqs[low..top].to_vec(), lengths, sr, gain)
+        let frames = Frames.new(oct.size)
+        let window = Vec.filled<f64>(oct.size, 1.0)
+        let back = (oct.size / 2).to_i64()
+        let got = std.num.min(count, 1 + sound.len() / step)
+        count = got // the shortest octave says how many
+        let i: u64 = 0
+        while i < got {
+            frames.load(sound, window, (i * step).to_i64() - back, ((i + 1) * step).to_i64() - back)
+            for r in 0..oct.rows.len() {
+                let ar = 0.0
+                let ai = 0.0
+                let br = 0.0
+                let bi = 0.0
+                for j in 0..oct.rows[r].bins.len() {
+                    let b = frames.bin(oct.rows[r].bins[j])
+                    let c = oct.rows[r].re[j]
+                    let s = oct.rows[r].im[j]
+                    ar += c * b.ar - s * b.ai
+                    ai += c * b.ai + s * b.ar
+                    br += c * b.br - s * b.bi
+                    bi += c * b.bi + s * b.br
+                }
+                let scale = (rate / (alpha * freqs[low + r])).sqrt()
+                out.data[pitches * i + low + r] = (ar * ar + ai * ai).sqrt() / scale
+                if i + 1 < got { out.data[pitches * (i + 1) + low + r] = (br * br + bi * bi).sqrt() / scale }
+            }
+            i += 2
+        }
+        if o + 1 < octaves && step % 2 == 0 && freqs[low - 1] <= sr / 5.0 {
+            sound = halved(sound)
+            step /= 2
+            sr /= 2.0
+            gain *= 2.0f64.sqrt()
+        }
+    }
+    out.data.truncate(pitches * count)
+    out
+}
+
+/// How far the song is tuned from A 440, in bins of `per_octave` to an octave: -0.5 to 0.5.
+pub fn tuning_of(y: Vec<f64>, sr: f64, per_octave: u64) -> f64 {
+    let size: u64 = 2048
+    let window = hann(size)
+    let frames = Frames.new(size)
+    let count = 1 + y.len() / 512
+    let pitches: Vec<f64> = []
+    let sizes: Vec<f64> = []
+    let i: u64 = 0
+    let two: Vec<Vec<f64>> = [Vec.filled<f64>(size / 2 + 1, 0.0), Vec.filled<f64>(size / 2 + 1, 0.0)]
+    while i < count {
+        frames.load(y, window, (i * 512).to_i64() - 1024, ((i + 1) * 512).to_i64() - 1024)
+        for k in 0..=size / 2 {
+            let b = frames.bin(k)
+            two[0][k] = (b.ar * b.ar + b.ai * b.ai).sqrt()
+            two[1][k] = (b.br * b.br + b.bi * b.bi).sqrt()
+        }
+        for h in 0..std.num.min(2, count - i) {
+            let top = largest(two[h])
+            for k in 1..size / 2 {
+                let f = k.to_f64() * sr / size.to_f64()
+                let x = two[h][k]
+                if f < 150.0 || f >= 4000.0 || x <= two[h][k - 1] || x < two[h][k + 1] || x <= 0.1 * top { continue }
+                let a = two[h][k + 1] + two[h][k - 1] - 2.0 * x
+                let b = 0.5 * (two[h][k + 1] - two[h][k - 1])
+                let shift = if b.abs() < a.abs() { -b / a } else { 0.0 }
+                pitches.push((k.to_f64() + shift) * sr / size.to_f64())
+                sizes.push(x + 0.5 * b * shift)
+            }
+        }
+        i += 2
+    }
+    if pitches.is_empty() { return 0.0 }
+    let least = percentile(sizes, 50.0)
+    let votes = Vec.filled<u64>(100, 0)
+    for i in 0..pitches.len() { if sizes[i] >= least {
+        let x = per_octave.to_f64() * (pitches[i] / 27.5).log2()
+        let rest = x - x.floor()
+        if rest >= 0.5 { rest -= 1.0 }
+        votes[std.num.min(99, ((rest + 0.5) * 100.0).to_u64())] += 1
+    } }
+    let best: u64 = 0
+    for i in 1..100 { if votes[i] > votes[best] { best = i } }
+    best.to_f64() / 100.0 - 0.5
+}
+
+/// The twelve notes' levels every `hop` samples, the loudest at 1.
+pub fn chroma(y: Vec<f64>, sr: f64, hop: u64) -> Table {
+    let low = 440.0 * 2.0f64.pow(-45.0 / 12.0) * 2.0f64.pow(tuning_of(y, sr, 36) / 36.0) // C1 as the song is tuned
+    let c = pitch_levels(y, sr, hop, low, 252, 36)
+    let out = Table { width: 12, data: Vec.filled<f64>(12 * c.rows(), 0.0) }
+    for i in 0..c.rows() {
+        for b in 0..252 { out.data[12 * i + (b + 1) / 3 % 12] += c.data[252 * i + b] }
+        unit_peak(mut out, i)
+    }
+    out
+}
+
+/// Scales a row so its largest is 1.
+priv fn unit_peak(mut t: Table, row: u64) {
+    let top = 0.0
+    for j in 0..t.width { top = std.f64.max(top, t.data[t.width * row + j].abs()) }
+    if top > 1.2e-38 { for j in 0..t.width { t.data[t.width * row + j] /= top } }
+}
+
+/// The shape of the sound's spectrum every `hop` samples (13 cepstral numbers), the largest at 1 or -1.
+pub fn timbre(y: Vec<f64>, sr: f64, hop: u64) -> Table {
+    let mel = mel_db(y, sr, 2048, hop, sr / 2.0)
+    let waves: Vec<f64> = []
+    for q in 0..13 { for m in 0..128 {
+        waves.push((std.f64.PI * q.to_f64() * (2 * m + 1).to_f64() / 256.0).cos() * std.f64.sqrt((if q == 0 { 1.0f64 } else { 2.0 }) / 128.0))
+    } }
+    let out = Table { width: 13, data: Vec.filled<f64>(13 * mel.rows(), 0.0) }
+    for i in 0..mel.rows() {
+        for q in 0..13 {
+            let sum = 0.0
+            for m in 0..128 { sum += waves[128 * q + m] * mel.data[128 * i + m] }
+            out.data[13 * i + q] = sum
+        }
+        unit_peak(mut out, i)
+    }
+    out
+}
+
+/// How much a stretch and the next one differ, more for long ones.
+priv fn apart(a: u64, centers: Vec<Vec<f64>>, sizes: Vec<f64>) -> f64 {
+    let sum = 0.0
+    for j in 0..centers[a].len() {
+        let d = centers[a][j] - centers[a + 1][j]
+        sum += d * d
+    }
+    sum * sizes[a] * sizes[a + 1] / (sizes[a] + sizes[a + 1])
+}
+
+/// Where the song changes: `k` stretches of alike columns, by merging neighbors that differ least (Ward).
+pub fn stretches(columns: Vec<Vec<f64>>, k: u64) -> Vec<u64> {
+    let starts: Vec<u64> = []
+    let sizes: Vec<f64> = []
+    let centers = columns.clone()
+    for i in 0..columns.len() {
+        starts.push(i)
+        sizes.push(1.0)
+    }
+    let gaps: Vec<f64> = []
+    for i in 0..columns.len() - 1 { gaps.push(apart(i, centers, sizes)) }
+    while starts.len() > k {
+        let at: u64 = 0
+        for i in 1..gaps.len() { if gaps[i] < gaps[at] { at = i } }
+        let whole = sizes[at] + sizes[at + 1]
+        for j in 0..centers[at].len() { centers[at][j] = (centers[at][j] * sizes[at] + centers[at + 1][j] * sizes[at + 1]) / whole }
+        sizes[at] = whole
+        let _ = try sizes.remove(at + 1)
+        let _ = try centers.remove(at + 1)
+        let _ = try starts.remove(at + 1)
+        let _ = try gaps.remove(at)
+        if at > 0 { gaps[at - 1] = apart(at - 1, centers, sizes) }
+        if at < gaps.len() { gaps[at] = apart(at, centers, sizes) }
+    }
+    starts
+}
