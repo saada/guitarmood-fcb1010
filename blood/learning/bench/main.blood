@@ -29,7 +29,7 @@ fn fix() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.s
 
 /// Something to do once `scored` passes are in and the player is past `past` in the song.
 @derive(std.Json)
-struct Step { scored: u64, past: f64, speeds: Vec<f64> = [] }
+struct Step { scored: u64, past: f64, speeds: Vec<f64> = [], presses: Vec<str> = [] }
 
 @derive(std.Json)
 struct Played { wav: str, speed: f64, at: str }
@@ -41,6 +41,22 @@ fn case() -> (Case, learning.practicing.Rig) needs { std.sys.Env, std.sys.Fs } f
     let c = std.json.decode<Case>(std.sys.Fs.read_text(std.os.args()[1])?)?
     let out = learning.player.Output { args: c.args.clone(), env: c.env.clone() }
     (c.clone(), learning.practicing.Rig { section: c.section.clone(), guitar: c.guitar.clone(), scorer: c.scorer.clone(), out, socket: c.socket.clone() })
+}
+
+/// "click on", "trainer off", "loop 0-1", "loop" or "drill", as practice.py's `press` has them.
+fn press(words: str) -> learning.practicing.Press {
+    let w = words.split(" ")
+    let arg = if w.len() > 1 { w[1].clone() } else { "" }
+    match w[0] {
+        "click" => .Click(arg),
+        "trainer" => .Trainer(arg == "on"),
+        "drill" => .Drill,
+        _ => {
+            let ends = arg.split("-")
+            if ends.len() < 2 { return .Loop(.None) }
+            .Loop(.Some(learning.progress.LoopBars { first: std.num.parse_i64(ends[0]) ?? 0, last: std.num.parse_i64(ends[1]) ?? 0 }))
+        },
+    }
 }
 
 fn practice() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, learning.sections.SectionError, learning.mpv.NoPlayer } {
@@ -55,6 +71,10 @@ fn practice() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std
         if k < s.speeds.len() {
             k += 1
             return .Speed(s.speeds[k - 1])
+        }
+        if k < s.speeds.len() + s.presses.len() {
+            k += 1
+            return .Press(press(s.presses[k - 1 - s.speeds.len()]))
         }
         i += 1
         k = 0
