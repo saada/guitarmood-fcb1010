@@ -216,7 +216,11 @@ priv fn phaser(mut m: Mod, mut x: [f32]) {
         let k = pair(go(mut a).to_f32(), go(mut b).to_f32())
         let d = std.simd.f32x2.splat(go(mut dry).to_f32())
         let g = std.simd.f32x2.splat(go(mut wet).to_f32())
-        let v = y + fb * pair(soft(last.lane(0), 2.0), soft(last.lane(1), 2.0))
+        // `soft(last, 2)`, both sides at once
+        let u = std.simd.f32x2.clamp(last / std.simd.f32x2.splat(2.0), -3.0, 3.0)
+        let uu = u * u
+        let top = std.simd.f32x2.splat(2.0) * u * (std.simd.f32x2.splat(27.0) + uu)
+        let v = y + fb * (top / (std.simd.f32x2.splat(27.0) + std.simd.f32x2.splat(9.0) * uu))
         v = allpass(v, k, mut z0)
         v = allpass(v, k, mut z1)
         v = allpass(v, k, mut z2)
