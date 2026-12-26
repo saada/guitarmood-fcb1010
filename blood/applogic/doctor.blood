@@ -462,3 +462,30 @@ priv fn exited(line: str, low: str) -> Option<str> {
     let status = word_at(line, comma + 9)
     if status == "" { .None } else { .Some("the rig exited (${sixty(status)})") }
 }
+
+/// The guitar input in PipeWire's mixer, from `pw-dump`: the capture whose description this is. The volume is its loudest channel's,
+/// 0 to 1.
+pub fn capture_state(dump: str, description: str) -> Capture {
+    let j = presets.Json.new()
+    let .Some(root) = (try j.parse(dump)).ok() else { return Capture {} }
+    for o in j.kids(root) {
+        let .Some(info) = j.get(o, "info") else { continue }
+        let .Some(p) = j.get(info, "props") else { continue }
+        if j.text(o, "type") != "PipeWire:Interface:Node" || j.text(p, "node.description") != description || j.text(p, "media.class") != "Audio/Source" { continue }
+        let out = Capture { found: true, id: if j.get(o, "id") is .Some(x) && j.is_num(x) { .Some(j.n(x).f().to_i64()) } else { .None } }
+        if j.get(info, "params") is .Some(params) {
+            for props in presets.chain_of(j, params, "Props") {
+                if j.has(props, "mute") { out.muted = j.truthy(props, "mute") }
+                let loudest: Option<f64> = .None
+                for v in presets.chain_of(j, props, "channelVolumes") {
+                    let x = j.n(v).f()
+                    if loudest.is_none() || x > (loudest ?? 0.0) { loudest = .Some(x) }
+                }
+                if loudest.is_none() && j.has(props, "volume") { loudest = .Some(j.number(props, "volume", .I(0)).f()) }
+                if loudest.is_some() { out.volume = loudest }
+            }
+        }
+        return out
+    }
+    Capture {}
+}

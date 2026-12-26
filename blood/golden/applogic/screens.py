@@ -224,6 +224,21 @@ def gig_runs(r):
             elif op == "track":
                 k = r.choice((-1, 0, 1, 2))
                 step(op, lambda: (g.chooseTrack(k), app().processEvents()), n=k, laid=laid if g._picker else None)
+        if run == 0:  # a second file, a track, a song chosen, while the first file is still read
+            held = []
+            gig_bridge.threading.Thread = lambda target, **k: types.SimpleNamespace(start=lambda: held.append(target))
+            answer = {"title": "Slow file", "tracks": [{"index": 0, "name": "A", "notes": 5}, {"index": 3, "name": "B", "notes": 9}], "pick": 0}
+            g.tab_tool = lambda *a: LOG.append(" ".join(str(x) for x in a)) or answer
+            step("quit", g.quit)
+            step("select", lambda: g.select("beta"), key="beta")
+            step("import", lambda: g.importTab("/tmp/one.gp"), key="/tmp/one.gp", held=True)
+            for op, fn, key in (("import", lambda: g.importTab("/tmp/two.gp5"), "/tmp/two.gp5"), ("badfile", lambda: g.importTab("/tmp/notes.txt"), "/tmp/notes.txt")):
+                step(op, fn, key=key, held=True)
+            step("track", lambda: g.chooseTrack(0), n=0, held=True)
+            step("read", lambda: held.pop(0)(), key="/tmp/one.gp", tabs=answer)
+            step("track", lambda: g.chooseTrack(3), n=3, held=True)
+            step("import", lambda: g.importTab("/tmp/two.gp5"), key="/tmp/two.gp5", held=True)
+            gig_bridge.threading.Thread = Now
         out.append({"level": level, "speed": speed, "steps": steps})
     return {"songs": SONGS, "runs": out}
 
