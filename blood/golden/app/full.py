@@ -63,7 +63,7 @@ def world(c):
             sections[key] = s
             (shorts / f"sections/{key}.json").write_text(json.dumps(s | {"id": key}, indent=1))
             beats = [round(0.5 * k, 3) for k in range(96)]
-            of = f"{s['record']}|{s['cue']:.3f}|{s['end']:.3f}|"{2}"  # learning/grid.blood's name for it
+            of = f"{s['record']}|{s['cue']:.3f}|{s['end']:.3f}|2"  # learning/grid.blood's name for it
             f = shorts / "grids" / f"{hashlib.sha1(of.encode()).hexdigest()[:16]}.json"
             f.parent.mkdir(exist_ok=True)
             f.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": first, "steady": True}))
