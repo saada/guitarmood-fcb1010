@@ -96,8 +96,35 @@ priv fn sounds_like(mut t: Tally, got: Vec<f64>, want: Some_, within: f64, what:
     check(mut t, (energy / want.energy - 1.0).abs() < 1e-3, "$what: energy $energy, not ${want.energy}")?
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let g = std.json.decode<Golden>(std.sys.Fs.read_text(std.os.args()[0])?)?
+/// For check_studio.py: three passes with one scorer, PROGRAM.
+priv fn passes(program: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let s = listen.Scorer.new([program.clone()])
+    let all = ""
+    for _ in 0..3 {
+        let said = ""
+        try { said = "${s.score(listen.Pass { di: "di.wav", section: listen.Section { cue: 0.0, end: 1.0 }, speed: 1.0 })?.score}" } catch {
+            tabs.Error.NotATab(w) => { said = w.clone() },
+            _ => { said = "it failed" },
+        }
+        all.push("$said\n")
+    }
+    s.close()
+    all.push(if s.running() { "still running\n" } else { "closed\n" })
+    s.finish()
+    std.sys.Stdio.write_out(all)?
+}
+
+pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let args = std.os.args()
+    if args.len() == 2 && args[0] == "scorer" {
+        passes(args[1])?
+        return 0
+    }
+    if args.len() == 1 && args[0] == "wake" {
+        listen.wake(listen.studio())?
+        return 0
+    }
+    let g = std.json.decode<Golden>(std.sys.Fs.read_text(args[0])?)?
     let t = Tally {}
     for c in g.hits { sounds_like(mut t, listen.hit(c.sound, c.accent, c.rate), c.want, 1e-9, "${c.sound} at ${c.rate}")? }
     let mix: Vec<f64> = []

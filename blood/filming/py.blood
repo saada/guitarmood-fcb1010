@@ -339,13 +339,20 @@ priv fn read_val(c: std.json.Cursor) -> Val fails { std.json.Bad } {
 /// `json.dumps(v, indent=1)`, which writes everything outside ASCII as `\u` escapes.
 pub fn pretty(v: Val) -> str {
     let out = ""
-    push_pretty(mut out, v, 1)
+    push_pretty(mut out, v, 1, true)
     out
 }
 
-priv fn push_ascii(mut out: str, s: str) {
+/// `json.dumps(v, indent=1, ensure_ascii=False)`
+pub fn pretty_plain(v: Val) -> str {
+    let out = ""
+    push_pretty(mut out, v, 1, false)
+    out
+}
+
+priv fn push_text(mut out: str, s: str, ascii: bool) {
     let b = std.bytes.Bytes.new()
-    std.json.push_str_with(mut b, s, std.json.PutStrOptions { escape_non_ascii: true })
+    std.json.push_str_with(mut b, s, std.json.PutStrOptions { escape_non_ascii: ascii })
     out.push(b.to_str() ?? "")
 }
 
@@ -354,9 +361,9 @@ priv fn new_line(mut out: str, depth: u64) {
     for _ in 0..depth { out.push(" ") }
 }
 
-priv fn push_pretty(mut out: str, v: Val, depth: u64) {
+priv fn push_pretty(mut out: str, v: Val, depth: u64, ascii: bool) {
     match v {
-        .Str(s) => push_ascii(mut out, s),
+        .Str(s) => push_text(mut out, s, ascii),
         .List(xs) => {
             if xs.is_empty() {
                 out.push("[]")
@@ -366,7 +373,7 @@ priv fn push_pretty(mut out: str, v: Val, depth: u64) {
             for i in 0..xs.len() {
                 if i > 0 { out.push(",") }
                 new_line(mut out, depth)
-                push_pretty(mut out, xs[i], depth + 1)
+                push_pretty(mut out, xs[i], depth + 1, ascii)
             }
             new_line(mut out, depth - 1)
             out.push("]")
@@ -380,9 +387,9 @@ priv fn push_pretty(mut out: str, v: Val, depth: u64) {
             for i in 0..ps.len() {
                 if i > 0 { out.push(",") }
                 new_line(mut out, depth)
-                push_ascii(mut out, ps[i].key)
+                push_text(mut out, ps[i].key, ascii)
                 out.push(": ")
-                push_pretty(mut out, ps[i].val, depth + 1)
+                push_pretty(mut out, ps[i].val, depth + 1, ascii)
             }
             new_line(mut out, depth - 1)
             out.push("}")

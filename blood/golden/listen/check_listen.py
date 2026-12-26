@@ -2,7 +2,7 @@
 compares what they say. Needs ffmpeg (with soxr) and librosa.
 
     blood build --release listen.cli.main -o LISTEN_BINARY
-    PYTHONPATH=<repo> python check_listen.py LISTEN_BINARY SCRATCH_FOLDER
+    PYTHONPATH=<repo> python check_listen.py LISTEN_BINARY NEW_FOLDER
 
 Tolerances, set before the first run (librosa works in 32-bit floats and through soxr, we don't):
   a pass     score within 1 point, latency within 1 ms, 98 % of the expected notes at the same time (5.9 ms, a frame),
@@ -133,7 +133,6 @@ def compare_pass(name, a, b):
 
 def main():
     binary, root = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
-    shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
     notes = song(root)
 
@@ -222,7 +221,7 @@ def main():
     work.mkdir()
     live = root / "live"
     live.touch()
-    (fake / "pgrep").write_text(f"#!/bin/sh\ntest -e {live}\n")
+    (fake / "pgrep").write_text(f"#!/bin/sh\ntest -e {live} && echo '7 rigd run config.json'\n")
     (fake / "uv").write_text("""#!/bin/sh
 printf ' 25%%|##  | 11.7/46.8 [00:10<00:30]' >&2
 for i in 1 2 3 4 5 6; do sleep 0.5; echo $i >> "$COUNT"; done

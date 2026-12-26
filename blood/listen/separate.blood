@@ -1,22 +1,16 @@
-/// Takes a song apart into its six stems. Demucs stays an outside program: this starts it, freezes it while the rig is
-/// live, follows how far it is and says where its stems are, like `studio.py demucs`.
+/// Long outside programs, followed while they work, and Demucs, which takes a song apart into its six stems. Demucs stays an
+/// outside program: this starts it, freezes it while the rig is live, follows how far it is and says where its stems are,
+/// like `studio.py demucs`.
 namespace listen
 
-pub const STEMS: [str; 6] = ["drums", "bass", "other", "vocals", "guitar", "piano"]
 const POLL_NS: u64 = 2_000_000_000
+
+pub fn stems() -> Vec<str> { ["drums", "bass", "other", "vocals", "guitar", "piano"] }
 
 priv fn demucs(record: str, work: str) -> Vec<str> {
     ["nice", "-n", "19", "ionice", "-c3", "uv", "run", "--quiet", "--python", "3.12", "--with", "torch==2.5.1", "--with", "torchaudio==2.5.1",
         "--with", "demucs", "--with", "numpy<2", "--extra-index-url", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match",
         "-m", "demucs", "-n", "htdemucs_6s", "--float32", "--clip-mode", "none", "-o", work.clone(), record.clone()]
-}
-
-/// Whether the rig is running, and so may be being played.
-pub fn rig_live() -> bool needs { std.sys.Process } {
-    let cmd = std.sys.command("pgrep")
-    std.sys.arg(mut cmd, "-x")
-    std.sys.arg(mut cmd, "qtractor|rigd")
-    if (try std.sys.run_bytes(cmd, 1_000_000)).ok() is .Some(r) { r.status is .Code(0) } else { false }
 }
 
 /// How far Demucs is, 0 to 0.99, from the last "12.3/45.6 [" it printed.
@@ -45,10 +39,13 @@ priv fn signal(group: u32, sig: str) needs { std.sys.Process } {
     let _ = try std.sys.run_bytes(cmd, 1_000_000)
 }
 
-/// Runs Demucs on a record into `work`; each stem is then `work/htdemucs_6s/<record's name>/<stem>.wav`, in that folder.
-/// `tick` hears how far it is and whether it is paused, and stops the job by answering false.
-pub fn separate(record: str, work: str, tick: (f64, bool) -> bool) -> str needs { std.sys.Host } fails { tabs.Error, std.sys.IoError } {
-    let argv = demucs(record, work)
+/// How a followed program ended: its exit code, and what it printed (the last of it on stderr).
+pub struct Ended { code: Option<u8>, out: str, err: str, stopped: bool }
+
+/// Runs a long program in a group of its own. Every two seconds `tick` hears what it has printed (stdout, stderr) and
+/// whether it is frozen, and stops it, and all it started, by answering false. With `freeze` it stands still while the rig
+/// is live.
+pub fn follow(argv: Vec<str>, freeze: bool, tick: (str, str, bool) -> bool) -> Ended needs { std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let cmd = std.sys.command(argv[0])
     for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i].clone()) }
     let how = std.sys.SpawnOptions.piped()
@@ -58,21 +55,23 @@ pub fn separate(record: str, work: str, tick: (f64, bool) -> bool) -> str needs 
     let group = child.pid()
     let paused = false
     let stopped = false
-    let log = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
     let exit: Option<std.sys.Exit> = .None
+    let next = std.sys.Clock.now() + POLL_NS
     while exit is .None {
-        // its progress is on stderr; both pipes are emptied so it never waits for us
-        let _ = try child.read_stderr_within(mut log, POLL_NS / 4)
-        let quiet = std.bytes.Bytes.new()
-        let _ = try child.read_stdout_within(mut quiet, 1_000_000)
+        // both pipes are emptied, so it never waits for us
+        let _ = try child.read_stderr_within(mut err, POLL_NS / 10)
+        let _ = try child.read_stdout_within(mut out, 1_000_000)
         exit = (try child.wait_within(1_000_000)).ok() ?? .None
-        if !(exit is .None) { break }
-        let live = rig_live()
+        if !(exit is .None) || std.sys.Clock.now() < next { continue }
+        next = std.sys.Clock.now() + POLL_NS
+        let live = freeze && quiet.live()
         if live != paused {
             signal(group, if live { "STOP" } else { "CONT" })
             paused = live
         }
-        if !tick(demucs_fraction(tail(log)), paused) {
+        if !tick(tail(out), tail(err), paused) {
             stopped = true
             signal(group, "CONT")
             signal(group, "TERM")
@@ -81,21 +80,24 @@ pub fn separate(record: str, work: str, tick: (f64, bool) -> bool) -> str needs 
     }
     if stopped {
         child.abort()
-        fail tabs.Error.NotATab("stopped")
+        return Ended { code: .None, out: "", err: "", stopped }
     }
-    let _ = try child.read_stderr_within(mut log, 1_000_000)
+    for _ in 0..1000 { if ((try child.read_stderr_within(mut err, 1_000_000)).ok() ?? 0) == 0 { break } }
+    for _ in 0..1000 { if ((try child.read_stdout_within(mut out, 1_000_000)).ok() ?? 0) == 0 { break } }
     let _ = child.wait()?
-    let words = tail(log)
-    let folder = "$work/htdemucs_6s/${stem_name(record)}"
-    if !(exit is .Some(.Code(0))) {
-        let last = ""
-        for l in words.split("\n") { if !tabs.trimmed(l).is_empty() { last = tabs.trimmed(l) } }
-        fail tabs.Error.NotATab("Demucs failed: $last")
-    }
-    let missing = ""
-    for s in STEMS { if !std.sys.Fs.exists("$folder/$s.wav")? { missing.push("${if missing.is_empty() { "" } else { ", " }}$s") } }
-    if !missing.is_empty() { fail tabs.Error.NotATab("Demucs left no $missing stem") }
-    folder
+    Ended { code: if exit is .Some(.Code(c)) { .Some(c) } else { .None }, out: std.sys.decode_utf8_lossy(out.into_vec()), err: tail(err), stopped }
+}
+
+/// The last line a program printed.
+pub fn last_said(told: str) -> str { filming.py.last_line(told.trim_end()) }
+
+/// Runs Demucs on a record into `work`, and says in which folder its stems (<stem>.wav) are. `tick` hears how far it is and
+/// whether it is paused, and stops the job by answering false.
+pub fn separate(record: str, work: str, tick: (f64, bool) -> bool) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { tabs.Error, std.sys.IoError } {
+    let e = follow(demucs(record, work), true, { _, err, paused => tick(demucs_fraction(err), paused) })?
+    if e.stopped { fail tabs.Error.NotATab("stopped") }
+    if e.code != .Some(0) { fail tabs.Error.NotATab("Demucs failed (${if e.code is .Some(c) { "$c" } else { "killed" }}): ${last_said(e.err)}") }
+    "$work/htdemucs_6s/${stem_name(record)}"
 }
 
 /// The last of what was printed.

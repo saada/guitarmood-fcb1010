@@ -8,6 +8,7 @@ Everything here is made up. No command runs: subprocess is replaced by a recorde
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1271,6 +1272,84 @@ def make_film_screen():
     del app
 
 
+def make_youtube():
+    """youtube.py against a made-up YouTube: words, bodies, order, retries, refusals, youtube.json. No sign-in, no network."""
+    import youtube
+    import youtube_fake as fake
+    long, tag = "é" * 101, {"title": "Night Song", "artist": "Nobody - Topic"}
+    sections = [{"name": "Night Song solo, part 1", "id": "n1"}, {"name": " night song ", "id": "n2"}, {"name": "The bit", "part": "Outro", "guitarist": "Al Örn", "id": 3}, {"name": "x", "part": "", "guitarist": None}, {"name": "x", "artist": "Dream Theater", "song": "Nothing"},
+                {"name": "x", "artist": "Dream Theater", "song": "Nothing", "guitarist": ""}, {"name": "y", "song": "a <b>"}, {"name": long}, {"name": "Night Song – ünison: ", "artist": "Guitar"}]
+    tagses = [tag, {"TITLE": " Night Song ", "Album_Artist": "Some–Topic"}, {"title": "Only"}, {"artist": "Only"}, {}, {"title": "İzmir", "artist": "Topic"}]
+    edits = [{}, {"title": " Mine "}, {"title": long}, {"title": "", "tags": "a, b ,,c d"}, {"title": "T", "description": "<", "tags": "a,b"}, {"description": "x" * 5001}, {"tags": ["one", " two words ", ""]}, {"title": None, "tags": None}, {"tags": ",".join(["w" * 50] * 10)}, {"tags": ["w y" + "z" * 100] * 5, "title": "it's"}, {"tags": ",".join(["w" * 49] * 10)}]
+
+    def meta_or(f):
+        try:
+            return f()
+        except youtube.YouTubeError as e:
+            return str(e)
+    for sec in sections:
+        for t in tagses:
+            case("yt.metadata", {"section": sec, "tags": t}, json.loads(json.dumps(meta_or(lambda: youtube.metadata(sec, t)))))  # noqa: B023
+    real = youtube.load_take, youtube.record_tags, youtube.duration, youtube._media, youtube.time, youtube.datetime
+    d = Path(ROOT) / "yt" / "n1" / "1"
+    try:
+        youtube.load_take = lambda _d: (Path("/nowhere"), {"section": cur["section"]})
+        youtube.record_tags = lambda _p: cur["tags"]
+        load_edits = youtube.load_edits
+        youtube.load_edits = lambda _d: cur["edits"]
+        for sec in (sections[0], sections[6]):
+            for t in tagses[:3]:
+                for e in edits:
+                    cur = {"section": sec, "tags": t, "edits": e}
+                    case("yt.fill", cur, list(youtube.fill("x")))
+        youtube.load_take, youtube.load_edits = real[0], load_edits
+        busy, quota = fake.refused(503, "backendError"), fake.refused(403, "quotaExceeded", "The request cannot be completed")
+        take = {"take": 3, "section": sections[0], "dropped": [], "keeper": True}
+        two = [[200, {"items": [{"id": "PL7", "snippet": {"title": "Other"}}], "nextPageToken": "p&2 é"}], [200, {"items": [{"id": "PL9", "snippet": {"title": "Nobody playthroughs"}}]}]]
+        waits = [[200, {"items": []}], [200, {"items": [{"processingDetails": {"processingStatus": "processing"}}]}], [200, {"items": [{"status": {"uploadStatus": "processed"}}]}]]
+        done = {"video_id": "VID0", "url": "https://youtube.com/shorts/VID0", "privacy": "private", "title": "T é", "playlist": "Nobody playthroughs", "playlist_id": None, "comment_id": None, "playlist_error": "503 backendError", "dropped": ["neck"]}
+        up = lambda *steps, **more: {"script": {"upload": list(steps), **more}}  # noqa: E731
+        runs = [{}, {"send": False}, up(busy), up("go", busy, "go", "drop", "go", "half", "lost"), up("drop", "go", "lost", "go", "lost"), up(*[busy] * 8), up(*[busy] * 9), up(*["drop"] * 9), up("go", *[busy] * 8, "go", *[busy] * 8), up(quota), up("go", quota), up("go", fake.refused(400, "", "bad é")), up(fake.refused(400, "", "ECHO")), up(**{"commentThreads.insert": [fake.refused(400, "", "no: ECHO")]}),
+                up(**{"playlists.list": two}), up(**{"playlists.insert": [quota]}), up(**{"playlistItems.insert": [quota]}), up(**{"commentThreads.insert": [fake.refused(403, "commentsDisabled")]}), up(**{"thumbnails.set": [fake.refused(403, "forbidden")]}), up(**{"thumbnails.set": [quota, busy]}), up(**{"thumbnails.set": [busy]}),
+                up(**{"videos.list": waits}), up(**{"videos.list": [[200, {"items": [{"processingDetails": {"processingStatus": "failed"}}]}]]}), up(**{"videos.list": [[200, {"items": []}]]}), up(privacy="public"), {"thumb": False}, {"video": False}, {"seconds": 60.04}, {"seconds": 74.96}, {"seconds": None, "send": False},
+                {"edits": {"title": "Mine é", "tags": "a, b"}}, {"edits": {"title": "<"}}, {"tags": {}}, {"before": done}, {"before": done, "again": True}, {"before": done, "send": False}, {"take": None}, {"take": {"take": 1}}, {"take": {**take, "dropped": ["neck", "wide"]}}, {"take": {"section": {"name": "Night Song"}}},
+                {"finish": True, "before": done}, {"finish": True, "before": {**done, "playlist_item_id": "x", "comment_id": "y", "thumbnail": "set"}}, {"finish": True, "before": {**done, "comment_id": "y", "thumbnail": "not set"}, **up(**{"playlists.list": [quota]})}, {"finish": True}]
+        for r in runs:
+            c = {"send": True, "again": False, "finish": False, "thumb": True, "video": True, "seconds": 30.5, "tags": tag, "take": take, "edits": None, "before": None, "script": {}, **r}
+            shutil.rmtree(Path(ROOT) / "yt", ignore_errors=True)
+            d.mkdir(parents=True)
+            for name, v in (("take.json", c["take"]), ("upload.json", c["edits"]), ("youtube.json", c["before"])):
+                if v is not None:
+                    (d / name).write_text(json.dumps(v, ensure_ascii=False, separators=(",", ":")))
+            if c["video"]:
+                (d / "short.mp4").write_bytes(bytes(k % 251 for k in range(2500)))
+            if c["thumb"]:
+                (d / "thumb.jpg").write_bytes(b"made-up picture")
+            yt, told, clock = fake.Fake(json.loads(json.dumps(c["script"])), 1000), [], [0.0]
+
+            def wait(s):
+                told.append(["wait", float(s)])
+                clock[0] += s
+            youtube.record_tags = lambda _p: c["tags"]  # noqa: B023
+            youtube.duration = lambda _p: c["seconds"]  # noqa: B023
+            youtube._media = lambda path, mimetype, resumable=True: path
+            youtube.time = SimpleNamespace(monotonic=lambda: clock[0])
+            youtube.datetime = SimpleNamespace(now=lambda _tz: SimpleNamespace(isoformat=lambda timespec: "2026-12-26T00:00:00+00:00"))
+            kw = {"progress": lambda s, f: told.append(["stage", s, f]), "youtube": yt, "send": lambda a, b: told.append(["note", a, b]), "sleep": wait}
+            try:
+                out = youtube.finish(d, **kw) if c["finish"] else youtube.publish(d, dry_run=not c["send"], again=c["again"], **kw)
+            except youtube.YouTubeError as e:
+                out = str(e)
+            except Exception as e:  # noqa: BLE001 - what the app shows of it
+                out = "connection lost" if isinstance(e, OSError) else youtube._reason(e)
+            f = d / "youtube.json"
+            case("yt.publish", c, {"out": out, "told": told, "log": yt.s.log, "file": f.read_text() if f.exists() else ""})
+    finally:
+        youtube.load_take, youtube.record_tags, youtube.duration, youtube._media, youtube.time, youtube.datetime = real
+        youtube.load_edits = load_edits
+        shutil.rmtree(Path(ROOT) / "yt", ignore_errors=True)
+
+
 def make_desk():
     """The TAKES screen: random presses on today's bridge, its files and programs answered from a script."""
     import shutil as sh
@@ -1383,16 +1462,16 @@ def build():
     make_angles()
     subprocess.run = old
     make_render()
-    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk", "make_screens", "make_film_screen", "make_odd"):
+    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk", "make_screens", "make_film_screen", "make_youtube"):
         if name in globals():
-            if name in ("make_reach", "make_media", "make_desk", "make_screens", "make_film_screen"):
+            if name in ("make_reach", "make_media", "make_desk", "make_screens", "make_film_screen", "make_youtube"):
                 SPLIT.append(len(CASES))
             globals()[name]()
 
 
 if __name__ == "__main__":
     build()
-    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:SPLIT[2]], "screens.jsonl": CASES[SPLIT[2]:SPLIT[3]], "desk.jsonl": CASES[SPLIT[3]:SPLIT[4]], "film.jsonl": CASES[SPLIT[4]:]}
+    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:SPLIT[2]], "screens.jsonl": CASES[SPLIT[2]:SPLIT[3]], "desk.jsonl": CASES[SPLIT[3]:SPLIT[4]], "film.jsonl": CASES[SPLIT[4]:SPLIT[5]], "youtube.jsonl": CASES[SPLIT[5]:]}
     if "--check" in sys.argv:
         same = all((HERE / f).read_text() == "\n".join(c) + "\n" for f, c in half.items())
         print("the cases match the Python" if same else "the cases differ from the Python")

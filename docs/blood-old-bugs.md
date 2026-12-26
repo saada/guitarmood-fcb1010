@@ -46,10 +46,6 @@ The port matches the old behavior unless an entry says otherwise.
 
 Each is matched on purpose or fixed in both, so old and new can be compared.
 
-| Where | What happens | What's right |
-|---|---|---|
-| `tabs.py` through PyGuitarPro 0.11 (`getTiedNoteValue`), GP3 to GP5 | A tied note can get the wrong fret. The library finds the beat it is reading by value, not by place, so an earlier beat of the bar that looks the same hides what came after it. Open string, held, fret 5, held (quarters on string 1) reads as 0, 0, 5, **0** | The tie holds the note before it: 0, 0, 5, **5**. The drawn tab shows the wrong fret; attacks merge ties, so timing and judging don't change. Made-up file: `blood/golden/tabs/files/ties.gp5` |
-| `tabs.py` `read_gpif`, .gp and .gpx | A track that names no capo gets the capo of the last track before it that named one (`locals().get("capo", 0)`), which moves all its pitches | No capo named is capo 0 |
 | Where | What happens | What's right | Now |
 |---|---|---|---|
 | `tabs.py` through PyGuitarPro 0.11 (`getTiedNoteValue`), GP3 to GP5 | A tied note can get the wrong fret. The library finds the beat it is reading by value, not by place, so an earlier beat of the bar that looks the same hides what came after it. Open string, held, fret 5, held (quarters on string 1) reads as 0, 0, 5, **0** | The tie holds the note before it: 0, 0, 5, **5**. The drawn tab shows the wrong fret; attacks merge ties, so timing and judging don't change. Made-up file: `blood/golden/tabs/files/ties.gp5` | Fixed in Blood, and in `tabs.py` by PR #147. `blood/golden/tabs` is made with that fix |
@@ -65,3 +61,18 @@ Each is matched on purpose or fixed in both, so old and new can be compared.
   100 threads.
 - `HEAD /api/events` opens the stream, though a HEAD has no body. The Blood server does the same.
 - A Take whose file is gone ends the connection with no answer. The Blood server does the same.
+
+
+The port copies the old behavior unless a line here says otherwise. The old code is left as it is.
+
+- `pipeline.title_from` (PIPELINE's card titles) raises `IndexError` when a Section's name is only a word whose lowercase is
+  longer than itself, like "İzmir": it cuts the name at an index counted in the lowercase copy.
+- `youtube.fill`: when `upload.json` holds its tags as a list and YouTube's limits refuse the edits, the SHORT preview shows
+  the list as Python prints it (`['one'`, `'two']`), because it splits `str(list)` at the commas. The port matches it.
+- `youtube.publish` raises on a `youtube.json` that isn't JSON. The port refuses instead, names the file, and says a Short may
+  be up already, so a broken file never leads to a second upload.
+
+## `studio.py`
+
+- `rig_live` counts every rigd, so Demucs also stood still for an offline render, a bench or a `--silent` test copy. The Blood worker
+  uses the shared rule in `blood/quiet`: only a host the owner plays through.

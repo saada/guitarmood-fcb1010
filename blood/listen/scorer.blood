@@ -1,0 +1,82 @@
+/// The scorer kept running between passes, as `practice_coach.ScoreWorker` keeps coach_worker.py: started by the first pass, as quiet
+/// background work, asleep between passes, started once more if it died, and closed after three minutes without one.
+namespace listen
+
+const IDLE_NS: u64 = 180_000_000_000
+const ANSWER_NS: u64 = 120_000_000_000
+
+/// A command as background analysis: when nothing else wants the processor.
+pub fn background(argv: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["chrt", "-i", "0", "nice", "-n", "19"]
+    for a in argv { out.push(a.clone()) }
+    out
+}
+
+pub struct Scorer { priv argv: Vec<str>, priv child: Vec<std.sys.IoChild>, priv used: u64 }
+
+@derive(std.Json)
+struct Scored { ok: bool, result: Option<PassScore> = .None, error: Option<str> = .None }
+
+/// `program` is what starts the scorer: `listen worker`.
+pub fn Scorer.new(program: Vec<str>) -> Scorer { Scorer { argv: background(program), child: [], used: 0 } }
+
+priv fn Scorer.start(mut s: Scorer) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(s.argv[0])
+    for i in 1..s.argv.len() { std.sys.arg(mut cmd, s.argv[i].clone()) }
+    let how = std.sys.SpawnOptions.piped()
+    how.stderr = .Null
+    s.child.push(std.sys.spawn_io(cmd, how)?)
+}
+
+/// One line to the scorer and its answer, or none if it died first.
+priv fn Scorer.ask(mut s: Scorer, line: str) -> Option<str> needs { std.sys.Process, std.sys.Clock } fails { tabs.Error } {
+    let end = std.sys.Clock.now() + ANSWER_NS
+    if !s.child.is_empty() {
+        s.child[0].write_all(std.bytes.of_str("$line\n")) catch { std.sys.IoError { .. } => return .None }
+        let got = std.bytes.Bytes.new()
+        while std.sys.Clock.now() < end {
+            let n = (try s.child[0].read_stdout_within(mut got, 100_000_000)).ok() ?? 0 // nothing yet is an error here
+            if got.len() > 0 && got.byte(got.len() - 1) == '\n' { return .Some(std.sys.decode_utf8_lossy(got.into_vec())) }
+            if n == 0 && !(((try s.child[0].try_wait()).ok() ?? .None) is .None) { return .None }
+        }
+    }
+    fail tabs.Error.NotATab("coach: no score in 120 s")
+}
+
+/// Scores one pass.
+pub fn Scorer.score(mut s: Scorer, p: Pass) -> PassScore needs { std.sys.Process, std.sys.Clock } fails { tabs.Error, std.sys.IoError } {
+    let line = std.json.encode(p)
+    if s.child.is_empty() { s.start()? }
+    let told = s.ask(line)?
+    if told is .None {
+        s.close()
+        s.start()?
+        told = s.ask(line)?
+    }
+    s.used = std.sys.Clock.now()
+    let .Some(answer) = told else {
+        s.close()
+        fail tabs.Error.NotATab("the scorer stopped")
+    }
+    let a = std.json.decode<Scored>(answer) catch { _ => fail tabs.Error.NotATab("the scorer said nothing usable") }
+    if a.result is .Some(r) { return r.clone() }
+    fail tabs.Error.NotATab(a.error.clone() ?? "coach failed")
+}
+
+/// Closes a scorer nobody has used for a while: the app's clock calls this.
+pub fn Scorer.rest(mut s: Scorer) needs { std.sys.Process, std.sys.Clock } { if s.running() && std.sys.Clock.now() > s.used + IDLE_NS { s.close() } }
+
+pub fn Scorer.running(s: Scorer) -> bool { !s.child.is_empty() }
+
+pub fn Scorer.close(mut s: Scorer) needs { std.sys.Process } {
+    while !s.child.is_empty() {
+        let c = s.child.pop() catch { std.NotFound { .. } => return }
+        c.abort()
+    }
+}
+
+/// Closes it for good.
+pub fn Scorer.finish(move s: Scorer) needs { std.sys.Process } {
+    let Scorer { argv: _, child: left, used: _ } = move s
+    for c in move left { c.abort() }
+}

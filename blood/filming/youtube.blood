@@ -1,0 +1,525 @@
+/// Publishing a Short (`youtube.py`): what's sent, in which order, and what's done when it fails. Always private, and
+/// nothing is sent unless the order says so. Who carries the requests is `Api`; the sign-in stays inside that layer.
+namespace filming.youtube
+
+const COMMENT: str = "Which section next?"
+const MUSIC: str = "10"
+const MAX_S: f64 = 60.0
+const PROCESS_S: f64 = 900.0
+const POLL_S: f64 = 15.0
+/// Bytes of the video in one request.
+pub const CHUNK: u64 = 8388608
+
+pub struct Refused { why: str }
+
+/// A request that failed: YouTube's status, or none when the connection did.
+pub struct Failed { status: Option<u16>, why: str }
+
+/// One request, without the sign-in: the layer that sends it adds that. `body` is JSON or a file's bytes.
+pub struct Request {
+    verb: str
+    path: str
+    query: Vec<(str, str)> = []
+    headers: Vec<(str, str)> = []
+    body: Vec<u8> = []
+}
+
+pub struct Reply { status: u16, headers: Vec<(str, str)> = [], body: str = "" }
+
+/// The connection went away before an answer came.
+pub struct Down { why: str }
+
+pub service Api { fn send(r: Request) -> Reply fails { Down } }
+
+/// The screen or the terminal that asked: how far it is, waiting, and the notification.
+pub service Desk {
+    fn stage(name: str, part: Option<f64>)
+    fn wait(s: f64)
+    /// Seconds that only go forward.
+    fn clock() -> f64
+    /// The time of day, as "2026-12-26T00:00:00+00:00".
+    fn now() -> str
+    fn notify(title: str, body: str)
+}
+
+/// What a Short is published as.
+@derive(std.Eq)
+pub struct Meta {
+    title: str = ""
+    description: str = ""
+    tags: Vec<str> = []
+    playlist: str = "Guitar playthroughs"
+    artist: str = ""
+    song: str = ""
+    part: Option<str> = .None
+    hashtags: Vec<str> = ["#guitar"]
+}
+
+/// How to publish. As it stands it only says what would be sent.
+pub struct Order { send: bool = false, again: bool = false }
+
+// ---------------------------------------------------------------- the words
+
+priv fn stripped(s: str, marks: Vec<str>) -> str {
+    let t = s.clone()
+    let more = true
+    while more {
+        more = false
+        for m in marks {
+            if t.starts_with(m) {
+                t = t[m.len()..t.len()].clone()
+                more = true
+            }
+            if t.ends_with(m) {
+                t = t[0..t.len() - m.len()].clone()
+                more = true
+            }
+        }
+    }
+    t
+}
+
+/// "Dream Theater - Topic" (YouTube Music's own channels) is Dream Theater.
+priv fn clean_artist(name: str) -> str {
+    let s = name.trim().clone()
+    if !s.ends_with("Topic") { return s }
+    let head = s[0..s.len() - 5].trim_end().clone()
+    for dash in ["-", "–"] { if head.ends_with(dash) { return head[0..head.len() - dash.len()].trim_end().clone() } }
+    s
+}
+
+priv fn hashtag(words: str) -> str {
+    let out = "#"
+    for b in std.bytes.of_str(filming.py.lower(words)) { if (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') { out = "$out${std.text.from_utf8_slice([b]) ?? ""}" } }
+    out
+}
+
+priv fn title_case(s: str) -> str {
+    let out: Vec<str> = []
+    for w in s.split_whitespace() { out.push("${filming.py.upper(filming.py.first_chars(w, 1))}${filming.py.after(w, 1)}") }
+    std.text.join(out, " ")
+}
+
+priv fn raw_of(s: str) -> Vec<u8> { std.bytes.of_str(s).clone() }
+
+priv fn add_new(mut xs: Vec<str>, x: str) { if !x.is_empty() && !xs.any({ y => y == x }) { xs.push(x.clone()) } }
+
+priv fn or_else(a: str, b: str) -> str { if a.is_empty() { b.clone() } else { a.clone() } }
+
+/// A Section and its Record's tags as a Short's title, description, tags and playlist.
+pub fn metadata(section: filming.py.Val, tags: filming.py.Val) -> Meta fails { Refused } {
+    let known: Vec<filming.py.Pair> = []
+    for p in filming.py.fields(tags) { filming.py.put(mut known, filming.py.lower(p.key), p.val.clone()) }
+    let low: filming.py.Val = .Obj(known)
+    let artist = or_else(section.text_at("artist"), clean_artist(or_else(low.text_at("artist"), low.text_at("album_artist"))))
+    let song = or_else(section.text_at("song"), low.text_at("title").trim().clone())
+    let name = section.text_at("name").trim().clone()
+    if artist.is_empty() || song.is_empty() {
+        fail Refused { why: "$name: the Record has no ${if artist.is_empty() { "artist" } else { "title" }} tag; add \"artist\" and \"song\" to the Section" }
+    }
+    let part = section.text_at("part")
+    if section.at("part") is .None || section.at("part") is .Some(.Null) {
+        let rest = if filming.py.lower(name).starts_with(filming.py.lower(song)) { filming.py.after(name, filming.py.chars(song)) } else { name.clone() }
+        part = title_case(stripped(rest, [" ", ",", ";", ":", "–", "-"]))
+    }
+    let title = "$artist – $song"
+    if !part.is_empty() { title = "$title ($part)" }
+    if filming.py.chars(title) > 100 || title.contains("<") || title.contains(">") { fail Refused { why: "title not allowed by YouTube (over 100 characters or has < >): $title" } }
+    let guitarist = if section.at("guitarist") is .None && artist == "Dream Theater" { "John Petrucci" } else { section.text_at("guitarist") }
+    let hashtags: Vec<str> = ["#guitar"]
+    add_new(mut hashtags, hashtag(artist))
+    if !guitarist.is_empty() { add_new(mut hashtags, hashtag(guitarist)) }
+    let words: Vec<str> = []
+    for w in [artist.clone(), song.clone(), part.clone(), guitarist, "guitar", "playthrough"] { add_new(mut words, w) }
+    Meta { description: "$title\n\n${std.text.join(hashtags, " ")}", title, tags: words, playlist: "$artist playthroughs", artist, song, part: .Some(part), hashtags }
+}
+
+priv fn split_tags(s: str) -> Vec<str> { s.split(",").map({ t => t.trim().clone() }).filter({ t => !t.is_empty() }) }
+
+/// The owner's tags: one line with commas, or a list.
+priv fn tags_of(v: filming.py.Val) -> Vec<str> {
+    match v {
+        .Str(s) => split_tags(s),
+        .List(xs) => {
+            let out: Vec<str> = []
+            for x in xs { if x is .Str(t) && !t.trim().is_empty() { out.push(t.trim().clone()) } }
+            out
+        },
+        _ => [],
+    }
+}
+
+priv fn angled(s: str) -> bool { s.contains("<") || s.contains(">") }
+
+/// The owner's edits over the metadata, held to YouTube's limits.
+pub fn apply_edits(meta: Meta, edits: filming.py.Val) -> Meta fails { Refused } {
+    let m = Meta { ..meta.clone() }
+    if edits.at("title") is .Some(.Str(s)) { m.title = s.trim().clone() }
+    if edits.at("description") is .Some(.Str(s)) { m.description = s.trim().clone() }
+    if edits.at("tags") is .Some(v) && !(v is .Null) { m.tags = tags_of(v) }
+    if m.title.is_empty() || filming.py.chars(m.title) > 100 || angled(m.title) { fail Refused { why: "title not allowed by YouTube (empty, over 100 characters or has < >): ${filming.py.quoted(m.title)}" } }
+    if filming.py.chars(m.description) > 5000 || angled(m.description) { fail Refused { why: "description not allowed by YouTube (over 5000 characters or has < >)" } }
+    let n = std.u64.saturating_sub(m.tags.len(), 1)
+    for t in m.tags { n += filming.py.chars(t) + (if t.contains(" ") { 2 } else { 0 }) }
+    if n > 500 { fail Refused { why: "tags over YouTube's 500 characters" } }
+    m
+}
+
+/// The metadata with the owner's edits, and why it can't be sent ("" when it can).
+pub fn fill(section: filming.py.Val, tags: filming.py.Val, edits: filming.py.Val) -> (Meta, str) {
+    let error = ""
+    let auto = metadata(section, tags) catch { Refused { why } => {
+        error = why
+        Meta {}
+    } }
+    if !error.is_empty() && !edits.truth_at("title") { return (auto, error) }
+    match try apply_edits(auto, edits) {
+        .Ok(m) => (m, ""),
+        .Err(e) => {
+            let raw = Meta { ..auto.clone() }
+            if edits.at("title") is .Some(.Str(s)) { raw.title = s.clone() }
+            if edits.at("description") is .Some(.Str(s)) { raw.description = s.clone() }
+            match edits.at("tags") {
+                .Some(.Str(s)) => raw.tags = split_tags(s),
+                // The Python splits the list's own print, quotes and all.
+                .Some(.List(xs)) => {
+                    let shown: Vec<str> = []
+                    for x in xs { if x is .Str(t) { shown.push(filming.py.quoted(t)) } }
+                    raw.tags = split_tags("[${std.text.join(shown, ", ")}]")
+                },
+                _ => {},
+            }
+            (raw, e.why.clone())
+        },
+    }
+}
+
+pub fn Meta.to_val(m: Meta) -> filming.py.Val {
+    .Obj([
+        filming.py.pair("title", filming.py.text(m.title)), filming.py.pair("description", filming.py.text(m.description)), filming.py.pair("tags", filming.py.texts(m.tags)), filming.py.pair("playlist", filming.py.text(m.playlist)),
+        filming.py.pair("artist", filming.py.text(m.artist)), filming.py.pair("song", filming.py.text(m.song)), filming.py.pair("part", match m.part { .Some(p) => filming.py.text(p), .None => filming.py.Val.Null }), filming.py.pair("hashtags", filming.py.texts(m.hashtags)),
+    ])
+}
+
+priv fn said_or(r: filming.py.Val, key: str) -> str { if r.at(key) is .Some(.Str(s)) { s.clone() } else { "skipped" } }
+
+/// The desktop notification: what went up, what didn't, and what's left to the owner.
+pub fn notification(r: filming.py.Val) -> (str, str) {
+    let out: Vec<str> = [r.text_at("title")]
+    let list = r.text_at("playlist")
+    out.push(if r.truth_at("playlist_id") { "Added to “$list”." } else { "Not in “$list” (${said_or(r, "playlist_error")}): `uv run youtube.py finish` retries it." })
+    out.push(if r.truth_at("comment_id") { "Commented “$COMMENT”: pinning is one tap in the app (⋮ on the comment → Pin)." } else { "Comment not posted (${said_or(r, "comment_error")}): `uv run youtube.py finish` retries it." })
+    if r.text_at("thumbnail") != "set" { out.push("Thumbnail: ${or_else(r.text_at("thumbnail"), "none")}.") }
+    if r.at("dropped") is .Some(.List(xs)) && !xs.is_empty() {
+        let names: Vec<str> = []
+        for x in xs { if x is .Str(t) { names.push(t.clone()) } }
+        out.push("Angle dropped during the Take: ${std.text.join(names, ", ")}.")
+    }
+    out.push("It's private: make it public in the YouTube app.")
+    ("Short uploaded (private)", std.text.join(out, "\n"))
+}
+
+// ---------------------------------------------------------------- requests
+
+/// Why YouTube refused, short: "403 quotaExceeded".
+pub fn reason(status: u16, body: str) -> str {
+    let error: filming.py.Val = if (filming.py.parse(body) ?? .Null).at("error") is .Some(e) { e.clone() } else { .Null }
+    if error.at("errors") is .Some(.List(xs)) { for x in xs { if x.truth_at("reason") { return "$status ${x.text_at("reason")}" } } }
+    "$status ${error.text_at("message")}".trim().clone()
+}
+
+/// Sends one request; its answer as JSON, or why not.
+priv fn call(verb: str, path: str, query: Vec<(str, str)>, kind: str, body: Vec<u8>) -> filming.py.Val needs { Api } fails { Failed } {
+    let headers: Vec<(str, str)> = if kind.is_empty() { [] } else { [("Content-Type", kind.clone())] }
+    let r = Api.send(Request { verb: verb.clone(), path: path.clone(), query: query.clone(), headers, body: body.clone() }) catch { Down { why } => fail Failed { status: .None, why } }
+    if r.status < 200 || r.status >= 300 { fail Failed { status: .Some(r.status), why: reason(r.status, r.body) } }
+    filming.py.parse(r.body) ?? .Obj([])
+}
+
+priv fn ask(what: str, query: Vec<(str, str)>) -> filming.py.Val needs { Api } fails { Failed } { call("GET", "/youtube/v3/$what", query, "", [])? }
+
+priv fn post(what: str, part: str, body: filming.py.Val) -> filming.py.Val needs { Api } fails { Failed } {
+    call("POST", "/youtube/v3/$what", [("part", part.clone())], "application/json", raw_of(filming.py.dumps(body)))?
+}
+
+priv fn obj(key: str, move val: filming.py.Val) -> filming.py.Val { .Obj([filming.py.pair(key, val)]) }
+
+/// The video's own words, always private.
+pub fn upload_body(m: Meta) -> filming.py.Val {
+    let snippet: filming.py.Val = .Obj([filming.py.pair("title", filming.py.text(m.title)), filming.py.pair("description", filming.py.text(m.description)), filming.py.pair("tags", filming.py.texts(m.tags)), filming.py.pair("categoryId", filming.py.text(MUSIC))])
+    let status: filming.py.Val = .Obj([filming.py.pair("privacyStatus", filming.py.text("private")), filming.py.pair("selfDeclaredMadeForKids", .Bool(false)), filming.py.pair("containsSyntheticMedia", .Bool(false))])
+    .Obj([filming.py.pair("snippet", snippet), filming.py.pair("status", status), filming.py.pair("paidProductPlacementDetails", obj("hasPaidProductPlacement", .Bool(false)))])
+}
+
+/// An upload as far as it is: YouTube's address for it, the bytes it has, and whether to ask it how many those are.
+struct Upload { to: str = "", at: u64 = 0, unsure: bool = false }
+
+priv fn header(r: Reply, name: str) -> str {
+    for h in r.headers { if std.text.lower(h.0) == std.text.lower(name) { return h.1.clone() } }
+    ""
+}
+
+/// One exchange: starts the upload, sends the next piece, or asks how much arrived. The answer when it's all there.
+priv fn next_piece(mut u: Upload, m: Meta, video: Vec<u8>, chunk: u64) -> Option<filming.py.Val> needs { Api } fails { Failed } {
+    let total = video.len()
+    if u.to.is_empty() {
+        let start = Request {
+            verb: "POST", path: "/resumable/upload/youtube/v3/videos", query: [("part", "snippet,status,paidProductPlacementDetails"), ("uploadType", "resumable"), ("alt", "json")],
+            headers: [("Content-Type", "application/json"), ("X-Upload-Content-Type", "video/mp4"), ("X-Upload-Content-Length", "$total")], body: raw_of(filming.py.dumps(upload_body(m))),
+        }
+        let r = Api.send(start) catch { Down { why } => fail Failed { status: .None, why } }
+        if r.status != 200 || header(r, "Location").is_empty() { fail Failed { status: .Some(r.status), why: reason(r.status, r.body) } }
+        u.to = header(r, "Location")
+    }
+    let end = std.num.min(u.at + chunk, total)
+    let range = if u.unsure { "bytes */$total" } else { "bytes ${u.at}-${end - 1}/$total" }
+    let body: Vec<u8> = if u.unsure { [] } else { video.slice(u.at, end).clone() }
+    u.unsure = true
+    let r = Api.send(Request { verb: "PUT", path: u.to.clone(), headers: [("Content-Type", "video/mp4"), ("Content-Range", range)], body }) catch { Down { why } => fail Failed { status: .None, why } }
+    if r.status == 200 || r.status == 201 { return .Some(filming.py.parse(r.body) ?? .Obj([])) }
+    if r.status != 308 { fail Failed { status: .Some(r.status), why: reason(r.status, r.body) } }
+    let had = header(r, "Range")
+    let dash = had.rfind("-") ?? 0
+    u.at = if had.is_empty() { 0 } else { (std.num.parse_u64(had[dash + 1..had.len()]) ?? 0) + 1 }
+    u.unsure = false
+    .None
+}
+
+/// Sends the video in pieces. A dropped connection or a busy server is tried again, 8 times in a row at most.
+pub fn upload(m: Meta, video: Vec<u8>, chunk: u64) -> filming.py.Val needs { Api, Desk } fails { Failed } {
+    let u = Upload {}
+    let tries: u64 = 0
+    loop {
+        match try next_piece(mut u, m, video, chunk) {
+            .Ok(.Some(done)) => {
+                Desk.stage("upload", .Some(1.0))
+                return done.clone()
+            },
+            .Ok(.None) => {
+                tries = 0
+                Desk.stage("upload", .Some(u.at.to_f64() / video.len().to_f64()))
+            },
+            .Err(e) => {
+                let again = match e.status { .Some(s) => s == 500 || s == 502 || s == 503 || s == 504, .None => true }
+                tries += 1
+                if !again || tries > 8 { fail Failed { status: e.status, why: e.why.clone() } }
+                Desk.wait(std.f64.min((1u64 << tries).to_f64(), 60.0))
+            },
+        }
+    }
+}
+
+/// Whether YouTube is done with the video: a Short's own thumbnail has to wait for that.
+priv fn processed(id: str) -> bool needs { Api, Desk } fails { Failed } {
+    let until = Desk.clock() + PROCESS_S
+    loop {
+        if ask("videos", [("part", "processingDetails,status"), ("id", id.clone())])?.at("items") is .Some(.List(xs)) && !xs.is_empty() {
+            let state = if xs[0].at("processingDetails") is .Some(d) { d.text_at("processingStatus") } else { "" }
+            let sent = if xs[0].at("status") is .Some(d) { d.text_at("uploadStatus") } else { "" }
+            if state == "succeeded" || sent == "processed" { return true }
+            if state == "failed" || state == "terminated" { return false }
+        }
+        if Desk.clock() > until { return false }
+        Desk.stage("processing", .None)
+        Desk.wait(POLL_S)
+    }
+}
+
+/// The band's playlist, made private when there's none.
+priv fn playlist(name: str) -> str needs { Api } fails { Failed } {
+    let page = ""
+    loop {
+        let query: Vec<(str, str)> = [("part", "snippet"), ("mine", "true"), ("maxResults", "50")]
+        if !page.is_empty() { query.push(("pageToken", page.clone())) }
+        let r = ask("playlists", query)?
+        if r.at("items") is .Some(.List(xs)) { for p in xs { if p.at("snippet") is .Some(s) && s.text_at("title") == name { return p.text_at("id") } } }
+        page = r.text_at("nextPageToken")
+        if page.is_empty() { break }
+    }
+    let snippet: filming.py.Val = .Obj([filming.py.pair("title", filming.py.text(name)), filming.py.pair("description", filming.py.text("Guitar playthroughs, one Section at a time."))])
+    post("playlists", "snippet,status", .Obj([filming.py.pair("snippet", snippet), filming.py.pair("status", obj("privacyStatus", filming.py.text("private")))]))?.text_at("id")
+}
+
+priv fn keep(dir: str, rec: Vec<filming.py.Pair>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("$dir/youtube.json.tmp", raw_of("${filming.py.pretty_plain(.Obj(rec.clone()))}\n"))?
+    std.sys.Fs.rename("$dir/youtube.json.tmp", "$dir/youtube.json")?
+}
+
+priv fn add_to_playlist(mut rec: Vec<filming.py.Pair>, name: str, id: str) needs { Api } fails { Failed } {
+    let list = playlist(name)?
+    filming.py.put(mut rec, "playlist_id", filming.py.text(list))
+    let video: filming.py.Val = .Obj([filming.py.pair("kind", filming.py.text("youtube#video")), filming.py.pair("videoId", filming.py.text(id))])
+    let item = post("playlistItems", "snippet", obj("snippet", .Obj([filming.py.pair("playlistId", filming.py.text(list)), filming.py.pair("resourceId", video)])))?
+    filming.py.put(mut rec, "playlist_item_id", filming.py.text(item.text_at("id")))
+}
+
+/// Playlist, comment and thumbnail: each done once, each failure noted, youtube.json saved after each.
+priv fn finish_steps(dir: str, mut rec: Vec<filming.py.Pair>) needs { Api, Desk, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let now: filming.py.Val = .Obj(rec.clone())
+    let id = now.text_at("video_id")
+    if !now.truth_at("playlist_item_id") {
+        match try add_to_playlist(mut rec, now.text_at("playlist"), id) {
+            .Ok(_) => rec = filming.py.without(rec, "playlist_error"),
+            .Err(e) => filming.py.put(mut rec, "playlist_error", filming.py.text(e.why)),
+        }
+        Desk.stage("playlist", .Some(1.0))
+        keep(dir, rec)?
+    }
+    if !now.truth_at("comment_id") {
+        let words = obj("snippet", obj("textOriginal", filming.py.text(COMMENT)))
+        match try post("commentThreads", "snippet", obj("snippet", .Obj([filming.py.pair("videoId", filming.py.text(id)), filming.py.pair("topLevelComment", words)]))) {
+            .Ok(c) => {
+                filming.py.put(mut rec, "comment_id", filming.py.text(c.text_at("id")))
+                rec = filming.py.without(rec, "comment_error")
+            },
+            .Err(e) => filming.py.put(mut rec, "comment_error", filming.py.text(e.why)),
+        }
+        Desk.stage("comment", .Some(1.0))
+        keep(dir, rec)?
+    }
+    if now.text_at("thumbnail") != "set" && std.sys.Fs.exists("$dir/thumb.jpg")? {
+        let said = "set"
+        if !processed(id)? { said = "not set: YouTube hadn't finished processing; `uv run youtube.py finish` sets it" } else {
+            let picture = std.sys.Fs.read("$dir/thumb.jpg")?
+            let _ = call("POST", "/upload/youtube/v3/thumbnails/set", [("videoId", id), ("uploadType", "media")], "image/jpeg", picture) catch { Failed { status, why } => {
+                said = if status == .Some(403) { "not set ($why): custom thumbnails need a verified channel (youtube.com/verify), or pick a frame in the app" } else { "not set ($why)" }
+                filming.py.Val.Null
+            } }
+        }
+        filming.py.put(mut rec, "thumbnail", filming.py.text(said))
+        Desk.stage("thumbnail", .Some(1.0))
+        keep(dir, rec)?
+    }
+}
+
+// ---------------------------------------------------------------- a Take
+
+/// A Take's take.json, or what's wrong with it.
+pub fn load_take(dir: str) -> filming.py.Val needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    if !std.sys.Fs.exists("$dir/take.json")? { fail Refused { why: "$dir: no take.json (is this a Take folder?)" } }
+    let take = filming.files.read_object("$dir/take.json") catch { filming.files.Broken { why } => fail Refused { why } }
+    if take.at("section") is .Some(.Obj(ps)) && ps.any({ p => p.key == "name" && p.val is .Str(_) }) { return take }
+    fail Refused { why: "$dir/take.json: no Section in it" }
+}
+
+/// Publishes a Take's Short: what went up, or what would. `tags` are the Record's and `seconds` the Short's length.
+pub fn publish(dir: str, order: Order, tags: filming.py.Val, seconds: Option<f64>, chunk: u64) -> filming.py.Val needs { Api, Desk, std.sys.Fs } fails { Refused, Failed, std.sys.IoError } {
+    let take = load_take(dir)?
+    let video = "$dir/short.mp4"
+    if std.sys.Fs.exists("$dir/youtube.json")? && !order.again {
+        let done = filming.files.read_object("$dir/youtube.json") catch { filming.files.Broken { why } => fail Refused { why: "$why; a Short may be up already, so look in the YouTube app first" } }
+        fail Refused { why: "already published as ${if done.at("url") is .Some(.Str(u)) { u } else { "None" }} (youtube.json); --again uploads it once more" }
+    }
+    if !std.sys.Fs.exists(video)? { fail Refused { why: "$video: not rendered yet" } }
+    if seconds is .Some(s) && s > MAX_S { fail Refused { why: "short.mp4 is ${filming.py.fx(s, 1)} s: a Short over 60 s is blocked worldwide by any Content ID claim" } }
+    let section: filming.py.Val = if take.at("section") is .Some(s) { s.clone() } else { .Null }
+    let edits: filming.py.Val = .Obj([])
+    if std.sys.Fs.exists("$dir/upload.json")? { edits = filming.files.read_object("$dir/upload.json") catch { filming.files.Broken { why } => fail Refused { why } } }
+    let filled = fill(section, tags, edits)
+    if !filled.1.is_empty() { fail Refused { why: filled.1.clone() } }
+    let meta = filled.0.clone()
+    if !order.send {
+        let picture = "$dir/thumb.jpg"
+        let out: Vec<filming.py.Pair> = [
+            filming.py.pair("dry_run", .Bool(true)), filming.py.pair("video", filming.py.text(video)), filming.py.pair("seconds", filming.py.opt_num(seconds)), filming.py.pair("thumbnail", if std.sys.Fs.exists(picture)? { filming.py.text(picture) } else { .Null }),
+            filming.py.pair("privacy", filming.py.text("private")), filming.py.pair("category", filming.py.text(MUSIC)), filming.py.pair("made_for_kids", .Bool(false)), filming.py.pair("comment", filming.py.text(COMMENT)),
+        ]
+        for p in filming.py.fields(meta.to_val()) { out.push(p.clone()) }
+        return .Obj(out)
+    }
+    let sent = upload(meta, std.sys.Fs.read(video)?, chunk)?
+    let id = sent.text_at("id")
+    let privacy = if sent.at("status") is .Some(s) && s.at("privacyStatus") is .Some(.Str(p)) { p.clone() } else { "private" }
+    let rec: Vec<filming.py.Pair> = [
+        filming.py.pair("video_id", filming.py.text(id)), filming.py.pair("url", filming.py.text("https://youtube.com/shorts/$id")), filming.py.pair("privacy", filming.py.text(privacy)), filming.py.pair("uploaded_at", filming.py.text(Desk.now())),
+        filming.py.pair("title", filming.py.text(meta.title)), filming.py.pair("playlist", filming.py.text(meta.playlist)), filming.py.pair("playlist_id", .Null), filming.py.pair("comment_id", .Null),
+        filming.py.pair("section", section.at("id") ?? .Null), filming.py.pair("dropped", if take.at("dropped") is .Some(.List(xs)) { .List(xs.clone()) } else { .List([]) }),
+    ]
+    // Before anything else can fail: a second run never uploads it twice.
+    keep(dir, rec)?
+    if privacy != "private" {
+        let status: filming.py.Val = .Obj([filming.py.pair("privacyStatus", filming.py.text("private")), filming.py.pair("selfDeclaredMadeForKids", .Bool(false))])
+        let _ = call("PUT", "/youtube/v3/videos", [("part", "status")], "application/json", raw_of(filming.py.dumps(.Obj([filming.py.pair("id", filming.py.text(id)), filming.py.pair("status", status)]))))?
+        filming.py.put(mut rec, "privacy", filming.py.text("private"))
+    }
+    finish_steps(dir, mut rec)?
+    let note = notification(.Obj(rec.clone()))
+    Desk.notify(note.0, note.1)
+    .Obj(rec)
+}
+
+/// Tries again what a publish couldn't do.
+pub fn finish(dir: str) -> filming.py.Val needs { Api, Desk, std.sys.Fs } fails { Refused, Failed, std.sys.IoError } {
+    let _ = load_take(dir)?
+    if !std.sys.Fs.exists("$dir/youtube.json")? { fail Refused { why: "$dir: not published yet (no youtube.json)" } }
+    let rec = filming.py.fields(filming.files.read_object("$dir/youtube.json") catch { filming.files.Broken { why } => fail Refused { why } })
+    finish_steps(dir, mut rec)?
+    let note = notification(.Obj(rec.clone()))
+    Desk.notify(note.0, note.1)
+    .Obj(rec)
+}
+
+// ---------------------------------------------------------------- the wire
+
+priv fn encoded(s: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(s) {
+        let plain = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-' || b == '_' || b == '.' || b == '~'
+        out = "$out${if plain { std.text.from_utf8_slice([b]) ?? "" } else { "%${hex(b >> 4)}${hex(b & 15)}" }}"
+    }
+    out
+}
+
+priv fn hex(n: u8) -> str {
+    let i = n.to_u64()
+    "0123456789ABCDEF"[i..i + 1].clone()
+}
+
+priv fn read_reply(told: Vec<u8>) -> Option<Reply> {
+    let at: u64 = 0
+    while at + 4 <= told.len() && !(told[at] == '\r' && told[at + 1] == '\n' && told[at + 2] == '\r' && told[at + 3] == '\n') { at += 1 }
+    if at + 4 > told.len() { return .None }
+    let head = std.text.from_utf8_slice(told[0..at]) catch { std.Malformed { .. } => return .None }
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() < 2 { return .None }
+    let out = Reply { status: (std.num.parse_u64(first[1]) ?? 0).to_u16() }
+    for line in lines {
+        let i = line.find(":") ?? line.len()
+        if i < line.len() { out.headers.push((line[0..i].clone(), line[i + 1..line.len()].trim().clone())) }
+    }
+    let body = told[at + 4..told.len()]
+    if body.len() < (std.num.parse_u64(header(out, "Content-Length")) ?? 0) { return .None }
+    out.body = std.text.from_utf8_slice(body) catch { std.Malformed { .. } => "" }
+    .Some(out)
+}
+
+/// A server on this machine, spoken to without encryption: for tests, and nothing further away can be named. The access
+/// token is read from its file for each request, goes out in one header, and is taken out of whatever comes back.
+pub layer Local(port: u16, token_file: str): Api needs { std.sys.Net, std.sys.Fs } {
+    fn send(r: Request) -> Reply fails { Down } {
+        let token = (std.sys.Fs.read_text(token_file) catch { _ => fail Down { why: "not signed in" } }).trim().clone()
+        let to = r.path.clone()
+        let mark = "?"
+        for q in r.query {
+            to = "$to$mark${q.0}=${encoded(q.1)}"
+            mark = "&"
+        }
+        let head = "${r.verb} $to HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nAuthorization: Bearer $token\r\nContent-Length: ${r.body.len()}\r\n"
+        for h in r.headers { head = "$head${h.0}: ${h.1}\r\n" }
+        let told = exchange(port, raw_of("$head\r\n"), r.body) catch { std.sys.IoError { .. } => fail Down { why: "connection lost" } }
+        let .Some(got) = read_reply(told) else { fail Down { why: "connection lost" } }
+        got.body = got.body.replace(token, "(hidden)")
+        got
+    }
+}
+
+priv fn exchange(port: u16, head: Vec<u8>, body: Vec<u8>) -> Vec<u8> needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)?
+    defer std.sys.Net.close(move fd) ?? ()
+    std.sys.Net.send(fd, head)?
+    std.sys.Net.send(fd, body)?
+    let got = std.bytes.Bytes.new()
+    while std.sys.Net.recv_upto(fd, mut got, 65536)? > 0 {}
+    got.into_vec()
+}

@@ -1,5 +1,4 @@
 Workspace {
-    members: ["rigfx", "live_levels", "live_levels/golden", "tabs", "tabs/golden", "tabs/cli", "listen", "listen/golden", "listen/cli"]
     members: [
         "rigfx",
         "dsp",
@@ -27,6 +26,12 @@ Workspace {
         "tabs",
         "tabs/golden",
         "tabs/cli",
+        "listen",
+        "listen/golden",
+        "listen/cli",
+        "listen/studio",
+        "quiet",
+        "quiet/cli",
         "audio",
         "presets/cli",
         "app",
