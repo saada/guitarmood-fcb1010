@@ -1,10 +1,12 @@
 /// The golden cases of the files, the latency search and the worker's messages (blood/golden/learning/make_files.py).
 /// Files and words compare byte for byte, with the scratch folder written ROOT. Two exceptions, set beforehand:
 /// "can't read" messages compare without the system's own reason, and the estimated latency may differ by a
-/// nanosecond, because the Python correlates with an FFT and this sums the products.
+/// nanosecond, because the Python correlates with an FFT and this sums the products. A level may differ by 1e-9 dB: the two
+/// take the logarithm with different libraries.
 namespace learning.golden
 
 const LATENCY_TOLERANCE: f64 = 1e-9
+const LEVEL_TOLERANCE: f64 = 1e-9
 
 @derive(std.Json)
 struct FileStep { op: str, args: Vec<str>, out: str, changed: Map<str, str>, files: u64 }
@@ -25,7 +27,16 @@ struct Block { speed: Option<f64> = .None, start: i64 = 0, samples: u64 = 0, sum
 struct WorkerCase { hex: str, blocks: Vec<Block>, out: str, code: u64 }
 
 @derive(std.Json)
-struct FilesGolden { files: Vec<FileCase>, latency: Vec<EstimateCase>, worker: Vec<WorkerCase> }
+struct Cut { from: f64, to: f64, got: Vec<f64> }
+
+@derive(std.Json)
+struct Poll { now: f64, pos: Option<f64>, speed: Option<f64>, wrapped: bool, passed: Option<Vec<f64>> }
+
+@derive(std.Json)
+struct CaptureCase { x: Vec<f64>, cuts: Vec<Cut>, wav: str, level: f64, polls: Vec<Poll> }
+
+@derive(std.Json)
+struct FilesGolden { files: Vec<FileCase>, latency: Vec<EstimateCase>, worker: Vec<WorkerCase>, capture: Vec<CaptureCase> }
 
 /// What lives through a case: Practice's memory and the log's readers.
 struct Session { root: str, memory: learning.practice_state.Memory, log: learning.pass_log.Lines, again: learning.pass_log.Lines }
@@ -288,9 +299,37 @@ priv fn run_worker(c: WorkerCase, name: str, mut t: Tally) needs { std.sys.Stdio
     check(mut t, same, "$name: frames packed again")?
 }
 
+priv fn run_capture(c: CaptureCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let x: Vec<f32> = []
+    for v in c.x { x.push(v.to_f32()) }
+    for i in 0..c.cuts.len() {
+        let got: Vec<f64> = []
+        if learning.capture.between(x.len(), 50.25, c.cuts[i].from, c.cuts[i].to) is .Some(r) { got = c.x.slice(r.0, r.1) }
+        check(mut t, got == c.cuts[i].got, "$name: cut $i")?
+    }
+    let wav = learning.capture.wav(x)
+    let hex = "0123456789abcdef"
+    let same = 2 * wav.len() == c.wav.len()
+    for i in 0..wav.len() {
+        let byte = wav.view_of()[i].to_u64()
+        same = same && c.wav.byte(2 * i) == hex.byte(byte / 16) && c.wav.byte(2 * i + 1) == hex.byte(byte % 16)
+    }
+    check(mut t, same, "$name: WAV")?
+    check(mut t, (learning.capture.level_dbfs(x) - c.level).abs() <= LEVEL_TOLERANCE, "$name: level")?
+    let watch = learning.capture.Passes.new(5.0, 0.75)
+    for i in 0..c.polls.len() {
+        let p = c.polls[i]
+        if p.speed is .Some(s) { watch.speed_changed(s) }
+        let got = watch.poll(p.now, p.pos)
+        let passed: Vec<f64> = if got.1 is .Some(d) { [d.began, d.ended, d.speed] } else { [] }
+        check(mut t, got.0 == p.wrapped && passed == (p.passed.clone() ?? []), "$name: poll $i")?
+    }
+}
+
 fn run_files_file(text: str, scratch: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, learning.sections.SectionError } {
     let golden = std.json.decode<FilesGolden>(text)?
     for i in 0..golden.latency.len() { run_estimate(golden.latency[i], "estimate $i", mut t)? }
     for i in 0..golden.worker.len() { run_worker(golden.worker[i], "worker $i", mut t)? }
+    for i in 0..golden.capture.len() { run_capture(golden.capture[i], "capture $i", mut t)? }
     for i in 0..golden.files.len() { run_files(golden.files[i], "files $i", std.path.join(scratch, "case$i"), mut t)? }
 }

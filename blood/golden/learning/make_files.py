@@ -297,15 +297,16 @@ def worker_case(seed):
     """Frames as live_judge packs them, cut anywhere, and what serve writes for a detector that hears what we say."""
     r = random.Random(4000 + seed)
     data, heard, blocks, start = b"", [], [], r.choice((0, -5, 2 ** 40))
-    for _ in range(12):
+    for k in range(10):
         if r.random() < 0.2:
             v = r.choice((1.0, 0.85))
             data += lj.frame_speed(v)
             blocks.append({"speed": v})
-        n = r.choice((0, 3, 512, 700))
-        x = [r.randint(-8, 8) / 16 for _ in range(min(n, 3))] * (n // 3 or 1) if n else []
+        n = 512 if k < 2 else r.choice((0, 3, 512, 700))  # two blocks of the rig's are a heartbeat exactly
+        x = [r.randint(-8, 8) / 16 for _ in range(min(n, 3))] * (n // 3 + 1) if n else []
+        x = x[:n]
         data += lj.frame_audio(start, x)
-        ons = [{"i": start + 7, "midi": r.choice((None, 40.12)), "db": -20.5, "env": 0.314}] if r.random() < 0.3 else []
+        ons = [{"i": start + 7, "midi": r.choice((None, 40.12)), "db": -20.5, "env": 0.314}] if k > 1 and r.random() < 0.3 else []
         heard.append(ons)
         blocks.append({"start": start, "samples": len(x), "sum": sum(x), "onsets": ons})
         start += len(x)
@@ -329,11 +330,54 @@ def worker_case(seed):
     return {"hex": data.hex(), "blocks": blocks, "out": out.getvalue(), "code": code}
 
 
+def capture_case(seed):
+    """What practice_coach keeps of the guitar, and the passes it sees in a player's positions."""
+    import numpy as np
+    r = random.Random(5000 + seed)
+    x = np.array([r.choice((0.0, 1.0, -1.0, 1.5, -2.0, r.uniform(-1, 1))) for _ in range(r.choice((0, 5, 9, 300)))], dtype=np.float32)
+    cap = object.__new__(pc.Capture)
+    cap._np, cap._lock, cap._chunks = np, threading.Lock(), [(50.0, x[:4]), (50.25, x[4:])] if len(x) else []
+    cuts = []
+    for _ in range(12):
+        a, b = sorted(50.25 - r.uniform(-0.002, 0.008) for _ in range(2))
+        cuts.append({"from": a, "to": b, "got": [float(v) for v in cap.between(a, b)]})
+    wav = Path(tempfile.mkdtemp(prefix="learning")) / "a.wav"
+    data = pc.write_wav(wav, x).read_bytes().hex()
+    shutil.rmtree(wav.parent)
+    seen, polls, state = [], [], {"now": 10.0, "pos": r.choice((5.0, 9.0))}
+    watch = object.__new__(pc.Passes)
+    watch.a, watch.speed, watch.poll, watch._dirty = 5.0, 0.75, 0.05, False
+    watch.on_pass, watch.on_wrap = lambda *a: seen.append(list(a)), lambda: seen.append("wrap")
+
+    def wait(_):
+        if polls:
+            polls[-1]["seen"] = seen[:]
+            seen.clear()
+        if len(polls) == 60:
+            return True
+        change = r.choice((0.5, 1.0)) if r.random() < 0.06 else None
+        if change:
+            watch.speed_changed(change)
+        state["now"] += 0.4
+        state["pos"] += 0.4 * watch.speed
+        if state["pos"] > 9.5 or r.random() < 0.03:
+            state["pos"] = 5.0 + r.uniform(0, 0.1)
+        polls.append({"now": state["now"], "pos": None if r.random() < 0.1 else state["pos"], "speed": change})
+        return False
+    watch._stop, watch.player = types.SimpleNamespace(wait=wait), types.SimpleNamespace(position=lambda: polls[-1]["pos"])
+    times, pc.time = pc.time, types.SimpleNamespace(monotonic=lambda: polls[-1]["now"])
+    watch._run()
+    pc.time = times
+    return {"x": [float(v) for v in x], "cuts": cuts, "wav": data, "level": pc.level_dbfs(x),
+            "polls": [{**{k: p[k] for k in ("now", "pos", "speed")}, "wrapped": "wrap" in p["seen"], "passed": next((s for s in p["seen"] if s != "wrap"), None)} for p in polls]}
+
+
 def build():
     pr.time = pg.time = clock
     plan.iso = lambda t: NOW
     return {"files": [files_case(k) for k in range(14)] + [log_case(k) for k in range(6)] + [plan_case(k) for k in range(6)],
-            "latency": [latency_case(k) for k in range(24)], "worker": [worker_case(k) for k in range(4)]}
+            "latency": [latency_case(k) for k in range(24)], "worker": [worker_case(k) for k in range(3)],
+            "capture": [capture_case(k) for k in range(6)]}
 
 
 if __name__ == "__main__":
