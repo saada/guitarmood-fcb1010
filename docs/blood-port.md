@@ -189,11 +189,11 @@ the retired `biasfx2.py` aren't listed.
 <!-- port-table -->
 | State | Files | Lines |
 |---|---|---|
-| not started | 11 | 2899 |
+| not started | 10 | 2838 |
 | partly ported | 1 | 590 |
 | partly proven | 42 | 26173 |
 | partly wired in | 2 | 1328 |
-| proven | 43 | 18166 |
+| proven | 44 | 18227 |
 | wired in | 6 | 1772 |
 | QML, not started | 72 | 15745 |
 
@@ -202,7 +202,7 @@ the retired `biasfx2.py` aren't listed.
 | `angles.py` | 330 | partly proven | filming/angles.blood | starting the recorders |
 | `bootstrap.sh` | 109 | not started |  | stays a script |
 | `cues.py` | 209 | partly proven | filming/cues.blood | running its ffmpeg commands |
-| `coach.py` | 530 | proven | listen/coach.blood, listen/cqt.blood |  |
+| `coach.py` | 530 | proven | listen/coach.blood, listen/cqt.blood, listen/spectral.blood, listen/cli/main.blood |  |
 | `coach_worker.py` | 58 | proven | listen/cli/main.blood |  |
 | `fcb_router.py` | 827 | partly wired in | router/translator.blood, router/volume.blood, router/alsa/client.blood, router/app/main.blood | taking its layout from `guitarmood rig layout` and not rig.py |
 | `blood_router.py` | 315 | not started |  | goes when GuitarMood is Blood |
@@ -215,12 +215,12 @@ the retired `biasfx2.py` aren't listed.
 | `lib/fcb1010.py` | 487 | partly proven | pedal/sysex.blood, pedal/config_text.blood | sending and receiving a dump |
 | `live_judge.py` | 821 | partly proven | learning/live_judge.blood, learning/worker.blood | the Python onset detector, not needed: rigd's ears hear |
 | `live_levels.py` | 159 | proven | live_levels/live_levels.blood |  |
-| `metronome.py` | 123 | proven | listen/metronome.blood |  |
-| `notes.py` | 650 | partly proven | tabs/hand.blood, tabs/notes.blood | the note detector |
+| `metronome.py` | 123 | proven | listen/metronome.blood, listen/random.blood |  |
+| `notes.py` | 650 | partly proven | tabs/hand.blood, tabs/notes.blood, listen/transcribe.blood | the note detector stays an outside program |
 | `pass_marks.py` | 175 | proven | learning/pass_marks.blood |  |
 | `pipeline.py` | 627 | partly proven | filming/pipeline.blood, filming/board.blood | running its jobs |
 | `plan.py` | 574 | proven | learning/plan.blood, learning/plan_file.blood |  |
-| `practice_coach.py` | 391 | partly proven | learning/practice_state.blood, learning/capture.blood, learning/grid.blood | recording a pass, and the models it runs |
+| `practice_coach.py` | 391 | partly proven | learning/practice_state.blood, learning/capture.blood, learning/grid.blood, listen/scorer.blood | recording a pass |
 | `practice.py` | 2320 | proven | learning/practice.blood, learning/click.blood, learning/panel.blood, learning/player.blood, learning/mpv.blood |  |
 | `progress.py` | 462 | proven | learning/progress.blood, learning/pass_log.blood |  |
 | `qc.py` | 1175 | partly proven | filming/qc.blood, filming/measure.blood, filming/media.blood | reading the picture; running ffmpeg |
@@ -233,8 +233,8 @@ the retired `biasfx2.py` aren't listed.
 | `rig-host/export.py` | 174 | proven | pedal/export.blood, app/session.blood |  |
 | `rigsim.py` | 723 | not started |  | all of it |
 | `rigsim_validate.py` | 146 | not started |  | all of it |
-| `studio.py` | 752 | partly proven | filming/studio.blood, filming/files.blood, filming/songs.blood | running its jobs, stem separation |
-| `studio_analysis.py` | 382 | proven | listen/song.blood, listen/beat.blood, listen/spectral.blood |  |
+| `studio.py` | 752 | partly proven | filming/studio.blood, filming/files.blood, filming/songs.blood, listen/jobs.blood, listen/separate.blood, listen/studio/main.blood | the waveform; Demucs stays an outside program |
+| `studio_analysis.py` | 382 | proven | listen/song.blood, listen/beat.blood, listen/spectral.blood, listen/cqt.blood, listen/cli/main.blood |  |
 | `tabs.py` | 1891 | proven | tabs/model.blood, tabs/align.blood, tabs/gp5.blood, tabs/gpif.blood, tabs/musicxml.blood, tabs/song.blood, tabs/cli/main.blood |  |
 | `tone3000.py` | 2424 | partly proven | presets/build.blood, presets/sheet.blood, presets/t3kb.blood, presets/tails.blood, presets/tune.blood, presets/cli/main.blood | configure |
 | `weak_spots.py` | 300 | proven | learning/weak_spots.blood |  |
