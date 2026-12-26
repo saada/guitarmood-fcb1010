@@ -57,7 +57,7 @@ straight to the rig, as the Python router does.
 | `status stopped` | the last line |
 | `event BANK,SW\|EVENT;EVENT` | a burst, already sent. `-` instead of `BANK,SW` when no switch was pressed |
 | `missing NAME` | a Section's sound isn't on the board now |
-| `pitch ST NAME` | set this pitch shift now: it comes after the sound's own burst |
+| `pitch ST NAME` | the pitch a Section's record is at, after the sound's own burst. GuitarMood says it and moves nothing |
 
 Events are `pc CH PROGRAM`, `cc CH CC VALUE`, `pb CH 0-16383`, `c14 CH CC 0-16383`, and three that never reach the rig:
 `whammy MODE ARMED SEMITONES DIVE RAW`, `volume RAW DB` (`-` = silent), and the hooks:

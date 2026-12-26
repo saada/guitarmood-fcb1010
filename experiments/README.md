@@ -8238,3 +8238,13 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result, the whole rig** (peak dBFS, 0.498 to 0.512 s, memory of 0x00, 0x44, 0x45, 0x7E, 0xFF): before -8.8, -5.7, -1.0, 39.4, 39.4; now -10.3, -10.3, -10.3, -10.3, -10.3. Six presets with changes and the Octaver off: 0 of 2,064,000 samples different.
 - **The whammy** doesn't use gx_detune any more: it is SpliceShifter (commit 225874c), so this never touched it. The Octaver is the rig's only gx_detune.
 - **Not measured:** the live rig, a real sound card, the owner's actual quantum, how often it happened live.
+
+## D138 — A Section or a GIG song with a saved pitch moved the whole rig's tuning, for good. Now it's only said
+
+- **Question:** the pitch shift is the owner's one setting for the whole rig (D124). Does anything else still move it?
+- **Method:** every caller of `setTuning`, `engine.retune` and `retune.write_star` read. Then the real Practice, router and bridge on a scratch tone.csv at -4 st, with a stand-in for the engine's retune that writes that sheet (`guitarmood/tests/test_record_pitch.py`). No rig, no MIDI.
+- **Result, before:** two D100 paths did. Practice or filming on a Section with a `pitch_st` of -1 took the rig from -4 to -1 and wrote the `*` row, and so did a GIG song. Nothing put it back, so the next start came up at -1 too. 7 of the 10 tests failed, with the Python router's event and with the Blood router's `pitch` line.
+- **The change:** the saved number is what the record is at. When the rig is elsewhere, a note says "The record is 1 semitone down: set it with the pitch buttons". The preset part of the sound loads as before. STUDIO's and NOTES' buttons, which only ever saved the number, now call it the record's tuning.
+- **What still moves the pitch:** the owner's own presses: `[` and `]`, the pitch sheet, the tuner page's pitch buttons, and GIG's "Set pitch … for this record". Besides those, `tone3000.py tune --undo` puts a whole older tone.csv back, its `*` pitch included; it's a command nobody runs by itself, and it isn't changed here.
+- **Not changed:** a guessed tab's frets still fit the Section's saved number and not the rig's pitch when they differ (`notes.py`, D115).
+- **Not measured:** the live rig. The note was read as text, not on the screen.

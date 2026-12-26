@@ -399,12 +399,12 @@ UiModal {
                            onClicked: notesView.setMode("recorded") }
                 UiButton { visible: !panel.showDetails && panel.differs; size: "s"; tone: "info"; text: "My tuning"; checked: !!panel.sec && panel.sec.mode === "mine"
                            onClicked: notesView.setMode("mine") }
-                UiButton {  // the Section's pitch shift to sound like the record, on the one line too
+                UiButton {  // the record's tuning, kept with the Section: a number, never the rig's pitch (D138). On the one line too
                     readonly property int want: panel.sec && panel.sec.mode === "recorded" && panel.plan ? panel.plan.shift : 0
                     readonly property int have: panel.sec && panel.sec.pitch_st !== null && panel.sec.pitch_st !== undefined ? panel.sec.pitch_st : 0
                     visible: !panel.showDetails && !Ui.short && !Ui.narrow && panel.differs && want !== have  // a small window has no room for it
                     size: "s"; tone: "warn"
-                    text: want ? "Set pitch " + panel.fmtShift(want) : "Pitch off"
+                    text: want ? "Keep the record's tuning, " + panel.fmtShift(want) : "Record needs no shift"
                     onClicked: notesView.setPitch(want)
                 }
                 UiButton { visible: !panel.compact && !!panel.sec; size: "s"; text: "Details"; checked: panel.details; onClicked: panel.details = !panel.details }
@@ -433,7 +433,7 @@ UiModal {
                             s += " As recorded: the shapes on strings " + lo + "–" + hi
                             if (p.unused.length) s += " (" + (p.unused.length === 1 ? "the low B rests" : "strings " + p.unused.join(", ") + " rest") + ")"
                             if (p.retune.length) s += ", retune " + p.retune.map(r => "string " + r[0] + " to " + ["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"][r[2] % 12]).join(", ")
-                            s += p.shift ? "; the rig shifts " + panel.fmtShift(p.shift) + " so it sounds like the record (the pitch stage adds 11–31 ms)." : "."
+                            s += p.shift ? "; with the rig's pitch at " + panel.fmtShift(p.shift) + " it sounds like the record (the pitch buttons set it, and it adds 11–31 ms)." : "."
                         } else {
                             s += " In your tuning: the record's pitches fingered on B E A D G B E, no pitch shift."
                         }
@@ -449,14 +449,14 @@ UiModal {
                     readonly property int have: panel.sec && panel.sec.pitch_st !== null && panel.sec.pitch_st !== undefined ? panel.sec.pitch_st : 0
                     visible: panel.differs && want !== have
                     size: "s"; tone: "warn"
-                    text: want ? "Set pitch " + panel.fmtShift(want) : "Pitch off"
+                    text: want ? "Keep the record's tuning, " + panel.fmtShift(want) : "Record needs no shift"
                     onClicked: notesView.setPitch(want)
                 }
                 UiChip {
                     visible: panel.differs && !!panel.sec && panel.sec.mode === "recorded" && !!panel.plan && panel.plan.shift !== 0
                              && panel.sec.pitch_st === panel.plan.shift
                     height: Ui.minTouch; tone: "good"
-                    text: "Pitch set to " + (panel.plan ? panel.fmtShift(panel.plan.shift) : "")
+                    text: "Record's tuning kept: " + (panel.plan ? panel.fmtShift(panel.plan.shift) : "")
                 }
                 UiButton { visible: !!panel.tun && panel.tun.source !== "file"; size: "s"; text: "Tuning"; checked: panel.tuneMenu
                            onClicked: panel.tuneMenu = !panel.tuneMenu }
