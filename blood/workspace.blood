@@ -1,4 +1,4 @@
 Workspace {
-    members: ["rigfx", "live_levels", "live_levels/golden"]
+    members: ["rigfx", "live_levels", "live_levels/golden", "applogic"]
     toolchain: "0.0.23"
 }

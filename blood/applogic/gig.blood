@@ -1,0 +1,598 @@
+/// GIG's rules (experiments D110): points, the multiplier, stars, the hardest stretch, the end screen, the records,
+/// the pedal's jobs and the count-in's beat. A port of `gig.py`'s logic, whose module doc says what each means.
+/// Reading songs from disk, the sounds and the bridge stay outside.
+namespace applogic.gig
+
+pub const LEVELS: i64 = 5
+const COUNT_IN_DEFAULT: f64 = 0.5
+const TAIL_S: f64 = 2.0
+const HARD_BARS: u64 = 4
+const RUNS_KEPT: u64 = 200
+
+@derive(Copy, Eq)
+pub enum Verdict {
+    Hit
+    Early
+    Late
+    Wrong
+    Miss
+}
+
+pub fn Verdict.from_name(name: str) -> Option<Verdict> {
+    match name {
+        "hit" => .Some(.Hit),
+        "early" => .Some(.Early),
+        "late" => .Some(.Late),
+        "wrong" => .Some(.Wrong),
+        "miss" => .Some(.Miss),
+        _ => .None,
+    }
+}
+
+pub fn Verdict.right(v: Verdict) -> bool { v is .Hit | .Early | .Late }
+
+pub fn Verdict.points(v: Verdict) -> i64 {
+    match v { .Hit => 100, .Early => 50, .Late => 50, .Wrong => 0, .Miss => 0 }
+}
+
+/// What a slip costs a bar.
+pub fn Verdict.cost(v: Verdict) -> f64 {
+    match v { .Hit => 0.0, .Early => 0.5, .Late => 0.5, .Wrong => 1.0, .Miss => 1.0 }
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Counts { hit: i64 = 0, early: i64 = 0, late: i64 = 0, wrong: i64 = 0, miss: i64 = 0 }
+
+pub fn Counts.add(mut c: Counts, v: Verdict) {
+    match v {
+        .Hit => { c.hit += 1 },
+        .Early => { c.early += 1 },
+        .Late => { c.late += 1 },
+        .Wrong => { c.wrong += 1 },
+        .Miss => { c.miss += 1 },
+    }
+}
+
+pub fn Counts.right(c: Counts) -> i64 { c.hit + c.early + c.late }
+
+pub fn Counts.total(c: Counts) -> i64 { c.right() + c.wrong + c.miss }
+
+// ---------------------------------------------------------------- scoring
+
+/// The x a run of `streak` right notes has reached.
+pub fn multiplier(streak: i64) -> i64 {
+    if streak >= 50 { 4 } else if streak >= 25 { 3 } else if streak >= 10 { 2 } else { 1 }
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Step { at: i64, mult: i64 }
+
+/// The streak that steps the multiplier up next, or none at the top.
+pub fn next_step(streak: i64) -> Option<Step> {
+    if streak < 10 { .Some(Step { at: 10, mult: 2 }) }
+    else if streak < 25 { .Some(Step { at: 25, mult: 3 }) }
+    else if streak < 50 { .Some(Step { at: 50, mult: 4 }) }
+    else { .None }
+}
+
+/// A streak that gets the one short sound: each multiplier step, then every 50.
+pub fn milestone(streak: i64) -> bool {
+    streak == 10 || streak == 25 || streak == 50 || (streak > 50 && streak % 50 == 0)
+}
+
+/// The score of `n` notes all on time.
+pub fn max_score(n: i64) -> i64 {
+    let total: i64 = 0
+    for k in 1..=n { total += 100 * multiplier(k) }
+    total
+}
+
+/// 1 to 5 stars from the accuracy in percent; 0 when nothing was judged.
+pub fn stars(accuracy: f64, judged: i64) -> i64 {
+    if judged == 0 { 0 }
+    else if accuracy >= 95.0 { 5 }
+    else if accuracy >= 85.0 { 4 }
+    else if accuracy >= 70.0 { 3 }
+    else if accuracy >= 50.0 { 2 }
+    else { 1 }
+}
+
+pub fn star_text(n: i64) -> str {
+    let s = ""
+    for k in 0..5i64 { s.push(if k < n { "★" } else { "☆" }) }
+    s
+}
+
+/// 12340 as "12,340".
+pub fn group(n: i64) -> str {
+    let digits = "${n.abs()}"
+    let s = if n < 0 { "-" } else { "" }
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { s.push(",") }
+        s.push(digits[i..i + 1])
+    }
+    s
+}
+
+/// A judged note, as the hardest stretch needs it.
+@derive(Copy)
+pub struct Judged { t: f64, verdict: Verdict }
+
+/// One run's points, from the judge's verdicts in the order they came.
+pub struct Tally {
+    score: i64 = 0
+    streak: i64 = 0
+    best_streak: i64 = 0
+    mult: i64 = 1
+    counts: Counts = Counts {}
+    events: Vec<Judged> = []
+}
+
+/// What one verdict did. `milestone` is a streak that gets a sound.
+@derive(Eq, std.Json)
+pub struct Scored { points: i64, mult: i64, stepped: bool, streak: i64, milestone: Option<i64> = .None }
+
+pub fn Tally.add(mut t: Tally, e: Judged) -> Scored {
+    let right = e.verdict.right()
+    t.streak = if right { t.streak + 1 } else { 0 }
+    t.best_streak = std.num.max(t.best_streak, t.streak)
+    let mult = multiplier(t.streak)
+    let stepped = mult > t.mult
+    t.mult = mult
+    let points = e.verdict.points() * mult
+    t.score += points
+    t.counts.add(e.verdict)
+    t.events.push(e)
+    Scored { points, mult, stepped, streak: t.streak, milestone: if right && milestone(t.streak) { .Some(t.streak) } else { .None } }
+}
+
+pub fn Tally.accuracy(t: Tally) -> f64 { percent(t.counts) }
+
+priv fn percent(c: Counts) -> f64 {
+    let n = c.total()
+    if n == 0 { 0.0 } else { 100.0 * c.right().to_f64() / n.to_f64() }
+}
+
+/// The heads-up row's numbers. `next_at` and `next_mult` are 0 at the top multiplier.
+@derive(Eq, std.Json)
+pub struct Live {
+    score: i64
+    score_text: str
+    mult: i64
+    streak: i64
+    best_streak: i64
+    next_at: i64
+    next_mult: i64
+    to_next: i64
+    judged: i64
+}
+
+pub fn Tally.live(t: Tally) -> Live {
+    let next = next_step(t.streak) ?? Step { at: 0, mult: 0 }
+    Live {
+        score: t.score, score_text: group(t.score), mult: t.mult, streak: t.streak, best_streak: t.best_streak,
+        next_at: next.at, next_mult: next.mult, to_next: if next.at > 0 { next.at - t.streak } else { 0 },
+        judged: t.counts.total(),
+    }
+}
+
+// ---------------------------------------------------------------- the hardest stretch
+
+/// The bar, from 0, that holds time `t`, or 0 before the first.
+pub fn bar_index(t: f64, bars: Vec<f64>) -> u64 {
+    let k: u64 = 0
+    for i in 0..bars.len() {
+        if !(bars[i] <= t + 0.001) { break }
+        k = i
+    }
+    k
+}
+
+/// Bars `i` to `j` from 0, `first` to `last` from 1, from `t0` to `t1`. `share` is of the whole run's cost.
+@derive(Copy, Eq, std.Json)
+pub struct Stretch {
+    i: u64
+    j: u64
+    first: u64
+    last: u64
+    t0: f64
+    t1: f64
+    cost: f64
+    slips: u64
+    share: f64
+}
+
+/// The most costly run of up to four bars, or none for a clean run or fewer than two bars.
+pub fn hardest(events: Vec<Judged>, bars: Vec<f64>, end: Option<f64>) -> Option<Stretch> {
+    let n = bars.len()
+    if n < 2 { return .None }
+    let cost = Vec.filled<f64>(n, 0.0)
+    let slips = Vec.filled<u64>(n, 0)
+    let total = 0.0
+    for e in events {
+        let c = e.verdict.cost()
+        if c > 0.0 {
+            let b = bar_index(e.t, bars)
+            cost[b] += c
+            slips[b] += 1
+            total += c
+        }
+    }
+    if total <= 0.0 { return .None }
+    let bi: u64 = 0
+    let bj: u64 = 0
+    let best = -1.0
+    for i in 0..n {
+        if slips[i] == 0 { continue }
+        let c = 0.0
+        for j in i..std.num.min(i + HARD_BARS, n) {
+            c += cost[j]
+            // at equal cost the shorter stretch, then the earlier one
+            if c > best + 1e-9 {
+                bi = i
+                bj = j
+                best = c
+            }
+        }
+    }
+    while bj > bi && cost[bj] <= 0.0 { bj -= 1 }
+    let t1 = if bj + 1 < n { bars[bj + 1] } else { end ?? bars[bj] + (bars[bj] - bars[bj - 1]) }
+    let count: u64 = 0
+    for k in bi..=bj { count += slips[k] }
+    .Some(Stretch {
+        i: bi, j: bj, first: bi + 1, last: bj + 1, t0: applogic.num.round_to(bars[bi], 3), t1: applogic.num.round_to(t1, 3),
+        cost: applogic.num.round_to(best, 1), slips: count, share: applogic.num.round_to(best / total, 3),
+    })
+}
+
+pub fn bars_words(h: Stretch) -> str {
+    if h.first == h.last { "BAR ${h.first}" } else { "BARS ${h.first}–${h.last}" }
+}
+
+// ---------------------------------------------------------------- the end screen
+
+/// The judge's own count of a pass. Its numbers win over the tally's when they're there.
+@derive(std.Json)
+pub struct PassStats {
+    hit: Option<i64> = .None
+    early: Option<i64> = .None
+    late: Option<i64> = .None
+    wrong: Option<i64> = .None
+    miss: Option<i64> = .None
+    accuracy_pct: Option<f64> = .None
+    best_streak: Option<i64> = .None
+    notes: Option<i64> = .None
+}
+
+priv fn PassStats.counts(s: PassStats) -> Option<Counts> {
+    .Some(Counts { hit: s.hit?, early: s.early?, late: s.late?, wrong: s.wrong?, miss: s.miss? })
+}
+
+/// What was played and how: `source` is "file" for a real tab and anything else for a guessed one.
+@derive(std.Json)
+pub struct Played {
+    song: str = ""
+    title: str = ""
+    artist: str = ""
+    level: i64 = 1
+    speed: i64 = 100
+    source: str = "auto"
+    notes: Option<i64> = .None
+    partial: bool = false
+}
+
+@derive(Eq, std.Json)
+pub struct EndResult {
+    score: i64
+    score_text: str
+    stars: i64
+    star_text: str
+    accuracy: i64
+    accuracy_exact: f64
+    judged: i64
+    notes: i64
+    counts: Counts
+    best_streak: i64
+    max_score: i64
+    new_record: bool
+    first_record: bool
+    record_before: Option<i64> = .None
+    record_before_text: str
+    hardest: Option<Stretch> = .None
+    song: str
+    title: str
+    artist: str
+    level: i64
+    level_name: str
+    speed: i64
+    source: str
+    guessed: bool
+    partial: bool
+}
+
+pub fn level_name(level: i64) -> str {
+    match level {
+        1 => "ANCHORS",
+        2 => "OUTLINE",
+        3 => "ON THE BEAT",
+        4 => "EIGHTHS",
+        5 => "EVERY NOTE",
+        _ => "",
+    }
+}
+
+/// The end screen's numbers. `before` is the score of the record at this song, level, speed and source.
+pub fn end_result(tally: Tally, stats: PassStats, before: Option<i64>, played: Played, bars: Vec<f64>, end: Option<f64>) -> EndResult {
+    let counts = stats.counts() ?? tally.counts
+    let judged = counts.total()
+    let accuracy = if judged == 0 { 0.0 } else { stats.accuracy_pct ?? percent(counts) }
+    let from_judge = stats.notes ?? 0
+    let stars = stars(accuracy, judged)
+    let finished = judged > 0 && !played.partial
+    EndResult {
+        score: tally.score, score_text: group(tally.score), stars, star_text: star_text(stars),
+        accuracy: applogic.num.whole(accuracy), accuracy_exact: applogic.num.round_to(accuracy, 1), judged,
+        notes: played.notes ?? (if from_judge != 0 { from_judge } else { judged }), counts,
+        best_streak: std.num.max(tally.best_streak, stats.best_streak ?? 0), max_score: max_score(played.notes ?? judged),
+        new_record: finished && before.is_some() && tally.score > (before ?? 0), first_record: finished && before.is_none(),
+        record_before: before, record_before_text: match before { .Some(b) => group(b), .None => "" },
+        hardest: hardest(tally.events, bars, end), song: played.song.clone(), title: played.title.clone(),
+        artist: played.artist.clone(), level: played.level, level_name: level_name(played.level), speed: played.speed,
+        source: played.source.clone(), guessed: played.source != "file", partial: played.partial,
+    }
+}
+
+/// The end screen's words, in its order.
+pub fn end_lines(r: EndResult) -> Vec<str> {
+    let lines: Vec<str> = [r.score_text.clone(), r.star_text.clone()]
+    if r.new_record { lines.push("NEW RECORD · WAS ${r.record_before_text}") }
+    else if r.first_record { lines.push("FIRST RECORD AT THIS LEVEL AND SPEED") }
+    else if r.record_before.is_some() { lines.push("RECORD ${r.record_before_text}") }
+    lines.push("ACCURACY ${r.accuracy} %")
+    lines.push("BEST STREAK ${r.best_streak}")
+    let c = r.counts
+    lines.push("HIT ${c.hit} · EARLY ${c.early} · LATE ${c.late} · WRONG ${c.wrong} · MISSED ${c.miss}")
+    lines.push(match r.hardest {
+        .Some(h) => "HARDEST STRETCH ${bars_words(h)} · ${h.slips} SLIPS",
+        .None => "NO SLIPS TO PRACTICE: A CLEAN GIG",
+    })
+    lines.push(context_line(r))
+    if r.guessed { lines.push("AUTO TAB · GUESSED: JUDGED ON TIMING ONLY, ITS RECORDS KEPT APART") }
+    if r.partial { lines.push("STOPPED BEFORE THE END: NOT A RECORD") }
+    lines
+}
+
+/// "LEVEL 3 · ON THE BEAT · AT 90 % SPEED · REAL TAB"
+pub fn context_line(r: EndResult) -> str {
+    let name = if r.level_name.is_empty() { "" } else { " · ${r.level_name}" }
+    let tab = if r.guessed { "AUTO TAB" } else { "REAL TAB" }
+    "LEVEL ${r.level}$name · AT ${r.speed} % SPEED · $tab"
+}
+
+// ---------------------------------------------------------------- records
+
+/// A guessed tab's records never mix with a real tab's.
+pub fn record_key(song: str, level: i64, speed: i64, source: str) -> str {
+    let tab = if source == "file" { "file" } else { "auto" }
+    "$song|L$level|$speed|$tab"
+}
+
+@derive(Eq, std.Json)
+pub struct Record { score: i64, stars: i64, accuracy: i64, best_streak: i64, counts: Counts, t: str }
+
+@derive(Eq, std.Json)
+pub struct Run { key: str, t: str, score: i64, stars: i64, accuracy: i64, partial: bool }
+
+/// records.json. `runs` holds the last 200, newest last.
+@derive(std.Json)
+pub struct Records { version: i64 = 1, records: Map<str, Record>, runs: Vec<Run> }
+
+pub fn Records.new() -> Records { Records { records: Map.new(), runs: [] } }
+
+/// Keeps a finished run, as the record when it beats the one there or is the first. Says whether it did.
+/// `stamp` is the local time, "2026-01-31T18:00:00".
+pub fn Records.offer(mut r: Records, result: EndResult, stamp: str) -> bool {
+    let key = record_key(result.song, result.level, result.speed, result.source)
+    r.runs.push(Run {
+        key: key.clone(), t: stamp.clone(), score: result.score, stars: result.stars, accuracy: result.accuracy,
+        partial: result.partial,
+    })
+    if r.runs.len() > RUNS_KEPT { r.runs = r.runs.slice(r.runs.len() - RUNS_KEPT, r.runs.len()) }
+    let beaten = match r.records.lookup(key) { .Some(old) => result.score > old.score, .None => true }
+    let kept = !result.partial && result.judged > 0 && beaten
+    if kept {
+        r.records.insert(key, Record {
+            score: result.score, stars: result.stars, accuracy: result.accuracy, best_streak: result.best_streak,
+            counts: result.counts, t: stamp.clone(),
+        })
+    }
+    kept
+}
+
+/// The file's text, byte for byte as Python's `json.dumps(data, indent=1)` writes it.
+pub fn Records.to_text(r: Records) -> str fails { std.json.Bad } {
+    std.json.format_pretty_with(std.json.encode(r), std.json.PrettyOptions { indent: 1 })?
+}
+
+// ---------------------------------------------------------------- the whole song
+
+/// The record's beats and bar starts. STUDIO's bar lines are sparse, so a bar is every 4th beat in the phase most agree with.
+pub fn song_grid(beats: Vec<f64>, lines: Vec<f64>) -> live_levels.Grid {
+    if beats.len() < 8 { return live_levels.Grid { beats: [], downbeats: [] } }
+    let best: i64 = -1
+    let phase: u64 = 0
+    for p in 0..4u64 {
+        let hits: i64 = 0
+        for x in lines {
+            let near = 9.0
+            for k in 0..beats.len() {
+                if k % 4 == p { near = if k == p { (x - beats[k]).abs() } else { std.f64.min(near, (x - beats[k]).abs()) } }
+            }
+            if near <= 0.06 { hits += 1 }
+        }
+        if hits > best {
+            best = hits
+            phase = p
+        }
+    }
+    let downbeats: Vec<f64> = []
+    for k in 0..beats.len() { if k % 4 == phase { downbeats.push(beats[k]) } }
+    live_levels.Grid { beats: beats.clone(), downbeats }
+}
+
+/// The count-in's beat: the median beat near the first note, 0.3 to 1.2 s.
+pub fn beat_period(beats: Vec<f64>, first_note: f64) -> f64 {
+    let near: Vec<f64> = []
+    for b in beats { if near.len() < 9 && b >= first_note - 0.12 { near.push(b) } }
+    if near.is_empty() { for b in beats { if near.len() < 9 { near.push(b) } } }
+    let gaps: Vec<f64> = []
+    for i in 1..near.len() { if near[i] > near[i - 1] { gaps.push(near[i] - near[i - 1]) } }
+    gaps.sort_by { a, b => applogic.num.by_value(a, b) }
+    let p = if gaps.is_empty() { COUNT_IN_DEFAULT } else { gaps[gaps.len() / 2] }
+    std.f64.max(0.3, std.f64.min(1.2, p))
+}
+
+/// A tab's note. A note without a string or a fret isn't playable, so GIG leaves it out.
+@derive(Eq, std.Json)
+pub struct TabNote { id: str, t: f64, d: Option<f64> = .None, string: Option<i64> = .None, fret: Option<i64> = .None }
+
+/// A real tab's bar: when it starts and ends, and how many beats it holds (0 when the tab doesn't say).
+@derive(std.Json)
+pub struct ScoreBar { t0: f64, t1: f64, beats: i64 = 0 }
+
+/// What the song's files say. `shown` is the tuning low to high, `first` the string its highest one is,
+/// `grid_beats` and `grid_lines` STUDIO's whole-song grid.
+@derive(std.Json)
+pub struct SongFiles {
+    seconds: f64 = 0.0
+    notes: Vec<TabNote> = []
+    score: Vec<ScoreBar> = []
+    shown: Vec<i64> = []
+    first: i64 = 0
+    grid_beats: Vec<f64> = []
+    grid_lines: Vec<f64> = []
+}
+
+/// The whole song as the highway draws it and the judge hears it. `tuning` is high to low, none when unknown.
+@derive(Eq, std.Json)
+pub struct SongView {
+    to: f64
+    first_note: f64
+    bars: Vec<f64>
+    beats: Vec<f64>
+    tab: Vec<TabNote>
+    tuning: Option<Vec<i64>> = .None
+    status: str
+}
+
+priv fn up_to(xs: Vec<f64>, end: f64) -> Vec<f64> {
+    let kept: Vec<f64> = []
+    for x in xs { if x <= end + 0.001 { kept.push(x) } }
+    kept
+}
+
+priv fn grid_of(files: SongFiles, tab: Vec<TabNote>) -> live_levels.Grid {
+    let grid = live_levels.Grid { beats: [], downbeats: [] }
+    if files.score.is_empty() {
+        grid = song_grid(files.grid_beats, files.grid_lines)
+    } else {
+        for bar in files.score {
+            let n = if bar.beats == 0 { 4 } else { bar.beats }
+            grid.downbeats.push(applogic.num.round_to(bar.t0, 4))
+            for k in 0..n { grid.beats.push(applogic.num.round_to(bar.t0 + k.to_f64() * (bar.t1 - bar.t0) / n.to_f64(), 4)) }
+        }
+    }
+    if grid.beats.len() >= 2 || tab.is_empty() { return grid }
+    let times: Vec<f64> = []
+    for x in tab { times.push(applogic.num.round_to(x.t, 4)) }
+    times.sort_by { a, b => applogic.num.by_value(a, b) }
+    let apart: Vec<f64> = []
+    for t in times { if apart.is_empty() || apart[apart.len() - 1] != t { apart.push(t) } }
+    live_levels.guess_grid(apart)
+}
+
+pub fn song_view(files: SongFiles) -> SongView {
+    let tab: Vec<TabNote> = []
+    let last = 0.0
+    for x in files.notes {
+        if (x.string ?? 0) != 0 && (x.fret ?? -1) >= 0 {
+            let ends = x.t + (x.d ?? 0.0)
+            last = if tab.is_empty() { ends } else { std.f64.max(last, ends) }
+            tab.push(x.clone())
+        }
+    }
+    let end = if files.seconds > last + 0.5 { std.f64.min(files.seconds, last + TAIL_S) } else { last + TAIL_S }
+    let to = applogic.num.round_to(std.f64.max(end, 1.0), 3)
+    let grid = grid_of(files, tab)
+    let tuning: Option<Vec<i64>> = .None
+    if !files.shown.is_empty() {
+        let high_low: Vec<i64> = []
+        for k in 0..files.shown.len() { high_low.push(files.shown[files.shown.len() - 1 - k]) }
+        tuning = .Some(high_low)
+        let off = if files.first == 0 { 0 } else { files.first - 1 }
+        for x in mut tab { x.string = .Some((x.string ?? 0) - off) }
+    }
+    SongView {
+        to, first_note: if tab.is_empty() { 0.0 } else { tab[0].t }, bars: up_to(grid.downbeats, to), beats: up_to(grid.beats, to),
+        status: if tab.is_empty() { "No tab yet: GIG transcribes the guitar stem first (a few minutes)" } else { "" },
+        tab, tuning,
+    }
+}
+
+// ---------------------------------------------------------------- the pedal
+
+/// GIG's job for a footswitch, 1 to 5, in a phase, or "" when the switch rests.
+pub fn switch_job(phase: str, sw: u64) -> str {
+    let jobs: [str; 5] = match phase {
+        "list" => ["start", "easier", "harder", "speed", "next-song"],
+        "countin" => ["pause", "", "", "restart", "quit"],
+        "playing" => ["pause", "", "", "restart", "quit"],
+        "paused" => ["resume", "", "", "restart", "quit"],
+        "done" => ["again", "easier", "harder", "practise", "next-song"],
+        _ => ["", "", "", "", ""],
+    }
+    if sw >= 1 && sw <= 5 { jobs[sw - 1].clone() } else { "" }
+}
+
+/// GIG's job for LEARN's router action in a phase.
+pub fn job_of(phase: str, action: str) -> str {
+    let sw: u64 = match action { "play" => 1, "slower" => 2, "faster" => 3, "drill-cycle" => 4, "next" => 5, _ => 0 }
+    switch_job(phase, sw)
+}
+
+/// The game's state as the foot strip needs it. A level of 0 counts as 3.
+@derive(std.Json)
+pub struct FootState { speed: i64 = 100, next_speed: i64 = 90, level: i64 = 0 }
+
+/// A switch's label and the words under it.
+@derive(Eq, std.Json)
+pub struct Words { label: str, detail: str }
+
+priv fn words(label: str, detail: str) -> Words { Words { label: label.clone(), detail: detail.clone() } }
+
+pub fn job_words(job: str, s: FootState) -> Words {
+    let lv = if s.level == 0 { 3 } else { s.level }
+    match job {
+        "speed" => Words { label: "SPEED ${s.next_speed} %", detail: "now ${s.speed} %, press for ${s.next_speed} %" },
+        "easier" => level_words("EASIER", lv, std.num.max(1, lv - 1), "lowest"),
+        "harder" => level_words("HARDER", lv, std.num.min(LEVELS, lv + 1), "top"),
+        "start" => words("▶ GIG", "play the whole song"),
+        "next-song" => words("NEXT SONG", "the next song"),
+        "pause" => words("PAUSE", "the song waits"),
+        "resume" => words("▶ RESUME", "play on"),
+        "restart" => words("RESTART", "from the top"),
+        "quit" => words("QUIT", "back to the songs"),
+        "again" => words("▶ AGAIN", "the same song again"),
+        "practise" => words("PRACTICE", "the hardest bars, in LEARN"),
+        _ => Words { label: applogic.text.upper(job), detail: "" },
+    }
+}
+
+priv fn level_words(label: str, lv: i64, to: i64, edge: str) -> Words {
+    Words { label: label.clone(), detail: if to != lv { "level $lv → $to" } else { "level $lv (the $edge)" } }
+}
+
+/// The song list's speed cycle: 100, 90, down to 50, then 100. A speed off the list steps to 90.
+pub fn next_speed(speed: i64) -> i64 {
+    match speed { 90 => 80, 80 => 70, 70 => 60, 60 => 50, 50 => 100, _ => 90 }
+}

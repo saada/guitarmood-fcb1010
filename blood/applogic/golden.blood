@@ -1,0 +1,189 @@
+/// Runs the golden cases that `golden/applogic/make.py` wrote through the port and prints every mismatch.
+///
+///     blood build applogic.golden.main -o /tmp/applogic && /tmp/applogic golden/applogic
+namespace applogic.golden
+
+struct Report { checked: u64 = 0, wrong: u64 = 0 }
+
+priv fn check(mut r: Report, same: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    r.checked += 1
+    if !same {
+        r.wrong += 1
+        std.sys.Stdio.write_out("MISMATCH $what\n")?
+    }
+}
+
+@derive(std.Json)
+struct Event { id: str, t: f64, verdict: str, dt_ms: Option<f64> = .None }
+
+priv fn verdict(name: str) -> applogic.gig.Verdict fails { std.Malformed } {
+    match applogic.gig.Verdict.from_name(name) { .Some(v) => v, .None => { fail std.Malformed { at: 0 } } }
+}
+
+// ---------------------------------------------------------------- gig
+
+@derive(std.Json)
+struct RunWant { steps: Vec<applogic.gig.Scored>, live: applogic.gig.Live, result: applogic.gig.EndResult, lines: Vec<str> }
+
+@derive(std.Json)
+struct RunCase {
+    events: Vec<Event>
+    bars: Vec<f64>
+    end: Option<f64> = .None
+    stats: applogic.gig.PassStats
+    before: Option<i64> = .None
+    played: applogic.gig.Played
+    want: RunWant
+}
+
+@derive(std.Json)
+struct RecordsWant { kept: Vec<bool>, text: str }
+
+@derive(std.Json)
+struct ViewCase { files: applogic.gig.SongFiles, want: applogic.gig.SongView, period: f64 }
+
+@derive(std.Json)
+struct JobCase { phase: str, action: str, want: str }
+
+@derive(std.Json)
+struct WordCase { job: str, state: applogic.gig.FootState, want: applogic.gig.Words }
+
+@derive(std.Json)
+struct GroupCase { n: i64, want: str }
+
+@derive(std.Json)
+struct NumberCase { n: i64, want: i64 }
+
+@derive(std.Json)
+struct WordCases {
+    jobs: Vec<JobCase>
+    words: Vec<WordCase>
+    group: Vec<GroupCase>
+    max_score: Vec<NumberCase>
+    next_speed: Vec<NumberCase>
+    milestones: Vec<i64>
+}
+
+@derive(std.Json)
+struct GigCases { runs: Vec<RunCase>, records: RecordsWant, views: Vec<ViewCase>, words: WordCases }
+
+priv fn tally_of(events: Vec<Event>) -> applogic.gig.Tally fails { std.Malformed } {
+    let t = applogic.gig.Tally {}
+    for e in events { let _ = t.add(applogic.gig.Judged { t: e.t, verdict: verdict(e.verdict)? }) }
+    t
+}
+
+priv fn check_run(mut r: Report, c: RunCase, k: u64) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let t = applogic.gig.Tally {}
+    for i in 0..c.events.len() {
+        let e = c.events[i]
+        let got = t.add(applogic.gig.Judged { t: e.t, verdict: verdict(e.verdict)? })
+        check(mut r, got == c.want.steps[i], "run $k: step $i")?
+    }
+    check(mut r, t.live() == c.want.live, "run $k: live")?
+    let got = applogic.gig.end_result(t, c.stats, c.before, c.played, c.bars, c.end)
+    check(mut r, got == c.want.result, "run $k: ${std.json.encode(got)}")?
+    check(mut r, applogic.gig.end_lines(got) == c.want.lines, "run $k: lines")?
+}
+
+priv fn check_gig(mut r: Report, cases: GigCases) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    for k in 0..cases.runs.len() { check_run(mut r, cases.runs[k], k)? }
+    let records = applogic.gig.Records.new()
+    for k in 0..cases.records.kept.len() {
+        let c = cases.runs[k % cases.runs.len()]
+        let res = applogic.gig.end_result(tally_of(c.events)?, c.stats, .None, c.played, [], .None)
+        check(mut r, records.offer(res, "2026-01-31T18:00:00") == cases.records.kept[k], "record $k")?
+    }
+    check(mut r, records.to_text()? == cases.records.text, "records.json's text")?
+    for k in 0..cases.views.len() {
+        let c = cases.views[k]
+        let got = applogic.gig.song_view(c.files)
+        check(mut r, got == c.want, "view $k: ${std.json.encode(got)}")?
+        check(mut r, applogic.gig.beat_period(got.beats, got.first_note) == c.period, "view $k: beat period")?
+    }
+    let w = cases.words
+    for c in w.jobs { check(mut r, applogic.gig.job_of(c.phase, c.action) == c.want, "job ${c.phase} ${c.action}")? }
+    for c in w.words { check(mut r, applogic.gig.job_words(c.job, c.state) == c.want, "words of ${c.job}")? }
+    for c in w.group { check(mut r, applogic.gig.group(c.n) == c.want, "group ${c.n}")? }
+    for c in w.max_score { check(mut r, applogic.gig.max_score(c.n) == c.want, "max_score ${c.n}")? }
+    for c in w.next_speed { check(mut r, applogic.gig.next_speed(c.n) == c.want, "next_speed ${c.n}")? }
+    for n in 0..401i64 { check(mut r, applogic.gig.milestone(n) == w.milestones.contains(n), "milestone $n")? }
+}
+
+// ---------------------------------------------------------------- highway
+
+@derive(std.Json)
+struct TabCase {
+    tab: Vec<applogic.highway.Note>
+    required: Option<Vec<str>> = .None
+    bars: Vec<f64>
+    beats: Vec<f64>
+    midi: Vec<Option<i64>>
+    a: f64
+    b: f64
+    min_s: f64
+    gems: Vec<applogic.highway.Gem>
+    chords: Vec<applogic.highway.Chord>
+    named: Vec<applogic.highway.Named>
+    spans: Vec<applogic.highway.Span>
+    grid: applogic.highway.Lines
+}
+
+@derive(std.Json)
+struct PassCase {
+    events: Vec<Event>
+    bars: Vec<f64>
+    at: applogic.highway.PassAt
+    stats: applogic.gig.PassStats
+    streaks: applogic.highway.Streaks
+    want: applogic.highway.PassResult
+}
+
+@derive(std.Json)
+struct TuningCase { midi: Vec<i64>, names: Vec<str>, want: applogic.highway.Tuning }
+
+@derive(std.Json)
+struct HighwayCases { tabs: Vec<TabCase>, passes: Vec<PassCase>, tunings: Vec<TuningCase> }
+
+priv fn set_of(ids: Option<Vec<str>>) -> Option<Set<str>> {
+    let .Some(list) = ids else { return .None }
+    let s: Set<str> = Set.new()
+    for id in list { let _ = s.insert(id.clone()) }
+    .Some(s)
+}
+
+priv fn check_highway(mut r: Report, cases: HighwayCases) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    for k in 0..cases.tabs.len() {
+        let c = cases.tabs[k]
+        let gems = applogic.highway.lane_notes(c.tab, set_of(c.required))
+        check(mut r, gems == c.gems, "tab $k: gems")?
+        check(mut r, applogic.highway.chords(gems) == c.chords, "tab $k: chords")?
+        check(mut r, applogic.highway.named(gems, c.midi, c.bars) == c.named, "tab $k: named")?
+        check(mut r, applogic.highway.hand_spans(gems, c.min_s) == c.spans, "tab $k: spans")?
+        check(mut r, applogic.highway.grid(c.bars, c.beats, c.a, c.b) == c.grid, "tab $k: grid")?
+    }
+    for k in 0..cases.passes.len() {
+        let c = cases.passes[k]
+        let events: Vec<applogic.highway.Judged> = []
+        for e in c.events { events.push(applogic.highway.Judged { t: e.t, verdict: verdict(e.verdict)?, dt_ms: e.dt_ms }) }
+        check(mut r, applogic.highway.streaks(events) == c.streaks, "pass $k: streaks")?
+        let got = applogic.highway.pass_result(events, c.bars, c.at, c.stats)
+        check(mut r, got == c.want, "pass $k: ${std.json.encode(got)}")?
+    }
+    for c in cases.tunings {
+        let strings: Vec<applogic.highway.Open> = []
+        for m in c.midi { strings.push(.Midi(m)) }
+        for n in c.names { strings.push(.Name(n.clone())) }
+        let got = applogic.highway.tuning(strings)
+        check(mut r, got == c.want, "tuning ${got.label}")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let dir = std.os.args()[0]
+    let r = Report {}
+    check_gig(mut r, std.json.decode<GigCases>(std.sys.Fs.read_text("$dir/gig.json")?)?)?
+    check_highway(mut r, std.json.decode<HighwayCases>(std.sys.Fs.read_text("$dir/highway.json")?)?)?
+    std.sys.Stdio.write_out("${r.checked} checks, ${r.wrong} wrong\n")?
+    if r.wrong == 0 { 0 } else { 1 }
+}
