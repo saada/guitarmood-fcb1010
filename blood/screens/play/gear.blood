@@ -30,6 +30,10 @@ pub struct Gear {
     /// The knob being turned, and where it is by hand.
     turned: Option<(str, f64)> = .None
     said: str = ""
+    /// Which pieces are on, in `pieces`' order (one that isn't here is), and EXP A.
+    pub on: Vec<Option<bool>> = []
+    pub exp: Option<f64> = .None
+    pub readout: str = ""
 }
 
 pub fn Gear.update(mut g: Gear, move m: GearMsg) -> Vec<GearDo> {
@@ -118,21 +122,23 @@ pub fn Gear.draw(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>) {
     })
 }
 
-/// `applogic.gear` cuts a label at 26 letters. What's left of a word or a list then goes too.
-fn whole(sub: str) -> str {
-    if kit.chars(sub) < 26 { return sub.clone() }
-    let cut = sub.rfind(",") ?? sub.rfind(" ") ?? return sub.clone()
-    sub[..cut].clone()
-}
-
 priv fn Gear.piece(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>, i: u64, w: f64) {
     let c = t.c
     let p = g.pieces[i]
     let kind = match p.kind { "amp" => "Amp", "cab" => "Cabinet", "wah" => "Wah", "jack" => "Socket", _ => "Pedal" }
+    let on: Option<bool> = if i < g.on.len() { g.on[i] } else { .Some(true) }
+    let drawn = screens.gear.Piece { face: p.clone(), on: on, exp: if p.kind == "wah" { g.exp } else { .None }, readout: if p.kind == "wah" { g.readout.clone() } else { "" }, turned: g.turned.clone() }
     kit.panel(mut v, t, "piece", "", .None) { mut v =>
-        kit.say(mut v, t, "kind", if p.brand == "" { kind } else { "$kind, ${p.brand}" }, .Label, c.quiet)
+        // as large as its card takes it, with its knobs to turn
+        let s = drawing.gear_fits(w, t.ui.dp(230.0), { s => drawn.places(s).w })
+        let q = drawn.places(s)
+        let high = (drawing.GEAR_HIGH + 8.0) * s
+        v.stack("drawn", ui.Box { w: .Fill, h: kit.pt(high) }) { mut v => kit.place(mut v, "at", kit.at((w - q.w) / 2.0, 0.0, q.w, high), false) { mut v =>
+            screens.gear.draw(mut v, t, drawn, q, s, 0.0, .None, .None) { knob, x, _done => .Turn { knob: knob.clone(), v: x } }
+        } }
+        kit.say(mut v, t, "kind", "${if p.brand == "" { kind } else { "$kind, ${p.brand}" }}${if on == .Some(false) { ", off" } else if on is .None { ", on or off?" } else { "" }}", .Label, c.quiet)
         kit.say(mut v, t, "model", p.model, .Title, c.bright, true)
-        kit.say(mut v, t, "sub", whole(p.sub), .Label, c.light)
+        kit.say(mut v, t, "sub", screens.gear.whole(p.sub), .Label, c.light)
         for k in 0..p.knobs.len() {
             let x = p.knobs[k]
             v.col_at("knob", k, ui.Box { w: .Fill, h: .Hug }) { mut v =>
@@ -154,9 +160,4 @@ priv fn Gear.piece(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>, i: u64, w
         }
         if g.any(p) { v.row("back", ui.Box { w: .Fill, h: .Hug }) { mut v => kit.button(mut v, t, "reset", "Reset this pedal's knobs", kit.Btn {}, .Reset { piece: .Some(i) }) } }
     }
-}
-
-test "a label that was cut in a word loses the rest of it" {
-    assert whole("Big Clean, normal channel, ") == "Big Clean, normal channel" || whole("Big Clean, normal channel,") == "Big Clean, normal channel"
-    assert whole("Short, whole") == "Short, whole" && whole("abcdefghijklmnopqrstuvwxyz") == "abcdefghijklmnopqrstuvwxyz"
 }

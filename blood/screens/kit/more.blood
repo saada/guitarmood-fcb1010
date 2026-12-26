@@ -33,19 +33,23 @@ priv fn knob_pt(mid: f64, r: f64, way: (f64, f64)) -> ui.canvas.Pt { ui.canvas.P
 pub fn dial<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, value: f64, lo: f64, hi: f64, step: f64, size: f64, was: Option<f64>, send: (f64, bool) -> Msg) {
     v.stack(key, ui.Box { w: pt(size), h: pt(size) }) { mut v =>
         knob(mut v, t, "look", at(0.0, 0.0, size, size), (value - lo) / (hi - lo), was.map({ move x => (x - lo) / (hi - lo) }), true)
-        v.button_box("knob", label, pt(size), pt(size), bare(mut v, t, size / 2.0), send(drawing.clamp(value + step, lo, hi), true))
-        v.describe_u64(0u8, (drawing.clamp((value - lo) / (hi - lo), 0.0, 1.0) * 100.0 + 0.5).to_u64())
-        v.on_drag { ev =>
-            let done = ev.kind is .End || ev.kind is .Cancel
-            if ev.kind is .Cancel { return .Some(send(value, true)) }
-            let to = drawing.knob_at((ev.x - ev.rect.x).to_f64() - size / 2.0, (ev.y - ev.rect.y).to_f64() - size / 2.0)
-            if to is .Some(k) { .Some(send(drawing.clamp(lo + drawing.round((hi - lo) * k / step) * step, lo, hi), done)) } else if done { .Some(send(value, true)) } else { .None }
-        }
-        v.on_key(.Left, ui.Mods {}, send(drawing.clamp(value - step, lo, hi), true))
-        v.on_key(.Right, ui.Mods {}, send(drawing.clamp(value + step, lo, hi), true))
-        v.on_key(.Home, ui.Mods {}, send(lo, true))
-        v.on_key(.End, ui.Mods {}, send(hi, true))
+        turns(mut v, t, label, value, lo, hi, step, size, size, send)
     }
+}
+/// What turns, over a knob drawn some other way in the middle of the open stack, `w` x `h`.
+pub fn turns<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, label: str, value: f64, lo: f64, hi: f64, step: f64, w: f64, h: f64, send: (f64, bool) -> Msg) {
+    v.button_box("knob", label, pt(w), pt(h), bare(mut v, t, std.f64.min(w, h) / 2.0), send(drawing.clamp(value + step, lo, hi), true))
+    v.describe_u64(0u8, (drawing.clamp((value - lo) / (hi - lo), 0.0, 1.0) * 100.0 + 0.5).to_u64())
+    v.on_drag { ev =>
+        let done = ev.kind is .End || ev.kind is .Cancel
+        if ev.kind is .Cancel { return .Some(send(value, true)) }
+        let to = drawing.knob_at((ev.x - ev.rect.x).to_f64() - w / 2.0, (ev.y - ev.rect.y).to_f64() - h / 2.0)
+        if to is .Some(k) { .Some(send(drawing.clamp(lo + drawing.round((hi - lo) * k / step) * step, lo, hi), done)) } else if done { .Some(send(value, true)) } else { .None }
+    }
+    v.on_key(.Left, ui.Mods {}, send(drawing.clamp(value - step, lo, hi), true))
+    v.on_key(.Right, ui.Mods {}, send(drawing.clamp(value + step, lo, hi), true))
+    v.on_key(.Home, ui.Mods {}, send(lo, true))
+    v.on_key(.End, ui.Mods {}, send(hi, true))
 }
 
 /// What a control drawn by hand puts on top to be pressed: only the focus edge shows.

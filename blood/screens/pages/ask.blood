@@ -27,6 +27,8 @@ pub enum Ask {
     AddPedal
     /// A pedal's knob on the board, by `applogic.turns`' name: heard while it turns, kept when `done`.
     Turn { knob: str, v: f64, done: bool }
+    /// The board's chain, moved this many pieces along.
+    Along { to: f64 }
     /// The tuner: back to playing (SW10), the rig's pitch shift by semitones, and what A4 is.
     TunerOff
     Shift { by: i64 }

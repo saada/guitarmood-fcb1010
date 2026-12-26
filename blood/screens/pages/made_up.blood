@@ -75,6 +75,17 @@ pub fn made_quiet_doctor() -> Doctor {
 priv fn sw(n: u64, kind: str, key: str, label: str, detail: str, on: bool) -> applogic.rig.Cell { applogic.rig.Cell { sw: n, kind: kind.clone(), key: key.clone(), label: label.clone(), detail: detail.clone(), on: on } }
 priv fn gear(role: str, name: str, words: str, on: bool) -> applogic.rig.Stage { applogic.rig.Stage { role: role.clone(), name: name.clone(), detail: words.clone(), on: .Some(on), gear: applogic.gear.plain(role) } }
 
+/// A stage with a real face, on switch `sw` or none.
+priv fn stage(role: str, name: str, on: bool, sw: u64, face: applogic.gear.Face) -> applogic.rig.Stage { applogic.rig.Stage { role: role.clone(), name: name.clone(), on: .Some(on), sw: sw, gear: face.clone() } }
+/// Every kind of gear there is, some of it off.
+priv fn made_chain(tuning: bool) -> Vec<applogic.rig.Stage> { [
+    stage("guitar", "Guitar", true, 0, applogic.gear.jack("JP70", "")), stage("tuner", "Tuner", tuning, 10, applogic.gear.tuner()), stage("gate", "Gate", true, 0, applogic.gear.gate(-58.0, true)),
+    stage("whammy", "Whammy", true, 6, applogic.gear.plain("whammy")), stage("vibe", "Vibe", false, 0, applogic.gear.vibe(1.2, 1.0, 0.5)),
+    stage("drive", "Drive", true, 0, applogic.gear.pedal("Ibanez TS9, drive 2 tone 5 level 8", "drive")), stage("amp", "Amp", true, 0, applogic.gear.amp("Marshall JCM800, lead channel, volume 7 treble 6 bass 4 mid 6 presence 5", applogic.gear.Tone {})),
+    stage("cab", "Cab", true, 0, applogic.gear.cab("Marshall 1960 4x12, SM57", [])), with_knobs(stage("delay", "Delay", true, 8, applogic.gear.plain("echo")), [("Time", 380.0, "delay.time"), ("Fdbk", 0.3, "delay.feedback"), ("Level", -12.0, "delay.db")]),
+    with_knobs(stage("mod", "Chorus", false, 9, applogic.gear.plain("chorus")), [("Rate", 3.0, ""), ("Depth", 5.0, ""), ("Mix", 0.3, "mod.mix")]), with_knobs(stage("reverb", "Reverb", true, 0, applogic.gear.plain("ambience")), [("Level", -14.0, "reverb.db"), ("Decay", 4.0, "")]), stage("hicut", "High Cut", true, 0, applogic.gear.high_cut(6500.0)),
+] }
+
 /// A made-up song on bank 2. `job` is the practice bank instead, `tuning` the tuner.
 pub fn made_board(which: str) -> Board {
     let all: Vec<applogic.rig.Cell> = [
@@ -95,8 +106,8 @@ pub fn made_board(which: str) -> Board {
     let banks: Vec<applogic.rig.BankCard> = []
     for i in 0..8u64 { banks.push(applogic.rig.BankCard { number: i, title: titles[i].clone(), subtitle: "", name: titles[i].clone(), tagline: "", current: i == 2, kind: "songs", cover: if i % 3 == 2 { "a" } else if i % 3 == 1 { "b" } else { "" } }) }
     Board { snap: applogic.rig.Snapshot { foot: applogic.rig.Foot { mode: if which == "job" { .Learn } else { .Play }, bank: if which == "job" { 9 } else { 2 }, preset_bank: 2, cells: foot }, bank: banks[2].clone(), facts: [], playing: "rhythm", synced: true, switches: all,
-        exp_a: applogic.rig.Treadle { cc: 27, label: "Wah sweep", value: .Some(0.35), live: false }, exp_b: applogic.rig.Treadle { cc: 7, label: "Volume", value: .Some(0.82), live: true, readout: "-2 dB" }, tuning: which == "tuner",
-        chain: [gear("guitar", "Guitar", "JP70", true), gear("tuner", "Tuner", "", which == "tuner"), gear("gate", "Gate", "-58 dB", true), gear("wah", "Wah", "EXP A", false), with_knobs(gear("boost", "Boost", "Green 9", true), [("Drive", 2.0, ""), ("Level", 8.0, "")]), with_knobs(gear("amp", "Amp", "Plexi 100", true), [("Gain", 7.0, ""), ("Treble", 5.5, "")]), gear("cab", "Cab", "4x12", true), gear("mod", "Chorus", "0.8 Hz", false), with_knobs(gear("delay", "Delay", "Tape", true), [("TIME", 380.0, "delay.time")]), with_knobs(gear("reverb", "Reverb", "Plate", true), [("LEVEL", -14.0, "reverb.db")])],
+        exp_a: applogic.rig.Treadle { cc: 27, label: "Wah sweep", value: .Some(0.35), live: false, readout: "" }, exp_b: applogic.rig.Treadle { cc: 7, label: "Volume", value: .Some(0.82), live: true, readout: "-2 dB" }, tuning: which == "tuner",
+        chain: made_chain(which == "tuner"),
         cover: "a", reference: "Night Lead: Example Band, Sample Album (1984)", presses: 4, last_sw: 1, last: "", up: .Some(3), down: .Some(1), banks: banks }, record: .Some(applogic.rig.Record { guitar: "Example S-type", chain: [applogic.rig.RecordGear { name: "Green overdrive", sure: "inferred" }, applogic.rig.RecordGear { name: "100 W stack", sure: "documented" }, applogic.rig.RecordGear { name: "Tape echo", sure: "documented" }] }) }
 }
 

@@ -4,6 +4,10 @@ namespace kit
 
 pub const FONT: u8 = ui.FACE_USER
 pub const BOLD: u8 = 17
+/// How amps are lettered: a slanted serif, an upright one, and slanted capitals. Each is the bold monospace where the desktop has none.
+pub const SCRIPT: u8 = 18
+pub const SLAB: u8 = 19
+pub const SLANT: u8 = 20
 /// JetBrains Mono: a character's width and a line's height, for each pixel of size.
 pub const ADVANCE: f64 = 0.6
 pub const LINE: f64 = 1.32
@@ -11,6 +15,11 @@ pub const LINE: f64 = 1.32
 /// Give the window the desktop's own monospace font, regular and bold.
 pub fn fonts(mut sh: ui.Window) -> bool needs { ui.WindowHost } {
     let plain = sh.font(FONT, "JetBrainsMono Nerd Font", 0)
+    for f in [(SCRIPT, "NotoSerif-BoldItalic|LiberationSerif-BoldItalic"), (SLAB, "NotoSerif-Bold|LiberationSerif-Bold"), (SLANT, "LiberationSans-BoldItalic|NotoSans-BoldItalic")] {
+        let found = false
+        for name in f.1.split("|") { if !found { found = sh.font(f.0, name, 3) } }
+        if !found { let _ = sh.font(f.0, "JetBrainsMono Nerd Font", 3) }
+    }
     sh.font(BOLD, "JetBrainsMono Nerd Font", 3) && plain
 }
 
@@ -29,10 +38,13 @@ pub fn framed<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, c: drawing.Rgba, radius
 }
 
 @derive(Copy)
-pub struct Ink { px: f64, color: drawing.Rgba, bold: bool = false, align: ui.TextAlign = ui.TextAlign.Left, tracking: f64 = 0.0, scale: f64 = 1.0 }
+pub struct Ink { px: f64, color: drawing.Rgba, bold: bool = false, align: ui.TextAlign = ui.TextAlign.Left, tracking: f64 = 0.0, scale: f64 = 1.0
+    /// One of the faces above; none is the page's own.
+    face: u8 = 0
+}
 
 pub fn Ink.font(i: Ink) -> ui.Font {
-    ui.Font { letter_spacing: i.tracking.to_f32(), ..ui.Font.aligned(i.px.to_f32(), if i.bold { BOLD } else { FONT }, i.align) }
+    ui.Font { letter_spacing: i.tracking.to_f32(), ..ui.Font.aligned(i.px.to_f32(), if i.face > 0 { i.face } else if i.bold { BOLD } else { FONT }, i.align) }
 }
 /// `ui` refuses what a group paints after its first child, and says so only here: leave something `faults` finds.
 priv fn late<Msg>(mut v: ui.View<Msg>) { v.rect(LATE, ui.Box { w: pt(0.0), h: pt(0.0) }) }
@@ -97,6 +109,32 @@ pub fn quad<Msg>(mut v: ui.View<Msg>, p: [(f64, f64); 4], c: [drawing.Rgba; 4]) 
         let d = p[k + 1]
         v.tri(ui.engine.tri_inst(a.0.to_f32(), a.1.to_f32(), b.0.to_f32(), b.1.to_f32(), d.0.to_f32(), d.1.to_f32(),
             color(c[0]), color(c[k]), color(c[k + 1]), 1.0, ui.engine.NO_CLIP, 0))
+    }
+}
+
+/// A shape filled from its middle to its rim, with a color at each point. Its edge isn't smooth: draw a line over it.
+pub fn fan<Msg>(mut v: ui.View<Msg>, mid: drawing.Point, ink: drawing.Rgba, rim: Vec<drawing.Point>, inks: Vec<drawing.Rgba>) {
+    let n = rim.len()
+    for i in 0..n {
+        let k = (i + 1) % n
+        v.tri(ui.engine.tri_inst(mid.x.to_f32(), mid.y.to_f32(), rim[i].x.to_f32(), rim[i].y.to_f32(), rim[k].x.to_f32(), rim[k].y.to_f32(), color(ink), color(inks[i]), color(inks[k]), 1.0, ui.engine.NO_CLIP, 0))
+    }
+}
+/// A box with round corners that goes from one color to another, downward.
+pub fn shaded<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, radius: f64, top: drawing.Rgba, bottom: drawing.Rgba) {
+    let rim = drawing.rim(r, radius, 5)
+    let inks: Vec<drawing.Rgba> = []
+    for p in rim { inks.push(drawing.blend(top, bottom, (p.y - r.y) / r.h)) }
+    fan(mut v, drawing.Point { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, drawing.blend(top, bottom, 0.5), rim, inks)
+}
+/// Light round a box, `far` wide: `c` at its edge, and nothing at the end.
+pub fn halo<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, radius: f64, far: f64, c: drawing.Rgba) {
+    let a = drawing.rim(r, radius, 5)
+    let b = drawing.rim(at(r.x - far, r.y - far, r.w + 2.0 * far, r.h + 2.0 * far), radius + far, 5)
+    let none = c.alpha(0.0)
+    for i in 0..a.len() {
+        let k = (i + 1) % a.len()
+        quad(mut v, [(a[i].x, a[i].y), (a[k].x, a[k].y), (b[k].x, b[k].y), (b[i].x, b[i].y)], [c, c, none, none])
     }
 }
 

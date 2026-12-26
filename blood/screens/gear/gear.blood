@@ -1,0 +1,385 @@
+/// One piece of gear, drawn: its body in its own color, its knobs, its light, and what the foot steps on. Everything is drawn here, so it's
+/// sharp at any size; the places and the shades are `drawing`'s (gear.blood there). Pedalboard.qml's Stomp, Treadle, Amp, Cab and Jack.
+namespace screens.gear
+
+/// `sw` is the footswitch that turns it on and off, or 0. `exp` is where EXP A is, from the heel (0) to the toe (1). `reached` is whether
+/// the signal gets this far (a tuner that's on mutes what's after it). `turned` is the knob in the hand.
+pub struct Piece { face: applogic.gear.Face, on: Option<bool> = .Some(true), sw: u64 = 0, exp: Option<f64> = .None, readout: str = "", reached: bool = true, turned: Option<(str, f64)> = .None
+    /// The second amp's side of a stereo rig.
+    right: bool = false
+}
+
+pub fn Piece.lit(p: Piece) -> bool { p.on == .Some(true) }
+pub fn Piece.shape(p: Piece) -> drawing.Shape { drawing.gear_shape(p.face.kind, p.face.brand, p.face.model, p.face.meter) }
+priv fn Piece.at(p: Piece, l: applogic.turns.Live) -> f64 { if p.turned is .Some(x) && x.0 == l.knob { x.1 } else { l.v } }
+/// What a knob is at, in as few letters as it takes.
+priv fn Piece.words(p: Piece, k: applogic.gear.Knob) -> str {
+    if k.live is .Some(l) { return applogic.turns.say(l.knob, .Some(p.at(l))).replace(" ", "") }
+    if k.text != "" { k.text.replace(" o'clock", "h").replace(" ", "") } else { applogic.num.one_decimal(k.value, false) }
+}
+/// The longest a knob's words get while it turns, so a pedal keeps its width under the hand.
+priv fn Piece.longest(p: Piece, k: applogic.gear.Knob) -> u64 {
+    let n = std.num.max(kit.chars(drawing.knob_name(k.name)), kit.chars(p.words(k)))
+    let .Some(l) = k.live else { return n }
+    for x in [l.lo, l.hi, (l.lo + l.hi) / 2.0 + l.step] { n = std.num.max(n, kit.chars(applogic.turns.say(l.knob, .Some(x)).replace(" ", ""))) }
+    n
+}
+pub fn Piece.places(p: Piece, s: f64) -> drawing.GearPlaces {
+    let widest = 0u64
+    for k in p.face.knobs { widest = std.num.max(widest, p.longest(k)) }
+    drawing.gear_places(p.shape(), p.face.knobs.len(), std.num.min(widest, 7), kit.chars(p.face.model), s, kit.ADVANCE)
+}
+
+priv const NONE: drawing.Rgba = drawing.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+priv const BLACK: drawing.Rgba = drawing.Rgba { r: 0.02, g: 0.02, b: 0.025 }
+priv fn tint(s: str, other: u32) -> drawing.Rgba { drawing.hex(s) ?? drawing.rgb(other) }
+
+/// The colors of a piece as it stands: awake, or dark when it's off.
+priv struct Coat { body: drawing.Rgba, ink: drawing.Rgba, panel: drawing.Rgba, panel_ink: drawing.Rgba, logo: drawing.Rgba, glow: drawing.Rgba, lit: bool }
+priv fn Piece.coat(p: Piece, t: drawing.Theme) -> Coat {
+    let c = t.c
+    let lit = p.on != .Some(false)
+    let own = tint(p.face.body, 0x55565c)
+    // a black box is a little lighter than the page, or it can't be seen
+    if own.luminance() < 0.02 { own = drawing.paler(own, 0.09) }
+    let panel = tint(p.face.panel, 0x3a3a3a)
+    let body = if lit { own } else { drawing.asleep(own, c.background) }
+    let face = if lit { panel } else { drawing.asleep(panel, c.background) }
+    let hue = std.f64.max(own.r, std.f64.max(own.g, own.b)) - std.f64.min(own.r, std.f64.min(own.g, own.b))
+    let quiet = drawing.rgb(0xb9bdc9)
+    Coat { body: body, ink: drawing.ink_over(if lit { tint(p.face.ink, 0xeeeeee) } else { quiet }, body), panel: face, panel_ink: drawing.ink_over(if lit { tint(p.face.ink, 0xeeeeee) } else { quiet }, face),
+        logo: if lit { tint(p.face.logo, 0xe0e0e0) } else { quiet }, glow: if p.shape() == .Amp { c.yellow } else if hue > 0.18 { drawing.paler(own, 0.25) } else { c.accent }, lit: lit }
+}
+
+// ---- parts
+
+priv fn mid(r: drawing.Rect) -> drawing.Point { drawing.Point { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 } }
+priv fn round_box(m: drawing.Point, r: f64) -> drawing.Rect { kit.at(m.x - r, m.y - r, 2.0 * r, 2.0 * r) }
+/// A disc of turned metal: its rim between `dark` and `light` where the light catches it, its middle `face`.
+priv fn disc<Msg>(mut v: ui.View<Msg>, m: drawing.Point, r: f64, face: drawing.Rgba, dark: drawing.Rgba, light: drawing.Rgba) {
+    let rim: Vec<drawing.Point> = []
+    let inks: Vec<drawing.Rgba> = []
+    for i in 0..28u64 {
+        let a = i.to_f64() / 28.0
+        rim.push(drawing.Point { x: m.x + r * std.f64.cos(a * 2.0 * std.f64.PI), y: m.y + r * std.f64.sin(a * 2.0 * std.f64.PI) })
+        inks.push(drawing.blend(dark, light, drawing.streak(a)))
+    }
+    kit.fan(mut v, m, face, rim, inks)
+}
+/// The smooth edge of a shape filled with `disc`, `kit.shaded` or `kit.fan`.
+priv fn edge<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, radius: f64, line: f64, c: drawing.Rgba) { kit.framed(mut v, kit.at(r.x - 0.5, r.y - 0.5, r.w + 1.0, r.h + 1.0), NONE, radius + 0.5, std.f64.max(1.5, line), c) }
+/// Words on one line, as large as their place allows up to `most`, and never under the smallest that reads.
+priv fn fitted<Msg>(mut v: ui.View<Msg>, words: str, r: drawing.Rect, most: f64, i: kit.Ink, wide: f64 = 0.6) {
+    if words == "" || r.w <= 0.0 { return }
+    let n = kit.chars(words)
+    let px = drawing.fit_px(n, r.w, r.h + 1.0, most, drawing.MIN_FONT, wide, drawing.GEAR_LINE)
+    kit.text(mut v, drawing.cut(words, std.num.max(1, (r.w / (px * wide) + 1.0e-6).floor().to_u64())), r, kit.Ink { px: px, tracking: if n.to_f64() * (px * wide + i.tracking) <= r.w { i.tracking } else { 0.0 }, ..i })
+}
+
+/// A layer of a piece: `ui` paints a group's own marks before its children, so what lies over something is a child after it.
+@inline
+priv fn layer<Msg>(mut v: ui.View<Msg>, key: str, w: f64, h: f64, body: (mut ui.View<Msg>) -> ()) { v.stack(key, ui.Box { w: kit.pt(w), h: kit.pt(h) }) { mut v => body(mut v) } }
+
+priv fn pt(p: drawing.Point) -> ui.canvas.Pt { ui.canvas.Pt.new(p.x.to_f32(), p.y.to_f32()) }
+priv fn line(a: drawing.Point, b: drawing.Point, w: f64, c: drawing.Rgba, mut g: ui.canvas.Ctx) { g.line(pt(a), pt(b), ui.canvas.StrokeStyle { width: w.to_f32(), ink: kit.color(c) }) }
+
+/// The four corners of the treadle in its place, as EXP A has it.
+priv fn treadle(r: drawing.Rect, k: f64) -> [drawing.Point; 4] {
+    let (toe, heel) = drawing.treadle_ends(k)
+    let m = r.x + r.w / 2.0
+    [drawing.Point { x: m - r.w * toe / 2.0, y: r.y }, drawing.Point { x: m + r.w * toe / 2.0, y: r.y }, drawing.Point { x: m + r.w * heel / 2.0, y: r.y + r.h }, drawing.Point { x: m - r.w * heel / 2.0, y: r.y + r.h }]
+}
+priv fn between(a: drawing.Point, b: drawing.Point, k: f64) -> drawing.Point { drawing.Point { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k } }
+
+/// Where a cab's speakers are.
+priv fn cones(r: drawing.Rect, n: u64) -> Vec<drawing.Rect> {
+    let out: Vec<drawing.Rect> = []
+    if n == 2 {
+        let d = std.f64.min(r.w * 0.8, r.h * 0.46)
+        for i in 0..2u64 { out.push(round_box(drawing.Point { x: r.x + r.w / 2.0, y: r.y + r.h * (0.26 + 0.48 * i.to_f64()) }, d / 2.0)) }
+        return out
+    }
+    let d = std.f64.min(r.w, r.h) * 0.45
+    for i in 0..4u64 { out.push(round_box(drawing.Point { x: r.x + r.w * (0.26 + 0.48 * (i % 2).to_f64()), y: r.y + r.h * (0.26 + 0.48 * (i / 2).to_f64()) }, d / 2.0)) }
+    out
+}
+
+// ---- the piece
+
+/// A piece in the open group, `down` below its top: `q` is `Piece.places(s)`, and the switch's tag goes over its top edge. `open` is a press on
+/// it, `stomp` one on its footswitch, and `turn` gets a knob by name, its value, and whether the hand let go.
+pub fn draw<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, p: Piece, q: drawing.GearPlaces, s: f64, down: f64, open: Option<Msg>, stomp: Option<Msg>, turn: (str, f64, bool) -> Msg) {
+    let c = p.coat(t)
+    let shape = p.shape()
+    let on = p.lit()
+    let h = down + drawing.GEAR_HIGH * s
+    let to = { r: drawing.Rect => drawing.Rect { y: r.y + down, ..r } }
+    let body = to(q.body)
+    let foot = to(q.foot)
+    let led = to(q.led)
+    let forge = t.skin == .Forge
+    let radius = s * (if shape == .Amp || shape == .Cab { 6.0 } else if forge { 6.0 } else { 10.0 })
+    let steel = if c.lit { 0.0 } else { 0.5 }
+    let metal = { n: u32 => drawing.darker(drawing.rgb(n), steel) }
+    let rubber = if p.exp is .Some(x) { x } else { 0.5 }
+
+    layer(mut v, "shade", q.w, h) { mut v =>
+        // its shadow on the board, and the light it throws while it's in the sound
+        kit.halo(mut v, kit.at(body.x, body.y + 3.0 * s, body.w, body.h), radius, 6.0 * s, BLACK.alpha(0.55))
+        if on && p.reached && shape != .Jack { kit.halo(mut v, body, radius, 9.0 * s, c.glow.alpha(if forge { 0.55 } else { 0.42 })) }
+        if shape == .Jack { kit.shaded(mut v, body, radius * 0.7, metal(0xc3c7cf), metal(0x7d818b)) } else { kit.shaded(mut v, body, radius, drawing.paler(c.body, 0.16), drawing.darker(c.body, 0.26)) }
+        match shape {
+            .Amp => {
+                let top = to(kit.at(foot.x, q.body.y + 6.0 * s, foot.w, q.foot.y - q.body.y - 10.0 * s))
+                kit.shaded(mut v, top, 3.0 * s, drawing.darker(c.body, 0.62), drawing.darker(c.body, 0.28))
+                kit.shaded(mut v, foot, 3.0 * s, drawing.paler(c.panel, 0.22), drawing.darker(c.panel, 0.18))
+            }
+            .Cab => {
+                kit.shaded(mut v, foot, 3.0 * s, drawing.paler(c.body, 0.08), drawing.darker(c.body, 0.2))
+                for r in cones(foot, p.face.speakers) {
+                    let m = mid(r)
+                    disc(mut v, m, r.w / 2.0, drawing.darker(c.body, 0.72), drawing.darker(c.body, 0.5), drawing.darker(c.body, 0.2))
+                    disc(mut v, m, r.w * 0.41, drawing.darker(c.body, 0.8), drawing.darker(c.body, 0.62), drawing.darker(c.body, 0.4))
+                    disc(mut v, m, r.w * 0.16, drawing.darker(c.body, 0.35), drawing.darker(c.body, 0.75), drawing.darker(c.body, 0.45))
+                }
+            }
+            .Jack => {
+                disc(mut v, mid(foot), foot.w / 2.0, metal(0x9a9ea8), metal(0x4a4c54), metal(0xf2f4f8))
+                disc(mut v, mid(foot), foot.w * 0.33, metal(0x30323a), metal(0x1a1b20), metal(0x8a8d97))
+                disc(mut v, mid(foot), foot.w * 0.2, BLACK, BLACK, metal(0x2a2b30))
+            }
+            .Treadle => {
+                let q4 = treadle(foot, rubber)
+                let inks: Vec<drawing.Rgba> = [drawing.rgb(0x4a4c55), drawing.rgb(0x4a4c55), drawing.rgb(0x1a1b1f), drawing.rgb(0x1a1b1f)]
+                if rubber < 0.5 { inks = [drawing.rgb(0x33353c), drawing.rgb(0x33353c), drawing.rgb(0x26272c), drawing.rgb(0x26272c)] }
+                for i in 0..4u64 { inks[i] = drawing.darker(inks[i], steel * 0.7) }
+                kit.fan(mut v, mid(foot), drawing.blend(inks[0], inks[2], 0.5), [q4[0], q4[1], q4[2], q4[3]], inks)
+            }
+            .Pad => kit.shaded(mut v, foot, 4.0 * s, drawing.darker(c.body, 0.55), drawing.darker(c.body, 0.76)),
+            .Plate => kit.shaded(mut v, foot, 3.0 * s, metal(0xdfe2e8), metal(0x777b85)),
+            _ => {
+                let m = mid(foot)
+                disc(mut v, m, foot.w * 0.5, metal(0x55575f), metal(0x26272c), metal(0xb4b7c0))
+                disc(mut v, m, foot.w * 0.36, metal(0xd3d6dd), metal(0x7b7f89), metal(0xffffff))
+            }
+        }
+        if on { kit.halo(mut v, led, led.w / 2.0, led.w * 1.1, drawing.rgb(0xff3b30).alpha(0.7)) }
+        for i in 0..q.knobs.len() {
+            let m = mid(to(q.knobs[i]))
+            kit.halo(mut v, round_box(drawing.Point { x: m.x, y: m.y + 1.5 * s }, q.cap * 0.45), q.cap * 0.45, q.cap * 0.22, BLACK.alpha(0.6))
+            disc(mut v, m, q.cap / 2.0, metal(0x2b2d34), metal(0x0c0c0f), metal(0x777b87))
+            disc(mut v, m, q.cap * 0.36, metal(0x44474f), metal(0x1c1d22), metal(0x5f636e))
+        }
+    }
+
+    layer(mut v, "marks", q.w, h) { mut v =>
+        let dark = drawing.darker(if shape == .Jack { drawing.rgb(0x7d818b) } else { c.body }, 0.55)
+        edge(mut v, body, radius, (if on { 2.2 } else { 1.2 }) * s, if on && shape != .Jack { drawing.blend(c.glow, c.body, 0.15) } else if c.lit { dark } else { drawing.paler(c.body, 0.16) })
+        match shape {
+            .Amp => {
+                edge(mut v, to(kit.at(foot.x, q.body.y + 6.0 * s, foot.w, q.foot.y - q.body.y - 10.0 * s)), 3.0 * s, 1.0 * s, c.logo.alpha(0.55))
+                edge(mut v, foot, 3.0 * s, 1.0 * s, drawing.darker(c.panel, 0.45))
+                amp_words(mut v, t, p, c, to(q.name), to(q.sub), s)
+            }
+            .Cab => {
+                edge(mut v, foot, 3.0 * s, 1.2 * s, drawing.darker(c.body, 0.6))
+                for r in cones(foot, p.face.speakers) { edge(mut v, r, r.w / 2.0, 1.0 * s, drawing.darker(c.body, 0.75)) }
+                let r = to(q.name)
+                let ink = drawing.ink_over(if c.lit { drawing.rgb(0xf0f0f0) } else { drawing.rgb(0xb9bdc9) }, drawing.darker(c.body, 0.2))
+                let two = p.face.sub != ""
+                fitted(mut v, "${if p.right { "R " } else { "" }}${p.face.model}", kit.at(r.x, r.y, r.w, if two { r.h / 2.0 } else { r.h }), drawing.gear_px(s, 10.0), kit.Ink { px: 0.0, color: ink, bold: true, align: .Center })
+                if two { fitted(mut v, whole(p.face.sub), kit.at(r.x, r.y + r.h / 2.0, r.w, r.h / 2.0), drawing.gear_px(s, 9.0), kit.Ink { px: 0.0, color: ink, align: .Center }) }
+            }
+            .Jack => {
+                edge(mut v, foot, foot.w / 2.0, 1.0 * s, metal(0x4a4c54))
+                fitted(mut v, p.face.model, to(q.name), drawing.gear_px(s, 12.0), kit.Ink { px: 0.0, color: drawing.rgb(0x101014), bold: true, align: .Center })
+            }
+            .Treadle => {
+                fitted(mut v, p.face.model, to(q.name), drawing.gear_px(s, 13.0), kit.Ink { px: 0.0, color: c.ink, bold: true })
+                fitted(mut v, if p.on == .Some(false) { "off" } else if p.readout != "" { p.readout.clone() } else { p.face.sub.clone() }, to(q.sub), drawing.gear_px(s, 9.0), kit.Ink { px: 0.0, color: c.ink })
+            }
+            _ => {
+                if shape == .Meter { meter(mut v, kit.at(body.x + 8.0 * s, body.y + 12.0 * s, body.w - 16.0 * s, 32.0 * s), on, s) }
+                else if shape == .Box {
+                    edge(mut v, foot, foot.w / 2.0, 1.0 * s, metal(0x1d1e22))
+                    edge(mut v, round_box(mid(foot), foot.w * 0.36), foot.w * 0.36, 1.0 * s, metal(0x55575f))
+                } else { edge(mut v, foot, (if shape == .Pad { 4.0 } else { 3.0 }) * s, 1.0 * s, drawing.darker(c.body, 0.75)) }
+                if shape == .Meter {
+                    edge(mut v, foot, foot.w / 2.0, 1.0 * s, metal(0x1d1e22))
+                    edge(mut v, round_box(mid(foot), foot.w * 0.36), foot.w * 0.36, 1.0 * s, metal(0x55575f))
+                }
+                fitted(mut v, drawing.calm(p.face.model), to(q.name), drawing.gear_px(s, 13.0), kit.Ink { px: 0.0, color: c.ink, bold: true, align: .Center })
+                // what's off says so, beside its dark light and the cable that goes round it
+                let words = if p.on == .Some(false) { "off" } else if p.on is .None { "on or off?" } else if p.face.brand != "" { p.face.brand.clone() } else if p.face.sub != p.face.model { p.face.sub.clone() } else { "" }
+                fitted(mut v, words, to(q.sub), drawing.gear_px(s, 9.0), kit.Ink { px: 0.0, color: c.ink, align: .Center })
+            }
+        }
+        if led.w > 0.0 {
+            kit.framed(mut v, led, if on { drawing.rgb(0xff4a3d) } else { drawing.rgb(0x3a1412) }, led.w / 2.0, std.f64.max(1.0, s), if on { drawing.rgb(0xffb0a6) } else { drawing.rgb(0x8a8d97) })
+            if on { kit.fill(mut v, kit.at(led.x + led.w * 0.26, led.y + led.h * 0.2, led.w * 0.3, led.h * 0.3), drawing.rgb(0xffffff).alpha(0.85), led.w * 0.15) }
+        }
+        let ink = if shape == .Amp { c.panel_ink } else { c.ink }
+        for i in 0..q.knobs.len() {
+            let r = q.knobs[i]
+            let k = p.face.knobs[i]
+            edge(mut v, round_box(mid(to(r)), q.cap / 2.0), q.cap / 2.0, 1.0 * s, BLACK)
+            let row = q.label * drawing.GEAR_LINE
+            fitted(mut v, drawing.knob_name(k.name), kit.at(r.x, down + q.names, r.w, row), q.label, kit.Ink { px: 0.0, color: ink, bold: true, align: .Center })
+            if q.values > 0.0 { fitted(mut v, p.words(k), kit.at(r.x, down + q.values, r.w, row), q.label, kit.Ink { px: 0.0, color: ink, align: .Center }) }
+        }
+    }
+
+    v.canvas("lines", ui.Size { w: q.w.to_f32(), h: h.to_f32() }) { mut g, _t =>
+        let ink = if shape == .Amp { c.panel_ink } else { c.ink }
+        for i in 0..q.knobs.len() {
+            let k = p.face.knobs[i]
+            let m = mid(to(q.knobs[i]))
+            let r = q.cap / 2.0
+            let far = r + 2.6 * s
+            let live = k.live.is_some()
+            let x = if k.live is .Some(l) { (p.at(l) - l.lo) / (l.hi - l.lo) } else { k.value / 10.0 }
+            if live {
+                // one that turns has its way round it, lit as far as it's turned; one that's only a record of the sound has a panel's marks
+                let last = drawing.knob_way(0.0)
+                for j in 1..19u64 {
+                    let part = j.to_f64() / 18.0
+                    let next = drawing.knob_way(part)
+                    line(spot(m, far, last), spot(m, far, next), (if part <= x + 0.001 { 2.4 } else { 1.2 }) * s, if part <= x + 0.001 { ink } else { ink.alpha(0.45) }, mut g)
+                    last = next
+                }
+                if k.live is .Some(l) && l.shipped is .Some(was) && (p.at(l) - was).abs() > l.step / 100.0 {
+                    let way = drawing.knob_way((was - l.lo) / (l.hi - l.lo))
+                    line(spot(m, far - 1.5 * s, way), spot(m, far + 2.5 * s, way), 2.6 * s, ink, mut g)
+                }
+            } else { for j in 0..11u64 {
+                let way = drawing.knob_way(j.to_f64() / 10.0)
+                line(spot(m, far - 1.0 * s, way), spot(m, far + (if j % 5 == 0 { 1.4 } else { 0.4 }) * s, way), std.f64.max(1.0, 0.9 * s), ink.alpha(0.75), mut g)
+            } }
+            let way = drawing.knob_way(x)
+            line(spot(m, r * 0.22, way), spot(m, r * 0.9, way), std.f64.max(2.0, 2.2 * s), if c.lit { drawing.rgb(0xf7f8fb) } else { drawing.rgb(0xaeb2bd) }, mut g)
+        }
+        match shape {
+            .Treadle => {
+                let a = treadle(foot, rubber)
+                for i in 0..4u64 { line(a[i], a[(i + 1) % 4], 2.0 * s, if c.lit { drawing.rgb(0x0b0b0d) } else { drawing.rgb(0x2b2c31) }, mut g) }
+                for i in 1..9u64 {
+                    let y = i.to_f64() / 9.0
+                    line(between(between(a[0], a[3], y), between(a[1], a[2], y), 0.1), between(between(a[0], a[3], y), between(a[1], a[2], y), 0.9), 2.0 * s, drawing.rgb(0x70737e).alpha(if c.lit { 0.55 } else { 0.25 }), mut g)
+                }
+                if on && p.exp is .Some(x) {
+                    let y = 0.06 + 0.88 * (1.0 - drawing.clamp(x, 0.0, 1.0))
+                    let l = between(a[0], a[3], y)
+                    let r = between(a[1], a[2], y)
+                    line(between(l, r, 0.05), between(l, r, 0.95), 7.0 * s, t.c.magenta.alpha(0.35), mut g)
+                    line(between(l, r, 0.05), between(l, r, 0.95), 3.4 * s, t.c.magenta, mut g)
+                }
+            }
+            .Cab => {
+                // the cloth over the speakers
+                let n = (foot.w / (3.4 * s)).floor().to_u64()
+                for i in 1..n { let x = foot.x + foot.w * i.to_f64() / n.to_f64(); line(drawing.Point { x: x, y: foot.y + 2.0 * s }, drawing.Point { x: x, y: foot.y + foot.h - 2.0 * s }, std.f64.max(0.8, 0.7 * s), BLACK.alpha(0.22), mut g) }
+                let k = (foot.h / (3.4 * s)).floor().to_u64()
+                for i in 1..k { let y = foot.y + foot.h * i.to_f64() / k.to_f64(); line(drawing.Point { x: foot.x + 2.0 * s, y: y }, drawing.Point { x: foot.x + foot.w - 2.0 * s, y: y }, std.f64.max(0.8, 0.7 * s), drawing.rgb(0xffffff).alpha(0.1), mut g) }
+            }
+            .Pad => for i in 1..5u64 {
+                let y = foot.y + foot.h * i.to_f64() / 5.0
+                line(drawing.Point { x: foot.x + 6.0 * s, y: y }, drawing.Point { x: foot.x + foot.w - 6.0 * s, y: y }, 1.4 * s, drawing.paler(c.body, 0.2).alpha(0.4), mut g)
+            },
+            .Plate => for i in 1..4u64 {
+                let y = foot.y + foot.h * i.to_f64() / 4.0
+                line(drawing.Point { x: foot.x + 5.0 * s, y: y }, drawing.Point { x: foot.x + foot.w - 5.0 * s, y: y }, 1.2 * s, BLACK.alpha(0.35), mut g)
+            },
+            _ => {}
+        }
+    }
+    v.decorative()
+
+    if p.sw > 0 { layer(mut v, "tag", q.w, h) { mut v =>
+        let px = drawing.gear_px(s, 9.0)
+        let w = kit.ink_width("SW${p.sw}", px) + 8.0 * s
+        let r = kit.at((q.w - w) / 2.0, down - 8.0 * s, w, std.f64.max(px * drawing.GEAR_LINE, 13.0 * s))
+        kit.framed(mut v, r, if on { t.c.accent } else { t.c.background }, if forge { 2.0 * s } else { r.h / 2.0 }, std.f64.max(1.5, s), if on { t.c.accent } else { t.c.quiet })
+        kit.text(mut v, "SW${p.sw}", r, kit.Ink { px: px, color: if on { t.c.ink } else { t.c.light }, bold: true, align: .Center })
+    } }
+
+    // ---- hands and feet
+    let state = if p.on is .None { "on or off isn't known" } else if on { "on" } else { "off" }
+    let steps = if stomp.is_some() { std.f64.max(foot.h, drawing.MIN_TOUCH) } else { 0.0 }
+    let foot_y = if shape == .Treadle { foot.y } else { foot.y + foot.h - steps }
+    if open is .Some(msg) {
+        // from under the knobs to the footswitch
+        let top = if q.knobs.is_empty() { body.y } else if shape == .Amp { body.y } else { down + q.names }
+        let end = if shape == .Amp && !q.knobs.is_empty() { foot.y } else if steps > 0.0 && shape != .Treadle { foot_y } else { body.y + body.h }
+        let from = if steps > 0.0 && shape == .Treadle { foot.y + foot.h } else { top }
+        kit.place(mut v, "open", kit.at(0.0, from, q.w, std.f64.max(1.0, end - from)), false) { mut v => kit.over(mut v, t, "${p.face.model}, $state: open the gear", q.w, std.f64.max(1.0, end - from), 4.0 * s, msg.clone()) }
+    }
+    if stomp is .Some(msg) {
+        let w = std.f64.max(foot.w, drawing.MIN_TOUCH)
+        kit.place(mut v, "stomp", kit.at(foot.x + (foot.w - w) / 2.0, foot_y, w, steps), false) { mut v => kit.over(mut v, t, "SW${p.sw}, ${p.face.model}, $state", w, steps, if shape == .Box || shape == .Meter { steps / 2.0 } else { 4.0 * s }, msg.clone()) }
+    }
+    for i in 0..q.knobs.len() {
+        let k = p.face.knobs[i]
+        let .Some(l) = k.live else { continue }
+        let r = to(q.knobs[i])
+        kit.place(mut v, "knob$i", kit.at(r.x, r.y, r.w, std.f64.max(r.h, drawing.MIN_TOUCH)), false) { mut v => v.stack("turn", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            kit.turns(mut v, t, "${p.face.model} ${k.name}", p.at(l), l.lo, l.hi, l.step, r.w, std.f64.max(r.h, drawing.MIN_TOUCH)) { x, done => turn(l.knob, x, done) }
+        } }
+    }
+}
+priv fn spot(m: drawing.Point, r: f64, way: (f64, f64)) -> drawing.Point { drawing.Point { x: m.x + way.0 * r, y: m.y + way.1 * r } }
+
+/// The tuner's lights: flat, in tune, sharp.
+priv fn meter<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, on: bool, s: f64) {
+    kit.framed(mut v, r, drawing.rgb(0x08080a), 4.0 * s, std.f64.max(1.0, s), drawing.rgb(0x5a5c66))
+    let step = (r.w - 8.0 * s) / 9.0
+    for i in 0..9u64 {
+        let middle = i == 4
+        let h = (if middle { 18.0 } else { 11.0 }) * s
+        let hue = if middle { drawing.rgb(0x36d66b) } else { drawing.rgb(0xe0453a) }
+        kit.fill(mut v, kit.at(r.x + 4.0 * s + step * i.to_f64() + (step - 4.6 * s) / 2.0, r.y + (r.h - h) / 2.0, 4.6 * s, h), if middle && on { hue } else { drawing.blend(drawing.rgb(0x08080a), hue, if on { 0.6 } else { 0.28 }) }, 1.5 * s)
+    }
+}
+
+/// An amp's maker in its own kind of lettering, and which amp and channel it is.
+priv fn amp_words<Msg>(mut v: ui.View<Msg>, _t: drawing.Theme, p: Piece, c: Coat, a: drawing.Rect, b: drawing.Rect, s: f64) {
+    let how = drawing.lettering(p.face.brand)
+    let brand = if p.face.brand == "" { "Amp" } else { p.face.brand.clone() }
+    let face = match how { "script" => kit.SCRIPT, "slab" => kit.SLAB, "slant" => kit.SLANT, _ => kit.BOLD }
+    let words = if how == "script" || how == "plain" { brand } else { upper(brand) }
+    fitted(mut v, words, a, 24.0 * s, kit.Ink { px: 0.0, color: c.logo, face: face, bold: true, tracking: if how == "wide" || how == "slab" { 1.6 * s } else { 0.0 } }, if how == "script" { 0.62 } else { 0.7 })
+    let two = p.face.sub != ""
+    let sub = "${if p.right { "right, " } else { "" }}${whole(p.face.sub)}"
+    let high = if two { b.h * 0.54 } else { b.h }
+    fitted(mut v, p.face.model, kit.at(b.x, b.y, b.w, high), drawing.gear_px(s, 13.0), kit.Ink { px: 0.0, color: if c.lit { drawing.rgb(0xf0f1f5) } else { c.logo }, bold: true, align: .Right })
+    if two { fitted(mut v, sub, kit.at(b.x, b.y + high, b.w, b.h - high), drawing.gear_px(s, 10.0), kit.Ink { px: 0.0, color: drawing.rgb(0xbfc3cd), align: .Right }) }
+}
+priv fn upper(s: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(s) { out.push(if b >= 'a' && b <= 'z' { b - 32 } else { b }) }
+    std.text.from_utf8_slice(out[0..out.len()]) catch { std.Malformed { .. } => s.clone() }
+}
+
+/// `applogic.gear` cuts a label at 26 letters. What's left of a word or a list then goes too.
+pub fn whole(sub: str) -> str {
+    if kit.chars(sub) < 26 { return sub.clone() }
+    let cut = sub.rfind(",") ?? sub.rfind(" ") ?? return sub.clone()
+    sub[..cut].clone()
+}
+
+/// The cable's lengths that lead to a piece, or go under it, under the pieces: `live` is whether the signal runs in them.
+pub fn cable<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, all: Vec<drawing.Wire>, live: (u64) -> bool, x: f64, y: f64, s: f64) {
+    let k = drawing.CABLE * s
+    for pass in 0..3u64 { for w in all {
+        let r = kit.at(x + w.at.x, y + w.at.y, w.at.w, w.at.h)
+        let on = live(w.to)
+        let core = if on { t.c.accent } else { t.c.dim }
+        if pass == 0 { kit.fill(mut v, kit.at(r.x - s, r.y - s, r.w + 2.0 * s, r.h + 2.0 * s), BLACK, k / 2.0 + s) }
+        else if pass == 1 { kit.fill(mut v, r, core, k / 2.0) }
+        else if on { kit.fill(mut v, kit.at(r.x + k * 0.3, r.y + k * 0.25, r.w - k * 0.6, if r.h > k * 1.5 { r.h - k * 0.5 } else { k * 0.25 }) , drawing.paler(core, 0.45).alpha(if r.h > k * 1.5 { 0.0 } else { 0.9 }), k * 0.12) }
+    } }
+}
+
+test "a label that was cut in a word loses the rest of it" {
+    assert whole("Big Clean, normal channel, ") == "Big Clean, normal channel" || whole("Big Clean, normal channel,") == "Big Clean, normal channel"
+    assert whole("Short, whole") == "Short, whole" && whole("abcdefghijklmnopqrstuvwxyz") == "abcdefghijklmnopqrstuvwxyz"
+}

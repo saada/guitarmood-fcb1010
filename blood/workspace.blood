@@ -62,6 +62,7 @@ Workspace {
         "vendor/ui.tokens",
         "screens/drawing",
         "screens/kit",
+        "screens/gear",
         "screens/highway",
         "screens/pages",
         "screens/songs",

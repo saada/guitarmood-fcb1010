@@ -401,14 +401,43 @@ test "Tone's asks move its state, and its line says what happened" {
 
 test "a knob on the board turns its effect" {
     let b = made_board("")
+    b.show = .Some(8)
     let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
     let sh = ui.FakeShell {}
     let asked: Vec<Ask> = []
     let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
-    let id = ui.key("board").child("gear8").child("in").child("knob0").child("in").child("turn").child("knob")
+    let id = ui.key("board").child("chain").child("in").child("gear8").child("in").child("knob0").child("in").child("turn").child("knob")
     w.input_with(mut asked, .Focus { id: id }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     w.input_with(mut asked, .Key { key: .Home }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     assert asked.len() == 1 && asked[0] is .Turn { knob, done, .. } && knob == "delay.time" && done
+    // its footswitch is SW8, and a press on the rest of it opens the gear's page
+    for x in ["stomp", "open"] { w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("gear8").child("in").child(x).child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) }
+    assert asked.len() == 3 && asked[1] == Ask.Press { sw: 8 } && asked[2] == Ask.Open { panel: "gear" }
+}
+
+test "the wheel moves a long chain and nothing else, an arrow too, and a press brings its pedal into sight" {
+    let b = made_board("")
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
+    let r = drawing.BoardRoom.new(1200.0, 700.0, kit.LINE)
+    for y in [r.chain.y + r.chain.h / 2.0, r.name.y + 20.0] { w.input_with(mut asked, .Wheel { x: (r.chain.x + 60.0).to_f32(), y: y.to_f32(), dy: 24.0 }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) }
+    assert asked == [Ask.Along { to: 1.0 }]
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("on").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked.len() == 2 && asked[1] is .Along { to } && to >= 1.0
+    let path = b.path(look(), r.chain)
+    assert path.row.first == 0 && path.row.n < 9
+    let next = made_board("")
+    next.snap.presses = b.snap.presses + 1
+    next.snap.last_sw = 8
+    let after = next.after(b)
+    let now = after.path(look(), r.chain).row
+    assert now.first <= 8 && now.first + now.n > 8
+    let other = made_board("")
+    other.snap.playing = "solo"
+    b.along = 3.0
+    assert made_board("").after(b).along == 3.0 && other.after(b).along == 0.0
 }
 
 test "the record's rig says what's a guess" {
@@ -466,11 +495,12 @@ test "the pedal's strip fits its room and its switches press, and the chain ends
     } } }
     assert out == none
     let b = made_board("")
+    b.along = 99.0
     let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
     let sh = ui.FakeShell {}
     let asked: Vec<Ask> = []
     let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
-    w.input_with(mut asked, .Activate { id: ui.key("board").child("add").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("add").child("in").child("hit").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     assert asked == [Ask.AddPedal]
 }
 

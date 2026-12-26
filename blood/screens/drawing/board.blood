@@ -28,7 +28,7 @@ pub fn BoardRoom.new(w: f64, h: f64, line: f64, art: bool = false, rec: bool = f
     let foot_h = round(clamp(h * 0.35, 150.0, 460.0))
     let foot = Rect { x: m, y: h - ui.gap_m - foot_h, w: inside, h: foot_h }
     let head = Rect { x: m, y: ui.gap_m, w: main, h: max(ui.touch, round(ui.title * line)) }
-    let chain_h = if h >= 620.0 { round(clamp(h * 0.165, ui.dp(62.0), ui.dp(170.0))) } else { 0.0 }
+    let chain_h = if h >= 620.0 { round(clamp(h * 0.235, ui.dp(140.0), ui.dp(230.0))) } else { 0.0 }
     let chain = Rect { x: m, y: foot.y - ui.gap_l - chain_h, w: main, h: chain_h }
     let rec_h = if rec && h >= 620.0 { round(ui.label * line * 1.5) } else { 0.0 }
     let record = Rect { x: m, y: (if chain_h > 0.0 { chain.y - ui.gap_m } else { foot.y - ui.gap_m }) - rec_h, w: main, h: rec_h }

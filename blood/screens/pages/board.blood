@@ -7,6 +7,8 @@ namespace screens.pages
 pub struct Board { snap: applogic.rig.Snapshot, since: f64 = 1.0e9, unset: bool = false, covers: Vec<Cover> = [], record: Option<applogic.rig.Record> = .None, turned: Option<(str, f64)> = .None
     /// SW1 and SW4 are the metronome's, and whether it goes.
     click: Option<bool> = .None
+    /// How many pieces of the chain the hand has moved past, and the piece that must be in sight.
+    along: f64 = 0.0, show: Option<u64> = .None
 }
 
 /// A loaded picture, by the path the snapshot has.
@@ -92,7 +94,7 @@ pub fn Board.draw(b: Board, t: drawing.Theme, mut v: ui.View<Ask>) {
         let by = if s.reference.starts_with("$sound: ") { s.reference[sound.len() + 2..s.reference.len()].clone() } else { s.reference.clone() }
         small(t, mut v, by, r.by, u.title, c.light, .Left, false)
         if r.record.h > 0.0 && b.record is .Some(x) { on_record(x, t, mut v, r.record) }
-        if r.chain.h > 0.0 { wire(s, t, mut v, r.chain) }
+        if r.chain.h > 0.0 { wire(b, t, mut v, r.chain) }
         // groups from here on: what this one paints after a child opens never shows
         if r.cover.w > 0.0 { kit.picture(mut v, t, "cover", r.cover, art) }
         if r.chain.h > 0.0 { path(b, t, mut v, r.chain) }
@@ -162,103 +164,111 @@ priv fn on_record(x: applogic.rig.Record, t: drawing.Theme, mut v: ui.View<Ask>,
     }
 }
 
-/// Which gear shows, and how wide each is. Too many for the room: what's off goes first.
-/// What's off is only a name, so it's narrower.
-priv struct Path { shown: Vec<u64>, at: Vec<f64>, w: Vec<f64>, end: f64, gap: f64 }
-priv fn add_width(t: drawing.Theme) -> f64 { std.f64.max(drawing.MIN_TOUCH, kit.ink_width("pedal", t.ui.caption) + 2.0 * t.ui.gap_xs + 2.0) }
-priv fn Path.new(s: applogic.rig.Snapshot, t: drawing.Theme, all_: drawing.Rect) -> Path {
-    let gap = t.ui.gap_s
-    let r = drawing.Rect { w: all_.w - add_width(t) - gap, ..all_ }  // the last place is "Add pedal"'s
-    let n = s.chain.len()
-    let most = std.num.max(1, ((r.w + gap) / (t.ui.dp(74.0) + gap)).floor().to_u64())
-    let all: Vec<u64> = []
-    for i in 0..n { if n <= most || s.chain[i].on != .Some(false) { all.push(i) } }
-    let shown: Vec<u64> = []
-    for i in 0..std.num.min(all.len(), most) { shown.push(all[i]) }
-    let k = std.num.max(1, shown.len()).to_f64()
-    let room = r.w - gap * (k - 1.0)
-    let quiet = 0u64
-    let name = 0.0f64
-    for i in shown { if s.chain[i].on == .Some(false) {
-        quiet += 1
-        name = std.f64.max(name, kit.ink_width(s.chain[i].name, t.ui.label))
-    } }
-    let slim = std.f64.min(room / k, name + 2.0 * t.ui.gap_xs)
-    let wide = std.f64.min(t.ui.dp(150.0), (room - slim * quiet.to_f64()) / std.num.max(1, shown.len() - quiet).to_f64())
-    if wide == t.ui.dp(150.0) { slim = std.f64.min(wide, (room - wide * (shown.len() - quiet).to_f64()) / std.num.max(1, quiet).to_f64()) }
-    let at: Vec<f64> = []
-    let w: Vec<f64> = []
-    let x = 0.0f64
-    for i in shown {
-        let mine = if s.chain[i].on == .Some(false) { slim } else { wide }
-        at.push(x)
-        w.push(mine)
-        x += mine + gap
+/// The signal path as it stands in its room: every piece with its places, and which of them show.
+priv struct Path { s: f64, pieces: Vec<screens.gear.Piece>, places: Vec<drawing.GearPlaces>, through: Vec<bool>, w: Vec<f64>, row: drawing.GearRow, side: f64, mute: u64 }
+priv fn more_width(t: drawing.Theme) -> f64 { std.f64.max(t.ui.touch, kit.ink_width("9 more", t.ui.label) + 2.0 * t.ui.gap_xs) }
+priv fn Board.path(b: Board, t: drawing.Theme, r: drawing.Rect) -> Path {
+    let s = drawing.gear_unit(r.h)
+    let snap = b.snap
+    let out = Path { s: s, pieces: [], places: [], through: [], w: [], row: drawing.GearRow { first: 0, n: 0, most: 0, at: [], way: 0.0 }, side: more_width(t) + t.ui.gap_s, mute: snap.chain.len() + 1 }
+    for i in 0..snap.chain.len() {
+        let g = snap.chain[i]
+        if g.role == "tuner" && snap.tuning { out.mute = i }
+        let treads = g.gear.kind == "wah"
+        let piece = screens.gear.Piece { face: g.gear.clone(), on: g.on, sw: g.sw, exp: if treads { snap.exp_a.value } else { .None }, readout: if treads && g.on == .Some(true) { snap.exp_a.readout.clone() } else { "" },
+            reached: i <= out.mute, turned: b.turned.clone(), right: g.side == "R" }
+        let q = piece.places(s)
+        out.w.push(q.w)
+        out.places.push(q)
+        out.through.push(g.on != .Some(false))
+        out.pieces.push(piece)
     }
-    Path { shown: shown, at: at, w: w, end: x - gap, gap: gap }
+    if out.pieces.is_empty() { return out }
+    out.w.push(std.f64.max(66.0 * s, kit.ink_width("pedal", t.ui.label) + 2.0 * t.ui.gap_s))  // the last place is "Add pedal"'s
+    out.through.push(true)
+    out.row = drawing.gear_row(out.w, drawing.round(b.along).to_u64(), b.show, r.w, drawing.CABLE_WAY * s, out.side)
+    out
 }
-priv fn wire(s: applogic.rig.Snapshot, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
-    let p = Path.new(s, t, r)
-    if !p.shown.is_empty() { kit.fill(mut v, kit.at(r.x, r.y + r.h / 2.0 - 1.5, p.end, 3.0), t.c.accent.alpha(0.6).on(t.c.background)) }
+priv fn wire(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
+    let p = b.path(t, r)
+    screens.gear.cable(mut v, t, drawing.gear_cable(p.row, p.w, p.through, p.s), { i => i <= p.mute && i < p.pieces.len() }, r.x, r.y, p.s)
 }
 
-/// Guitar to effects: what's on is lit and wired, with its knobs; what's off is an empty outline with "off". A press on its name opens the gear's page.
+/// Guitar to effects, as the real things: the cable goes through what's on and under what's off. A piece opens the gear's page, its
+/// footswitch is the pedal's, and its knobs turn. The wheel and the arrows move a long chain.
 priv fn path(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
-    let p = Path.new(b.snap, t, r)
-    for i in 0..p.shown.len() {
-        let k = p.shown[i]
-        kit.place(mut v, "gear$k", kit.at(r.x + p.at[i], r.y, p.w[i], r.h), false) { mut v => b.gear(t, mut v, b.snap.chain[k], p.w[i], r.h) }
-    }
-    if p.shown.is_empty() { return }
-    // the open end of the chain
-    let u = t.ui
-    let w = add_width(t)
-    let line = u.caption * kit.LINE
-    kit.place(mut v, "add", kit.at(r.x + p.end + p.gap, r.y, w, r.h), false) { mut v =>
-        kit.framed(mut v, kit.at(0.0, 0.0, w, r.h), t.c.background, u.radius_m, 1.0, t.c.quiet)
-        let top = (r.h - u.title * kit.LINE - 2.0 * line) / 2.0
-        kit.text(mut v, "+", kit.at(0.0, top, w, u.title * kit.LINE), kit.Ink { px: u.title, color: t.c.bright, bold: true, align: .Center })
-        for i in 0..2u64 { kit.text(mut v, ["Add", "pedal"][i], kit.at(0.0, top + u.title * kit.LINE + line * i.to_f64(), w, line), kit.Ink { px: u.caption, color: t.c.light, align: .Center }) }
-        kit.over(mut v, t, "Add pedal: ask Vibe for one", w, r.h, u.radius_m, .AddPedal)
-    }
-}
-priv struct Shown { k: applogic.gear.Knob, words: str }
-priv fn Board.gear(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, g: applogic.rig.Stage, w: f64, h: f64) {
-    let c = t.c
-    let u = t.ui
-    let line = u.caption * kit.LINE
-    let on = g.on == .Some(true)
-    let in_w = w - 2.0 * u.gap_xs
-    // the knobs that turn come first, as many as have room for their value
-    let knobs: Vec<Shown> = []
-    let room = h - 3.0 * line - 2.0 * u.gap_xs
-    if on && room >= drawing.MIN_TOUCH { for live in [true, false] { for k in g.gear.knobs {
-        if k.live.is_some() != live { continue }
-        let words = if k.live is .Some(l) { applogic.turns.say(l.knob, .Some(b.at(l))).replace(" ", "") } else if k.text != "" { k.text.clone() } else { applogic.num.one_decimal(k.value, false) }
-        let widest = kit.ink_width(words, u.caption)
-        for x in knobs { widest = std.f64.max(widest, kit.ink_width(x.words, u.caption)) }
-        if std.f64.max(widest + 2.0, drawing.MIN_TOUCH) * (knobs.len() + 1).to_f64() <= in_w { knobs.push(Shown { k: k.clone(), words: words }) }
-    } } }
-    let n = knobs.len()
-    let words = if on { if g.detail != "" { g.detail.clone() } else { g.label.clone() } } else if g.on is .None { "?" } else { "off" }
-    let said = drawing.short(words, chars_in(in_w, u.caption), if n > 0 { 1 } else { 3 })
-    let top = if n > 0 { u.gap_xs } else { (h - line * (1.1 + said.len().to_f64())) / 2.0 }
-    kit.framed(mut v, kit.at(0.0, 0.0, w, h), if on { c.lighter } else { c.background }, u.radius_m, if on { 2.0 } else { 1.0 }, if on { c.accent.alpha(0.7).on(c.background) } else { c.selection })
-    small(t, mut v, g.name, kit.at(u.gap_xs, top, in_w, line * 1.1), u.label, if on { c.bright } else { c.quiet }, .Center, true)
-    for i in 0..said.len() { kit.text(mut v, said[i], kit.at(u.gap_xs, top + line * (1.1 + i.to_f64()), in_w, line), kit.Ink { px: u.caption, color: if on { c.light } else { c.quiet }, align: .Center }) }
-    let each = in_w / std.num.max(1, n).to_f64()
-    let size = std.f64.max(drawing.MIN_TOUCH, std.f64.min(each, room - u.gap_xs))
-    for i in 0..n { kit.text(mut v, knobs[i].words, kit.at(u.gap_xs + each * i.to_f64(), h - line - u.gap_xs, each, line), kit.Ink { px: u.caption, color: c.bright, align: .Center }) }
-    kit.over(mut v, t, "${g.name}, ${if on { "on" } else { "off" }}: open the gear", w, if n > 0 { h - line - u.gap_xs - size } else { h }, u.radius_m, .Open { panel: "gear" })
-    for i in 0..n {
-        let k = knobs[i].k
-        kit.place(mut v, "knob$i", kit.at(u.gap_xs + each * i.to_f64() + (each - size) / 2.0, h - line - u.gap_xs - size, size, size), false) { mut v =>
-            if k.live is .Some(l) { kit.dial(mut v, t, "turn", "${g.name} ${k.name}", b.at(l), l.lo, l.hi, l.step, size, l.shipped) { x, done => .Turn { knob: l.knob.clone(), v: x, done: done } } }
-            else { kit.knob(mut v, t, "look", kit.at(0.0, 0.0, size, size), k.value / 10.0, .None, false) }
+    let p = b.path(t, r)
+    if p.pieces.is_empty() { return }
+    let row = p.row
+    let n = p.pieces.len()
+    let last = row.first + row.n
+    v.stack("chain", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: r.x.to_f32(), top: r.y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("in", ui.Box { w: kit.pt(r.w), h: kit.pt(r.h) }) { mut v =>
+            for i in row.first..last {
+                let x = row.at[i - row.first]
+                if i == n { kit.place(mut v, "add", kit.at(x, 0.0, p.w[i], r.h), false) { mut v => add_pedal(t, mut v, p.w[i], p.s) }; continue }
+                let g = b.snap.chain[i]
+                let stomp: Option<Ask> = if g.sw > 0 && (!b.snap.tuning || g.role == "tuner") { .Some(.Press { sw: g.sw }) } else { .None }
+                kit.place(mut v, "gear$i", kit.at(x, 0.0, p.w[i], r.h), false) { mut v =>
+                    screens.gear.draw(mut v, t, p.pieces[i], p.places[i], p.s, drawing.GEAR_TOP * p.s, .Some(Ask.Open { panel: "gear" }), stomp) { knob, x, done => .Turn { knob: knob.clone(), v: x, done: done } }
+                }
+            }
+            if row.first > 0 { further(t, mut v, "back", kit.at(0.0, drawing.GEAR_TOP * p.s, more_width(t), drawing.GEAR_HIGH * p.s), row.first, true, .Along { to: (row.first - std.num.min(row.first, std.num.max(1, row.n - 1))).to_f64() }) }
+            if last <= n { further(t, mut v, "on", kit.at(r.w - more_width(t), drawing.GEAR_TOP * p.s, more_width(t), drawing.GEAR_HIGH * p.s), n + 1 - last, false, .Along { to: std.num.min(row.most, row.first + std.num.max(1, row.n - 1)).to_f64() }) }
         }
+        v.on_input { move e => match e.kind {
+            .Wheel { dy, precise, .. } if row.most > 0 => {
+                let was = if b.show.is_some() || drawing.round(b.along).to_u64() != row.first { row.first.to_f64() } else { b.along }
+                let to = drawing.clamp(was + dy.to_f64() / (if precise { 90.0 } else { 24.0 }), 0.0, row.most.to_f64())
+                if to == was { .Pass } else { .Send(.Along { to: to }) }
+            }
+            _ => .Pass,
+        } }
     }
 }
-priv fn Board.at(b: Board, l: applogic.turns.Live) -> f64 { if b.turned is .Some(x) && x.0 == l.knob { x.1 } else { l.v } }
+/// The chain's open end.
+priv fn add_pedal(t: drawing.Theme, mut v: ui.View<Ask>, w: f64, s: f64) {
+    let u = t.ui
+    let h = drawing.GEAR_HIGH * s * 0.62
+    let y = (drawing.GEAR_TOP + drawing.GEAR_HIGH / 2.0) * s - h / 2.0
+    kit.framed(mut v, kit.at(0.0, y, w, h), t.c.background, 8.0 * s, 2.0, t.c.quiet)
+    let line = u.label * drawing.GEAR_LINE
+    let arm = 20.0 * s
+    let top = y + (h - arm - 6.0 * s - 2.0 * line) / 2.0
+    kit.fill(mut v, kit.at((w - arm) / 2.0, top + arm / 2.0 - 1.6 * s, arm, 3.2 * s), t.c.bright, 1.6 * s)
+    kit.fill(mut v, kit.at(w / 2.0 - 1.6 * s, top, 3.2 * s, arm), t.c.bright, 1.6 * s)
+    for i in 0..2u64 { kit.text(mut v, ["Add", "pedal"][i], kit.at(0.0, top + arm + 6.0 * s + line * i.to_f64(), w, line), kit.Ink { px: u.label, color: t.c.light, align: .Center }) }
+    kit.place(mut v, "hit", kit.at(0.0, y, w, h), false) { mut v => kit.over(mut v, t, "Add pedal: ask Vibe for one", w, h, 8.0 * s, .AddPedal) }
+}
+/// The chain goes on past this end: an arrow, and how many pieces are there.
+priv fn further(t: drawing.Theme, mut v: ui.View<Ask>, key: str, r: drawing.Rect, n: u64, left: bool, ask: Ask) {
+    let h = std.f64.min(r.h, r.w * 1.5)
+    kit.place(mut v, key, kit.at(r.x, r.y + (r.h - h) / 2.0, r.w, h), false) { mut v =>
+        kit.fill(mut v, kit.at(0.0, 0.0, r.w, h), t.c.lighter, t.ui.radius_m)
+        let line = t.ui.label * kit.LINE
+        kit.text(mut v, "$n more", kit.at(0.0, h - line - t.ui.gap_xs, r.w, line), kit.Ink { px: t.ui.label, color: t.c.light, align: .Center })
+        v.canvas("arrow", ui.Size { w: r.w.to_f32(), h: h.to_f32() }) { mut g, _t =>
+            let k = r.w * 0.16 * (if left { 1.0 } else { -1.0 })
+            let y = (h - line) / 2.0
+            let st = ui.canvas.StrokeStyle { width: std.f64.max(3.0, r.w * 0.07).to_f32(), ink: kit.color(t.c.bright) }
+            let tip = ui.canvas.Pt.new((r.w / 2.0 - k * 0.6).to_f32(), y.to_f32())
+            for up in [-1.0f64, 1.0] { g.line(ui.canvas.Pt.new((r.w / 2.0 + k * 0.6).to_f32(), (y + up * k.abs() * 1.3).to_f32()), tip, st) }
+        }
+        v.decorative()
+        kit.over(mut v, t, if left { "$n more pieces of gear before these" } else { "$n more pieces of gear after these" }, r.w, h, t.ui.radius_m, ask.clone())
+    }
+}
+
+/// The board as its next snapshot has it: the chain stays where the hand moved it while the sound's gear is the same, and a pedal that was
+/// just stepped on comes into sight.
+pub fn Board.after(b: Board, was: Board) -> Board {
+    let same = b.snap.chain.len() == was.snap.chain.len() && b.snap.playing == was.snap.playing && b.snap.bank.number == was.snap.bank.number
+    if !same { return b.clone() }
+    for i in 0..b.snap.chain.len() { if b.snap.chain[i].role != was.snap.chain[i].role { return b.clone() } }
+    let show = was.show
+    if b.snap.presses != was.snap.presses { for i in 0..b.snap.chain.len() { if b.snap.chain[i].sw > 0 && b.snap.chain[i].sw == b.snap.last_sw { show = .Some(i) } } }
+    Board { along: was.along, show: show, ..b.clone() }
+}
 
 /// How a switch looks: its color, its face, its edge, and whether it's empty.
 priv struct Face { mine: drawing.Rgba, face: drawing.Rgba, edge: drawing.Rgba, none: bool, dim: bool }
