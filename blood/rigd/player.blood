@@ -97,7 +97,6 @@ priv fn thread(s: Seat) needs { std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.C
     let done: std.sync.Channel<Part> = std.sync.Channel.new(1)
     scope {
         let maker = fork { make(s, made, done) }
-        let _ = host.plugin.denormals_off()
         put(s.thread, audio.Buffers.thread().to_u64())
         cycles(s, made, done)
         done.close()
@@ -126,7 +125,8 @@ priv fn make(s: Seat, made: std.sync.Channel<Part>, done: std.sync.Channel<Part>
         std.sys.IoError { path, kind } => failed(s, "$path: $kind"),
     }
     loop {
-        match done.recv_timeout(10_000_000) {
+        // with nothing to run for the plugins it only waits for the end
+        match done.recv_timeout(if work.is_empty() { 1_000_000_000 } else { 10_000_000 }) {
             .Ok(part) => {
                 let Part { front, amp, bus } = move part
                 for x in move front { x.close() }
@@ -240,11 +240,13 @@ priv fn cycles(s: Seat, made: std.sync.Channel<Part>, done: std.sync.Channel<Par
     let r: Vec<f32> = Vec.filled(LONGEST, 0.0)
     let tape = Recording { mix: if s.kind == BUS { Vec.filled(LONGEST * audio.CHANNELS, 0.0) } else { [] } }
     let tap = s.tap
+    let quiet = host.plugin.Mode.new()
     let beat: u64 = 0
     let fresh = false
     loop {
         let frames = Turn.wait(s.client)
         if frames == 0 { break }
+        quiet.sound() // in every cycle, as rigd: something in between may have set the processor back
         beat += 1
         put(s.beat, beat)
         std.sync.fence(.Release)

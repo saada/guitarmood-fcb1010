@@ -3,7 +3,7 @@
 # (With FREEWHEEL set there's a second one, for clients in the group pipewire.freewheel: it waits for them however long they take.)
 # (With REALTIME set, its thread and its clients' play at the rig's own priority: only on a quiet machine, with no rig up.)
 # Its clock is an output that plays to nowhere: like a sound card it waits for its players, so a late one is an xrun (late.c).
-"$(dirname "${BASH_SOURCE[0]}")/../quiet-check" "The audio check" || exit 1
+[ -n "${IN_BOX-}" ] || "$(dirname "${BASH_SOURCE[0]}")/../quiet-check" "The audio check" || exit 1 # a box asks before it closes
 export PIPEWIRE_RUNTIME_DIR=$dir XDG_RUNTIME_DIR=$dir PIPEWIRE_CONFIG_DIR=$dir HOME=$dir
 unset PIPEWIRE_REMOTE PIPEWIRE_CORE DBUS_SESSION_BUS_ADDRESS PULSE_SERVER
 clang -O2 -shared -fPIC -Wall -I/usr/include/spa-0.2 -o "$dir/libspa-late.so" "$(dirname "${BASH_SOURCE[0]}")/late.c"

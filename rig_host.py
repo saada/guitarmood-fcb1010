@@ -4,11 +4,14 @@
             plugins with each TONE3000 on its own core, using about a third less of each cycle
             than Qtractor (experiments D83-D86). Its MIDI port, recorder and state file stand in
             for Qtractor's, so the FCB router, GuitarMood and practice.py work with either.
+- blood:    the same host written in Blood (blood/rigd, experiments D135), off unless chosen. It has rigd's process
+            name, unit, ports, MIDI client, state file and ears, so everything that asks for rigd finds it. When a
+            run of it dies, the next start is the Rust rigd (rig-host/blood-host.sh).
 - qtractor: the generated Qtractor session (qtractor_rig.py), the rig from the move off Wine until
             D87, kept as the fallback.
 
 The choice: RIG_HOST in the environment, else ~/Music/fcb-rig/host (one word, written by
-`uv run qtractor_rig.py host qtractor|rigd`), else rigd. It's read once, at import: restart the
+`uv run qtractor_rig.py host qtractor|rigd|blood`), else rigd. It's read once, at import: restart the
 rig and GuitarMood after changing it.
 """
 
@@ -19,7 +22,7 @@ HOST_FILE = Path.home() / "Music/fcb-rig/host"
 DOWNSHIFT_FILE = HOST_FILE.with_name("downshift")
 ROUTER_FILE = HOST_FILE.with_name("router")
 ROUTERS = ("python", "blood")
-HOSTS = ("rigd", "qtractor")
+HOSTS = ("rigd", "qtractor", "blood")
 DEFAULT = "rigd"
 
 
@@ -29,7 +32,7 @@ def chosen():
 
 
 HOST = chosen()
-RIGD = HOST == "rigd"
+RIGD = HOST in ("rigd", "blood")  # one host in two languages: the same names outside
 
 PROCESS = "rigd" if RIGD else "qtractor"  # /proc/*/comm, pgrep -x
 NAME = "rigd" if RIGD else "Qtractor"  # what the board and its messages call it

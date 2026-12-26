@@ -91,26 +91,18 @@ priv fn block_for(c: std.ffi.MutPtr<audio.Client>) -> u64 needs { audio.Jack, st
     std.num.clamp(asked, 32, MOST_FRAMES)
 }
 
-/// This build took the last run down: another rigd, or none.
-priv fn give_way(config: str, note: str, verbose: bool, silent: bool) needs { std.sys.Host, std.sys.ProcSys } fails { Stopped, std.os.Errno } {
-    let rust = std.sys.Env.var("RIGD_RUST") ?? ""
-    if rust.is_empty() { fail Stopped { why: "the last run hung in this build. To try it again, build it anew or delete $note" } }
-    std.sys.Stdio.eprintln("rigd: the last run hung in this build, so $rust plays. To try it again, build it anew or delete $note")
-    let args: Vec<str> = [rust.clone(), "run", config.clone()]
-    if verbose { args.push("-v") }
-    if silent { args.push("--silent") }
-    let env = try { std.sys.EnvMap.from(std.sys.Env.vars())? } catch { std.Malformed { .. } => { fail Stopped { why: "an environment that isn't text" } } }
-    std.sys.exec_replace(rust, args, env)?
+/// The note that rig-host/blood-host.sh leaves before it starts this program (RIGD_NOTE). It's gone after a run that was asked to
+/// stop and could. If it's still there at the next start, this build died, and the Rust rigd plays (the libraries' rule, D131).
+priv fn asked_to_stop() needs { std.sys.Env, std.sys.Fs } {
+    let note = std.sys.Env.var("RIGD_NOTE") ?? ""
+    if !note.is_empty() { std.sys.Fs.remove(note) ?? () }
 }
 
 priv fn run(path: str, verbose: bool, silent: bool)
-    needs { audio.Rings, audio.Jack, Live, Sys, Dsp, Seq, End, Plugins, std.Unsafe, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks, std.sys.Host }
-    fails { Stopped, host.Unusable, host.plugin.NoPlugin, std.sys.IoError, std.os.Errno } {
+    needs { audio.Rings, audio.Jack, Live, Sys, Dsp, Seq, End, Plugins, std.Unsafe, std.os.Libc, std.tasks.Tasks, std.sys.Host }
+    fails { Stopped, host.Unusable, host.plugin.NoPlugin, std.sys.IoError } {
     let cfg = host.Config.load(path)?
     let dir = folder(path)
-    let note = "${dir}blood-rigd-hung"
-    let me = build_of(std.sys.Process.self_path()?)
-    if (std.sys.Fs.read_text(note) ?? "") == me { give_way(path, note, verbose, silent)? }
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
     let q = sequencer(cfg.seq_client)?
@@ -143,7 +135,7 @@ priv fn run(path: str, verbose: bool, silent: bool)
         let hearing = fork { receive(q, messages, commands, stop) }
         let taking = fork { audio.writer(record, 48000, wires, commands, board, takes) }
         let listening = fork { if ears is .Some(fd) { listen(fd, tap, stop) } }
-        let ended = try rig(cfg, Room { config: copy, config_len: text.len(), messages, wires, tap, note, me, verbose, silent }, commands, takes, mut status, signals, stop)
+        let ended = try rig(cfg, Room { config: copy, config_len: text.len(), messages, wires, tap, verbose, silent }, commands, takes, mut status, signals, stop)
         stop.notify_all()
         commands.close()
         hearing.join_ok()
@@ -160,7 +152,7 @@ priv fn run(path: str, verbose: bool, silent: bool)
 }
 
 /// What `run` made for the clients.
-struct Room { config: u64, config_len: u64, messages: u64, wires: audio.Wires, tap: Tap, note: str, me: str, verbose: bool, silent: bool }
+struct Room { config: u64, config_len: u64, messages: u64, wires: audio.Wires, tap: Tap, verbose: bool, silent: bool }
 
 priv fn Status.follow(mut s: Status, mut p: Player, first: Vec<host.SlotCfg>, then: Vec<host.SlotCfg>) needs { Dsp } fails { Stopped } {
     p.seat.switches = words(first.len() + then.len() + 1)?
@@ -213,7 +205,7 @@ priv fn rig(cfg: host.Config, room: Room, commands: std.sync.Channel<u8>, takes:
     for p in players { looks.push(Watched { name: p.name.clone(), beat: p.seat.beat, thread: p.seat.thread }) }
     let plugins: Vec<host.plugin.Plugin> = []
     scope {
-        let watching = fork { watch(looks, room.note, room.me, stop) }
+        let watching = fork { watch(looks, stop) }
         let played = try play_rig(cfg, room, commands, takes, mut status, signals, mut players, mut plugins)
         // each closes what it plays, and then its thread leaves, before its client goes
         for p in players { p.tell(CLOSE) }
@@ -290,6 +282,7 @@ priv fn play_rig(cfg: host.Config, room: Room, commands: std.sync.Channel<u8>, t
         }
         std.sys.Clock.sleep(std.time.millis(10))
     }
+    asked_to_stop()
     if word_at(status.board.writing) == 1 { // close the take's files before the audio stops
         let _ = commands.try_send(audio.STOP)
         for _ in 0..300u64 {
