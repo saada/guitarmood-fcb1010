@@ -5,7 +5,7 @@
 namespace rigfx
 
 /// Raise it with every change to an entry's shape or to the parameter order. rigd refuses any other.
-priv const ABI: u32 = 1
+priv const ABI: u32 = 2
 
 /// The scene's parameters, in the order of rig-host/src/fx/params.rs.
 priv const PARAMS: u64 = 45
@@ -14,6 +14,17 @@ priv const LEVEL_LC: u64 = 2
 priv const MID_DB: u64 = 3
 priv const MID_HZ: u64 = 4
 priv const MID_Q: u64 = 5
+priv const DBL_ON: u64 = 6
+priv const DBL_MODE: u64 = 7
+priv const DBL_MS: u64 = 8
+priv const DBL_CENTS: u64 = 9
+priv const DBL_DB: u64 = 10
+priv const DBL_LC: u64 = 11
+priv const DBL_HC: u64 = 12
+priv const MOD_ON: u64 = 13
+priv const MOD_MODE: u64 = 14
+/// Then depth, mix, feedback and width.
+priv const MOD_RATE: u64 = 15
 
 /// The longest block, in samples of both sides.
 priv const MOST: u64 = 16384
@@ -22,6 +33,8 @@ priv const MOST: u64 = 16384
 @repr(C)
 pub struct State {
     level: Level
+    double: Double
+    mod: Mod
     /// A test's request: trap in the middle of the next block.
     trip: u32
     x: [f32; 16384]
@@ -41,6 +54,8 @@ pub fn size() -> u64 { std.mem.size_of<State>() }
 pub fn init(mut st: State) -> u32 {
     st.level.gain = Lin { v: 1.0, to: 1.0, step: 0.0, left: 0 }
     st.level.low = cut(false, true)
+    double_init(mut st.double)
+    mod_init(mut st.mod)
     1
 }
 
@@ -63,7 +78,16 @@ pub fn front(mut st: State, s: [f32], mut l: [f32], mut r: [f32]) -> u32 {
         st.x[2 * i] = l[i]
         st.x[2 * i + 1] = r[i]
     }
-    provide { M } { level_run(mut st.level, s, mut st.x[0..2 * n]) }
+    provide { M } {
+        level_run(mut st.level, s, mut st.x[0..2 * n])
+        let i: u64 = 0
+        while i < 2 * n {
+            let end = std.num.min(i + CHUNK, 2 * n)
+            double_chunk(mut st.double, s, mut st.x[i..end])
+            mod_chunk(mut st.mod, s, mut st.x[i..end])
+            i = end
+        }
+    }
     for i in 0..n {
         if st.trip != 0 && i == n / 2 { assert false }
         l[i] = st.x[2 * i]

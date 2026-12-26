@@ -8,7 +8,7 @@ use anyhow::{ensure, Context, Result};
 use super::params::{Scene, N};
 
 /// blood/rigfx/rigfx.blood's `ABI`.
-const ABI: u32 = 1;
+const ABI: u32 = 2;
 
 type Block = unsafe extern "C" fn(*mut u64, *const f32, usize, *mut f32, usize, *mut f32, usize) -> u32;
 type Apply = unsafe extern "C" fn(*mut u64, *const f32, usize, u32) -> u32;

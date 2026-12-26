@@ -1,0 +1,120 @@
+/// The double: a copy of the guitar 5-40 ms late, its pitch wandering a few cents, irregularly
+/// (rig-host/src/fx/modulation.rs). Side: added left and taken from the right, so left + right is the dry guitar.
+/// Wide: a copy of its own on each side.
+namespace rigfx
+
+priv const DOUBLE_MASK: u64 = 8191
+priv const DRIFT_HZ: [f32; 3] = [0.17, 0.43, 0.71]
+priv const DRIFT: [f32; 3] = [0.5, 0.3, 0.2]
+
+@repr(C)
+pub struct Double {
+    low: Cut
+    high: Cut
+    wet: Lin
+    mode: u32
+    live: u32
+    /// Samples until the line holds enough to be heard: before that its start would be a step.
+    warm: u64
+    ms: f64
+    pos: [Slide; 2]
+    phase: [f32; 3]
+    cents: f32
+    head: Head
+    line: [f32; 8192]
+}
+
+priv fn double_init(mut d: Double) {
+    d.low = cut(false, false)
+    d.high = cut(true, false)
+    d.ms = 17.0
+    d.phase = [0.0, 0.31, 0.67]
+}
+
+priv fn place(d: Double, side: f32) -> f64 needs { M } {
+    // The deepest bend of the drift is `cents`: a delay moving by v samples/sample detunes by v.
+    let rate = (DRIFT_HZ[0] * DRIFT[0] + DRIFT_HZ[1] * DRIFT[1] + DRIFT_HZ[2] * DRIFT[2]) * TAU
+    let depth = (M.pow(2.0, d.cents / 1200.0) - 1.0) / rate * RATE
+    let n: f32 = 0.0
+    for k in 0..3u64 { n += DRIFT[k] * sine(d.phase[k] + side * (0.37 + 0.2 * k.to_f32())) }
+    let ms = if side == 0.0 { d.ms } else { d.ms * 1.37 }
+    let at = ms * 48000.0 / 1000.0 + (depth * n).to_f64()
+    if at < 2.0 { 2.0 } else if at > 8000.0 { 8000.0 } else { at }
+}
+
+/// One chunk of at most 32 frames.
+priv fn double_chunk(mut d: Double, s: [f32], mut x: [f32]) needs { M } {
+    let mode = s[DBL_MODE].to_u32()
+    let want = if s[DBL_ON] > 0.5 && (mode == d.mode || d.live == 0) { gain(s[DBL_DB]) } else { 0.0 }
+    // A mode change fades out, switches, and fades back in.
+    aim(mut d.wet, if d.live != 0 && d.warm == 0 { want } else { 0.0 })
+    if want == 0.0 && at_rest(d.wet, 0.0) {
+        d.live = 0
+        return
+    }
+    let n = x.len() / 2
+    for k in 0..3u64 {
+        let p = d.phase[k] + DRIFT_HZ[k] * n.to_f32() / RATE
+        d.phase[k] = p - p.trunc()
+    }
+    if d.live == 0 {
+        d.live = 1
+        d.mode = mode
+        d.head.filled = 0
+        start(mut d.low, s[DBL_LC], 0)
+        start(mut d.high, s[DBL_HC], 0)
+        d.ms = s[DBL_MS].to_f64()
+        d.cents = s[DBL_CENTS]
+        d.warm = 4000
+        d.pos = [Slide { at: place(d, 0.0), step: 0.0 }, Slide { at: place(d, 1.0), step: 0.0 }]
+    }
+    set(mut d.low, s[DBL_LC])
+    set(mut d.high, s[DBL_HC])
+    d.ms += 0.01 * (s[DBL_MS].to_f64() - d.ms)
+    d.cents += 0.01 * (s[DBL_CENTS] - d.cents)
+    d.warm = if d.warm > n { d.warm - n } else { 0 }
+    let to = place(d, 0.0)
+    slide(mut d.pos[0], to, n)
+    to = place(d, 1.0)
+    slide(mut d.pos[1], to, n)
+    let copies: [f32; 64] = [0.0; 64]
+    if d.mode == 0 {
+        double_read(mut d, true, x, mut copies[0..x.len()])
+        through(mut d.low, mut d.high, mut copies[0..x.len()])
+        double_mix(mut d, true, copies[0..x.len()], mut x)
+    } else {
+        double_read(mut d, false, x, mut copies[0..x.len()])
+        through(mut d.low, mut d.high, mut copies[0..x.len()])
+        double_mix(mut d, false, copies[0..x.len()], mut x)
+    }
+}
+
+@inline(always) @overflow(wrap)
+priv fn double_read(mut d: Double, side: bool, x: [f32], mut y: [f32]) {
+    let h = d.head
+    let a = d.pos[0]
+    let b = d.pos[1]
+    let i: u64 = 0
+    while i + 2 <= x.len() && i + 2 <= y.len() {
+        push(mut h, mut d.line, DOUBLE_MASK, 0.5 * (x[i] + x[i + 1]))
+        y[i] = tap(h, d.line, DOUBLE_MASK, go(mut a) + 1.0)
+        y[i + 1] = if side { y[i] } else { tap(h, d.line, DOUBLE_MASK, go(mut b) + 1.0) }
+        i += 2
+    }
+    d.head = h
+    d.pos[0] = a
+    if !side { d.pos[1] = b }
+}
+
+@inline(always) @overflow(wrap)
+priv fn double_mix(mut d: Double, side: bool, y: [f32], mut x: [f32]) {
+    let wet = d.wet
+    let i: u64 = 0
+    while i + 2 <= x.len() && i + 2 <= y.len() {
+        let g = next(mut wet)
+        x[i] += g * y[i]
+        if side { x[i + 1] -= g * y[i] } else { x[i + 1] += g * y[i + 1] }
+        i += 2
+    }
+    d.wet = wet
+}

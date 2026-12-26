@@ -94,6 +94,17 @@ priv fn two(mut a: Cut, mut b: Cut, mut x: [f32]) {
     }
 }
 
+/// `two`, when either may be off.
+priv fn through(mut a: Cut, mut b: Cut, mut x: [f32]) {
+    if idle(a) {
+        if !idle(b) { one(mut b, mut x) }
+    } else if idle(b) {
+        one(mut a, mut x)
+    } else {
+        two(mut a, mut b, mut x)
+    }
+}
+
 priv fn both(mut a: Cut, mut b: Cut, mut x: [f32]) {
     settle(mut a)
     settle(mut b)

@@ -213,7 +213,7 @@ impl Fx {
     fn library(path: &std::path::Path, max_frames: usize) -> Option<library::Library> {
         match library::Library::load(path, max_frames) {
             Ok(l) => {
-                eprintln!("rigd: effects: level from Blood ({})", path.display());
+                eprintln!("rigd: effects: level, double and modulation from Blood ({})", path.display());
                 Some(l)
             }
             Err(e) => {
@@ -332,10 +332,10 @@ impl Fx {
                 self.mirror.fell_back.store(true, Ordering::Relaxed);
             }
             self.level(l, r);
-        }
-        for (l, r) in l.chunks_mut(CTRL).zip(r.chunks_mut(CTRL)) {
-            self.double.run(l, r, &self.s);
-            self.modulation.run(l, r, &self.s);
+            for (l, r) in l.chunks_mut(CTRL).zip(r.chunks_mut(CTRL)) {
+                self.double.run(l, r, &self.s);
+                self.modulation.run(l, r, &self.s);
+            }
         }
     }
 
