@@ -23,7 +23,7 @@ Who: *owner* means that only a try on the real thing is left. The other names ar
 | `practice.py` in the router, `coach_worker.py`, `live_judge.py` | Learn's player, capture and scoring | `learning/`, `listen/` (golden/learning/check_session.py, golden/listen/check_listen.py) | A real guitar; its room is golden/app/learn.py | done |
 | `metronome.py` | The click | `listen/metronome.blood` (golden/listen/make.py), rigd's own | By ear; its room is golden/app/learn.py alone | done |
 | `gig.py`, `minigames.py` | Gig and the mini-games | `applogic/`, `playing/` (golden/app/gig.py, golden/app/games.py) | Adding a tab file from Gig | blood-live-play |
-| `filming.py`, `render.py`, `qc.py`, `angles.py`, `cues.py`, `pipeline.py` | Film, render, check, queue | `filming/`, run as `guitarmood-film` (golden/filming/make.py). The cameras: golden/filming/live/cameras.py. A Take's song and sound: `guitarmood take` (golden/app/take.py) | Real cameras and phones: the owner's first evening with it | blood-live-film |
+| `filming.py`, `render.py`, `qc.py`, `angles.py`, `cues.py`, `pipeline.py` | Film, render, check, queue | `filming/`, run as `guitarmood-film` (golden/filming/make.py). The cameras: golden/filming/live/cameras.py, and sync.py beside it. A Take's song and sound: `guitarmood take` (golden/app/take.py) | Real cameras and phones: the owner's first evening with it | blood-live-film |
 | `youtube.py` | Sign-in, status, upload | `guitarmood youtube auth`, `status`, `setup-help`, `publish`, `finish` against a made-up Google (golden/app/youtube_signin.py, youtube_publish.py, window.py published). `publish` is a dry run without `--send`, and private; only the installed app, in its user's own home, can reach the real site (`app/outside.blood`) | The owner's own sign-in and first upload | owner |
 | `studio.py`, `tabs.py`, `notes.py` | Songs, Backings, tabs, corrections | `guitarmood songs` (golden/songwork/check.py), `tabs/`, `listen/` | Nothing but the two models below | done |
 | `tone_bridge`, `turns`, `gear`, `knobs.py` | Knobs and words | `guitarmood tone serve`, `guitarmood knobs` (golden/app/tone.py, golden/presets/cli.py) | Turning them on the real rig | blood-all |
@@ -78,6 +78,7 @@ Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `bia
    guitar, cameras, phones, sign-ins and covers have only had stand-ins, and the phone page has stayed on 127.0.0.1. Each goes back with one
    command (`host rigd`, `router python`, `install --python`). Only the installed GuitarMood in its owner's home opens a camera
    (`filming.installed`), so FILM IT first meets the real ones there. Look for: every camera under Cameras with a moving picture, a phone
-   that comes back by itself, and a Short whose sound and picture agree.
+   that comes back by itself, and a Short whose sound and picture agree. Made-up cameras are within 14 ms (golden/filming/live/sync.py), but
+   only a real phone shows whether its own app times its sound right: film one clap on each camera.
 2. **The switch** (the coordinator): the tag `old-python`, `bootstrap-blood.sh` in `bootstrap.sh`'s place, then the files under "Can go" and
    the rest of the Python and QML. Outside Python that stays: Demucs, Basic Pitch, `rigsim.py`.

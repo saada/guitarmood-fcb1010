@@ -29,7 +29,7 @@ CLIPS, BIN = WORK / "clips", WORK / "bin"
 LATE = {"fretboard": 0.35, "picking": 0.80, "wide": 1.15}  # s
 LEAD = 0.25  # the rig's own WAVs begin this long before the song (clips.py)
 SECONDS = 3.9  # a Take: ten seconds of music at three times life's speed
-FRAME = 1 / 30
+FRAME = 1 / 60  # one picture of the Short
 SECTION = "lanterns-solo"
 SIZES = """ioctl: VIDIOC_ENUM_FMT
 	Type: Video Capture
@@ -247,9 +247,11 @@ def same():
     ok("every camera's file", n == 9, n)
     x, y = (json.loads(next(v for k, v in t.items() if k.endswith("/short.json") and "keeper/" not in k).read_text()) for t in (a, b))
     for name, late in LATE.items():
-        at = [r["angles"][name]["offset"] for r in (x, y)]
-        ok(f"{name} is in sync to a picture, and as the Python has it", all(abs(abs(o) - late) < FRAME for o in at) and abs(at[0] - at[1]) < FRAME, (at, late))
-        print(f"  {name}: heard {late} s late; Python {at[0]:+.4f}, Blood {at[1]:+.4f}")
+        # `offset` is where the file begins, and a phone's file begins with its sound's padding (1,024 samples of AAC, 21.3 ms): the picture starts
+        # `video_start` after that. How far a finished Short's pictures are from its sound is sync.py's
+        at = [r["angles"][name]["offset"] + r["angles"][name]["video_start"] for r in (x, y)]
+        ok(f"{name} is in sync to a picture, and as the Python has it", all(abs(o + late) < FRAME for o in at) and abs(at[0] - at[1]) < 0.0002, (at, late))
+        print(f"  {name}: the picture is {1000 * (at[1] + late):+.1f} ms off by Blood, {1000 * (at[0] + late):+.1f} ms by the Python")
     q = json.loads(next(v for k, v in b.items() if k.endswith("/qc.json") and "keeper/" not in k).read_text())
     ok("the same verdict on the Short", {"ok": q["ok"], "problems": q["problems"]} == p["qc"], (q["ok"], q["problems"], p["qc"]))
     print("  the check:", p["qc"])
