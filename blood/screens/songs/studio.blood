@@ -1,0 +1,198 @@
+/// STUDIO: the songs, their Backings and the jobs that make them, and a song's waveform and Sections. `filming.desk` decides; this
+/// draws it. What it asks for waits in `asks` for the app.
+namespace screens.songs
+
+pub enum StudioAsk { Do { d: filming.desk.Do }, PickFile }
+
+pub struct Studio { s: filming.desk.State, closed: bool = false, asks: Vec<StudioAsk> = [] }
+pub enum StudioMsg { Do { m: filming.desk.Msg }, Back, PickFile }
+
+pub fn Studio.update(mut s: Studio, move m: StudioMsg) {
+    match move m {
+        .Do { m } => for d in filming.desk.on(mut s.s, m) { s.asks.push(.Do { d: d.clone() }) },
+        .Back => {
+            for d in filming.desk.on(mut s.s, .Close) { s.asks.push(.Do { d: d.clone() }) }
+            s.closed = true
+        },
+        .PickFile => s.asks.push(.PickFile),
+    }
+}
+
+priv fn ask(m: filming.desk.Msg) -> StudioMsg { .Do { m: m.clone() } }
+priv fn add(mut to: Vec<kit.Choice<StudioMsg>>, label: str, look: kit.Btn, m: StudioMsg) { to.push(kit.Choice { label: label.clone(), look: look, msg: m.clone() }) }
+priv fn values(v: filming.py.Val, key: str) -> Vec<filming.py.Val> { if v.at(key) is .Some(.List(xs)) { xs.clone() } else { [] } }
+
+/// How a Backing's state looks: its mark, and whether there's a bar to fill.
+priv fn state_tone(state: str) -> drawing.Tone { match state { "ready" => .Good, "failed" => .Bad, "paused" => .Warn, "running" => .Info, _ => .Calm } }
+/// A state as the list says it, with a capital.
+pub fn said(words: str) -> str {
+    if words.starts_with("no ") { return "No ${words[3..words.len()]} yet" }
+    if words.starts_with("separating") { return "Taking the guitar out${words[10..words.len()]}" }
+    if words.starts_with("paused") { return "Paused${words[6..words.len()]}" }
+    words.clone()
+}
+
+pub fn Studio.draw(s: Studio, t: drawing.Theme, mut v: ui.View<StudioMsg>) {
+    let u = t.ui
+    let w = kit.inner(t)
+    let n = s.s.songs.len()
+    let left = if kit.narrow(t) { w } else { drawing.round(w * 0.38) }
+    let right = if kit.narrow(t) { w } else { w - left - u.gap_l }
+    v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        kit.page(mut v, t, "Studio", if n == 0 { "" } else if n == 1 { "1 song" } else { "$n songs" }, .Back, { mut v =>
+            v.key(.Space, ui.Mods {}, ask(.Toggle))
+            if n == 0 {
+                kit.panel(mut v, t, "none", "Add your first song", .None) { mut v =>
+                    kit.say(mut v, t, "words", "Choose a file or drop one here. The guitar is taken out of it while the rig is closed.", .Body, t.c.light)
+                }
+                return
+            }
+            if kit.narrow(t) {
+                s.song(t, w, mut v)
+                s.list(t, w, mut v)
+            } else {
+                v.row("both", ui.Box { w: .Fill, h: .Hug, gap: u.gap_l.to_f32() }) { mut v =>
+                    v.col("left", ui.Box { w: kit.pt(left), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.list(t, left, mut v) }
+                    v.col("right", ui.Box { w: kit.pt(right), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.song(t, right, mut v) }
+                }
+            }
+        }, { mut v =>
+            kit.say(mut v, t, "words", if s.s.message == "" { "Drop a song file here to add it, or a tab for the picked song." } else { s.s.message.clone() }, .Label, if s.s.message == "" { t.c.quiet } else { t.c.bright })
+            let all: Vec<kit.Choice<StudioMsg>> = []
+            add(mut all, "Add a song", kit.Btn { primary: true }, .PickFile)
+            kit.buttons(mut v, t, "foot", all, w)
+        })
+    }
+}
+
+/// Every song, with its Backing or how its job is going.
+priv fn Studio.list(s: Studio, t: drawing.Theme, w: f64, mut v: ui.View<StudioMsg>) {
+    let id = s.s.song.text_at("id")
+    for i in 0..s.s.songs.len() {
+        let x = s.s.songs[i]
+        let state = x.text_at("backing")
+        kit.item(mut v, t, "song", i, x.text_at("id") == id) { mut v =>
+            v.on_click(ask(.Select { song: x.text_at("id") }))
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_xs.to_f32() }) { mut v =>
+                kit.say(mut v, t, "title", x.text_at("title"), .Large, t.c.bright, true)
+                kit.say(mut v, t, "artist", x.text_at("artist"), .Label, t.c.light)
+                v.row("state", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_xs.to_f32(), align: .Center }) { mut v =>
+                    kit.mark(mut v, t, "mark", state_tone(state), t.ui.label)
+                    kit.say(mut v, t, "backing", said(x.text_at("backingText")), .Label, if state == "ready" { t.c.quiet } else { t.c.tone(state_tone(state)) })
+                }
+                if state == "running" || state == "paused" { kit.progress(mut v, t, "done", x.num_at("progress") ?? 0.0, w - 2.0 * t.ui.gap_m - 4.0, state_tone(state)) }
+            }
+        }
+    }
+}
+
+/// The picked song: its Backing, its waveform, what to hear, and its Sections.
+priv fn Studio.song(s: Studio, t: drawing.Theme, w: f64, mut v: ui.View<StudioMsg>) {
+    let x = s.s.song
+    let id = x.text_at("id")
+    let in_w = w - 2.0 * t.ui.gap_l
+    if id == "" {
+        kit.panel(mut v, t, "song", "Pick a song", .None) { mut v => kit.say(mut v, t, "words", "Its waveform, its Backing and its Sections show here.", .Body, t.c.light) }
+        return
+    }
+    let state = x.text_at("backing")
+    let long = x.num_at("duration") ?? 0.0
+    kit.panel(mut v, t, "song", x.text_at("title"), .None) { mut v =>
+        kit.say(mut v, t, "facts", "${x.text_at("artist")}${if x.text_at("artist") == "" { "" } else { " · " }}${filming.studio.fmt(long)}", .Label, t.c.light)
+        v.row("state", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32(), align: .Center }) { mut v =>
+            kit.mark(mut v, t, "mark", state_tone(state), t.ui.body)
+            let why = x.text_at("error")
+            kit.say(mut v, t, "backing", "${said(x.text_at("backingText"))}${if why == "" { "" } else { ": $why" }}", .Body, t.c.bright)
+        }
+        if state == "running" || state == "paused" { kit.progress(mut v, t, "done", x.num_at("progress") ?? 0.0, in_w, state_tone(state)) }
+        let all: Vec<kit.Choice<StudioMsg>> = []
+        if state == "none" || state == "failed" { add(mut all, if state == "failed" { "Try the Backing again" } else { "Make the Backing" }, kit.Btn { primary: true }, ask(.Queue { song: id.clone() })) }
+        if state == "waiting" || state == "running" || state == "paused" { add(mut all, "Cancel the Backing", kit.Btn { tone: .Bad }, ask(.Cancel { song: id.clone() })) }
+        if all.len() > 0 { kit.buttons(mut v, t, "job", all, in_w) }
+    }
+    kit.panel(mut v, t, "sound", "", .None) { mut v =>
+        s.wave(t, in_w, mut v)
+        let on = s.s.play.truth_at("playing")
+        let heard = s.s.play.text_at("source")
+        let have = x.at("backings") ?? .Null
+        kit.say(mut v, t, "at", "${filming.studio.fmt(s.s.play.num_at("pos") ?? 0.0)} of ${filming.studio.fmt(long)}", .Label, t.c.light)
+        let all: Vec<kit.Choice<StudioMsg>> = []
+        add(mut all, if on { "Pause" } else { "Play" }, kit.Btn { primary: true, tone: .Good }, ask(.Toggle))
+        add(mut all, "The song", kit.Btn { on: heard == "song", tone: .Info }, ask(.Source { name: "song" }))
+        add(mut all, "No guitar", kit.Btn { on: heard == "guitar", tone: .Info, off: !have.truth_at("guitar") }, ask(.Source { name: "guitar" }))
+        add(mut all, "No guitar or vocals", kit.Btn { on: heard == "guitar+vocals", tone: .Info, off: !have.truth_at("guitar+vocals") }, ask(.Source { name: "guitar+vocals" }))
+        kit.buttons(mut v, t, "play", all, in_w)
+    }
+    let secs = values(x, "sections")
+    kit.panel(mut v, t, "sections", if secs.is_empty() { "No Sections yet" } else { "Sections" }, .None) { mut v =>
+        for i in 0..secs.len() {
+            let a = secs[i].num_at("cue") ?? 0.0
+            let first = secs[i].num_at("first_note") ?? a
+            let b = secs[i].num_at("end") ?? a
+            kit.item(mut v, t, "section", i, false) { mut v =>
+                v.on_click(ask(.Play { from: a, to: b }))
+                kit.say(mut v, t, "name", secs[i].text_at("name"), .Body, t.c.bright, true)
+                kit.word(mut v, t, "times", "${filming.studio.fmt(first)}, ${drawing.round(b - first).to_i64()} s", .Label, t.c.light)
+            }
+        }
+    }
+}
+
+/// The song in gray, its guitar over it, its Sections' stretches, and where it plays. A tap plays from there.
+priv fn Studio.wave(s: Studio, t: drawing.Theme, w: f64, mut v: ui.View<StudioMsg>) {
+    let x = s.s.wave
+    let c = t.c
+    let u = t.ui
+    let name_h = u.caption * kit.LINE
+    let high = drawing.round(u.dp(96.0) + name_h)
+    let long = std.f64.max(0.1, x.num_at("duration") ?? 0.1)
+    let peaks = numbers(x, "peaks")
+    if peaks.is_empty() {
+        v.col("wave", ui.Box { w: .Fill, h: kit.pt(high), justify: .Center }) { mut v => kit.say(mut v, t, "words", if x.text_at("error") == "" { "Reading the waveform…" } else { x.text_at("error") }, .Label, c.light) }
+        return
+    }
+    let rate = x.num_at("rate") ?? 20.0
+    let step = 3.0
+    let n = (w / step).floor().to_u64()
+    let song = drawing.wave_bars(peaks, rate, 0.0, long, n)
+    let guitar = drawing.wave_bars(numbers(x, "guitar"), rate, 0.0, long, n)
+    let mid = name_h + (high - name_h) / 2.0
+    let reach = (high - name_h) / 2.0 - 3.0
+    v.stack("wave", ui.Box { w: kit.pt(w), h: kit.pt(high) }) { mut v =>
+        kit.fill(mut v, kit.at(0.0, name_h, w, high - name_h), c.darker, u.radius_s)
+        let secs = values(s.s.song, "sections")
+        for sec in secs {
+            let a = drawing.clamp((sec.num_at("first_note") ?? 0.0) / long, 0.0, 1.0) * w
+            let b = drawing.clamp((sec.num_at("end") ?? 0.0) / long, 0.0, 1.0) * w
+            kit.fill(mut v, kit.at(a, name_h, std.f64.max(2.0, b - a), high - name_h), c.magenta.alpha(0.22).on(c.darker))
+            kit.fill(mut v, kit.at(a, name_h, std.f64.max(2.0, b - a), 2.0), c.magenta)
+        }
+        for i in 0..n {
+            let a = std.f64.max(1.0, song[i] * reach)
+            kit.fill(mut v, kit.at(i.to_f64() * step, mid - a, step - 1.0, 2.0 * a), c.dim)
+            if guitar[i] > 0.02 { kit.fill(mut v, kit.at(i.to_f64() * step, mid - guitar[i] * reach, step - 1.0, 2.0 * guitar[i] * reach), c.accent) }
+        }
+        kit.fill(mut v, kit.at(drawing.clamp((s.s.play.num_at("pos") ?? 0.0) / long, 0.0, 1.0) * (w - 2.0), name_h, 2.0, high - name_h), c.bright)
+        let free: f64 = 0.0
+        for sec in secs {
+            let a = drawing.clamp((sec.num_at("first_note") ?? 0.0) / long, 0.0, 1.0) * w
+            let name = sec.text_at("name")
+            let wide = kit.ink_width(name, u.caption)
+            if a >= free && a + wide <= w {
+                kit.text(mut v, name, kit.at(a, 0.0, wide, name_h), kit.Ink { px: u.caption, color: c.magenta, bold: true })
+                free = a + wide + u.gap_s
+            }
+        }
+        let none = v.style(ui.Style { bg: .Some(ui.Color.clear()), border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(kit.color(c.bright)), radius: u.radius_s.to_f32() })
+        v.stack("area", ui.Box { w: .Fill, h: .Fill, style: none }) { mut v =>
+            v.on_click(ask(.Toggle))
+            v.describe(0u8, "The song's waveform: play from here")
+            v.on_drag { ev => if ev.kind is .Start { .Some(ask(.Play { from: drawing.clamp((ev.x - ev.rect.x).to_f64() / w, 0.0, 1.0) * long, to: 0.0 })) } else { .None } }
+        }
+    }
+}
+priv fn numbers(v: filming.py.Val, key: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for x in values(v, key) { out.push(match x { .Int(i) => i, .Num(f) => drawing.round(f).to_i64(), _ => 0 }) }
+    out
+}

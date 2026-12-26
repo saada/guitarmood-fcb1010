@@ -1,0 +1,144 @@
+/// Where a drawn tab's parts go: lines of bars, a beat in its bar, and every height, all from the size of a fret's number. It
+/// follows NotesPanel.qml's sums. A page zooms by changing that size: smaller numbers, more bars on a line.
+namespace drawing
+
+pub const ZOOM_MIN: f64 = 0.5
+pub const ZOOM_MAX: f64 = 2.5
+pub const ZOOM_STEP: f64 = 1.2
+
+/// The lanes over the staff that are used: names and tempos, P.M. and let ring, bends and vibrato. An unused one takes no room.
+@derive(Copy, Eq)
+pub struct Lanes { names: bool = false, mutes: bool = false, bends: bool = false }
+
+/// A drawn tab's sizes, in pixels; heights are from the top of a line of bars.
+@derive(Copy)
+pub struct TabSize {
+    strings: u64
+    /// The fret's number, and the small words.
+    fret: f64, small: f64
+    /// A plain beat's width, and between two strings.
+    cell: f64, gap: f64
+    /// The string names' column, and the bar numbers' row.
+    label: f64, head: f64
+    lane: f64, lanes: Lanes
+    top: f64, bottom: f64
+    stem_top: f64, stem: f64, beam: f64
+    line: f64
+    /// A whole line of bars.
+    high: f64
+}
+
+pub fn TabSize.new(u: Tokens, zoom: f64, strings: u64, lanes: Lanes) -> TabSize {
+    let fret = max(MIN_FONT, round(max(MIN_FONT + 3.0, round(u.stage * 0.42)) * clamp(zoom, ZOOM_MIN, ZOOM_MAX)))
+    let small = max(MIN_FONT, round(fret * 0.5))
+    let gap = round(fret * 1.15)
+    let lane = max(small + u.gap_xs, round(fret * 0.62))
+    let head = max(MIN_TOUCH, round(u.caption * 1.45))
+    let used = (if lanes.names { 1.0 } else { 0.0 }) + (if lanes.mutes { 1.0 } else { 0.0 }) + (if lanes.bends { 1.0 } else { 0.0 })
+    let top = head + used * lane + round(gap * 0.6)
+    let bottom = top + (strings.to_f64() - 1.0) * gap
+    let stem_top = bottom + round(gap * 0.6)
+    let stem = round(fret * 1.25)
+    TabSize {
+        strings: strings, fret: fret, small: small, cell: fret * 1.1, gap: gap, label: round(fret * 1.3) + u.gap_s, head: head, lane: lane, lanes: lanes, top: top, bottom: bottom,
+        stem_top: stem_top, stem: stem, beam: max(2.0, round(fret * 0.15)), line: max(1.0, u.line), high: stem_top + stem + small * 1.4 + u.gap_m,
+    }
+}
+
+/// The height of string `s`, 0 the highest.
+pub fn TabSize.string(z: TabSize, s: i64) -> f64 { z.top + s.to_f64() * z.gap }
+/// The string at height `y`, or none when that's off the staff.
+pub fn TabSize.string_at(z: TabSize, y: f64) -> Option<i64> {
+    let s = round((y - z.top) / z.gap)
+    if s < 0.0 || s >= z.strings.to_f64() || (y - z.top - s * z.gap).abs() > z.gap / 2.0 { .None } else { .Some(s.to_i64()) }
+}
+/// The top of a lane: 0 names, 1 mutes, 2 bends.
+pub fn TabSize.lane_y(z: TabSize, k: u64) -> f64 { z.head + (if k > 0 && z.lanes.names { z.lane } else { 0.0 }) + (if k > 1 && z.lanes.mutes { z.lane } else { 0.0 }) }
+
+/// Bars on one line: the first one, and each one's left edge and width.
+pub struct TabLine { first: u64, x: Vec<f64>, w: Vec<f64>, end: f64 }
+
+/// Bars packed on lines `room` wide after `left`, and stretched to fill them. A last line that's less than three quarters full keeps its own width.
+/// A bar wider than the room is squeezed into it.
+pub fn tab_lines(weights: Vec<f64>, cell: f64, left: f64, room: f64) -> Vec<TabLine> {
+    let out: Vec<TabLine> = []
+    let first: u64 = 0
+    while first < weights.len() {
+        let own = weights[first] * cell
+        let n: u64 = 1
+        while first + n < weights.len() && own + weights[first + n] * cell <= room {
+            own += weights[first + n] * cell
+            n += 1
+        }
+        let k = if first + n == weights.len() && own < room * 0.75 { 1.0 } else { room / own }
+        let x = left
+        let line = TabLine { first: first, x: [], w: [], end: left }
+        for i in 0..n {
+            let w = weights[first + i] * cell * k
+            line.x.push(x)
+            line.w.push(w)
+            x += w
+        }
+        line.end = x
+        out.push(line)
+        first += n
+    }
+    out
+}
+
+/// A bar's time and beats, enough to place things in it. `ts`: its time signature is drawn.
+pub struct TabBar { w: f64, ts: bool, from: f64, to: f64, x: Vec<f64>, t: Vec<f64> }
+
+priv const TS_ROOM: f64 = 1.2
+priv fn TabBar.unit(b: TabBar, px: f64) -> f64 { px / b.w }
+priv fn TabBar.before(b: TabBar, px: f64) -> f64 { ((if b.ts { TS_ROOM } else { 0.0 }) + 0.3) * b.unit(px) }
+/// The middle of the thing at `x` (0 to 1 across the notes), from the left of a bar drawn `px` wide.
+pub fn TabBar.at(b: TabBar, px: f64, x: f64) -> f64 {
+    let room = b.w - (if b.ts { TS_ROOM } else { 0.0 }) - 0.6
+    b.before(px) + (x * room + 0.5) * b.unit(px)
+}
+/// Where a time in the bar is, and the other way round: straight from one beat to the next.
+pub fn TabBar.x_of(b: TabBar, px: f64, t: f64) -> f64 {
+    let x = b.before(px)
+    let from = b.from
+    for i in 0..b.x.len() {
+        let next = b.at(px, b.x[i])
+        if t < b.t[i] { return if from >= b.t[i] { next } else { x + (next - x) * clamp((t - from) / (b.t[i] - from), 0.0, 1.0) } }
+        x = next
+        from = b.t[i]
+    }
+    if b.to > from { x + (px - x) * clamp((t - from) / (b.to - from), 0.0, 1.0) } else { x }
+}
+pub fn TabBar.t_of(b: TabBar, px: f64, at: f64) -> f64 {
+    let x = b.before(px)
+    let from = b.from
+    for i in 0..b.x.len() {
+        let next = b.at(px, b.x[i])
+        if at < next { return from + (b.t[i] - from) * clamp((at - x) / max(1.0, next - x), 0.0, 1.0) }
+        x = next
+        from = b.t[i]
+    }
+    from + (b.to - from) * clamp((at - x) / max(1.0, px - x), 0.0, 1.0)
+}
+
+/// How a beam is drawn at one level of a beat: on to the next beat, a stub to the side it hangs on, a flag when it's alone, or nothing (the
+/// beat before draws it).
+@derive(Copy, Eq)
+pub enum Beam { Join, Left, Right, Flag, None }
+/// `left` and `right` are how many beams the beat shares with its neighbors.
+pub fn beam_at(level: i64, beams: i64, left: i64, right: i64) -> Beam {
+    if level > beams { .None } else if right >= level { .Join } else if left >= level { .None } else if left > 0 { .Left } else if right > 0 { .Right } else { .Flag }
+}
+
+/// The waveform: 0 to 255 every 1/rate s, as `n` bars across from `from` to `to` seconds, each the loudest there, 0 to 1.
+pub fn wave_bars(peaks: Vec<i64>, rate: f64, from: f64, to: f64, n: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..n {
+        let a = max(0.0, ((from + (to - from) * i.to_f64() / n.to_f64()) * rate).floor()).to_u64()
+        let b = max(0.0, ((from + (to - from) * (i + 1).to_f64() / n.to_f64()) * rate).ceil()).to_u64()
+        let most: i64 = 0
+        for k in a..max(a.to_f64() + 1.0, b.to_f64()).to_u64() { if k < peaks.len() && peaks[k] > most { most = peaks[k] } }
+        out.push(most.to_f64() / 255.0)
+    }
+    out
+}

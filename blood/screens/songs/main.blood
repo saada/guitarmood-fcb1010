@@ -1,0 +1,65 @@
+/// Draws a page to a file, without a window, and says what its layout gets wrong.
+///
+///     songs SCREEN SKIN W H OUT.png [TABS] [SCROLL]
+///
+/// SCREEN is notes (a guess with marks), tab (from a file), out (zoomed out), in (zoomed in), playing, edit, details, tracks, studio, job or no-songs; SKIN is plain or
+/// forge. TABS presses Tab that many times; SCROLL turns the wheel down that far. It fails when `ui`'s layout checks find something.
+namespace screens.songs
+
+priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$s\n")? }
+
+priv struct Shot { w: f64, h: f64, out: str, tabs: u64, scroll: f64 }
+
+/// A page's state and its look, as one thing to draw.
+priv struct Lit<S> { s: S, t: drawing.Theme }
+
+priv fn shoot<S, Msg: std.Clone + std.Storable>(o: Shot, t: drawing.Theme, move first: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Option<Vec<ui.LayoutFinding>> needs { ui.WindowHost } {
+    let s = Lit { s: move first, t: t }
+    let sh = ui.Window.open(o.w.to_f32(), o.h.to_f32(), "songs", .Dark, .Headless { scale: .Scale1x })
+    defer sh.close()
+    let _ = kit.fonts(mut sh)
+    let w = ui.Scene.new<Msg>(o.w.to_f32(), o.h.to_f32())
+    let kind = w.step_host_with(s, mut sh, draw)
+    let _ = sh.present(mut w, kind, true)
+    for _ in 0..o.tabs { w.input_with(mut s, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c }) }
+    if o.scroll > 0.0 { w.input_with(mut s, .Wheel { x: (o.w / 2.0).to_f32(), y: (o.h / 2.0).to_f32(), dy: o.scroll.to_f32() }, draw, { mut _s, move _m, move c => move c }) }
+    for k in 1..40u64 {
+        w.input_with(mut s, .Tick { now_ns: k * 16666667 }, draw, { mut _s, move _m, move c => move c })
+        let kind = w.step_host_with(s, mut sh, draw)
+        let _ = sh.present(mut w, kind, true)
+    }
+    if !sh.screenshot(o.out) { return .None }
+    .Some(ui.lint_layout(w, ui.LayoutLintConfig.strict()))
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let args = std.os.args()
+    let a: u64 = if args.len() > 0 && !args[0].contains("/") && args[0] != "songs" { 0 } else { 1 }
+    let name = args[a]
+    let skin: drawing.Skin = if args[a + 1] == "forge" { .Forge } else { .Plain }
+    let o = Shot { w: std.num.parse_f64(args[a + 2])?, h: std.num.parse_f64(args[a + 3])?, out: args[a + 4].clone(),
+        tabs: if args.len() > a + 5 { std.num.parse_u64(args[a + 5])? } else { 0 }, scroll: if args.len() > a + 6 { std.num.parse_f64(args[a + 6])? } else { 0.0 } }
+    let t = drawing.Theme.new(skin, o.w, o.h)
+    provide { ui.WindowHost } {
+        let found = if name == "studio" || name == "job" || name == "no-songs" {
+            shoot<Studio, StudioMsg>(o, t, if name == "studio" { made_studio(0) } else if name == "job" { made_studio(1) } else { Studio { s: filming.desk.State {} } }) { x, mut v => x.s.draw(x.t, mut v) }
+        } else {
+            let s = if name == "tracks" { made_picker() } else { made_notes(name == "tab" || name == "details" || name == "out") }
+            if name == "out" { s.zoom = 0.5 }
+            if name == "in" { s.zoom = 1.8 }
+            if name == "details" { s.update(.Details) }
+            if name == "playing" { s.update(.Do { m: .Position(.Some(18.8)) }) }
+            if name == "edit" { s.update(.Pick { id: s.bars[1].beats[2].notes[0].id.clone() }) }
+            shoot<Notes, NotesMsg>(o, t, s) { x, mut v => x.s.draw(x.t, mut v) }
+        }
+        let .Some(all) = found else {
+            say("couldn't save ${o.out}")?
+            return 1
+        }
+        for f in all { say("  ${f.rule.slug()}: ${f.detail} at ${f.rect.x.to_i64()}, ${f.rect.y.to_i64()}, ${f.rect.w.to_i64()} x ${f.rect.h.to_i64()}")? }
+        let bad = all.len()
+        say("$name ${args[a + 1]} ${o.w.to_i64()} x ${o.h.to_i64()}: $bad found")?
+        return if bad > 0 { 1 } else { 0 }
+    }
+    0
+}

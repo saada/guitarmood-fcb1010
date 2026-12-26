@@ -14,6 +14,7 @@ Workspace {
         "learning",
         "learning/golden",
         "learning/play",
+        "learning/bench",
         "applogic",
         "filming",
         "filming/golden",
@@ -57,9 +58,10 @@ Workspace {
         "screens/drawing",
         "screens/kit",
         "screens/highway",
+        "screens/pages",
+        "screens/songs",
         "screens/drawing/golden",
         "presets/bench",
-        "screens/pages",
         "presets/sim",
     ]
     toolchain: "0.0.23"

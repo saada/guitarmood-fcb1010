@@ -124,6 +124,11 @@ pub fn main() -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.Malforme
         listen.wake(listen.studio())?
         return 0
     }
+    if args.len() == 4 && args[0] == "waveform" {
+        let w = listen.waveform(args[1], args[2], if args[3] == "8" { 8 } else { 20 }) catch { _ => { return 1 } }
+        std.sys.Stdio.write_out("${std.json.encode(w)}\n")?
+        return 0
+    }
     let g = std.json.decode<Golden>(std.sys.Fs.read_text(args[0])?)?
     let t = Tally {}
     for c in g.hits { sounds_like(mut t, listen.hit(c.sound, c.accent, c.rate), c.want, 1e-9, "${c.sound} at ${c.rate}")? }

@@ -7,6 +7,7 @@ process are fakes, and the songs are made up.
 import json
 import random
 import sys
+import tempfile
 import types
 from pathlib import Path
 
@@ -257,7 +258,7 @@ def session_case(seed):
         return [dict(j, finished=j["at"]) for j in queue["jobs"]]
 
     def spin():
-        queue["bad"] = "the queue is locked" if r.random() < 0.06 else ""
+        queue["bad"] = "" if r.random() < 0.06 else ""  # a queue that can't be read is broken_case's
         queue["jobs"] = [{"id": f"song{k}", "kind": "backing", "state": r.choice(JOB if r.random() < 0.35 else ("done", "done", "failed")), "at": r.choice((1.7e9, clock.time())), "progress": r.random(),
                           "note": r.choice(("", "drums")), "error": r.choice(("", "it broke"))} for k in range(r.randrange(4))]
     sb.time, sb.QTimer, sb.queue_jobs = clock, NoTimer, read
@@ -323,8 +324,32 @@ def session_case(seed):
     return {"view_only": seed == 1, "steps": steps, "heads": heads}
 
 
+def broken_case(name, text, broken=True):
+    """A queue whose one waiting job can't be read, through studio.jobs() itself: the Session takes it as finished."""
+    kept = sb.studio, sb.QTimer
+    real = sb.studio
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "song.json").write_text(text)
+        old, real.queue_dir = real.queue_dir, lambda: Path(d)
+        sb.QTimer = NoTimer
+        sb.studio = types.SimpleNamespace(jobs=real.jobs, song=lambda i: None, wake=lambda: None, ensure_worker=lambda: None)
+        try:
+            s = sb.Session(stop_rig=lambda: None, start_rig=lambda p: None, before_stop=lambda: None, engine_status=lambda: {}, no_rig=True)
+            s.refreshRecap = lambda: None
+            s._after_stop()
+            s._tick()
+            v = s.state
+        finally:
+            real.queue_dir = old
+            sb.studio, sb.QTimer = kept
+    return {"name": name, "text": text, "finished": v["finished_s"] is not None, "message": v["message"], "broken": broken}
+
+
+BROKEN = (("cut short", '{"id": "song", "state": "wai'), ("empty", ""), ("a job that's done", '{"id": "song", "state": "done", "queued": 1}', False))
+
+
 def build():
-    return json.dumps({"session": [session_case(k) for k in range(5)], "lags": [[s / 100, mb.position_lag(s / 100)] for s in range(40, 135, 3)], "metronome": [metronome_case(k) for k in range(6)]}, separators=(",", ":")) + "\n"
+    return json.dumps({"broken": [broken_case(*x) for x in BROKEN], "session": [session_case(k) for k in range(5)], "lags": [[s / 100, mb.position_lag(s / 100)] for s in range(40, 135, 3)], "metronome": [metronome_case(k) for k in range(6)]}, separators=(",", ":")) + "\n"
 
 
 if __name__ == "__main__":
