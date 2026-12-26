@@ -370,6 +370,24 @@ def health_cases():
 
 # ---------------------------------------------------------------- the board
 def board_cases():
+    """Today's board, and one whose bank 1 plays one song's scenes."""
+    from guitarmood import board
+    fcb = board.fcb
+    today = one_board(())
+    # board.py stops on a scene bank today: it has no name for CC 30, its echo switch. The stand-in calls it by the layout's name.
+    plain = board.Board._toggle
+    names = {cc: name for _, cc, name in fcb.SCENE_TOGGLES}
+    board.Board._toggle = lambda b, sw, cc, song=None, name=None: board.Switch(sw, "toggle", "echo", board.short(names[cc])) if cc not in board.TOGGLES else plain(b, sw, cc, song, name)
+    keep = fcb.SONGS, fcb.SCENE_BANKS
+    fcb.SCENE_BANK_NUMBERS = {1}
+    fcb.SCENE_BANKS = fcb.scene_banks()
+    fcb.SONGS = [x for x in fcb.SONGS if x[0] != 1]
+    scenes = one_board((1,))
+    fcb.SONGS, fcb.SCENE_BANKS = keep
+    return [today, scenes]
+
+
+def one_board(scene_banks):
     """The layout and presets are the repo's own; the odd songs and references are made up."""
     import rig as fcb
     from guitarmood import board
@@ -383,10 +401,22 @@ def board_cases():
             "A Band (F# major, 1999)", "Thing (1984): 1984", "Thing in 19845 and 1977", "A very long band name that goes on for much more than forty letters, 2001", "thing one: (a) b", "é1980 (ü, 1980)", "Thing: "]
     notes = ["E natural minor (x)", "f# Dorian", "Bb  major", "Bb MIXOLYDIAN y", "H minor", "b phrygian", "bb minor", "", "É minor"]
     infos = [{"pc": r["pc"], "bank": r.get("bank"), "name": r["name"], "scene": r.get("scene"), "instance": r.get("instance"), "vibe": r["pc"] in b.vibe} for r in b.rigs.values()]
-    return {"songs": [{"bank": n, "switch": sw, "pc": pc, "name": name} for n, sw, pc, name in fcb.SONGS], "infos": infos, "rigs": rigs, "titles": [fcb.BANK_NAMES.get(n, f"Songs {n}") for n in range(10)],
+    sys.path.insert(0, str(HERE.parents[1] / "pedal/golden"))
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pedal_make", HERE.parents[1] / "pedal/golden/make.py")
+    pedal_make = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pedal_make)
+    covers.uri_for = lambda name: f"file:///c/{len(name)}.jpg" if len(name) % 4 else ""
+    covers.albums = lambda: {r["name"]: {"artist": f"Artist {r['pc'] % 7}", "album": f"The Álbum {r['pc']}", "year": str(1970 + r["pc"])} for r in b.rigs.values() if r["pc"] % 5}
+    pcs = [None, *b.song_pc]
+    more = {"scene_banks": list(scene_banks), "after": pedal_make.after_pcs(), "csv": fcb.SONGS_CSV.read_text(),
+            "records": [{"preset": n, **r, "cover": covers.uri_for(n)} for n, r in covers.albums().items()] + [{"preset": r["name"], "artist": "", "album": "", "year": "", "cover": covers.uri_for(r["name"])} for r in b.rigs.values() if not r["pc"] % 5],
+            "messages": [{"bank": n, "sw": sw, "pc": pc, "says": " ".join(",".join(map(str, m)) for m in b.messages(n, sw, pc))} for n in (*b.banks, 9) for sw in range(1, 11) for pc in (pcs if sw == 7 else R.sample(pcs, 2))],
+            "index": [{k: v for k, v in x.items()} for x in b.index()]}
+    return more | {"songs": [{"bank": n, "switch": sw, "pc": pc, "name": name} for n, sw, pc, name in fcb.SONGS], "infos": infos, "rigs": rigs, "titles": [fcb.BANK_NAMES.get(n, f"Songs {n}") for n in range(10)],
             "names": json.loads(board.NAMES.read_text()),
             "banks": [{"number": n, "title": x.title, "name": x.name, "tagline": x.tagline, "switches": row(x.switches)} for n, x in sorted(b.banks.items())],
-            "playing": [{"bank": n, "pc": pc, "boost": bool(b.fx.get(pc, {}).get("boost")), "switches": row(b.switches(n, pc))} for pc, (at, _) in b.song_pc.items() for n in (at, (at + 1) % 4)],
+            "playing": [{"bank": n, "pc": pc, "boost": bool(b.fx.get(pc, {}).get("boost")), "switches": row(b.switches(n, pc))} for pc, (at, _) in b.song_pc.items() for n in (at, (at + 1) % 4) if n in b.banks],
             "blocks": [{"pc": pc, "drive": t == "drive", "on": b.block_default(pc, t), "label": b.block_label(pc, t)} for pc in (*b.rigs, 126) for t in ("boost", "drive")],
             "details": [{"name": n, "reference": x, "says": board.song_detail(n, x)} for n in ("Thing One", "Crazy") for x in refs],
             "keys": [{"song": x, "says": board.key_name(x)} for x in [{"harmony_scale_note": n, "harmony_scale": "C Major"} for n in notes] + [{}, {"harmony_scale": "A Minor"}]]}

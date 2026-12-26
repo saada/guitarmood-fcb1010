@@ -19,6 +19,11 @@ pedal|pedal.golden_files.main|pedal/golden/files.json @
 pedal|pedal.golden_session.main|pedal/golden/session.json
 pedal|pedal.golden_rig.main|pedal/golden/rig.json @
 learning|learning.golden.main|golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json golden/learning/screens.json @
+rigapp|rigapp.golden.main|golden/rigapp rigapp/prompts
+rigapp|rigapp.golden_app.main|golden/rigapp
+rigapp|rigapp.golden_match.main|golden/rigapp/match.json
+rigapp|rigapp.golden_work.main|golden/rigapp/work.json
+rigapp|rigapp.golden_peek.main|golden/applogic/view.json golden/applogic/presets.json golden/rigapp/peek.json
 presets|presets.golden.main|golden/presets/build.json golden/presets/fx.json golden/presets/sheet.json golden/presets/check.json golden/presets/t3kb.json
 host|host.check.main|host/golden/cases.json
 router|router.golden.main|golden/router/layout.json golden/router/alt.json golden/router/funcs.txt golden/router/trace.txt golden/router/want.txt
