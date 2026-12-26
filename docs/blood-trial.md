@@ -12,7 +12,7 @@ names it). `pgrep -a rigd` prints nothing. **If the sound is ever wrong, too lou
 Do this once, in daylight, before you need it. The Python and the Rust are in git under the tag `old-python`. This puts them in a folder of their
 own beside this one and builds the old rigd there; it changes nothing else, and takes about a minute.
 ```sh
-git worktree add ../old-python old-python && (cd ../old-python/rig-host && cargo build --release)
+git worktree add ../old-python old-python && (cd ../old-python/rig-host && PATH="$PATH:$HOME/.cargo/bin" cargo build --release)
 ```
 
 ## The switch
