@@ -12,7 +12,7 @@ from guitarmood import doctor, gear, gig, gig_bridge, highway_bridge, tone_bridg
 from guitarmood.board import fx, qr, t3k
 
 kb = turns.kb
-VOCAB = t3k.VOCAB_CSV.read_text()
+VOCAB = t3k.VOCAB_CSV.read_text().rstrip("\n") + "\nwide open,hicut_hz +20000,made up: said twice it changes nothing\n"
 
 
 def nam(role, label, **k):
@@ -127,6 +127,8 @@ def turn_cases(r):
         stem = r.choice(("01-alpha", "02-beta", "02-beta", "03-gamma", "04-delta", "nope"))
         if stem == "nope" and k % 3:
             stem = "02-beta"
+        if k % 13 == 5:
+            stem = "02-beta"
         name = {"nope": "Beta Room"}.get(stem) or rigs()[stem]["name"]
         path = t3k.PRESETS / f"{t3k.preset_id(name)}.t3kpreset"
         path.write_bytes(live_file(name, wrong=k % 13 == 5))
@@ -135,6 +137,8 @@ def turn_cases(r):
         names = r.sample(have, r.randint(1, min(3, len(have)))) if op != "set" else [r.choice(have if r.random() < .9 else list(kb.KNOBS))]
         if op == "reset" and r.random() < .1:
             names.append("room.mix" if "room.mix" not in have else "delay.db")
+        if k % 13 == 5:  # the file has another kind of block where the echo should be
+            op, names = r.choice(("set", "apply")), ["delay.mix"]
         v = r.choice((.1, .31, 0, 1.0, -12.0, 450, 6500.0, 99999))
         case = {"op": op, "stem": stem, "names": names, "v": v, "live": path.read_bytes().hex(), "cells": [{"col": kb.column(q), "text": kb.read_cell(stem, kb.column(q))} for q in names]}
         try:
@@ -231,7 +235,7 @@ def tone_jobs(r):
             case["fx"] = on
         case["pc"] = p["pc"]
         if kind == "word":
-            case["word"] = r.choice(words if r.random() < .95 else ["louder please"])
+            case["word"] = r.choice([*words, *["wide open"] * 4] if r.random() < .95 else ["louder please"])
             do = lambda: g._do_word(p, case["word"], 0.0)  # noqa: E731, B023
         elif kind == "ab":
             case["word"] = r.choice("ab") if stem in g._base else "b"
