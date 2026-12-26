@@ -3,7 +3,7 @@
 ///     pages SCREEN SKIN W H OUT.png [TABS] [SCROLL]
 ///
 /// SCREEN is history, progress, start, start-list, doctor, controls, dialog or toast; SKIN is plain or forge. TABS presses Tab that many
-/// times, so the keyboard's place shows; SCROLL turns the wheel down that far. It fails when `ui`'s layout checks find something.
+/// times, so the keyboard's place shows; SCROLL turns the wheel down that far. It fails when `ui`'s layout checks or `kit.cuts` find something.
 namespace screens.pages
 
 priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$s\n")? }
@@ -13,7 +13,7 @@ priv struct Shot { w: f64, h: f64, out: str, tabs: u64, scroll: f64 }
 /// A page's state and its look, as one thing to draw.
 priv struct Lit<S> { s: S, t: drawing.Theme }
 
-priv fn shoot<S, Msg: std.Clone + std.Storable>(o: Shot, t: drawing.Theme, move first: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Option<Vec<ui.LayoutFinding>> needs { ui.WindowHost } {
+priv fn shoot<S, Msg: std.Clone + std.Storable>(o: Shot, t: drawing.Theme, move first: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Option<Vec<str>> needs { ui.WindowHost } {
     let s = Lit { s: move first, t: t }
     let sh = ui.Window.open(o.w.to_f32(), o.h.to_f32(), "pages", .Dark, .Headless { scale: .Scale1x })
     defer sh.close()
@@ -29,7 +29,10 @@ priv fn shoot<S, Msg: std.Clone + std.Storable>(o: Shot, t: drawing.Theme, move 
         let _ = sh.present(mut w, kind, true)
     }
     if !sh.screenshot(o.out) { return .None }
-    .Some(ui.lint_layout(w, ui.LayoutLintConfig.strict()))
+    let out: Vec<str> = []
+    for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { out.push("${f.rule.slug()}: ${f.detail} at ${f.rect.x.to_i64()}, ${f.rect.y.to_i64()}, ${f.rect.w.to_i64()} x ${f.rect.h.to_i64()}") }
+    for c in kit.cuts(w, o.w, o.h) { out.push("\"${c.words}\" ${c.why}, at ${c.x.to_i64()}, ${c.y.to_i64()}") }
+    .Some(out)
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
@@ -51,7 +54,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             say("couldn't save ${o.out}")?
             return 1
         }
-        for f in all { say("  ${f.rule.slug()}: ${f.detail} at ${f.rect.x.to_i64()}, ${f.rect.y.to_i64()}, ${f.rect.w.to_i64()} x ${f.rect.h.to_i64()}")? }
+        for f in all { say("  $f")? }
         let bad = all.len()
         say("$name ${args[a + 1]} ${o.w.to_i64()} x ${o.h.to_i64()}: $bad found")?
         return if bad > 0 { 1 } else { 0 }

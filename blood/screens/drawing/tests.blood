@@ -48,9 +48,28 @@ test "more heat is always brighter, and a number is easy to read on every face" 
         let a = i.to_f64() / 50.0
         let c = Palette.forge()
         assert c.hot(a + 0.02).luminance() > c.hot(a).luminance()
-        for k in 1..8i64 { assert contrast(c.face(c.string(k), a), c.ink) >= 7.0 }
+        for k in 1..8i64 {
+            let (face, ink) = c.face(c.string(k), a, false)
+            assert contrast(face, ink) >= 7.0
+            let (little, on) = c.face(c.string(k), a, true)
+            assert contrast(little, on) >= 4.0
+        }
     }
 }
+
+test "a plate keeps its string's color to the anvil: more of it on the way in, and never another string's" {
+    let c = Palette.forge()
+    for k in 1..8i64 {
+        let was: f64 = 9.0
+        for i in 0..11 {
+            let (face, _) = c.face(c.string(k), i.to_f64() / 10.0, false)
+            assert apart(face, c.string(k)) < was && apart(face, c.string(k)) < 0.35
+            for other in 1..8i64 { if other != k { assert apart(face, c.string(other)) > apart(face, c.string(k)) } }
+            was = apart(face, c.string(k))
+        }
+    }
+}
+priv fn apart(x: Rgba, y: Rgba) -> f64 { (x.r - y.r).abs() + (x.g - y.g).abs() + (x.b - y.b).abs() }
 
 test "a combo heats, a slip cools, and the words follow" {
     for n in 0..200i64 { assert heat(n + 1) > heat(n) && heat(n) < 1.0 }
@@ -114,9 +133,7 @@ test "every word reads on every surface, in both looks" {
 test "the forge's strings stay apart: no two hues are close" {  // plain keeps today's hues, where E and low B are only 0.22 apart
     let c = Palette.forge()
     for a in 1..8i64 { for b in a + 1..8 {
-        let x = c.string(a)
-        let y = c.string(b)
-        assert (x.r - y.r).abs() + (x.g - y.g).abs() + (x.b - y.b).abs() > 0.35
+        assert apart(c.string(a), c.string(b)) > 0.35
     } }
 }
 

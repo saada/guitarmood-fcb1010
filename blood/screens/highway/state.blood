@@ -7,7 +7,8 @@ pub enum Msg { Zoom { by: i64 }, Speed { by: i64 }, More, Tab, SongAt { t: f64 }
 pub struct State {
     view: drawing.View
     played: Vec<drawing.Played>
-    w: f64, h: f64
+    /// The room to draw in, `edge` in from the window's.
+    w: f64, h: f64, edge: f64
     now: f64 = 0.0
     speed: f64 = 1.0
     /// Bars wanted, 0 to let the room pick.
@@ -28,9 +29,18 @@ pub struct State {
     hit_at: f64 = -1.0e9
 }
 
-pub fn State.new(move view: drawing.View, move played: Vec<drawing.Played>, w: f64, h: f64) -> State {
+pub fn State.new(move view: drawing.View, move played: Vec<drawing.Played>, w: f64, h: f64, skin: drawing.Skin) -> State {
     let n = view.gems.len()
-    State { view: view, played: played, w: w, h: h, marks: Vec.filled(n, drawing.Mark.Open) }
+    let s = State { view: view, played: played, w: w, h: h, edge: 0.0, skin: skin, marks: Vec.filled(n, drawing.Mark.Open) }
+    s.resize(w, h)
+    s
+}
+
+/// The window's size. Today's look keeps clear of its edges; the forge runs to them and keeps its own words clear.
+pub fn State.resize(mut s: State, w: f64, h: f64) {
+    s.edge = if s.skin == .Plain { drawing.Tokens.new(w, h).gap_s } else { 0.0 }
+    s.w = w - 2.0 * s.edge
+    s.h = h - 2.0 * s.edge
 }
 
 priv const ZOOMS: [f64; 8] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]

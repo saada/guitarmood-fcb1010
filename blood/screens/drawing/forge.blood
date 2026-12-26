@@ -84,8 +84,14 @@ pub fn cooling(was: f64, age: f64) -> f64 { was * std.f64.exp(-max(0.0, age) * 3
 /// The heat in words, so it's never only a color.
 pub fn heat_word(h: f64) -> str { if h >= 0.95 { "White hot" } else if h >= 0.75 { "Hot" } else if h >= 0.5 { "Glowing" } else if h >= 0.25 { "Warm" } else { "Cold" } }
 
-/// A plate's face: steel tinted by its string, then nearly white hot at the anvil.
-pub fn Palette.face(p: Palette, hue: Rgba, warm: f64) -> Rgba { blend(blend(rgb(0xd4d9e2), hue, 0.42), p.hot(0.93), clamp(warm, 0.0, 1.0)) }
+/// A plate's face and its number's color. The face is its string's color, with a little steel in it far out and none at the anvil: heat
+/// shows as the light behind a plate, never on it. A small plate starts dark and fills.
+pub fn Palette.face(p: Palette, hue: Rgba, warm: f64, small: bool) -> (Rgba, Rgba) {
+    let w = clamp(warm, 0.0, 1.0)
+    let full = blend(rgb(0xd4d9e2), hue, 0.72 + 0.16 * w)
+    let face = if small { blend(hue.alpha(0.16).on(p.background), full, w) } else { full }
+    (face, if contrast(p.ink, face) >= contrast(p.bright, face) { p.ink } else { p.bright })
+}
 
 /// A spring let go at `by`: it swings past its rest twice and is still within half a second.
 pub fn spring(age: f64, by: f64) -> f64 { if age < 0.0 { 0.0 } else { by * std.f64.exp(-9.0 * age) * std.f64.cos(26.0 * age) } }

@@ -1,4 +1,4 @@
-/// Draws the highway to files or times it, always without a window.
+/// Draws the highway to files or times it, always without a window. `shot` fails when words or a button are cut (`kit.cuts`).
 ///
 ///     highway DEMO.json shot OUT.png AT [STYLE]
 ///     highway DEMO.json time FRAMES FROM [STYLE]
@@ -37,9 +37,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
     let at = std.num.parse_f64(args[a + 3])?
     let view = drawing.View.read((demo.get_view("view") ?? std.json.Value.Null).to_owned())
     let played = view.played((demo.get_view("played") ?? std.json.Value.Null).to_owned())
-    let s = State.new(view, played, W, H)
+    let s = State.new(view, played, W, H, if style.starts_with("forge") { .Forge } else { .Plain })
     s.still = style.ends_with("-still")
-    s.skin = if style.starts_with("forge") { .Forge } else { .Plain }
     provide { ui.WindowHost } {
         let sh = ui.Window.open(W.to_f32(), H.to_f32(), "highway", .Dark, .Headless { scale: .Scale1x })
         if !sh.is_open() {
@@ -53,8 +52,14 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
         if args[a + 1] == "shot" {
             s.update(.SongAt { t: at })
             for _ in 0..3 { let _ = frame(mut w, mut sh, s, style) }
-            say(if sh.screenshot(args[a + 2]) { "saved ${args[a + 2]}" } else { "couldn't save ${args[a + 2]}" })?
-            return 0
+            if !sh.screenshot(args[a + 2]) {
+                say("couldn't save ${args[a + 2]}")?
+                return 1
+            }
+            let all = kit.cuts(w, W, H)
+            for c in all { say("  \"${c.words}\" ${c.why}, at ${c.x.to_i64()}, ${c.y.to_i64()}")? }
+            say("$style at $at s: ${all.len()} cut")?
+            return if all.len() > 0 { 1 } else { 0 }
         }
         let n = std.num.parse_u64(args[a + 2])?
         let took: Vec<u64> = []

@@ -275,10 +275,6 @@ pub fn page<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, s
     v.col("page", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), style: back }) { mut v =>
         v.key(.Escape, ui.Mods {}, close.clone())
         v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
-            if t.skin == .Forge {
-                let hot = v.style(ui.Style { bg: .Some(color(t.c.accent)) })
-                v.rect("bar", ui.Box { w: pt(6.0), h: pt(u.headline), style: hot })
-            }
             word(mut v, t, "title", title, .Headline, t.c.bright, true)
             v.describe_heading()
             say(mut v, t, "sub", sub, .Body, t.c.foreground)
