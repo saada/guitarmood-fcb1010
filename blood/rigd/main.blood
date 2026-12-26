@@ -14,11 +14,11 @@ priv fn ring(bytes: u64) -> u64 needs { audio.Rings } fails { Stopped } {
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { std.Unsafe } { provide { audio.Rings, audio.Jack, Live, Sys, Dsp, Seq, End, std.os.Libc, std.tasks.PoolTasks,
+    provide { std.Unsafe } { provide { audio.Rings, audio.Disk, audio.Jack, Live, Sys, Dsp, Seq, End, std.os.Libc, std.tasks.PoolTasks,
         host.plugin.C, host.plugin.At, host.plugin.Call, host.plugin.Lilv, host.plugin.Run, host.plugin.AtLv2, host.plugin.Down, host.plugin.Fx, host.plugin.Pow } { command_line() } }
 }
 
-priv fn command_line() -> u8 needs { audio.Rings, audio.Jack, Live, Sys, Dsp, Seq, End, Plugins, std.Unsafe, std.os.Libc, std.tasks.Tasks, std.sys.Host } {
+priv fn command_line() -> u8 needs { audio.Rings, audio.Disk, audio.Jack, Live, Sys, Dsp, Seq, End, Plugins, std.Unsafe, std.os.Libc, std.tasks.Tasks, std.sys.Host } {
     let args: Vec<str> = []
     let verbose = false
     let silent = false

@@ -121,6 +121,17 @@ class Case:
         self.bad(f"never: {what}")
         return False
 
+    def gone(self, limit, but=None):
+        """The window has ended: every program of the case has too, within `limit` s. Else each one left is named, with its parent, state and age."""
+        end = time.monotonic() + limit
+        while left := {p: words for p, words in ours(self.dir).items() if not but or but not in words}:
+            if time.monotonic() > end:
+                now = subprocess.run(["ps", "-ww", "-o", "pid,ppid,pgid,sid,stat,etimes,wchan:20,args", "-p", ",".join(map(str, left))], capture_output=True, text=True).stdout
+                self.bad(f"left {limit} s after the window ended:\n{now or left}")
+                return False
+            time.sleep(0.01)
+        return True
+
     def until(self, text, count=1, limit=12):
         return self.wait(text, lambda: self.news().count(text) >= count, limit)
 

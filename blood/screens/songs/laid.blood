@@ -130,9 +130,22 @@ priv fn cut(b: tabs.DrawnBar, u: f64) -> (tabs.DrawnBar, tabs.DrawnBar) {
     (a, z)
 }
 
-pub fn Notes.lines(s: Notes, t: drawing.Theme, w: f64) -> Vec<Line> {
+pub fn Notes.lines(s: Notes, t: drawing.Theme, w: f64) -> Vec<Line> { s.lines_at(t, w, s.zoom) }
+/// The lines as the page shows them: a little smaller when that lets one more show whole, unless the owner made them bigger.
+pub fn Notes.fit(s: Notes, t: drawing.Theme, w: f64) -> Vec<Line> {
+    let out = s.lines(t, w)
+    if s.room <= 0.0 || s.zoom > 1.0 { return out }
+    let n = drawing.whole_lines([l.size.high for l in out], s.room, t.ui.gap_m)
+    if n == out.len() { return out }
+    for by in [0.9f64, 0.8, 0.75] {
+        let less = s.lines_at(t, w, s.zoom * by)
+        if drawing.whole_lines([l.size.high for l in less], s.room, t.ui.gap_m) > n { return less }
+    }
+    out
+}
+priv fn Notes.lines_at(s: Notes, t: drawing.Theme, w: f64, zoom: f64) -> Vec<Line> {
     let strings = std.num.max(1, s.names.len())
-    let z = drawing.TabSize.new(t.ui, s.zoom, strings, drawing.Lanes {})
+    let z = drawing.TabSize.new(t.ui, zoom, strings, drawing.Lanes {})
     let room = w - z.label - 2.0
     let bars: Vec<tabs.DrawnBar> = []
     let places: Vec<drawing.TabBar> = []
@@ -170,7 +183,7 @@ pub fn Notes.lines(s: Notes, t: drawing.Theme, w: f64) -> Vec<Line> {
         let lanes = drawing.Lanes {}
         for b in line.bars { if names_of(b) != "" { lanes.names = true } }
         for x in line.words { lanes.rows = std.num.max(lanes.rows, x.row + 1) }
-        line.size = drawing.TabSize.new(t.ui, s.zoom, strings, lanes)
+        line.size = drawing.TabSize.new(t.ui, zoom, strings, lanes)
         out.push(line)
     }
     out

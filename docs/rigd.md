@@ -36,9 +36,24 @@ rigd is the rig's host since D87, and since December 2026 the one in Blood (expe
 ```
 guitarmood rig host qtractor   # Qtractor hosts the session instead; host rigd (back); host (show)
 ```
+<<<<<<< HEAD:docs/rigd.md
 `guitarmood rig up/down/record/stop`, GuitarMood and the router use the chosen host. `up` builds the session, writes rigd's config from it,
 builds `blood/out/rigd` if the source moved on, and starts the `rigd` user unit (`journalctl --user -u rigd`). systemd starts it again when it dies,
 three times in five minutes at most.
+=======
+`host blood` builds it first, and changes nothing if that fails. It keeps rigd's unit, process name, ports, state file and
+ears. The unit runs `blood-host.sh`, which leaves a note before each start. rigd removes it when it's asked to stop. If it's still there,
+the last run crashed, hung or never started, and the Rust rigd plays from then on, until a new Blood build or `host blood`
+again. `up` says which of the two came up.
+
+A stop that isn't done after 3 s says in the log where it stood and ends by itself (D151), so systemd's 8 s are only the outer limit.
+
+Proven at the rig's 512 frames, on an audio server without a sound card: the same samples as Rust, and five minutes with no late
+cycle (D135). Not proven yet: a sound card, the pedal, the real systemd unit, GuitarMood with it, and anyone's ears.
+`qtractor_rig.py up/down/record/stop`, GuitarMood and the FCB router use the chosen host. `up` builds the
+session as before, writes rigd's config from it (`export.py`), rebuilds the binary if the source moved on,
+and starts the `rigd` user unit (`journalctl --user -u rigd`).
+>>>>>>> origin/main:rig-host/README.md
 
 By hand:
 ```

@@ -1,0 +1,84 @@
+/// A picture made smaller without jagged edges. The graphics card looks at four points of a picture only, so one shown at less than half
+/// its size drops the rest: a picture is kept in several sizes, and the nearest one is drawn.
+namespace drawing
+
+/// Pixels in rows, red, green, blue and how solid, a byte each.
+pub struct Pixels { w: u64, h: u64, px: Vec<u8> }
+
+/// How much smaller each size is than the one before, and the smallest worth keeping.
+pub const PICTURE_STEP: f64 = 2.2
+pub const PICTURE_LEAST: f64 = 80.0
+pub const PICTURE_SIZES: u64 = 4
+
+/// The widths a picture `w` wide is kept in, its own first.
+pub fn picture_widths(w: u64) -> Vec<u64> {
+    let out: Vec<u64> = [w]
+    let x = w.to_f64() / PICTURE_STEP
+    while x >= PICTURE_LEAST && out.len() < PICTURE_SIZES {
+        out.push(round(x).to_u64())
+        x /= PICTURE_STEP
+    }
+    out
+}
+
+/// Which of `widths` to draw `px` pixels wide: the smallest that isn't blown up by more than a tenth.
+pub fn picture_size(widths: [f64], px: f64) -> u64 {
+    let pick: u64 = 0
+    for i in 0..widths.len() { if widths[i] > 0.0 && widths[i] * 1.1 >= px { pick = i } }
+    pick
+}
+
+/// The mean of the pixels under each new one. A see-through pixel's color doesn't count, so nothing of it shows round a cut-out.
+pub fn Pixels.smaller(p: Pixels, w: u64, h: u64) -> Pixels {
+    let out: Vec<u8> = []
+    let sx = p.w.to_f64() / w.to_f64()
+    let sy = p.h.to_f64() / h.to_f64()
+    for j in 0..h {
+        let y0 = j.to_f64() * sy
+        let y1 = min(p.h.to_f64(), y0 + sy)
+        for i in 0..w {
+            let x0 = i.to_f64() * sx
+            let x1 = min(p.w.to_f64(), x0 + sx)
+            let sum: [f64; 4] = [0.0; 4]
+            let area = 0.0f64
+            let y = y0.floor().to_u64()
+            while y.to_f64() < y1 && y < p.h {
+                let high = min(y1, y.to_f64() + 1.0) - max(y0, y.to_f64())
+                let x = x0.floor().to_u64()
+                while x.to_f64() < x1 && x < p.w {
+                    let k = high * (min(x1, x.to_f64() + 1.0) - max(x0, x.to_f64()))
+                    let at = (y * p.w + x) * 4
+                    let a = p.px[at + 3].to_f64() * k
+                    for c in 0..3u64 { sum[c] += p.px[at + c].to_f64() * a }
+                    sum[3] += a
+                    area += k
+                    x += 1
+                }
+                y += 1
+            }
+            for c in 0..3u64 { out.push(if sum[3] > 0.0 { (sum[c] / sum[3] + 0.5).to_u8() } else { 0 }) }
+            out.push((sum[3] / max(area, 1.0e-9) + 0.5).to_u8())
+        }
+    }
+    Pixels { w, h, px: out }
+}
+
+/// Every wholly see-through pixel beside a cut-out gets its neighbors' color: the graphics card mixes the two at the edge, and a black or
+/// white one there is a dark or light fringe.
+pub fn Pixels.bled(p: Pixels) -> Pixels {
+    let out = p.px.clone()
+    for y in 0..p.h { for x in 0..p.w {
+        let at = (y * p.w + x) * 4
+        if p.px[at + 3] != 0 { continue }
+        let sum: [u64; 3] = [0; 3]
+        let n: u64 = 0
+        for j in (if y > 0 { y - 1 } else { 0 })..std.num.min(p.h, y + 2) { for i in (if x > 0 { x - 1 } else { 0 })..std.num.min(p.w, x + 2) {
+            let b = (j * p.w + i) * 4
+            if p.px[b + 3] == 0 { continue }
+            for c in 0..3u64 { sum[c] += p.px[b + c].to_u64() }
+            n += 1
+        } }
+        if n > 0 { for c in 0..3u64 { out[at + c] = (sum[c] / n).to_u8() } }
+    } }
+    Pixels { w: p.w, h: p.h, px: out }
+}

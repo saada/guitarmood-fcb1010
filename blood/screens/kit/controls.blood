@@ -50,10 +50,11 @@ pub struct Btn { tone: drawing.Tone = .Calm, primary: bool = false, on: bool = f
 
 /// How wide a button is: a caller lays a row out with it, and wraps before it's cut off.
 pub fn button_width(t: drawing.Theme, label: str, small: bool = false) -> f64 {
-    std.f64.max(if small { drawing.MIN_TOUCH } else { t.ui.touch }, ink_width(label, t.ui.label) + 2.0 * (if small { t.ui.gap_s } else { t.ui.gap_l }) + 2.0)
+    let icon = if icon_for(label).is_some() { t.ui.body_large + t.ui.gap_s } else { 0.0 }
+    std.f64.max(if small { drawing.MIN_TOUCH } else { t.ui.touch }, icon + ink_width(label, t.ui.label) + 2.0 * (if small { t.ui.gap_s } else { t.ui.gap_l }) + 2.0)
 }
 
-/// Tonal; filled when `primary`; edged when `on`; faint and dead when `off`.
+/// Tonal; filled when `primary`; edged when `on`; faint and dead when `off`. Its words say whether it has an icon (`icon_for`).
 pub fn button<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, b: Btn, move msg: Msg) {
     let label = drawing.joined(label)
     let u = t.ui
@@ -70,6 +71,30 @@ pub fn button<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, 
     })
     let w = pt(button_width(t, label, b.small))
     let h = pt(if b.small { drawing.MIN_TOUCH } else { u.touch })
+    if icon_for(label) is .Some(what) {
+        let wide = button_width(t, label, b.small)
+        let high = if b.small { drawing.MIN_TOUCH } else { u.touch }
+        let face = v.style(ui.Style {
+            radius: u.radius_s.to_f32(), bg: .Some(color(rest)), hover_bg: .Some(color(over)), pressed_bg: .Some(color(over)),
+            border_w: 2.0, border: .Some(color(if b.on { hue } else { rest })), pressed_border: .Some(color(t.c.bright)), font: ui.Font.sized(0.0, 0u8), text_align: .Some(.Center),
+        })
+        let faint = v.style(ui.Style { opacity: 0.45 })
+        // the whole box is the press, so a button has the same id with an icon and without one
+        v.stack(key, ui.Box { w: w, h: h, style: if b.off { faint } else { face } }) { mut v =>
+            if b.off {
+                framed(mut v, at(0.0, 0.0, wide, high), rest, u.radius_s, 2.0, if b.on { hue } else { rest })
+                v.describe(ui.DISABLED, label)
+            } else {
+                v.on_click(move msg)
+                v.describe(if b.on { ui.SELECTED } else { 0u8 }, label)
+            }
+            v.row("words", ui.Box { w: .Fill, h: .Fill, gap: u.gap_s.to_f32(), align: .Center, justify: .Center }) { mut v =>
+                icon(mut v, "icon", what, u.body_large, ink)
+                v.text("label", label, v.style(ui.Style { color: .Some(color(ink)), font: Ink { px: u.label, color: ink, bold: true }.font() }))
+            }
+        }
+        return
+    }
     if b.off {
         v.row(key, ui.Box { w: w, h: h, style: st, align: .Center }) { mut v =>
             v.describe(ui.DISABLED, "")
@@ -105,8 +130,8 @@ pub fn item<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, name: str, ix: u64, lit:
 }
 
 /// A whole box to press: draw it in this group first. Only the pointer's tint and the focus edge show.
-pub fn over<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, label: str, w: f64, h: f64, radius: f64, move msg: Msg) {
-    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.c.bright.alpha(0.07))), pressed_bg: .Some(color(t.c.bright.alpha(0.07))), border_w: 3.0, border: .Some(ui.Color.clear()), pressed_border: .Some(color(t.c.bright)),
+pub fn over<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, label: str, w: f64, h: f64, radius: f64, move msg: Msg, tint: f64 = 0.07) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.c.bright.alpha(tint))), pressed_bg: .Some(color(t.c.bright.alpha(tint))), border_w: 3.0, border: .Some(ui.Color.clear()), pressed_border: .Some(color(t.c.bright)),
         radius: radius.to_f32(), font: ui.Font.sized(0.0, 0u8), text_align: .Some(.Center) })
     v.button_box("press", label, pt(w), pt(h), st, move msg)
 }
@@ -267,32 +292,10 @@ pub fn toast_card<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, words: str, tone: 
     }
 }
 
-/// A tick, a warning, a cross or a dash: a state's shape, beside its word.
+/// A tick, a warning, a cross, a dash or (`.Info`) a clock for what runs now: a state's shape, beside its word.
 pub fn mark<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, tone: drawing.Tone, size: f64) {
-    let c = t.c.tone(tone)
-    let n = size.to_f32()
-    let w = ui.canvas.StrokeStyle { width: std.f64.max(2.0, size * 0.14).to_f32(), ink: color(c) }
-    v.canvas(key, ui.Size { w: n, h: n }) { mut g, _t =>
-        match tone {
-            .Good => {
-                g.line(spot(n, 0.12, 0.55), spot(n, 0.40, 0.82), w)
-                g.line(spot(n, 0.40, 0.82), spot(n, 0.90, 0.22), w)
-            },
-            .Warn => {
-                g.line(spot(n, 0.5, 0.08), spot(n, 0.5, 0.62), w)
-                g.line(spot(n, 0.5, 0.84), spot(n, 0.5, 0.92), w)
-            },
-            .Bad => {
-                g.line(spot(n, 0.18, 0.18), spot(n, 0.82, 0.82), w)
-                g.line(spot(n, 0.82, 0.18), spot(n, 0.18, 0.82), w)
-            },
-            .Calm => g.line(spot(n, 0.2, 0.5), spot(n, 0.8, 0.5), w),
-            .Info => g.line(spot(n, 0.5, 0.1), spot(n, 0.5, 0.9), w),
-        }
-    }
+    icon(mut v, key, match tone { .Good => .Check, .Warn => .Warn, .Bad => .Close, .Calm => .Minus, .Info => .Clock }, size, t.c.tone(tone))
 }
-
-priv fn spot(n: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * n, y * n) }
 
 /// How much of a job is done.
 pub fn progress<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, part: f64, width: f64, tone: drawing.Tone) {
@@ -303,26 +306,32 @@ pub fn progress<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, part: f64,
     }
 }
 
+/// A page's first line: its name, what it's about and Close.
+pub fn head<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, sub: str, close: Msg, shut: bool = false, wide: bool = false) {
+    let u = t.ui
+    // a name too long for the row wraps, and what's beside it goes under it, so Close always has its place
+    let left = (if wide { u.w - 2.0 * u.gap_l } else { inner(t) }) - (if shut { 0.0 } else { button_width(t, "Close") + u.gap_m })
+    let long = ink_width(title, px(t, .Headline)) > left
+    let under = sub != "" && ink_width(title, px(t, .Headline)) + u.gap_m + ink_width(sub, px(t, .Body)) > left
+    v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
+        if long { say(mut v, t, "title", title, .Title, t.c.bright, true) } else { word(mut v, t, "title", title, .Headline, t.c.bright, true) }
+        v.describe_heading()
+        if sub != "" && !under { say(mut v, t, "sub", sub, .Body, t.c.foreground) } else if !long { v.spacer("gap", .Fill, pt(1.0)) }
+        if !shut { button(mut v, t, "close", "Close", Btn {}, close.clone()) }
+    }
+    if under { say(mut v, t, "sub", sub, .Body, t.c.foreground) }
+}
+
 /// A screen: its name and `Close` always on top, `foot` always at the bottom, and the middle scrolls. Escape closes it.
-/// `shut`: it can't close now, so it has no `Close`.
+/// `shut`: it can't close now, so it has no `Close`. `wide`: it takes the whole window, for things to look at.
 @inline
-pub fn page<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, sub: str, move close: Msg, body: (mut ui.View<Msg>) -> (), foot: (mut ui.View<Msg>) -> (), shut: bool = false, clear: bool = false) {
+pub fn page<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, sub: str, move close: Msg, body: (mut ui.View<Msg>) -> (), foot: (mut ui.View<Msg>) -> (), shut: bool = false, clear: bool = false, wide: bool = false) {
     let u = t.ui
     // `clear`: something behind the page shows, on a background of its own
-    let back = v.style(ui.Style { bg: if clear { Option.None } else { .Some(color(t.c.background)) }, pad: pad(margin(t), u.gap_l) })
+    let back = v.style(ui.Style { bg: if clear { Option.None } else { .Some(color(t.c.background)) }, pad: pad(if wide { u.gap_l } else { margin(t) }, u.gap_l) })
     v.col("page", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), style: back }) { mut v =>
         if !shut { v.key(.Escape, ui.Mods {}, close.clone()) }
-        // a name too long for the row wraps, and what's beside it goes under it, so Close always has its place
-        let left = inner(t) - (if shut { 0.0 } else { button_width(t, "Close") + u.gap_m })
-        let long = ink_width(title, px(t, .Headline)) > left
-        let under = sub != "" && ink_width(title, px(t, .Headline)) + u.gap_m + ink_width(sub, px(t, .Body)) > left
-        v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
-            if long { say(mut v, t, "title", title, .Title, t.c.bright, true) } else { word(mut v, t, "title", title, .Headline, t.c.bright, true) }
-            v.describe_heading()
-            if sub != "" && !under { say(mut v, t, "sub", sub, .Body, t.c.foreground) } else if !long { v.spacer("gap", .Fill, pt(1.0)) }
-            if !shut { button(mut v, t, "close", "Close", Btn {}, close.clone()) }
-        }
-        if under { say(mut v, t, "sub", sub, .Body, t.c.foreground) }
+        head(mut v, t, title, sub, close, shut, wide)
         v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32() }) { mut v => body(mut v) }
         foot(mut v)
     }

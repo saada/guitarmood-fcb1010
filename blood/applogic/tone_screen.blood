@@ -292,6 +292,50 @@ pub fn say_step(col: str, step: f64) -> str {
     "${n.short} $amount"
 }
 
+/// The columns `lead` can put in a player's words.
+const LEADS: [str; 12] = ["in_db", "out_db", "eq_100", "eq_250", "eq_650", "eq_1k6", "eq_3k5", "eq_8k", "hicut_hz", "verb_db", "gate_hold", "gate_release"]
+
+/// One move as a player reads it: "drives the amp 3 dB harder", "3.5 kHz up 1.5 dB".
+pub fn plain_step(col: str, step: f64) -> str {
+    let more = step > 0.0
+    let n = g(step.abs())
+    match col {
+        "in_db" => "drives the amp $n dB ${if more { "harder" } else { "softer" }}",
+        "out_db" => "$n dB ${if more { "louder" } else { "quieter" }}",
+        "verb_db" => "room $n dB ${if more { "louder" } else { "quieter" }}",
+        "hicut_hz" => "High Cut ${say_one("Hz", .Some(step.abs()))} ${if more { "higher" } else { "lower" }}",
+        "gate_hold" => "gate holds $n ms ${if more { "longer" } else { "shorter" }}",
+        "gate_release" => "gate lets go $n ms ${if more { "slower" } else { "faster" }}",
+        _ => "${place(col)} ${if more { "up" } else { "down" }} $n ${named(col).unit}",
+    }
+}
+/// "250 Hz body" by its frequency alone.
+priv fn place(col: str) -> str {
+    let name = named(col).name
+    let w = name.split(" ")
+    if col.starts_with("eq_") && w.len() > 1 { "${w[0]} ${w[1]}" } else { name }
+}
+
+/// The line under a word: its first move in the vocabulary, the one it's for, and never one that only makes up for it. A sound that can't
+/// make that move says so.
+pub fn lead(x: Word, shape: Vec<Fader>) -> str {
+    let first = x.does.split(" · ")[0].clone()
+    for col in LEADS {
+        let head = "${named(col).short} "
+        if !first.starts_with(head) { continue }
+        if !x.to.any({ t => t.col == col }) {
+            if !shape.any({ f => f.col == col }) { return if col == "in_db" { "no amp to drive here" } else { "${place(col)}: not on this sound" } }
+            return "${place(col)} stays: its two sides differ"
+        }
+        let rest = first[head.len()..].clone()
+        let amount = rest.replace(" ms", "").replace(" Hz", "").replace("+", "")
+        let thousand = amount.ends_with("k")
+        let step = std.num.parse_f64(if thousand { amount[0..amount.len() - 1].clone() } else { amount }) ?? return ""
+        return plain_step(col, if thousand { step * 1000.0 } else { step })
+    }
+    ""
+}
+
 const FADER_DB: f64 = 12.0
 
 /// Where a value sits on its column's fader, 0 at the bottom to 1. Sides that differ meet in the middle.

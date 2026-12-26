@@ -6,6 +6,47 @@ pub const STOP: u8 = 0x01
 priv const PLAY: u8 = 0x02
 priv const RECORD: u8 = 0x06
 priv const RECORD_EXIT: u8 = 0x07
+/// Not MMC: a program that records says it's still there (`host.go_on`). A take that has heard it ends by itself when it stops coming, at
+/// `most`, or when the disk runs out. One that never has, like `rig record` or the old Practice, goes on until it's told to stop.
+pub const GO_ON: u8 = 0x7D
+priv const SILENT_NS: u64 = 30_000_000_000
+/// The longest one, unless the caller has another. The old Practice has no limit of its own.
+pub const MOST_NS: u64 = 900_000_000_000
+/// Left free on the disk.
+priv const FREE: u64 = 2_000_000_000
+priv const FREE_LOOK_NS: u64 = 1_000_000_000
+
+pub shareable extern service Disk {
+    fn statvfs(@ptr path: [u8], @ptr mut out: [u64]) -> i32 = "statvfs"
+}
+
+/// The free bytes where `dir` is.
+priv fn free_at(dir: str) -> Option<u64> needs { Disk } {
+    let s = [0u64; 32]
+    let path: Vec<u8> = []
+    for b in std.bytes.of_str(dir) { path.push(b) }
+    path.push(0)
+    if Disk.statvfs(path, mut s) == 0 { .Some(s[1] * s[4]) } else { .None } // f_frsize, f_bavail
+}
+
+/// Why a take ends by itself, or "". `told` is when it last heard GO_ON, 0 for never.
+priv fn ends_itself(now: u64, began: u64, told: u64, most: u64, free: Option<u64>) -> str {
+    if told == 0 { return "" }
+    if now > told + SILENT_NS { return "nobody has said to go on for 30 s" }
+    if now > began + most { return "it's as long as a take gets" }
+    if (free ?? FREE) < FREE { return "the disk is almost full" }
+    ""
+}
+
+test "a take ends by itself only when somebody looked after it" {
+    let s: u64 = 1_000_000_000
+    assert ends_itself(5000 * s, s, 0, MOST_NS, .Some(0)) == ""
+    assert ends_itself(31 * s, s, s, MOST_NS, .Some(FREE)) == ""
+    assert ends_itself(31 * s + 1, s, s, MOST_NS, .None) == "nobody has said to go on for 30 s"
+    assert ends_itself(901 * s, s, 899 * s, MOST_NS, .None) == ""
+    assert ends_itself(901 * s + 1, s, 899 * s, MOST_NS, .None) == "it's as long as a take gets"
+    assert ends_itself(3 * s, s, 2 * s, MOST_NS, .Some(FREE - 1)) == "the disk is almost full"
+}
 
 priv const HEADER: u64 = 68
 /// Written to the disk in pieces of this many bytes.
@@ -120,11 +161,16 @@ priv fn mark(at: u64, on: bool) needs { std.Unsafe } { if at != 0 { std.ffi.MutP
 priv fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
 
 /// The writer's thread: MMC commands in, takes out, until the commands end. `takes` gets each take's files as it opens.
-pub fn writer(dir: str, rate: u32, w: Wires, commands: std.sync.Channel<u8>, board: Board, takes: std.sync.Channel<Vec<str>>)
-    needs { Rings, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+pub fn writer(dir: str, rate: u32, w: Wires, commands: std.sync.Channel<u8>, board: Board, takes: std.sync.Channel<Vec<str>>, most: u64)
+    needs { Rings, Disk, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let armed = false
+    let told: u64 = 0
     while (try commands.recv()).ok() is .Some(command) {
-        if command == RECORD { armed = true }
+        if command == RECORD {
+            armed = true
+            told = 0
+        }
+        if command == GO_ON { told = std.sys.Clock.now() }
         if command == RECORD_EXIT { armed = false }
         mark(board.armed, armed)
         if command != PLAY || !armed { continue }
@@ -134,7 +180,8 @@ pub fn writer(dir: str, rate: u32, w: Wires, commands: std.sync.Channel<u8>, boa
                 mark(board.writing, true)
                 log("rigd: recording $dir")
                 let lost: Option<u64> = .None
-                armed = roll(mut t, w, commands, board, mut lost)
+                armed = roll(mut t, w, commands, board, mut lost, dir, told, most)
+                told = 0
                 finish_take(move t, rate) catch { e => std.sys.Stdio.eprintln("rigd: closing a take: $e") }
                 mark(board.writing, false)
                 log(match lost {
@@ -150,10 +197,13 @@ pub fn writer(dir: str, rate: u32, w: Wires, commands: std.sync.Channel<u8>, boa
 
 /// One take, from the order to roll to its last sample. It looks 20 times a second. -> whether it's still armed. `lost`: the frames the audio thread
 /// had no room for, once it has said so.
-priv fn roll(mut t: Take, w: Wires, commands: std.sync.Channel<u8>, board: Board, mut lost: Option<u64>) -> bool needs { Rings, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+priv fn roll(mut t: Take, w: Wires, commands: std.sync.Channel<u8>, board: Board, mut lost: Option<u64>, dir: str, told: u64, most: u64) -> bool needs { Rings, Disk, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let answers = ring_at(w.answers)
     let held: Vec<f32> = Vec.filled(MOST * CHANNELS, 0.0)
     let armed = true
+    let heard = told
+    let began = std.sys.Clock.now()
+    let looked = began
     let halted: u64 = 0 // when the audio thread was told to stop, or 0
     // what a take whose audio thread died may have left
     while hear(answers).is_some() {}
@@ -164,12 +214,27 @@ priv fn roll(mut t: Take, w: Wires, commands: std.sync.Channel<u8>, board: Board
         match commands.recv_timeout(50_000_000) {
             .Ok(RECORD) => { armed = true },
             .Ok(RECORD_EXIT) => { armed = false },
+            .Ok(GO_ON) => { heard = std.sys.Clock.now() },
             .Ok(c) => { stop = c == STOP },
             .Err(.Timeout) => {},
             .Err(.Closed) => {
                 stop = true
                 std.sys.Clock.sleep(std.time.millis(10)) // it no longer waits
             },
+        }
+        let now = std.sys.Clock.now()
+        if halted == 0 && heard > 0 {
+            let free: Option<u64> = .None
+            if now - looked > FREE_LOOK_NS {
+                looked = now
+                free = free_at(dir)
+            }
+            let why = ends_itself(now, began, heard, most, free)
+            if why != "" {
+                log("rigd: the take ends: $why")
+                stop = true
+                armed = false
+            }
         }
         mark(board.armed, armed)
         if stop && halted == 0 {

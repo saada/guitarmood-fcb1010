@@ -1,6 +1,6 @@
 Package {
     name: "runner"
     caps: []
-    deps: [Dep { name: "shell" }, Dep { name: "router" }]
+    deps: [Dep { name: "shell" }, Dep { name: "router" }, Dep { name: "lifeline" }]
     ffi: Ffi { symbols: ["kill"] }
 }

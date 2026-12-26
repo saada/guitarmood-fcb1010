@@ -3,5 +3,5 @@ Package {
     name: "screens.play"
     entry: "screens.play.main"
     caps: [.Fs, .Env, .Stdio, .Clock]
-    deps: [Dep { name: "applogic" }, Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "screens.highway", allow_ffi: true, caps: [.Fs, .Env, .Stdio, .Clock] }, Dep { name: "ui", allow_ffi: true }]
+    deps: [Dep { name: "applogic" }, Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "screens.gear", allow_ffi: true }, Dep { name: "screens.highway", allow_ffi: true, caps: [.Fs, .Env, .Stdio, .Clock] }, Dep { name: "ui", allow_ffi: true }]
 }

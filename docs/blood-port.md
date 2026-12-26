@@ -5,15 +5,67 @@
 The owner wants the rig in [Blood](https://github.com/anomalyco/blood), with no Python and, soon after, no Rust,
 because fast compiles matter to them. This file has the facts, the gaps, and the order of work.
 
-**Status, 25 December 2026:** Blood 0.0.23 runs on this laptop. The first module, `live_levels`, is ported and gives
-every golden answer. Nothing in the live app uses it: the Python is still in place and wired up. rigd's
-effects are ported too, all of them, behind a switch that is off by default (step 3, D129, D130): the same bits, the reverb within
--120 dBFS, less CPU, and an edit plays after about 0.6 s instead of 8. Not yet played on the live rig.
+**Status, 26 December 2026:** the host, the router and the app are all here in Blood 0.0.23, each off until it's switched on. The Python and the Rust
+still play. What's missing or unproven is under "What's still open", next.
 
 Facts with a link were read in Blood's repository (branch `dev` at `d20adcf9`) or its v0.0.23 release. What we measured
 ourselves is in experiments D125, D126 and D128 to D131.
 
-**Waiting for the owner:** a trial on the live rig (see "rigd's effects").
+**Waiting for the owner:** four evenings with it (docs/blood-trial.md).
+
+## What's still open
+
+Gathered on 26 December 2026 from this file, the other `docs/blood-*.md`, the notebook (D125 to D153) and the code. What an older section says against this list is
+out of date, and so is much of the "Missing" column below. "Shows" is what the owner would notice.
+
+**Only stand-ins so far.** It passed on made-up things and has never met the real one:
+
+- The host on the real interface, by ear. Shows: a click, a hole between two sounds, the doctor's dropouts higher than with today's host.
+- The router with the real pedal, and writing the setup to a pedal. Shows: a press that does nothing or comes late; after setup, a switch that does the wrong thing.
+- The guitar itself: the tuner, Practice's scores, a guitar's match. Shows: a needle that jumps, notes you played counted as missed.
+- The metronome and the click by ear. Shows: a click that drags against the record.
+- Cameras and phones. Shows: an Angle without a picture, a clap that's seen and heard apart. Made-up ones are within 14 ms.
+- YouTube, TONE3000's sign-in and GitHub. Shows: a sign-in or an upload that ends in an error.
+- The album covers' real sites. Shows: a preset without its cover.
+- The phone page over Wi-Fi. Shows: a page that doesn't open, or a board that lags.
+- The doctor's journals, its silence watch and a real USB cut. Shows: a dropout without a cause, or "nothing comes out" while you hear yourself.
+- The laptop's sleep, or the interface pulled out, while the rig plays. Shows: no sound after waking or plugging in.
+- The window on the owner's own display, with a real mouse, and how smoothly the highway moves there. Shows: a highway that stutters, a click that misses.
+- `bootstrap-blood.sh` on a fresh laptop. Shows: the setup stops halfway.
+
+**Known to be so:**
+
+- A part of the host that hangs costs the sound for about 6 s. Shows: silence, then the rig is back.
+- A mistake in an audio block (a trap) makes the rest of that block silent. Shows: one click or a short hole.
+- A Take's beginning can make one cycle late: seen twice in the benches (D146, D147), cause unknown. Shows: a click just as a Take starts.
+- With the Rust host or Qtractor, a Take whose programs both died records on until the app opens. Shows: the disk fills, and a very long Take.
+- With Qtractor as the host there's no live scoring and no highway that hears. Shows: "live scoring needs rigd".
+- Knobs turned on a preset other than the one playing reach the rig at its next start, when the rig came back by itself. Shows: after a crash, a turned sound is back as it was.
+- `ui` can't take a file dropped on the window. Shows: a tab or a song has to be pasted as a path or picked with the button.
+- `ui` has no input methods on Wayland. Shows: accents and other scripts typed through one don't arrive.
+- The phone page is plain HTTP. Shows: nothing, and that's the risk: on a venue's Wi-Fi someone listening can press switches. Turn it off there.
+- The window has its own two looks and doesn't follow the desktop's theme. Shows: other colors than the desktop's.
+- A new sound's loudness check (`rigsim`) needs the Python one, or a host in `RIGSIM_HOST`. Shows: "Not run: the render" after a tuned word. Being ported.
+- Splitting a song (Demucs) and reading its notes (Basic Pitch) stay Python programs outside. Shows: without them, no Backing and no notes for a new song.
+- A changed `blood/dsp`, `blood/router` or app plays only after it's built again; only the host is built at each start. Shows: a fix that seems to do nothing.
+- Blood is pre-1.0: its compiler can be wrong and its language changes. Shows: nothing until an upgrade, which is why the version is pinned and every build compared.
+
+**Fixed since it was written down:**
+
+- ~~Practice plays on when Studio or Takes plays~~: one thing plays at a time, and what starts last is heard; only a Take that records isn't cut (`app/one_plays.blood`).
+- ~~Nothing in the app says that the Blood host died~~: the doctor's banner says when today's host or router plays instead, and what to do. It goes when the Blood one is back.
+- ~~A camera's recorder that's cut off in the millisecond it starts can stay~~: D153, `lifeline/`.
+- ~~No JACK or CLAP host in Blood~~: `rigd run` (D135).
+- ~~The `libjack` client beside TONE3000 never tried~~: three amps at 512, 0 late cycles (D146, D147).
+- ~~FILM IT opens no camera~~: `filming/devices.blood`, `golden/filming/live/cameras.py`.
+- ~~Recorders and cameras that go on after the app has closed~~: D148, D150.
+- ~~With the Blood host, a Take records on for hours when both programs die~~: it ends by itself (D149).
+- ~~A Take that lost sound could be the best one~~: it says so and is never picked (D146).
+- ~~History can't undo a knob or an installed tone~~: `golden/app/window.py taken_back`.
+- ~~Practice can't switch Sections, change the click or play the plan while it runs~~: `golden/app/learn.py`.
+- ~~A window takes 2.5 s because the NVIDIA card wakes up~~: the processor's own chip draws, 0.3 to 0.7 s (`app/gpu.blood`).
+- ~~Screens that aren't drawn or say "isn't connected"~~: only on made-up screens now.
+- ~~A rig that crashed comes back without its song~~: the router tells it everything again (`Translator.again`).
 
 ## The compiler
 
@@ -73,8 +125,8 @@ Two settings to start with:
 
 ### Blockers and risks
 
-1. **Realtime audio is only partly proven.** A callback works and keeps up with Rust (see "Realtime trial"), but nobody
-   shows a JACK or CLAP host in Blood, and we haven't run one. A trap (an index out of range, an integer overflow)
+1. **Realtime audio isn't proven on a sound card.** ~~Nobody shows a JACK or CLAP host in Blood, and we haven't run one.~~ `rigd run` is one, and
+   it kept time with three amps on an audio server of its own (D146). A trap (an index out of range, an integer overflow)
    returns zero and skips the rest of the call. The program goes on, but that block is silent or cut short.
 2. **The compiler can be wrong.** v0.0.23 fixes a miscompile that v0.0.21 and v0.0.22 had
    ([release notes](https://github.com/anomalyco/blood/releases/tag/v0.0.23)), and the ownership checker still accepts some
@@ -192,13 +244,13 @@ the retired `biasfx2.py` aren't listed.
 | State | Files | Lines |
 |---|---|---|
 | not started | 8 | 2036 |
-| partly ported | 17 | 9508 |
-| partly proven | 39 | 23070 |
+| partly ported | 17 | 9507 |
+| partly proven | 39 | 23117 |
 | partly wired in | 2 | 1328 |
 | ported | 18 | 1734 |
 | proven | 50 | 22541 |
 | wired in | 6 | 1772 |
-| QML, not started | 38 | 5093 |
+| QML, not started | 38 | 5096 |
 
 | File | Lines | State | In `blood/` | Missing |
 |---|---|---|---|---|
@@ -249,8 +301,8 @@ the retired `biasfx2.py` aren't listed.
 | `guitarmood/src/guitarmood/calibrate.py` | 206 | proven | rigapp/calibrate.blood, rigapp/match.blood, rigapp/record.blood |  |
 | `guitarmood/src/guitarmood/cameras_bridge.py` | 193 | partly proven | filming/cameras.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/covers.py` | 203 | partly proven | rigapp/covers.blood | the downloads |
-| `guitarmood/src/guitarmood/doctor.py` | 475 | partly proven | applogic/doctor.blood | reading the system |
-| `guitarmood/src/guitarmood/doctor_bridge.py` | 424 | partly proven | learning/doctor_screen.blood | a real laptop's faults |
+| `guitarmood/src/guitarmood/doctor.py` | 504 | partly proven | applogic/doctor.blood | reading the system |
+| `guitarmood/src/guitarmood/doctor_bridge.py` | 442 | partly proven | learning/doctor_screen.blood | a real laptop's faults |
 | `guitarmood/src/guitarmood/drops.py` | 407 | partly proven | applogic/drops.blood | a real cut on USB: the journals only had stand-ins |
 | `guitarmood/src/guitarmood/engine.py` | 606 | proven | rigapp/engine.blood, rigapp/work.blood, rigapp/listen.blood, runner/runner.blood |  |
 | `guitarmood/src/guitarmood/fcb_setup.py` | 242 | partly proven | rigapp/setup.blood | the MIDI port |
@@ -308,7 +360,7 @@ the retired `biasfx2.py` aren't listed.
 | `rig-host/src/fx/modulation.rs` | 274 | wired in | rigfx/modulation.blood |  |
 | `rig-host/src/fx/params.rs` | 347 | partly proven | presets/fx.blood | reading a preset inside rigd |
 | `rig-host/src/fx/reverb.rs` | 265 | wired in | rigfx/reverb.blood |  |
-| `guitarmood/src/guitarmood/qml/Main.qml` | 1276 | partly ported | app/screen.blood, app/window.blood, shell/nav.blood | the pages that aren't drawn yet, and doing what most screens ask |
+| `guitarmood/src/guitarmood/qml/Main.qml` | 1275 | partly ported | app/screen.blood, app/window.blood, shell/nav.blood | the pages that aren't drawn yet, and doing what most screens ask |
 | `guitarmood/src/guitarmood/qml/ModeBar.qml` | 269 | partly ported | app/screen.blood | the bank and the rig's buttons |
 | `guitarmood/src/guitarmood/qml/HighwayView.qml` | 1213 | partly ported | screens/highway/state.blood, screens/highway/today.blood, screens/highway/forge.blood | the live judge |
 | `guitarmood/src/guitarmood/qml/NotesPanel.qml` | 1102 | partly ported | screens/songs/notes.blood, screens/songs/score.blood | its file picker, and doing what it asks |
@@ -351,7 +403,7 @@ color comes from `drawing.Theme`. Drawn so far: the highway and History. No wind
 ```
 guitarmood shot OUT.png look=forge song=VIEW.json at=10.5 history=FOLDER keys="H Ctrl+Z"
 ```
-History undoes edits of files. It says so when it can't: tone.csv's cells and installed tones (a pull request) aren't on this loop yet.
+~~History can't undo tone.csv's cells and installed tones.~~ It does both.
 
 `blood/check-all` compares the effects, the shifter, the tuner and the onsets with Rust's on four seconds of sound, and the libjack client on
 a private server. `blood/check-all --full rigfx` runs the long comparisons (every effect, preset and tuning): minutes, and never beside the rig.
@@ -366,11 +418,10 @@ a private server. `blood/check-all --full rigfx` runs the long comparisons (ever
 - **Made up in it** (`made-up=1`; without it these pages say they aren't connected): Gig, the mini-games, Gear, Studio, Notes, Progress,
   Doctor, Film it, Takes, Songs and Cameras. Their own logic answers clicks. What they ask of the app (a song, a camera, an upload, a
   knob) does nothing, and a line on the screen says so.
-- **Not drawn, and says so:** Learn's home, the practice stage and its options, Vibe, Guitars, Search, Tuning, the setlist, today's plan, the phone page,
-  Pedal setup and Dropouts.
+- ~~**Not drawn, and says so:** Learn's home, the practice stage and its options, Vibe, Guitars, Search, Tuning, the setlist, today's plan, the phone page,
+  Pedal setup and Dropouts.~~ All drawn and connected.
 - `golden/app/window.py` drives it by keys and clicks on a headless sway of its own, with stand-ins for rigd and TONE3000.
-- **Start-up is the NVIDIA card waking up:** 2.5 s to a window, and 0.4 s with only the Intel driver offered
-  (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json`, one run each on a busy laptop). Decide this before the switch.
+- ~~**Start-up is the NVIDIA card waking up:** 2.5 s to a window.~~ `app/gpu.blood` leaves that driver out, unless `~/.config/guitarmood/gpu` says "any".
 
 ### Copies still to merge
 
@@ -380,7 +431,6 @@ Whammy and the pedal's addresses are the router's now, and `presets` owns TONE30
 - Python's rounding and number formats: `applogic/num`, `learning/num`, `pedal/numbers`, `filming/py`, `presets/text`, `router`'s `round2`.
 - History's store: `window/history` (the app's) and `pedal/store` (the command line's).
 - FFTs: `rigfx/fft` (f32), `dsp/math`, `tabs/fft`.
-- The board in `presets/tails` (`layout_board`) repeats part of `pedal/tables`.
 - `pedal.cli layout REPO FACTS` is the stand-in; `guitarmood rig layout` makes the same from rigs/.
 
 ### Waiting: TONE3000 inside rigsim
@@ -419,7 +469,7 @@ LEARN's live mode and its note highway can't hear the guitar. Scoring after a pa
 `learning.coach` gives Practice's panel what `coach_status` gives (`golden/learning/check_coach.py`: 902 checks, 0 wrong; the stem mixer
 isn't in it). `learning.practicing.play` takes every press while it plays: loop, click, trainer, drill, slower and
 faster, song or Backing, hear first, the guide and the stem mixer. It starts the chain's next bar itself, and finds a Section's beat with
-`listen grid` (D137, D139). Not there: the metronome's sound and level, switching Sections while it plays, and the plan's steps.
+`listen grid` (D137, D139). ~~Not there: the metronome's sound and level, switching Sections while it plays, and the plan's steps.~~
 
 The plan's words leave out the notebook's numbers ("(D71)"), which the Python shows; the golden files are cleaned the same way.
 
@@ -471,7 +521,7 @@ another question.
 | 1024 frames | stopped at the owner's request | | not judged |
 
 Most slow calls were kernel or interrupt work on an efficiency core idling at 0.4 GHz. The late blocks were late wake-ups
-around short calls. Both hit Rust too. Still to run: a real `libjack` client with TONE3000 beside it.
+around short calls. Both hit Rust too. ~~Still to run: a real `libjack` client with TONE3000 beside it.~~ Run in D146.
 
 ## rigd's effects
 
@@ -609,7 +659,7 @@ One rough edge: a program that can't open its file says only `blood failure: std
 ## Not confirmed
 
 - How fast a whole effect, rather than one filter, builds.
-- A Blood callback inside JACK or PipeWire, beside TONE3000.
+- ~~A Blood callback inside JACK or PipeWire, beside TONE3000.~~ D135, D146.
 - Variadic C calls, beyond the parser accepting them.
 - That `ui` can draw the note highway smoothly on this laptop's Intel GPU.
 - That `basic-pitch`'s model gives the same notes through ONNX Runtime's C interface.

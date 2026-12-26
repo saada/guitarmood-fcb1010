@@ -54,6 +54,17 @@ pub fn NotesRoom.hear(mut r: NotesRoom, h: Heard, here: Here) -> Vec<Act> {
     out
 }
 
+/// A bar is heard, or its clip is being made.
+fn NotesRoom.sounds(r: NotesRoom) -> bool { r.player.on || (if r.page is .Some(x) { x.s.listening.is_some() } else { false }) }
+
+/// Something else plays now.
+fn NotesRoom.hush(mut r: NotesRoom, here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    r.tell(.StopListening, here, mut out)
+    for a in r.player.stop() { out.push(a.clone()) }
+    out
+}
+
 priv fn NotesRoom.tell(mut r: NotesRoom, m: learning.notes_screen.Msg, here: Here, mut out: Vec<Act>) {
     let held = std.mem.replace(mut r.page, .None)
     if move held is .Some(x) {
@@ -99,7 +110,7 @@ priv fn NotesRoom.does(mut r: NotesRoom, e: learning.notes_screen.Effect, part: 
         .Load => out.push(r.desk.quick("notes", [word("part", part)])),
         .Transcribe(song) => out.push(slow("notes-hear", song, [], here)),
         .Realign(song) => out.push(r.desk.quick("notes-realign", [word("song", song)])),
-        // "stop" is for Practice's player, which isn't in this window yet
+        // "stop" is for Practice's player: one_plays.blood stops it
         .Practice { action, word: bars } => { if action == "loop" { out.push(r.desk.quick("notes-loop", [word("word", bars)])) } }
         .Correct { song, title, change } => out.push(r.desk.quick("notes-correct", [word("song", song), word("title", title), filming.py.pair("edit", edit_val(change))])),
         .ReadTracks { song, file } => out.push(slow("tab-tracks", song, [word("path", file)], here)),
@@ -271,4 +282,17 @@ test "a pasted tab is read, its track picked, and the import kept in history bef
     assert after.len() == 2 && after[0] == "notes1 {\"do\":\"notes-history\",\"song\":\"a\",\"title\":\"Tab · a: imported\",\"settings\":true}" && after[1].contains("\"do\":\"notes\"")
     let _ = r.hear(.Ended { key: "tab-import a", code: 1, err: "songs: not a tab\n" }, h)
     assert r.page is .Some(x) && x.s.message == "Tab: songs: not a tab"
+}
+
+/// How high the place is where the lines of bars scroll, from the last frame. True when it changed.
+pub fn NotesRoom.folded(mut r: NotesRoom, t: drawing.Theme, high: f64) -> bool {
+    let held = std.mem.replace(mut r.page, .None)
+    let changed = false
+    if move held is .Some(p) {
+        let room = if p.has_fold(t) { high } else { 0.0 }
+        changed = (room - p.room).abs() > 0.5
+        p.room = room
+        r.page = .Some(move p)
+    }
+    changed
 }

@@ -13,6 +13,7 @@ Package {
         Dep { name: "shell" }
         Dep { name: "drawing" }
         Dep { name: "kit" }
+        Dep { name: "screens.gear", allow_ffi: true }
         Dep { name: "screens.highway", caps: [.Clock, .Env, .Fs, .Stdio] }
         Dep { name: "screens.pages", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
         Dep { name: "screens.play", caps: [.Fs, .Env, .Stdio, .Clock], allow_ffi: true }

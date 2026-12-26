@@ -1,20 +1,20 @@
 /// Draws a page to a file, without a window, and says what its layout gets wrong.
 ///
-///     pages SCREEN SKIN W H OUT.png [TABS] [SCROLL]
+///     pages SCREEN SKIN W H OUT.png [TABS] [SCROLL] [2x]
 ///
-/// SCREEN is board, board-job, board-tuner, strip, strip-row, tuner, tuner-sharp, tuner-held, tuner-quiet, metronome, metronome-off, metronome-more, metronome-record, tone, tone-before, history, progress, start, start-list, doctor, controls, dialog or toast; SKIN is plain or forge. TABS presses Tab that many
-/// times, so the keyboard's place shows; SCROLL turns the wheel down that far. It fails when `ui`'s layout checks or `kit.cuts` find something.
+/// SCREEN is board, board-job, board-tuner, board-far, board-far-off, strip, strip-row, tuner, tuner-sharp, tuner-held, tuner-quiet, metronome, metronome-off, metronome-more, metronome-record, tone, tone-before, history, progress, start, start-list, doctor, controls, dialog or toast; SKIN is plain or forge. TABS presses Tab that many
+/// times, so the keyboard's place shows; SCROLL turns the wheel down that far; 2x draws two pixels to a point. It fails when `ui`'s layout checks or `kit.cuts` find something.
 namespace screens.pages
 
 priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$s\n")? }
 
-priv struct Shot { w: f64, h: f64, out: str, tabs: u64, scroll: f64 }
+priv struct Shot { w: f64, h: f64, out: str, tabs: u64, scroll: f64, fine: bool }
 
 /// A page's state and its look, as one thing to draw.
 priv struct Lit<S> { s: S, t: drawing.Theme, art: Vec<Cover> = [] }
 
 priv fn shoot<S, Msg: std.Clone + std.Storable>(o: Shot, t: drawing.Theme, move first: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Option<Vec<str>> needs { ui.WindowHost } {
-    let sh = ui.Window.open(o.w.to_f32(), o.h.to_f32(), "pages", .Dark, .Headless { scale: .Scale1x })
+    let sh = ui.Window.open(o.w.to_f32(), o.h.to_f32(), "pages", .Dark, .Headless { scale: if o.fine { .Retina2x } else { .Scale1x } })
     defer sh.close()
     let _ = kit.fonts(mut sh)
     let s = Lit { s: move first, t: t, art: made_covers(mut sh) }
@@ -38,7 +38,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
     let name = args[a]
     let skin: drawing.Skin = if args[a + 1] == "forge" { .Forge } else { .Plain }
     let o = Shot { w: std.num.parse_f64(args[a + 2])?, h: std.num.parse_f64(args[a + 3])?, out: args[a + 4].clone(),
-        tabs: if args.len() > a + 5 { std.num.parse_u64(args[a + 5])? } else { 0 }, scroll: if args.len() > a + 6 { std.num.parse_f64(args[a + 6])? } else { 0.0 } }
+        tabs: if args.len() > a + 5 { std.num.parse_u64(args[a + 5])? } else { 0 }, scroll: if args.len() > a + 6 { std.num.parse_f64(args[a + 6])? } else { 0.0 }, fine: args.len() > a + 7 && args[a + 7] == "2x" }
     let t = drawing.Theme.new(skin, o.w, o.h)
     provide { ui.WindowHost } {
         let found = if name == "history" { shoot<history.Panel, Ask>(o, t, made_history()) { x, mut v => draw_history(x.s, x.t, mut v) } }
@@ -47,7 +47,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             else if name == "start-list" { shoot<Start, StartMsg>(o, t, made_start(true)) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name == "doctor" { shoot<Doctor, Ask>(o, t, made_doctor()) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("strip") { shoot<Board, Ask>(o, t, made_board(if name == "strip-row" { "job" } else { "" })) { x, mut v => x.s.draw_strip(if x.s.snap.foot.mode == .Learn { .Row } else { .Both }, drawing.Theme.new(x.t.skin, x.t.ui.w, 664.0, true), mut v) } }
-            else if name.starts_with("board") { shoot<Board, Ask>(o, t, made_board(name.replace("board-", ""))) { x, mut v => x.s.with(x.art).draw(x.t, mut v) } }
+            else if name.starts_with("board-far") { shoot<Board, Ask>(o, t, made_far_board(name == "board-far-off")) { x, mut v => Board { guitar: x.art[2].image, ..x.s.with(x.art) }.draw(x.t, mut v) } }
+            else if name.starts_with("board") { shoot<Board, Ask>(o, t, made_board(name.replace("board-", ""))) { x, mut v => Board { guitar: x.art[2].image, ..x.s.with(x.art) }.draw(x.t, mut v) } }
             else if name.starts_with("tuner") { shoot<Tuner, Ask>(o, t, made_tuner(name)) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("metronome") { shoot<Metronome, Ask>(o, t, made_metronome(name)) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("tone") { shoot<applogic.tone_screen.State, Ask>(o, t, made_tone(name)) { x, mut v => draw_tone(x.s, x.t, mut v) } }

@@ -39,10 +39,19 @@ priv fn learn(p: Place, n: Now) -> str needs { std.sys.Fs } fails { No } {
         }
         // one that's done or running holds the pipeline's plan too, so a song leads back to it
         let mine = filming.pipeline.Plan { main: plan.plan.main.clone() ?? "", state: plan.state.clone() }
-        let board = filming.board.snapshot(paths, [], played, mine, true)
+        let board = filming.board.snapshot(paths, named(p), played, mine, true)
         let page = Learn { plan: move plan, now: n.seconds(), sections: rows, current: learning.sections.current_id(at) ?? "", week_minutes: sums.totals.week_minutes }
         "{\"page\": ${std.json.encode(page)}, \"board\": ${filming.py.dumps(board)}}"
     } catch { _ => fail No { why: "the practice log can't be read" } }
+}
+
+/// The songs' own names, as Songs read and kept them (`filming.hands`). One that isn't there is named after its Sections.
+priv fn named(p: Place) -> Vec<filming.board.Tags> needs { std.sys.Fs } {
+    let out: Vec<filming.board.Tags> = []
+    for x in filming.py.fields(filming.files.read_json("${p.home}/.cache/guitarmood/song-names.json") ?? .Null) {
+        if x.val.text_at("title") != "" && x.val.text_at("title") != x.key { out.push(filming.board.Tags { id: x.key.clone(), title: x.val.text_at("title"), artist: x.val.text_at("artist") }) }
+    }
+    out
 }
 
 priv fn drawn(speed: f64) -> i64 { learning.num.round_int(speed * 100.0) }

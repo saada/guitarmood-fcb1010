@@ -23,6 +23,9 @@ pub struct Practice {
     turn: Option<learning.player.Turn> = .None
     /// The beat is being looked for.
     finding: bool = false
+    /// Why nothing plays now, "" when the rig does; and whether a press here can start it.
+    no_rig: str = ""
+    can_start: bool = false
 }
 
 /// The stage's numbers from the coaching and the plan. `said` is the last thing Practice said.
@@ -213,6 +216,12 @@ priv fn Practice.setup(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg
     let some = s.view.name != ""
     kit.page(mut v, t, "Practice", if some { s.view.name.clone() } else { "" }, do_(.Close), { mut v =>
         keys(mut v, pct, looping, false, do_)
+        if s.no_rig != "" {
+            kit.panel(mut v, t, "no-rig", "", .Some(.Warn)) { mut v =>
+                kit.say(mut v, t, "why", s.no_rig, .Large, c.bright)
+                if s.can_start { kit.button(mut v, t, "start-rig", "Start the rig", kit.Btn { primary: true }, do_(.StartRig)) }
+            }
+        }
         kit.say(mut v, t, "plan", s.plan, .Large, c.accent, true)
         if !some { kit.say(mut v, t, "none", "Mark a Section of a song in the Studio, and practice it here.", .Large, c.bright) }
         if s.sections.len() > 1 {
@@ -256,7 +265,7 @@ priv fn Practice.setup(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg
     }, { mut v =>
         let plan = if s.view.plan == "paused" { "Resume today's plan" } else if s.view.plan == "running" { "Next step" } else { "Today's plan" }
         let what: Ask = if s.view.plan == "paused" { .Plan { what: "resume" } } else if s.view.plan == "running" { .Plan { what: "next" } } else { .Open { panel: "plan" } }
-        kit.buttons(mut v, t, "actions", [choice("Practice (P)", .Play, true, !some), choice(plan, what), choice("Next Section", .Next)], w)
+        kit.buttons(mut v, t, "actions", [choice("Practice (P)", .Play, s.no_rig == "", !some || s.no_rig != ""), choice(plan, what), choice("Next Section", .Next)], w)
     })
 }
 

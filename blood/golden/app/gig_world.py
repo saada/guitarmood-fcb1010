@@ -134,7 +134,8 @@ class Ears:
                 self.said.append(got.strip())
             except TimeoutError:
                 pass
-            except OSError:
+            except ConnectionResetError:
+                self.said.append("gone")  # it closed with a line of ours unread
                 break
             line = {"c": [int(now * SR), now], "p": int(now * SR)}
             try:
@@ -158,6 +159,7 @@ class Ears:
             try:
                 c.sendall((json.dumps(line) + "\n").encode())
             except OSError:
+                self.said.append("gone")  # it closed just before this line
                 break
             time.sleep(0.008)
         c.close()

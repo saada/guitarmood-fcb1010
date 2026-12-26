@@ -48,7 +48,7 @@ pub fn Start.draw(s: Start, t: drawing.Theme, mut v: ui.View<StartMsg>) {
         kit.progress(mut v, t, "progress", d.done.to_f64() / std.f64.max(1.0, d.total.to_f64()), w, if d.done == d.total { .Good } else { .Info })
         if both {
             let left = std.f64.min(u.dp(400.0), w * 0.38)
-            v.row("panes", ui.Box { w: .Fill, h: .Fill, gap: u.gap_xl.to_f32() }) { mut v =>
+            v.row("panes", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32() }) { mut v =>
                 v.col("left", ui.Box { w: kit.pt(left), h: .Hug, gap: u.gap_xs.to_f32() }) { mut v => checklist(s, at, t, mut v) }
                 v.col("right", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => step(s, at, t, mut v, w - left - u.gap_xl) }
             }
@@ -112,4 +112,29 @@ priv fn step(s: Start, at: u64, t: drawing.Theme, mut v: ui.View<StartMsg>, w: f
     all.push(kit.Choice { label: "Previous", look: kit.Btn { off: at == 0 }, msg: StartMsg.Go { i: if at > 0 { at - 1 } else { 0 } } })
     all.push(kit.Choice { label: "Next", look: kit.Btn { off: at + 1 == s.data.steps.len() }, msg: StartMsg.Go { i: at + 1 } })
     kit.buttons(mut v, t, "actions", all, w)
+}
+
+/// Setup's step for the pedal knows what the Doctor knows: that it's connected and its switches are routed. Whether it holds GuitarMood's
+/// layout, only a press says.
+pub const PEDAL_THERE: str = "Connected and routed. Press any switch on it, and this step is done."
+pub fn pedal_open(d: onboarding.Shown) -> bool { d.steps.any { x => x.id == "pedal" && !x.done } }
+pub fn with_pedal(d: onboarding.Shown, routed: bool) -> onboarding.Shown {
+    let out = d.clone()
+    if routed { for i in 0..out.steps.len() { if out.steps[i].id == "pedal" && !out.steps[i].done { out.steps[i].detail = PEDAL_THERE.clone() } } }
+    out
+}
+pub fn pedal_done(mut d: onboarding.Shown) {
+    let next = false
+    for i in 0..d.steps.len() {
+        if d.steps[i].id == "pedal" {
+            d.steps[i].done = true
+            d.steps[i].skipped = false
+            d.steps[i].detail = "the pedal speaks GuitarMood's layout"
+        }
+        d.steps[i].next = !next && d.steps[i].required && !d.steps[i].done && !d.steps[i].skipped
+        if d.steps[i].next { next = true }
+    }
+    let sum = applogic.onboarding.summary(d.steps)
+    d.done = sum.done.to_i64()
+    d.complete = sum.complete
 }

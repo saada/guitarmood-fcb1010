@@ -1,10 +1,11 @@
 """Practice in the real window: the stage, the loop on the highway, scored live from made-up ears, a new speed and another Section while it plays,
 the metronome's page, today's plan, and the end of the day. On window.py's private display, with its stand-ins and mpv into no sound device.
 
-    python golden/app/learn.py APP GUARD SCRATCH [pedal|alone]      (as window.py; under a minute)
+    python golden/app/learn.py APP GUARD SCRATCH [pedal|alone|one]      (as window.py; under a minute)
 
 `pedal`: the pedal's Learn bank with the drill, wait mode, and the end of the day.
 `alone`: the metronome without a record and with one, by its keys, with a stand-in for its audio client. How it sounds is check_session.sh's `alone`.
+`one`: one thing plays at a time (app/one_plays.blood): Practice, a song in Gig and Practice again, counted as players that aren't paused.
 """
 
 import json
@@ -39,9 +40,9 @@ def world(home):
         f = made.grid_file(s, shorts / "grids")
         f.parent.mkdir(exist_ok=True)
         f.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": s["first_note"], "steady": True}))
-    # a second of silence at a time, as pw-record gives it
+    # a second of silence at a time, as pw-record gives it. With `hush` there it writes nothing more, like one whose link is gone (D148)
     p = home / "bin/pw-record"
-    p.write_text("#!/bin/bash\nexec ffmpeg -loglevel error -re -f lavfi -i anullsrc=r=48000:cl=mono -f f32le -\n")
+    p.write_text(f"#!/bin/bash\nffmpeg -nostdin -loglevel error -re -f lavfi -i anullsrc=r=48000:cl=mono -f f32le - & p=$!\nwhile [ ! -e {home}/hush ]; do sleep 0.1; done\nkill $p\nexec sleep 600\n")
     p.chmod(0o755)
     for name in ("pactl", "aseqdump"):
         p = home / "bin" / name
@@ -118,10 +119,10 @@ def pedal(desk):
         time.sleep(0.5)
         waits = lambda: json.loads((shorts / "live-state.json").read_text()).get("wait") is True
         for _ in range(4):  # a pass that just ended has its result over the highway: "Again" closes that
-            desk.click(590, 58)
+            desk.click(590, 78)
             if soon(waits, 1.0):
                 break
-            desk.click(467, 480)
+            desk.click(467, 500)
         ok("Wait for me is on", waits())
         still = lambda: gig_world.Mpv(sock()).get("pause")
         ok("it waits at a note", soon(lambda: still() is True, 9.0), (ears.said[-3:], m.at()))
@@ -140,7 +141,7 @@ def pedal(desk):
         ok("the right one does", soon(lambda: not still() or gig_world.Mpv(sock()).get("time-pos") > at + 0.01, 1.5))
         print(f"it goes on {time.monotonic() - t0:.2f} s after the right note")
         ok("and it stops at the next", soon(lambda: still() is True and gig_world.Mpv(sock()).get("time-pos") > at + 0.05, 6.0))
-        desk.click(590, 58)
+        desk.click(590, 78)
         ok("leaving the mode lets it go", soon(lambda: still() is False, 1.5))
         time.sleep(2.5)
         ok("and it doesn't stop any more", still() is False)
@@ -278,7 +279,7 @@ def alone(desk):
         desk.click(window.BAR["Learn"], 18)
         time.sleep(1.0)
         desk.picture("alone-learn")
-        desk.click(190, 331)  # Options
+        desk.click(190, 349)  # Options
         time.sleep(0.6)
         desk.mouse.stdin.write("wheel 600 520 2000\n")
         desk.mouse.stdin.flush()
@@ -308,16 +309,88 @@ def alone(desk):
         c.close()
 
 
+def one(desk):
+    c = life.Case("one")
+    window.plug(c)
+    ears = None
+    try:
+        world(c.dir)
+        find = lambda what: [x for d in (c.dir, window.RUN) for x in d.rglob(what)]
+        ears = gig_world.Ears(c.dir / "judge.sock", [], lambda: next(iter(find("fcb-practice.sock") + find("fcb-gig-*.sock"))))
+
+        def playing():
+            """The players that roll, by the page they belong to."""
+            out = []
+            for f in find("fcb-practice.sock") + find("fcb-gig-*.sock"):
+                try:
+                    p = gig_world.Mpv(f)
+                    if p.get("pause") is False and p.get("time-pos") is not None:
+                        out.append(f.name.split("-")[1].split(".")[0])
+                except (OSError, ValueError):
+                    pass
+            return out
+
+        def soon(good, limit=8.0):
+            end = time.monotonic() + limit
+            while time.monotonic() < end:
+                if good():
+                    return True
+                time.sleep(0.05)
+            return False
+        most = []
+
+        def watch(seconds):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                most.append(playing())
+                time.sleep(0.05)
+        m = Mood(desk, "one", "look=forge", "made-up=0", "open=learn-stage", case=c)
+        ok("the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        (c.dir / "state.json").write_text(json.dumps(json.loads((c.dir / "state.json").read_text()) | {"ears": str(c.dir / "judge.sock")}))
+        time.sleep(1.0)
+        desk.key("p")
+        ok("Practice plays", soon(lambda: playing() == ["practice"]), m.at())
+        desk.click(window.BAR["Gig"], 18)
+        ok("Gig opens over it", m.until("at gig |"), m.at())
+        time.sleep(1.5)
+        desk.key("Return")
+        ok("a song in Gig plays", soon(lambda: "gig" in playing(), 12.0), (playing(), m.at()))
+        watch(1.0)
+        ok("and Practice doesn't", playing() == ["gig"], playing())
+        desk.picture("one-gig")
+        desk.key("space")
+        ok("Gig waits", soon(lambda: "gig" not in playing()), playing())
+        desk.click(window.BAR["Learn"], 18)
+        m.until("at learn |")
+        time.sleep(1.0)
+        c.client.event_output(window.ProgramChangeEvent(channel=15, value=10 * LEARN), port=c.port)
+        c.client.drain_output()
+        ok("the pedal's SW1 is still Gig's, whose song goes on", soon(lambda: playing() == ["gig"]), (playing(), m.at()))
+        desk.key("p")
+        ok("P plays Practice again", soon(lambda: "practice" in playing()), (playing(), m.at()))
+        watch(1.0)
+        ok("and Gig waits", playing() == ["practice"], playing())
+        ok("and never two at once", max(len(x) for x in most) == 1, [x for x in most if len(x) > 1][:3])
+        m.p.terminate()
+        ok("it ends", m.ends(12) == 0)
+        time.sleep(0.5)
+        ok("nothing is left", not window.left(c), window.left(c))
+    finally:
+        if ears:
+            ears.close()
+        c.close()
+
+
 LEARN = 9  # the bank with Practice's switches
 METRONOME = (161, 592)
 PEDAL_BUTTON = (770, 530)
 
 
 def main():
-    if window.MODE in (["pedal"], ["alone"]):
+    if window.MODE in (["pedal"], ["alone"], ["one"]):
         was = window.session()
         with Desk() as desk:
-            (pedal if window.MODE == ["pedal"] else alone)(desk)
+            {"pedal": pedal, "alone": alone, "one": one}[window.MODE[0]](desk)
         ok("the user session's environment is as it was", window.session() == was)
         print(f"{window.checks} checks, {len(window.wrong)} wrong")
         return 1 if window.wrong else 0
@@ -355,8 +428,14 @@ def main():
             desk.key("Escape")
             time.sleep(0.6)
             desk.picture("learn-numbers")
+            (c.dir / "hush").touch()
+            time.sleep(0.3)
+            ok("the guitar's recorder still runs, silent", any("sleep 600" in x for x in window.left(c)), window.left(c))
             m.p.terminate()
             m.ends(12)
+            c.gone(1)
+            ok("closed while it plays: the recorder ends too", not c.wrong, c.wrong)
+            (c.dir / "hush").unlink()
             m = Mood(desk, "metronome", "look=forge", "made-up=0", "open=metronome", case=c)
             m.until("rig live", 15)
             time.sleep(1.0)

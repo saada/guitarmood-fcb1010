@@ -9,6 +9,8 @@ pub struct TakesRoom {
     shown: bool = false
     /// Each thing played has a number, so the end of the last one doesn't stop the next.
     turn: u64 = 0
+    /// The Take whose sound is being put together, to be heard then.
+    mixing: str = ""
     /// What puts the Take deleted last back.
     gone: str = ""
     /// The change to a Take that's being read, and what to say once it's written.
@@ -76,7 +78,10 @@ priv fn TakesRoom.act(mut r: TakesRoom, d: screens.film.TakesDo, here: Here) -> 
             .Say { text } => r.turned(.Do(.Say { text: text.clone() }), here),
             .ShowTakes | .StopPractice => [],
             .StopPlaying => if r.turn == 0 { [] } else { [.End { key: r.key() }] },
-            .Mix { dir } => [hands(here, "mix", [dir.clone()], dir)],
+            .Mix { dir } => {
+                r.mixing = dir.clone()
+                [hands(here, "mix", [dir.clone()], dir)]
+            }
             .Play { dir, wav } => r.play(dir, wav, true, here),
             .Film { what, file, .. } => r.play(what, file, false, here),
             .KeepTake { dir } => [hands(here, "keep", [dir.clone()])],
@@ -205,7 +210,14 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
             r.only = .None
             return out
         }
-        "mix" => .Mixed { dir, wav: a.v.text_at("wav"), error },
+        "mix" => {
+            let wanted = std.mem.take(mut r.mixing) == dir
+            let out = r.turned(.Do(.Mixed { dir, wav: a.v.text_at("wav"), error }), here)
+            if wanted { return out }
+            // something else has begun since it was asked for: it isn't played over that
+            let _ = r.turned(.Do(.Stop), here)
+            return []
+        }
         "keep" => {
             r.changes += 1
             .Kept { error }
@@ -244,6 +256,15 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
         _ => return if error != "" { [.Say(error)] } else { [] },
     }
     r.turned(.Do(m), here)
+}
+
+/// A Take or a Short is heard, or will be once its sound is there.
+fn TakesRoom.sounds(r: TakesRoom) -> bool { r.mixing != "" || (if r.page is .Some(p) { p.desk.playing != "" } else { false }) }
+
+/// Something else plays now.
+fn TakesRoom.hush(mut r: TakesRoom, here: Here) -> Vec<Act> {
+    r.mixing = ""
+    r.turned(.Do(.Stop), here)
 }
 
 priv fn TakesRoom.offer(mut r: TakesRoom, undo: bool) {

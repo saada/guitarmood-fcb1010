@@ -5,7 +5,7 @@ namespace screens.rig
 /// `level` is `applogic.doctor.Verdict.top`'s, or "" while nothing looks or the rig is off.
 pub struct Light { level: str = "", headline: str = "", open: bool = false }
 /// `name` as the guitar's file has it; `voice` its voice's name when it has more than one.
-pub struct InHand { name: str, voice: str = "", matched: bool = true, listening: bool = false, look: pyjson.Json = pyjson.Json.of_object() }
+pub struct InHand { name: str, voice: str = "", matched: bool = true, listening: bool = false, pic: kit.Pic = kit.Pic {} }
 
 /// The least and the most a part of the bar takes.
 pub fn Light.words(l: Light) -> str { if l.level == "warn" || l.level == "bad" || l.level == "stop" { l.headline.clone() } else { "Doctor" } }
@@ -20,20 +20,20 @@ pub fn InHand.words(g: InHand) -> str {
     let more = if g.listening { "listening" } else if !g.matched { "not matched" } else { g.voice.clone() }
     if more == "" { name } else { "$name, $more" }
 }
-priv fn art_width(t: drawing.Theme) -> f64 { t.ui.dp(62.0) }
-/// 0 when its words don't fit: G still opens the guitars.
+priv fn art_width(t: drawing.Theme) -> f64 { t.ui.dp(86.0) }
+/// Its picture and words, one of them, or 0 when neither fits: G still opens the guitars.
 pub fn InHand.width(g: InHand, t: drawing.Theme, room: f64) -> f64 {
-    let bare = kit.ink_width(g.words(), t.ui.label) + 2.0 * t.ui.gap_s + 2.0
-    let full = bare + art_width(t) + t.ui.gap_xs
-    if g.name == "" { 0.0 } else if full <= room { full } else if bare <= room { bare } else { 0.0 }
+    let bare = kit.ink_width(g.words(), t.ui.body) + 2.0 * t.ui.gap_s + 2.0
+    let full = bare + art_width(t) + t.ui.gap_s
+    let only = art_width(t) + 2.0 * t.ui.gap_s
+    if g.name == "" { 0.0 } else if full <= room { full } else if bare <= room { bare } else if only <= room { only } else { 0.0 }
 }
 
-pub fn Light.draw<Msg>(l: Light, t: drawing.Theme, w: f64, mut v: ui.View<Msg>, move msg: Msg) {
+pub fn Light.draw<Msg>(l: Light, t: drawing.Theme, w: f64, h: f64, mut v: ui.View<Msg>, move msg: Msg) {
     let u = t.ui
     let c = t.c
     let tone: drawing.Tone = match l.level { "ok" => .Good, "warn" => .Warn, "bad" => .Bad, "stop" => .Bad, _ => .Calm }
     let bad = tone == .Warn || tone == .Bad
-    let h = u.touch
     v.stack("light", ui.Box { w: kit.pt(w), h: kit.pt(h) }) { mut v =>
         kit.framed(mut v, kit.at(0.0, 0.0, w, h), if bad { c.tone(tone).alpha(0.2).on(c.lighter) } else { c.lighter }, u.radius_s, if l.open { 2.0 } else { 1.0 }, if l.open { c.bright } else { c.selection })
         let from = u.gap_s + u.title + u.gap_xs
@@ -44,19 +44,20 @@ pub fn Light.draw<Msg>(l: Light, t: drawing.Theme, w: f64, mut v: ui.View<Msg>, 
     }
 }
 
-pub fn InHand.draw<Msg>(g: InHand, t: drawing.Theme, w: f64, mut v: ui.View<Msg>, move msg: Msg) {
+/// The guitar's picture and its name, `h` high.
+pub fn InHand.draw<Msg>(g: InHand, t: drawing.Theme, w: f64, h: f64, mut v: ui.View<Msg>, move msg: Msg) {
     if w <= 0.0 { return }
     let u = t.ui
     let c = t.c
-    let h = u.touch
-    let words = kit.ink_width(g.words(), u.label) + 2.0
-    let art = w >= words + art_width(t) + 2.0 * u.gap_s
-    let from = if art { u.gap_s + art_width(t) + u.gap_xs } else { u.gap_s }
+    let words = kit.ink_width(g.words(), u.body) + 2.0
+    let only = w < words + 2.0 * u.gap_s
+    let art = only || w >= words + art_width(t) + 2.0 * u.gap_s
+    let from = if art { u.gap_s + art_width(t) + u.gap_s } else { u.gap_s }
     let ink = if g.listening { c.red } else if !g.matched { c.yellow } else { c.bright }
     v.stack("guitar", ui.Box { w: kit.pt(w), h: kit.pt(h) }) { mut v =>
-        kit.framed(mut v, kit.at(0.0, 0.0, w, h), c.lighter, u.radius_s, 1.0, if g.listening || !g.matched { ink } else { c.selection })
-        kit.text(mut v, g.words(), kit.at(from, 0.0, words, h), kit.Ink { px: u.label, color: ink, bold: true })
-        if art { kit.place(mut v, "art", kit.at(u.gap_s, u.gap_xs, art_width(t), h - 2.0 * u.gap_xs), false) { mut v => guitar_art<Msg>(t, mut v, g.look, art_width(t), h - 2.0 * u.gap_xs) } }
+        kit.framed(mut v, kit.at(0.0, 0.0, w, h), c.foreground.alpha(0.14).on(c.lighter), u.radius_s, 1.0, if g.listening || !g.matched { ink } else { c.selection })
+        if !only { kit.text(mut v, g.words(), kit.at(from, 0.0, words, h), kit.Ink { px: u.body, color: ink, bold: true }) }
+        if art { kit.guitar(mut v, t, "art", kit.at(u.gap_s, 2.0, art_width(t), h - 4.0), g.pic) }
         kit.over(mut v, t, "Guitar: ${g.words()}", w, h, u.radius_s, move msg)
     }
 }

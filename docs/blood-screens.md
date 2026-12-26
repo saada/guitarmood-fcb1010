@@ -25,6 +25,12 @@
    **Paint first, then open children:** what a group paints after one of its children never shows. `kit.faults` finds it.
 9. **Mix see-through colors yourself:** `c.alpha(0.3).on(behind)`. `ui` blends in linear light and Qt in sRGB.
 10. **Call `kit.fonts(mut sh)` once** after opening the window.
+11. **Icons are drawn, never letters:** `kit.icon` and `kit.icon_at`, from one set with one stroke (`icon.blood`). A button's icon comes from
+   its words, in `icon_for`: add the word there.
+12. **A picture is a `kit.Pic`,** drawn with `kit.picture`. `ui` has no mipmaps, so a `Pic` holds up to four sizes and draws the one nearest
+   to what the screen needs (`Theme.at(dots)` knows the scale). `kit.guitar(v, t, key, r, pic)` draws the owner's guitar anywhere;
+   the board has it in `Board.guitar`. Without a photo, `drawing.guitar_picture` draws one: a headless shape or a headed one.
+   Covers and guitar photos are read from the owner's own folder and never go in the repo.
 
 ## Build, look, time
 From `blood/`, with `BLOOD_CC` set to the `clang-wgpu` wrapper beside wgpu-native (its flags stay on):
@@ -53,7 +59,7 @@ state, hands `draw` the theme, and does what comes back:
 
 | Screen (`screens.pages`) | State | Draw | Messages |
 |---|---|---|---|
-| Board | `Board { snap: applogic.rig.Snapshot, since, unset, covers, record, turned }` | `b.draw(t, mut v)`; under other pages `b.draw_strip(strip, t, mut v)`, `drawing.strip_for` says which | `Ask` |
+| Board | `Board { snap: applogic.rig.Snapshot, since, unset, covers, guitar, guitar_name, record, turned }` | `b.draw(t, mut v)`; under other pages `b.draw_strip(strip, t, mut v)`, `drawing.strip_for` says which | `Ask` |
 | History | `history.Panel` (`history.on` in `blood/window` fills it) | `draw_history(p, t, mut v)` | `Ask` |
 | Doctor | `Doctor { verdict: applogic.doctor.diagnose(facts), drops, now, latency_ms, busy, said }` | `d.draw(t, mut v)` | `Ask` |
 | Setup | `Start { data: onboarding.look(phones) }` | `s.draw(t, mut v)` | `StartMsg`; `s.on(msg)` gives the `Ask`s |
@@ -158,7 +164,7 @@ does a word, Before, a knob and their undos with the mouse (25 s).
 
 **Practice, for other screens.** `.Practice { section, bars }` as an `Act` makes that library Section the one that's practiced, opens
 Learn's stage and starts it: Studio's "Save and practice", Gig's "Practice these bars" (`bars` from 0, or none for the whole Section). It
-never moves the rig's pitch shift. `.StopPractice` stops it. The loop itself is `guitarmood practice REPO serve QUANTUM SOCKET` (`blood/practice`), which `app/learn.blood`
+never moves the rig's pitch shift. What starts stops whatever played, on any page: `app/one_plays.blood`, and a new page that plays goes in its lists. The loop itself is `guitarmood practice REPO serve QUANTUM SOCKET` (`blood/practice`), which `app/learn.blood`
 starts and talks to in lines: a press in, what it says and where it is out, as JSON. The metronome is `.Open { name: "metronome" }`, and it follows Practice's
 player. "Wait for me" sends it `pause` and `resume`.
 
@@ -189,6 +195,10 @@ after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s 
   screen, never to a log. Record and
   Discard are Film's program with one Take (`guitarmood-film … one SECTION`). Its sound, and that of FILM IT's Takes, is `guitarmood take`
   (`app/take.blood`): it plays the Section once, has the host record, and links the three WAVs into the Take. With the rig off both say so.
+  A Take that lost sound, because the laptop was too busy, has `lost_s` in its take.json: red among the Takes, failed in its check and on the phone, never FILM's best (D146).
+  A Take that nobody looks after ends by itself: Blood's rigd stops it 30 s after the last word from `guitarmood take`, after 15 minutes (practice.py has
+  no limit), or with under 2 GB free. The Take up to there is kept, and the window says so when it opens next. `rig record` and practice.py say no such word,
+  so rigd records on for them as before. The Rust rigd and Qtractor don't know the word: there a Take still ends when the app opens.
   `golden/app/take.sh` records with it and with practice.py and compares. What may be tried against the page: `remote/side/attack.py`.
 - **Vibe** (`app/vibe.blood`, `guitarmood vibe`). Builds are in vibe.py's folder and form, and outlive the window. Connect is
   `guitarmood vibe connect` (`app/connect.blood`): the key goes in on stdin, and the sign-in goes to its own file and nowhere else. It has only
@@ -199,6 +209,8 @@ after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s 
 
 `golden/app/window.py APP GUARD SCRATCH only NAME...` runs single cases, and `only sheet` or `only sheet_forge` takes a picture of every live
 screen.
+`only full` and `only full_forge` (full.py, about 4 minutes each) do the same with a life in it, all made up: songs, Takes, scores, a week of practice, a preset playing and sound coming in,
+each place 1200 and 600 wide. Their sheets are `screens/pictures/full-plain.png` and `full-forge.png`.
 
 ## What the window's loop owes the kit
 `ui` gives the keyboard only to controls that show, so two things need the `Scene`:
@@ -310,7 +322,7 @@ Read from each file's signals, buttons and calls to the rig on December 26, 2026
 | MiniGameCard | play `games` |
 | MiniGamesView | play `games` |
 | NotesPanel | songs `notes` |
-| Pedalboard | pages Board, with "Add pedal" at the chain's end; play `gear` |
+| Pedalboard | pages Board, with "Add pedal" at the chain's end; play `gear`; both draw each piece with `screens.gear`, whose places, rows and cable are pure numbers in `drawing/gear.blood` |
 | PipelinePanel | film `songs` |
 | PlanCard | learn `plan` |
 | ProgressChart | `kit.chart` |

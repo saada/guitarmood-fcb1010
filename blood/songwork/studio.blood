@@ -54,9 +54,7 @@ struct Record { artist: str = "", album: str = "" }
 pub fn Place.suggested(mut p: Place, id: str, record: str) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } {
     let t = p.tags_of(record)
     try {
-        let songs: Vec<pedal.Song> = []
-        for s in pedal.SONGS { songs.push(s.clone()) }
-        let b = pedal.Board.new(move songs, pedal.cli.read_rigs(p.repo)?, [])?
+        let b = pedal.Board.new(pedal.cli.read_tables(p.repo)?, pedal.cli.read_rigs(p.repo)?, [])?
         let albums: Vec<pedal.AlbumPreset> = []
         if filming.files.read_json("${p.repo}/rigs/albums/index.json") is .Some(index) {
             for r in filming.py.fields(index) { if r.val is .Obj(_) { albums.push(pedal.AlbumPreset { name: r.key, artist: r.val.text_at("artist"), album: r.val.text_at("album") }) } }

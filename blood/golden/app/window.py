@@ -44,11 +44,11 @@ import made as files  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
-PHONE_ON = (90, 669)
-VIBE_FIELD, VIBE_INSTALL = (200, 192), (130, 632)
-KEY_FIELD, CONNECT = (290, 429), (108, 464)
+PHONE_ON, PHONE_OFF = (91, 196), (90, 669)
+VIBE_FIELD, VIBE_INSTALL = (200, 212), (130, 632)
+KEY_FIELD, CONNECT = (290, 418), (108, 456)
 REPAIR = (100, 632)
-SECTION_LATER, SECTION_SAVE = (883, 442), (245, 669)
+SECTION_LATER, SECTION_SAVE = (883, 457), (245, 669)
 checks, wrong = 0, []
 
 
@@ -177,7 +177,8 @@ class Mood:
 
 
 # what is clicked or typed, where that must lead, and the picture's name
-BAR = {"Play": 30, "Learn": 82, "Film": 134, "Tone": 183, "Gig": 228, "History": 1103, "Doctor": 1030, "Setup": 1167}
+BAR = {"Play": 60, "Learn": 180, "Film": 300, "Tone": 413, "Gig": 522, "Doctor": 617, "History": 1129, "Setup": 1174}
+PITCH = {1200: 891, 600: 358}  # the Pitch button, with a shift or without
 TOUR = [
     (("click", "History"), "at history |", "history"),
     (("key", "Escape"), "at play |", ""),
@@ -259,7 +260,7 @@ def asked(desk, m):
     desk.key("i")
     m.until("pipeline |")
     time.sleep(0.4)
-    desk.click(133, 487)
+    desk.click(133, 507)
     ok("Upload says it isn't connected", m.until("says That song's next step", 2), m.at())
     quiet(m)
 
@@ -289,7 +290,7 @@ def practice(desk):
     m = Mood(desk, "gig-pitch", "look=plain", "open=gig")
     m.until("at gig |")
     time.sleep(0.5)
-    desk.click(870, 205)  # the song whose record is a semitone down
+    desk.click(870, 225)  # the song whose record is a semitone down
     time.sleep(0.4)
     desk.picture("gig-pitch")
     m.p.terminate()
@@ -309,7 +310,7 @@ def practice(desk):
     time.sleep(0.4)
     desk.picture("practice-result")
     m.until("card false", 5)  # it makes way for the next pass
-    desk.click(558, 58)  # "Wait for me"
+    desk.click(558, 78)  # "Wait for me"
     ok("“Wait for me” stands at a note", m.until("practice stands", 12), m.at())
     desk.picture("practice-waits")
     ok("and goes on when it's played", m.until("practice plays", 3), m.at())
@@ -392,7 +393,7 @@ def own(desk):
         time.sleep(0.5)
         ok("nothing is left after close", not left(c), left(c))
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -463,7 +464,7 @@ def installed(desk):
         ok("nothing is left", not left(c), left(c))
         ok("nothing in the checkout has changed", before == {f: f.read_bytes() for f in repo.rglob("*") if f.is_file()})
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -519,7 +520,7 @@ def rig(desk, result):
         time.sleep(0.5)
         ok("and nothing is left", not left(c), left(c))
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -628,10 +629,53 @@ def doctor(desk):
         ok("and the taps end with it", c.wait("no tap is left", lambda: not any("pw-record" in x or " tap " in x for x in left(c)), 5) is not False, left(c))
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
+        c.close()
+
+
+def fallback(desk):
+    """The Blood host was chosen. While today's plays instead, the board says so and what to do; it goes when the Blood one is back."""
+    import shutil
+    c = life.Case("fallback")
+    plug(c)
+    repo, at = c.dir / "repo", c.dir / "Music/fcb-rig"
+    shutil.copytree(BLOOD.parent / "rigs", repo / "rigs", dirs_exist_ok=True)
+    (at / "rigd").mkdir(parents=True, exist_ok=True)
+    (at / "host").write_text("blood\n")
+    hosts = []
+
+    def plays(kind):
+        """A host by that name: only a sleep, which the state file points to."""
+        f = repo / f"rig-host/target/{kind}/rigd"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("never run")
+        f.chmod(0o755)
+        hosts.append(subprocess.Popen([str(f), "600"], executable="/usr/bin/sleep"))
+        (at / "rigd/state.json").write_text(json.dumps({"pid": hosts[-1].pid}))
+
+    c.env |= {"RIG_REPO": str(repo)}
+    try:
+        plays("blood")
+        m = Mood(desk, "fallback", "open=play", case=c, made_up=False)
+        ok("the Blood host plays: all good", m.until("rig live", 15) and m.until("light ok All good", 9) and "banner no" in m.at(), m.at())
+        plays("release")
+        ok("today's plays instead: the board says that the Blood one died", m.until("light warn The Blood host died: today's plays", 9) and "banner yes" in m.at(), m.at())
+        time.sleep(0.4)
+        desk.picture("banner-fallback")
+        plays("blood")
+        ok("the Blood one is back: it's gone", m.until("light ok All good", 9) and "banner no" in m.at(), m.at())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.gone(5)
+        for w in c.wrong:
+            ok(f"{c.name}: {w}", False)
+    finally:
+        for h in hosts:
+            h.kill()
+            h.wait()
         c.close()
 
 
@@ -814,16 +858,16 @@ def phone(desk):
         ok("the laptop's own screen stayed where it was", "at phone |" in m.at(), m.at())
         ok("no pitch moved", " pitch " not in c.log(), "")
         desk.picture("phone-on")
-        desk.click(*PHONE_ON)
+        desk.click(*PHONE_OFF)
         time.sleep(1.0)
         ok("off: no code, no server", scan(desk) == "" and not any(x.split()[1].endswith(f":{port:04X}") and x.split()[3] == "0A" for x in Path("/proc/net/tcp").read_text().splitlines()[1:]))
         words = m.log.read_text() + c.log()
         ok("neither the code nor the address is in a log", code[3:] not in words and f":{port}" not in words)
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -858,7 +902,7 @@ exit 0
 """
 
 
-TAKE_BACK = (1035, 128)  # the first row's button in HISTORY
+TAKE_BACK = (1035, 148)  # the first row's button in HISTORY
 
 
 def vibe(desk):
@@ -907,7 +951,7 @@ def vibe(desk):
         m.p.terminate()
         m.ends(15)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -949,9 +993,9 @@ def taken_back(desk):
         ok("one PR each time, one merge", said().count("gh pr merge") == 1, said())
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1013,9 +1057,9 @@ def published(desk):
         c.wait("and it's finished without it", lambda: (take / "youtube.json").exists() and json.loads((take / "youtube.json").read_text()).get("thumbnail") == "set", 20)
         ok("it's private, and went up once", json.loads((take / "youtube.json").read_text())["privacy"] == "private" and calls().count("piece") == 1, calls())
         ok("the sign-in stayed in its header", ask("/log")["wrong"] == [], ask("/log"))
-        c.wait("nothing is left", lambda: not [x for x in left(c) if "youtube_fake" not in str(x)], 8)
+        c.gone(8, "youtube_fake")
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         if server:
             server.terminate()
@@ -1088,9 +1132,9 @@ def phone_upload(desk):
         ok("one that's up isn't asked about again", "confirm" not in got and "Already uploaded" in got["error"], got)
         m.p.terminate()
         ok("SIGTERM ends the window", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not [x for x in left(c) if "youtube_fake" not in str(x)], 8)
+        c.gone(8, "youtube_fake")
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         if server:
             server.terminate()
@@ -1098,7 +1142,7 @@ def phone_upload(desk):
         c.close()
 
 
-UPLOAD, YES_UPLOAD = (135, 632), (463, 537)
+UPLOAD, YES_UPLOAD = (135, 632), (463, 547)
 
 
 class Tone3000(http.server.BaseHTTPRequestHandler):
@@ -1175,9 +1219,9 @@ def connect(desk):
         ok("nor has a log", not any(x in words for x in (Tone3000.KEY, Tone3000.DEVICE, Tone3000.TOKEN)))
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         server.shutdown()
         c.close()
@@ -1290,10 +1334,54 @@ def section(desk):
         ok("no pitch moved", " pitch " not in c.log())
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
+        c.close()
+
+
+SAVE_PRACTICE, START_RIG = (300, 1369), (129, 173)
+
+
+def rig_off(desk):
+    """Save and practice while the rig is off: the Section is Practice's, its page says why nothing plays, and "Start the rig" there starts it."""
+    c = life.Case("rig-off")
+    plug(c)
+    try:
+        last = library(c)
+        file = next(f for f in c.dir.rglob("shorts/section.json") if f.is_file())
+        file.unlink()
+        fault = c.dir / "faults"
+        fault.mkdir(exist_ok=True)
+        (fault / "rigd-fails").touch()
+        desk.tell("output", "HEADLESS-1", "resolution", "1200x1700")
+        m = Mood(desk, "rig-off", "open=studio", "look=forge", case=c, made_up=False)
+        ok("the rig didn't start", m.until("rig error", 25), m.at())
+        time.sleep(2)
+        click = lambda x, y: desk.click(x, round(y * 700 / 1700))
+        click(400, 153)  # the banner's Hide
+        time.sleep(0.4)
+        click(800, 560)  # the Section's row
+        time.sleep(1)
+        desk.picture("rig-off-studio")
+        click(*SAVE_PRACTICE)
+        c.wait("Save and practice makes it Practice's Section with the rig off", file.exists, 5)
+        ok("and opens the practice stage", m.until("at learn stage |", 3), m.at())
+        time.sleep(1.5)
+        desk.picture("rig-off-stage")
+        seen = len(c.log())
+        click(*START_RIG)
+        ok("Start the rig starts it", m.until("rig live", 25), m.at())
+        ok("the host was started once more", c.log()[seen:].count("systemd-run --user") == 1, c.log()[seen:])
+        time.sleep(1.5)
+        desk.picture("rig-off-started")
+        m.p.poll() is None and m.p.terminate()
+        c.gone(15)
+        for w in c.wrong:
+            ok(f"{c.name}: {w}", False)
+    finally:
+        desk.tell("output", "HEADLESS-1", "resolution", "1200x700")
         c.close()
 
 
@@ -1320,6 +1408,16 @@ def sheet(desk):
 
 
 sheet_forge = sheet
+
+
+def full(desk):
+    """Every live screen with a life in it, wide and narrow: full.py. `only full [PLACE...]` or `only full_forge`."""
+    sys.modules["window"] = sys.modules["__main__"]  # one count of the checks
+    import full as f
+    f.full(desk)
+
+
+full_forge = full
 
 
 def clicks(desk):
@@ -1380,7 +1478,7 @@ def clicks(desk):
         m.p.send_signal(signal.SIGTERM)
         ok("SIGTERM ends it", m.ends(12) == 0)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1431,7 +1529,7 @@ def covers(desk):
         m.p.send_signal(signal.SIGTERM)
         ok("SIGTERM ends it", m.ends(12) == 0)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1465,7 +1563,7 @@ def cover_comes(desk):
         m.p.send_signal(signal.SIGTERM)
         ok("SIGTERM ends it", m.ends(12) == 0)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         if sites:
             sites.close()
@@ -1525,18 +1623,18 @@ def pedal_guide(desk):
         ok("nothing more was sent", came() == 2352, came())
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
 
 # the pedal's port, Next, Send the layout…, Send it to …; then It's saved, Done; then Finish
-PEDAL_CLICKS, PEDAL_TO_TEST, PEDAL_FINISH = [(200, 500), (90, 632), (120, 632), (300, 632)], [(100, 632), (80, 632)], (90, 632)
+PEDAL_CLICKS, PEDAL_TO_TEST, PEDAL_FINISH = [(200, 497), (90, 632), (120, 632), (300, 632)], [(100, 632), (80, 632)], (90, 632)
 
 
-WATCH_IT = (667, 468)
+WATCH_IT = (667, 488)
 
 
 def paying(desk):
@@ -1593,9 +1691,9 @@ def paying(desk):
         c.wait("the video's address goes to the browser", lambda: opened.exists() and opened.read_text() == "https://youtube.com/shorts/made-up\n", 3)
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1603,6 +1701,47 @@ def paying(desk):
 def star(repo):
     rows = list(csv.reader((repo / "rigs/tone.csv").read_text().splitlines()))
     return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
+
+
+def pitch_button(desk):
+    """The bar's Pitch button in the real window, shifted and not, on a wide and a narrow one: from every place one click opens its page, and
+    neither the rig nor the sheet hears of it."""
+    places = [(("ctrl", "1"), "at play |"), (("ctrl", "2"), "at learn"), (("ctrl", "3"), "at film"), (("ctrl", "4"), "at tone |"), (("ctrl", "5"), "at gig |"), (("g",), "at guitars |"),
+              (("h",), "at history |"), (("d",), "at doctor |"), (("slash",), "at find |"), (("l",), "at setlist |")]
+    try:
+        for st in (0, -4):
+            c = life.Case(f"pitch-button{st}")
+            plug(c)
+            try:
+                repo = files.copy(c.dir)
+                files.python(c.dir, "make", HOME=str(c.dir))
+                files.python(c.dir, "set", st, HOME=str(c.dir))
+                sheet = (repo / "rigs/tone.csv").read_bytes()
+                m = Mood(desk, f"pitch-button{st}", case=c, made_up=False, repo=repo)
+                ok(f"{st}: the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+                for wide in (1200, 600):
+                    desk.tell("output", "HEADLESS-1", "resolution", f"{wide}x700")
+                    time.sleep(0.8)
+                    for keys, where in places:
+                        desk.key(*keys)
+                        ok(f"{st}, {wide}: {' '.join(keys)}", m.until(where, 4), m.at())
+                        if where == "at play |":
+                            time.sleep(0.3)
+                            desk.picture(f"pitch-button{st}-{wide}")
+                        desk.click(PITCH[wide] * 1200 // wide, 18)  # the pointer is made for 1200
+                        ok(f"{st}, {wide}, {where}: a click opens Pitch shift", m.until("at pitch |", 4), m.at())
+                        if where == "at play |":
+                            time.sleep(0.3)
+                            desk.picture(f"pitch-page{st}-{wide}")
+                        desk.key("Escape")
+                        ok(f"{st}, {wide}: Escape closes it", m.until("at ", 1) and "at pitch |" not in m.at() or time.sleep(0.3) or "at pitch |" not in m.at(), m.at())
+                ok(f"{st}: looking moved nothing", " pitch " not in c.log() and (repo / "rigs/tone.csv").read_bytes() == sheet and json.loads((c.dir / "state.json").read_text())["pitch"] == st)
+                m.p.terminate()
+                ok(f"{st}: SIGTERM ends it", m.ends(12) != "killed")
+            finally:
+                c.close()
+    finally:
+        desk.tell("output", "HEADLESS-1", "resolution", "1200x700")
 
 
 def pitch(desk):
@@ -1654,10 +1793,10 @@ def pitch(desk):
         desk.picture("pitch-deaf")
         m.p.terminate()
         ok("SIGTERM ends that too", m.ends(12) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         ok("the repo's own rigs/ are untouched", whole == {f: f.read_bytes() for f in (BLOOD.parent / "rigs").rglob("*") if f.is_file()})
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1679,7 +1818,7 @@ def guitar(desk):
         ok("Guitars opens on the rig", m.until("at guitars |") and m.until("rig live", 15) and m.until("pedal true", 8), m.at())
         time.sleep(0.8)
         desk.picture("guitar-before")
-        desk.click(128, 669)  # Match this guitar
+        desk.click(700, 284)  # Match this guitar
         time.sleep(1.5)
         desk.picture("guitar-measured")
         before = c.log()
@@ -1689,15 +1828,15 @@ def guitar(desk):
         kept = json.loads((home / "jp70.json").read_text()) if (home / "jp70.json").exists() else {}
         ok("the match is kept", kept.get("calibration", {}).get("quality") == "good", kept)
         ok("and the rig has it", c.log()[len(before):].count(" midi ") >= 7 or "aseqsend" in c.log()[len(before):], c.log()[-300:])
-        desk.click(702, 345)  # Measure noise
+        desk.click(702, 405)  # Measure noise
         time.sleep(1.0)
         desk.picture("guitar-noise")
         ok("the gate is kept", "threshold_db" in json.loads((home / "jp70.json").read_text()).get("gate", {}))
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(12) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1778,6 +1917,7 @@ def main():
             try_it(desk)
             rig(desk, result)
             pitch(desk)
+            pitch_button(desk)
             clicks(desk)
             covers(desk)
             cover_comes(desk)
@@ -1790,11 +1930,13 @@ def main():
             installed(desk)
             taken_back(desk)
             doctor(desk)
+            fallback(desk)
             phone(desk)
             vibe(desk)
             connect(desk)
             repair(desk)
             section(desk)
+            rig_off(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))
     print(f"{checks} checks, {len(wrong)} wrong")
@@ -1804,7 +1946,7 @@ def main():
 def only(names):
     """These cases by themselves: `window.py APP GUARD SCRATCH only phone doctor`."""
     with Desk() as desk:
-        for x in names:
+        for x in names[:1] if names[0].startswith("full") else names:  # what follows `full` is places
             globals()[x](desk)
     print(f"{checks} checks, {len(wrong)} wrong")
     return 1 if wrong else 0

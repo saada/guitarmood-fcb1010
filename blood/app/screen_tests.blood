@@ -146,3 +146,20 @@ test "the bar alarms for a rig whose guitar isn't patched in, and says plain Doc
     s.made_up()
     assert s.doctor is .Some(d) && d.verdict.top.level == "ok"
 }
+
+test "the first press on the pedal itself ends Setup's step for it, once, whichever comes first" {
+    let step = applogic.onboarding.Step { id: "pedal", group: "play", group_title: "TO PLAY", title: "Set up the FCB1010", why: "", how: "", action: "fcb", label: "", required: true }
+    let open = onboarding.Shown { steps: [step], total: 1 }
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.start.data = open.clone()
+    s.router_said("event 0,1|pc 0 3")
+    assert screens.pages.pedal_open(s.start.data)
+    let saved = s.router_said("status pedal")
+    assert saved.len() == 1 && saved[0] is .Run { args, .. } && args.contains("pedal-done") && args.contains("pressed")
+    assert !screens.pages.pedal_open(s.start.data) && s.router_said("status pedal").is_empty()
+    // it spoke before the list was read
+    let late = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    late.router_said("status pedal")
+    late.start.data = open
+    assert late.pedal_heard().len() == 1 && !screens.pages.pedal_open(late.start.data)
+}

@@ -12,6 +12,16 @@ const USAGE: str = "usage: show REPO | verify REPO | layout REPO FACTS\n"
 @derive(std.Json)
 pub struct Facts { after: Vec<pedal.AfterPc>, exp_a: str, fx: std.json.Value }
 
+/// The board as rigs/board.csv has it.
+pub fn read_tables(repo: str) -> pedal.Tables needs { std.sys.Fs } fails { pedal.Wrong } {
+    let text = std.sys.Fs.read_text("$repo/rigs/board.csv") catch {
+        std.sys.IoError { path, kind } => fail pedal.Wrong { what: "$path: $kind" }
+        _ => fail pedal.Wrong { what: "rigs/board.csv isn't text" }
+    }
+    let rows = presets.board_rows(text) catch { presets.NoBoard { why } => fail pedal.Wrong { what: why.clone() } }
+    pedal.Tables.new(rows)?
+}
+
 /// The files in `rigs/` by PC, then the generated harmony partner of each heavy one.
 pub fn read_rigs(repo: str) -> Vec<pedal.RigInfo> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let rigs: Vec<pedal.RigInfo> = []
@@ -50,7 +60,7 @@ pub fn layout_line(b: pedal.Board, rigs: Vec<pedal.RigInfo>, facts: Facts) -> st
     for d in pedal.ranges(pcs) { dives.push("\"${d.pc}\": ${pyjson.repr(d.st)}") }
     let whammy = std.text.join(dives, ", ")
     let fx = pyjson.Json.read(std.json.encode(facts.fx))?.to_text(0)
-    "{\"layout\": ${pedal.layout_json(b.layout(facts.after))}, \"whammy\": {$whammy}, \"exp_a\": \"${facts.exp_a}\", \"fx\": $fx, \"song_toggles\": ${pedal.song_toggles_json()}}\n"
+    "{\"layout\": ${pedal.layout_json(b.layout(facts.after))}, \"whammy\": {$whammy}, \"exp_a\": \"${facts.exp_a}\", \"fx\": $fx, \"song_toggles\": ${b.song_toggles_json()}}\n"
 }
 
 priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
@@ -60,9 +70,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
         return 2
     }
     let rigs = read_rigs(args[1])?
-    let songs: Vec<pedal.Song> = []
-    for s in pedal.SONGS { songs.push(s.clone()) }
-    let b = pedal.Board.new(move songs, rigs, [])?
+    let b = pedal.Board.new(read_tables(args[1])?, rigs, [])?
     if args[0] == "show" { std.sys.Stdio.write_out(b.show())? } else if args[0] == "verify" {
         let n = b.verify(b.build())?.len()
         let u = pedal.verify_universal(pedal.universal())?.len()

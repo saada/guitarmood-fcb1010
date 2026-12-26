@@ -1,7 +1,7 @@
 /// HighwayView.qml's layout: the rows, the lanes, and where each gem, tail, bracket and box goes.
 namespace drawing
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
 
 /// How a note was played. The words and shapes say it as well as the color.

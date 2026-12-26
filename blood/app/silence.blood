@@ -47,10 +47,8 @@ priv fn tap(which: str) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Cloc
     let host: pedal.Host = .Rigd
     let name = "$TAP-$which"
     let channels: u64 = if which == "in" { 1 } else { 2 }
-    let cmd = std.sys.command("pw-record")
-    cmd.args = ["-P", "{ node.name = $name node.autoconnect = false }", "--latency", TAP_LATENCY.clone(), "--rate", "$TAP_RATE", "--channels", "$channels", "--format", "f32", "--raw", "-"]
-    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return 1 }
-    child.close_stdin()
+    let argv: Vec<str> = ["pw-record", "-P", "{ node.name = $name node.autoconnect = false }", "--latency", TAP_LATENCY.clone(), "--rate", "$TAP_RATE", "--channels", "$channels", "--format", "f32", "--raw", "-"]
+    let child = ear.record(argv) catch { std.sys.IoError { .. } => return 1 }
     let held = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()
     let heard: Vec<rigapp.silence.Level> = []

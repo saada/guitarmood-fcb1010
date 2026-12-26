@@ -1,0 +1,5 @@
+check,build,beside,runs,failed,how
+filming,old,two busy loops,20,0,
+filming,old,a made-up rigd run,20,20,no output; exit 124 at 10 s
+filming,new,a made-up rigd run,20,0,
+audio,old,12 busy loops (check at nice 19),13,6,4 with 1 to 6 late cycles in the takes; 2 not connected

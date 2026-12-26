@@ -8440,6 +8440,12 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result: late cycles** (d146/late.csv), at a load of 2.1 to 2.8: 0 of 3,746 cycles with a Take and 0 of 3,746 without, no client over 5.2 ms, and 3.73 ms against 3.79 for the slowest hundredth.
   **The first run missed the limit**: one cycle was late as the player was wired in, before the host recorded. The made-up interface had a clock of its own, so the wiring joined two; the
   owner's player and rig share one interface, and now the bench's do. That run also had another program's busy loops beside it, at a load of 4 to 6.
+- **A very busy laptop.** With the word that keeps a Take going (D149), at a load of 6.6 from other programs' builds: 359 of 1,873 cycles late in one of two runs with a Take, and that Take 2.4 s short of its 25 s.
+  At a load of 2.8 the other had 0 late and was whole. Again on a quiet laptop, with the engine as merged in #162: 0 late of 3,746 with a Take, 0 without, both Takes whole. So it was the load.
+  But a Take can come out short, and then the app has to say so: rigd now counts what the sound server leaves out, by the server's own clock, and the recorder compares the files with its own.
+  With rigd frozen for 1.0 s in a Section of 6 s, the Take says "Lost 1.0 s of sound" (0.992 s measured), when it's kept too, and with both programs dead when the app opens again. It has failed among the Takes, in the
+  Short's check and on the phone, and FILM never picks it. `take.sh ... lost`: 16 checks (103 with all the others), 0 wrong. Without either count: 11 wrong of the first 14. With the recorder's clock alone, all it has beside the Rust rigd: still said, but up to 0.3 s too low,
+  not at all under 0.25 s, and not when both programs died. Qtractor as the host counts nothing.
 - **Not measured.** A real interface, the cameras beside it, Qtractor as the host.
 
 ## D147 — The doctor's two taps make no cycle late, alone or beside a Take
@@ -8455,3 +8461,92 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Conclusion.** The taps stay on. A Take's beginning can cost a cycle now and then: 1 of 6 beginnings here, and one in D146, where the made-up interface's second clock was held to be the
   reason. This one had one clock, so that isn't all of it. It comes before the host records.
 - **Not measured.** A real interface, the desktop's session manager, a load over 3, the Rust rigd.
+
+## D148 — The recorder that outlived GuitarMood: one that nothing is linked to never notices that its reader is gone
+
+- **Question.** The window check failed now and then on "never: nothing is left", also on a quiet laptop. What was left, and would it be left on the owner's laptop too?
+- **Hypotheses.** A program of ours that outlives the window; one that ends late; the check's own stand-in.
+- **Method.** The check now names the scene and each program left, with its parent and age (`life.Case.gone`). That scene alone was looped on the build before and after the fix, 20 times each
+  (d148/loop.csv). Then the same with the real `pw-record` on an audio server of its own (`blood/audio/private.sh`), nothing linked: `guitarmood doctor tap in` ended by TERM and by KILL.
+- **Result.** The scene is `taken-back`, where the rig starts again and the window closes about a second later. 5 of 20 runs failed before (and 5 of 14 in the look for it), 0 of 20 after. One to
+  four programs were left each time, all of them the taps' `pw-record`, up to 7 s old.
+- **Cause.** Ours. When the window closes, each of the doctor's two taps gets a SIGTERM and dies. Its `pw-record` had a process group of its own and only ended when it wrote to the closed pipe, and it
+  writes only once it's linked. A window closed in the moment before that, just after the rig's start, left both running, and so did a restart of the rig. The stand-in did as the real one
+  does: the real `pw-record` still ran 5 s after its tap's end, by TERM and by KILL. Nothing was linked to it, so it heard and kept nothing.
+- **Fix.** `ear.record`: a recorder is killed when the program that started it ends, however that ends (`setpriv --pdeathsig`), and stays in its group, so the runner's last kill reaches it too.
+  The mini-games' ear and the guitar's calibration start theirs the same way, and Practice its recorder and its beat finder. All had the same fault. The 5 s stayed as they were.
+- **Checks.** `blood/golden/app/recorders.py`: the tap, the ear and the calibration, by TERM and by KILL: 6 of 6 wrong before, 0 after. `golden/app/learn.py` closes Practice while it plays, its recorder silent.
+- **Not measured.** The owner's own sound server; `practice.py` and the Python GuitarMood, which weren't looked at.
+
+## D149 — A Take whose programs all died ends by itself, and the app says so when it opens
+
+- **Question.** When GuitarMood and its recorder both die, rigd recorded until the app opened again (D146), for hours and until the disk was full. Can the recording side end it, without cutting what others record?
+- **Said before it ran.** `guitarmood take` tells rigd every 5 s to go on (`F0 7D 02 F7`, which the Rust rigd and Qtractor pass over). A take that has heard it ends 30 s after the last one, after
+  15 minutes (`practice.py` has no limit), or with under 2 GB free. One that never has goes on as before.
+- **Method.** `blood/golden/app/take.sh` as in D146, both programs killed with -9 each time, on a disk of 2.7 GB. The 15 minutes are 2 s there (`RIGD_TAKE_MOST`); the 30 s and the 2 GB are the real ones.
+- **Result.** 87 checks, 0 wrong. Nobody there: it ended after 30.6 s and was still recording at 20 s. At the longest Take and on a full disk it ended too. Each Take was whole, with the guitar's own samples to
+  its end, and the app said once what happened. A Section of 33 s with the recorder there ran to its end, and a recording started by plain MMC was still going after 33 s.
+- **Late cycles.** The numbers after this change are in D146.
+- **Not measured.** 15 real minutes, a real interface. The Rust rigd and Qtractor as the host still record until the app opens.
+
+## D150 — A camera that hangs would stay on after GuitarMood closed: ffmpeg can't hear one SIGINT while it's stuck in a read
+
+- **Question.** Do the cameras' recorders and the phones' relays end with the program that started them, as the audio recorders do since D148?
+- **Method.** The real ffmpeg, a SIGINT each, in a network namespace of its own with made-up streams, and on a pipe that gives a little and then nothing, as a stuck camera would. Then
+  `blood/golden/app/recorders.py`, now also with the relays, a Take's camera, a phone's recorder and a camera's picture. The camera is a stand-in that ignores SIGINT.
+- **Result.** A relay that waits for its phone, one with its phone and one whose phone went quiet end in 1.0 to 1.6 s, and a phone's recorder with nothing coming in 0.1 s. On the stuck pipe ffmpeg
+  still ran after 8 s. In `recorders.py` 6 of 14 were left, by TERM and by KILL alike: both recorders and the relays. A picture's ffmpeg wasn't.
+- **Cause.** They got a SIGINT when their starter died, so that ffmpeg can close its file. The SIGKILL 3 s later came from the starter, which was gone.
+- **Fix.** `filming.child.beside` starts them through `timeout --signal=INT --kill-after=3 0`, which has no time limit, passes the SIGINT on and gives the SIGKILL itself. 0 of 14 are left, and on
+  the stuck pipe the real ffmpeg ended after 3.0 s.
+- **Not measured.** A real camera or phone. Whether a real camera's driver ever gets stuck like that isn't known. A starter killed in the millisecond before `setpriv` has run would still leave its recorder.
+
+## D151 — Blood's rigd didn't end when GuitarMood closed: its audio threads left, and each then took a core in the realtime class
+
+- **Question.** After 9 minutes on the owner's rig, "sound is great", Blood's rigd didn't end on SIGTERM, and systemd killed it after 8 s. The stand-in checks had never shown that. What waits, and for whom?
+- **What the real stop left.** The note was gone 3 ms after the signal, so rigd had heard it. No line in the log, and `ears.sock` and `state.json` were still there.
+- **Method.** `blood/rigd/check/stops.sh`: a private PipeWire with WirePlumber, three amps with SpliceShifter at 512, the doctor's two taps, two at the ears, preset changes by MIDI, and a SIGTERM at a
+  random moment, the taps ended before it or not. On all 12 cores the old build ended 80 of 80 times, in 0.10 to 0.24 s. Then with two cores, as if other programs had the rest: either for the sound
+  server, rigd and the guitar, or for everything in the box. A stop over 8 s counts as a hang, and gdb takes its threads' stacks.
+- **Cause.** libjack's process thread has to leave `jack_cycle_wait` before `jack_deactivate`, which would wait for it for ever. But once it has left, libjack still wakes its loop for every cycle, and
+  nobody takes the wake-up away, so the loop never sleeps: 100 % of a core each, in the realtime class (measured per thread). `jack_deactivate` waits without a limit for the sound server's answer,
+  through threads that then don't get a core. The stacks of a hang show the main thread there. Rust's rigd has no such threads.
+- **A second one, found on the way.** Each of the five clients had its own time limit for its last answers. With the sound's clock gone none answers, and that came to 8.0 s.
+- **Fix.** The thread gives up the realtime class before it leaves, and all clients share one limit (0.5 s, then 1 s).
+- **Last resort.** A stop that isn't done 3 s after the bus was told to go silent logs where it stood, removes its socket and state file, and ends with 0. The next start is Blood's again, because the note
+  is gone. A take that's still being written gets its 3 s before that.
+- **Result.** `rigd-stop-d151.csv`, stops over 8 s:
+
+  | cores | before | after |
+  |---|---|---|
+  | two, for the sound | 3 of 33 | 0 of 33, slowest 0.24 s |
+  | two, for everything | 7 of 31 (12 more took over 1 s) | 0 of 33, slowest 0.87 s |
+  | all 12 | 0 of 80 | 0 of 28, slowest 0.35 s |
+
+  With the clock gone it ends after 1.7 s (8.1 before), and with a server that never answers (`nostop.c`) after 3.0 s, by the last resort. The sound is still Rust's: 0 of 819,200 samples differ with one amp
+  and 0 of 573,440 with three. `take.sh`: 103 checks, 0 wrong.
+- **Counted by hand.** Two of the 7 passed 8 s and ended just before the check would have killed them, which stopped the check. They have no time in the CSV.
+- **Not measured.** The owner's stop itself: nobody had its stacks, so that this was its cause is likely, not proven. A real interface, the real unit, and why a core was short there.
+
+## D152 — Two checks of check-all that failed once and passed when run again: a wait for somebody else's made-up rig, and late cycles
+
+- **Question.** In one full `check-all`, filming's comparison failed without a word and the audio check failed on all three tries. By themselves both passed. Ours, or the checks'?
+- **Method.** Each in a loop, 20 runs, beside busy loops or beside a made-up `rigd run` (a sleeping program with that name, in a scratch home). Filming takes 2 s, so 10 s was its limit. `check-flakes-d152.csv`.
+- **Filming: the check.** Its ffmpeg runs pause while a rig plays, and it took other checks' made-up rigs for the owner's. It waited, silent, until `check-all`'s 100 s ran out. Beside busy loops 0 of 20 failed,
+  beside a made-up rig 20 of 20, with no output each time. That a made-up rig was up during the first failure is likely, not proven.
+- **Fix.** A rig whose HOME is no user's of this computer isn't waited for: 0 of 20. Beside one in the owner's home the check ends at once and says why, and `check-all` names an exit code when a check said nothing.
+- **Audio: the check's timing.** At nice 19 beside 12 busy loops, 6 of 13 failed. Four had late cycles during the takes (1 to 6), and the 7 that passed had none: the source's sound never came, so the recording was
+  short of it. Two said "not connected": `jack_activate` returns before the other client has heard of the ports.
+- **Fix.** The check tries for 3 s to connect. It makes its own first late cycles, because libjack keeps the first one to itself, and runs again only after a late cycle in the takes. Wrong samples without one fail at once.
+- **Not measured.** The audio check after its fix: the loop was stopped at 13 runs because it slowed other checks.
+
+## D153 — A recorder cut off in the millisecond it starts ran on alone: the kernel is only asked for the signal after the parent may have died
+
+- **Question.** D150 left one gap: GuitarMood killed before `setpriv` has run. Does its recorder stay, and can that be closed?
+- **Hypothesis.** `PR_SET_PDEATHSIG` tells of deaths that come after it, never of an earlier one, so the recorder stays. A look at the parent after asking closes the gap.
+- **Method.** `blood/golden/app/recorders.py`, `early`: a stand-in for `setpriv` waits 0.3 s before the real one, and the starter is killed in that time. All seven programs that listen or film, before and
+  after, beside the checks by TERM and by KILL.
+- **Result.** Before: 7 of 7 left theirs running (7 of 21 checks wrong). After: 0 of 21. Raw: `d153/recorders.csv`.
+- **Fix.** `blood/lifeline`, now the one place that ties a program to its starter: `setpriv --pdeathsig SIG -- sh -c '[ "$PPID" = "$0" ] || exit 0; exec "$@"' OUR_PID PROGRAM...`. The shell looks after the kernel has
+  been asked. If the parent isn't the one that started it, the program never runs; a later death brings the signal. mpv, the click and GuitarMood's other programs start through it too.
+- **Not measured.** How often it happened without the slowed `setpriv`: the gap is about a millisecond. A real camera.

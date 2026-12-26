@@ -1,0 +1,286 @@
+/// The pedalboard's places and shades: how wide each piece of gear is, where its parts sit, which pieces show, and the cable's way through
+/// them. A piece is drawn in `s`, the board's own unit: a pedal is 124 of them high, and the row 144 with the switches' tags and the cable
+/// under what's off (Pedalboard.qml's sizes).
+namespace drawing
+
+pub const GEAR_SPAN: f64 = 144.0
+pub const GEAR_HIGH: f64 = 124.0
+/// Room above a pedal for its switch's tag.
+pub const GEAR_TOP: f64 = 11.0
+/// What a cable's core measures, and the way between two pieces.
+pub const CABLE: f64 = 3.6
+pub const CABLE_WAY: f64 = 15.0
+/// The lines of a piece's words are closer than a page's.
+pub const GEAR_LINE: f64 = 1.2
+
+pub fn gear_unit(h: f64) -> f64 { h / GEAR_SPAN }
+/// A size of type on gear: never under the smallest that reads.
+pub fn gear_px(s: f64, n: f64) -> f64 { max(MIN_FONT, round(n * s)) }
+
+/// "#3c8d4f" as a color.
+pub fn hue_of(s: str) -> Option<Rgba> {
+    if s.len() != 7 || s.byte(0) != '#' { return .None }
+    let n: u32 = 0
+    for i in 1..7u64 {
+        let c = s.byte(i)
+        let d = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        n = n * 16 + d.to_u32()
+    }
+    .Some(rgb(n))
+}
+
+// ---- the shapes
+
+/// What stands on the board. A `Box` has a round footswitch, a `Pad` a wide rubber one, a `Plate` a steel one, and a `Meter` the tuner's lights.
+/// A `Jack` is the guitar's place without a picture of it.
+@derive(Eq, Copy)
+pub enum Shape { Jack, Guitar, Box, Pad, Plate, Meter, Treadle, Amp, Cab }
+
+/// By the gear's kind, and for a pedal by who made the real one.
+pub fn gear_shape(kind: str, brand: str, model: str, meter: bool) -> Shape {
+    match kind { "jack" => return .Jack, "wah" => return .Treadle, "amp" => return .Amp, "cab" => return .Cab, _ => {} }
+    if meter { return .Meter }
+    if brand == "Ibanez" { return .Plate }
+    if brand == "Boss" || model.starts_with("CE-2") { .Pad } else { .Box }
+}
+
+/// A long knob's name as real panels print it.
+pub fn knob_name(name: str) -> str {
+    match name {
+        "Contour" => "Cntr", "Sustain" => "Sust", "Balance" => "Bal", "Presence" => "Pres", "Feedback" => "Fdbk", "Threshold" => "Thresh", "Volume" => "Vol", "Output" => "Out",
+        "Treble" => "Treb", "Middle" => "Mid", "Master" => "Mstr", "Filter" => "Fltr", _ => calm(name),
+    }
+}
+
+/// Where a piece's parts are, from its own top left. A part with no size isn't there.
+pub struct GearPlaces {
+    w: f64
+    /// The piece itself: a pedal is as high as the row, an amp's head lower.
+    body: Rect
+    /// Each knob's place, with its cap in the middle, and the lines of its name and its value.
+    knobs: Vec<Rect> = [], cap: f64 = 0.0, names: f64 = 0.0, values: f64 = 0.0, label: f64 = 0.0
+    led: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    /// Its name (an amp's brand), the line under it (an amp's model), and what the foot steps on (a cab's grille, an amp's panel, a treadle).
+    name: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, sub: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, foot: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+/// The same places, further down.
+pub fn GearPlaces.lower(q: GearPlaces, by: f64) -> GearPlaces {
+    let knobs: Vec<Rect> = []
+    for k in q.knobs { knobs.push(sunk(k, by)) }
+    GearPlaces { w: q.w, body: sunk(q.body, by), knobs: knobs, cap: q.cap, names: q.names + by, values: if q.values > 0.0 { q.values + by } else { 0.0 }, label: q.label, led: sunk(q.led, by), name: sunk(q.name, by), sub: sunk(q.sub, by), foot: sunk(q.foot, by) }
+}
+priv fn sunk(r: Rect, by: f64) -> Rect { Rect { y: r.y + by, ..r } }
+
+/// `widest` is the most letters under one of its `n` knobs; `letters_` its name's.
+pub fn gear_places(shape: Shape, n: u64, widest: u64, letters_: u64, s: f64, advance: f64) -> GearPlaces {
+    let h = GEAR_HIGH * s
+    let count = n.to_f64()
+    let label = gear_px(s, 8.0)
+    let line = label * GEAR_LINE
+    let column = max(max((if n <= 2 { 32.0 } else if n <= 4 { 27.0 } else { 24.0 }) * s, MIN_TOUCH), widest.to_f64() * label * advance + 3.0 * s)
+    let zone = 27.0 * s
+    let cap = (if n <= 4 { 20.0 } else { 18.0 }) * s
+    let name_px = gear_px(s, 12.0)
+    // every name shows whole: a long one is smaller, and one that's still too long makes its piece wider
+    let name_w = letters_.to_f64() * MIN_FONT * advance + 12.0 * s
+    if shape == .Amp {
+        let w = max(196.0 * s, count * column + 34.0 * s)
+        let body = Rect { x: 0.0, y: 7.0 * s, w: w, h: h - 11.0 * s }
+        let panel_h = max(zone + 2.0 * line + 5.0 * s, 48.0 * s)
+        let panel = Rect { x: 7.0 * s, y: body.y + body.h - panel_h - 7.0 * s, w: w - 14.0 * s, h: panel_h }
+        let from = panel.x + (panel.w - 20.0 * s - count * column) / 2.0
+        let knobs: Vec<Rect> = []
+        for i in 0..n { knobs.push(Rect { x: from + i.to_f64() * column, y: panel.y + 2.0 * s, w: column, h: zone }) }
+        let top = body.y + 9.0 * s
+        let room = panel.y - top - 2.0 * s
+        return GearPlaces { w: w, body: body, knobs: knobs, cap: cap, names: panel.y + 2.0 * s + zone, values: panel.y + 2.0 * s + zone + line, label: label,
+            led: Rect { x: panel.x + panel.w - 16.0 * s, y: panel.y + (panel.h - 10.0 * s) / 2.0, w: 10.0 * s, h: 10.0 * s },
+            name: Rect { x: 13.0 * s, y: top, w: w * 0.48 - 13.0 * s, h: room }, sub: Rect { x: w * 0.5, y: top, w: w * 0.5 - 13.0 * s, h: room }, foot: panel }
+    }
+    if shape == .Guitar { return guitar_places(160.0 * s, s) }
+    if shape == .Cab {
+        let w = max(100.0 * s, name_w + 4.0 * s)
+        let words = 2.0 * gear_px(s, 9.0) * GEAR_LINE
+        let grille = Rect { x: 7.0 * s, y: 7.0 * s, w: w - 14.0 * s, h: h - 14.0 * s - words }
+        return GearPlaces { w: w, body: Rect { x: 0.0, y: 0.0, w: w, h: h }, foot: grille, name: Rect { x: 6.0 * s, y: grille.y + grille.h + 2.5 * s, w: w - 12.0 * s, h: words } }
+    }
+    if shape == .Jack {
+        let w = max(62.0 * s, name_w)
+        let words = name_px * GEAR_LINE
+        return GearPlaces { w: w, body: Rect { x: 0.0, y: 24.0 * s, w: w, h: h - 48.0 * s }, foot: Rect { x: (w - 34.0 * s) / 2.0, y: h / 2.0 - 25.0 * s, w: 34.0 * s, h: 34.0 * s },
+            name: Rect { x: 4.0 * s, y: h - 24.0 * s - words - 4.0 * s, w: w - 8.0 * s, h: words } }
+    }
+    if shape == .Treadle {
+        let w = max(76.0 * s, name_w + 22.0 * s)
+        let words = name_px * GEAR_LINE
+        let line2 = gear_px(s, 9.0) * GEAR_LINE
+        let foot = Rect { x: 8.0 * s, y: 9.0 * s, w: w - 16.0 * s, h: h - 17.0 * s - words - line2 }
+        let y = foot.y + foot.h + 3.0 * s
+        return GearPlaces { w: w, body: Rect { x: 0.0, y: 0.0, w: w, h: h }, foot: foot, name: Rect { x: 7.0 * s, y: y, w: w - 26.0 * s, h: words },
+            sub: Rect { x: 7.0 * s, y: y + words, w: w - 26.0 * s, h: line2 }, led: Rect { x: w - 17.0 * s, y: y + (words + line2 - 10.0 * s) / 2.0, w: 10.0 * s, h: 10.0 * s } }
+    }
+    // a stompbox: its knobs, its light, its name, and what the foot steps on
+    let w = max(max(90.0 * s, count * column + 10.0 * s), name_w)
+    let knobs: Vec<Rect> = []
+    let from = (w - count * column) / 2.0
+    let top = 8.0 * s
+    for i in 0..n { knobs.push(Rect { x: from + i.to_f64() * column, y: top, w: column, h: zone }) }
+    let foot = match shape {
+        .Pad => Rect { x: 6.0 * s, y: h - 32.0 * s, w: w - 12.0 * s, h: 26.0 * s }, .Plate => Rect { x: 11.0 * s, y: h - 31.0 * s, w: w - 22.0 * s, h: 24.0 * s },
+        _ => Rect { x: (w - 25.0 * s) / 2.0, y: h - 31.0 * s, w: 25.0 * s, h: 25.0 * s },
+    }
+    let words = name_px * GEAR_LINE
+    let led_d = 8.0 * s
+    let block = if shape == .Meter { 46.0 * s } else if n > 0 { zone + line } else { 14.0 * s }
+    // the value's line when it, the light and the name all have room; then the line under the name
+    let room = foot.y - top - block - led_d - words - 4.5 * s
+    let valued = n > 0 && room >= line
+    let under = top + block + (if valued { line } else { 0.0 }) + 2.0 * s
+    let sub_h = gear_px(s, 8.5) * GEAR_LINE
+    let sub = room - (if valued { line } else { 0.0 }) >= sub_h
+    let used = led_d + 1.5 * s + words + (if sub { sub_h } else { 0.0 })
+    let y = under + max(0.0, (foot.y - 1.5 * s - under - used) / 2.0)
+    let name = Rect { x: 5.0 * s, y: y + led_d + 1.5 * s, w: w - 10.0 * s, h: words }
+    GearPlaces { w: w, body: Rect { x: 0.0, y: 0.0, w: w, h: h }, knobs: knobs, cap: cap, names: top + zone, values: if valued { top + zone + line } else { 0.0 }, label: label,
+        led: Rect { x: (w - led_d) / 2.0, y: y, w: led_d, h: led_d }, name: name, sub: if sub { Rect { x: name.x, y: name.y + words, w: name.w, h: sub_h } } else { Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }, foot: foot }
+}
+
+/// The guitar's own place, `w` wide: its picture in `foot`, and its name under it.
+pub fn guitar_places(w: f64, s: f64) -> GearPlaces {
+    let h = GEAR_HIGH * s
+    let words = gear_px(s, 13.0) * GEAR_LINE
+    GearPlaces { w: w, body: Rect { x: 0.0, y: 0.0, w: w, h: h }, foot: Rect { x: 5.0 * s, y: 8.0 * s, w: w - 10.0 * s, h: h - words - 20.0 * s }, name: Rect { x: 8.0 * s, y: h - words - 7.0 * s, w: w - 16.0 * s, h: words } }
+}
+
+/// The largest unit at which a piece is no wider than `w` and no higher than `h`. `wide` is its width at a unit.
+pub fn gear_fits(w: f64, h: f64, wide: (f64) -> f64) -> f64 {
+    let s = h / GEAR_HIGH
+    while s > 0.8 && wide(s) > w { s -= 0.02 }
+    s
+}
+
+// ---- the row
+
+/// The pieces that show, whole: a long chain moves by pieces, so none is ever cut at the edge.
+pub struct GearRow {
+    /// The first that shows, how many, and the furthest the row goes.
+    first: u64, n: u64, most: u64
+    /// Where each that shows starts, and the way between two.
+    at: Vec<f64>, way: f64
+}
+
+/// `widths` in the chain's order, the last one "Add pedal"'s. `from` is where the hand moved it to, `show` a piece that must be in sight.
+/// `side` is what an arrow takes at an end with more behind it.
+pub fn gear_row(widths: Vec<f64>, from: u64, show: Option<u64>, room: f64, way: f64, side: f64) -> GearRow {
+    let n = widths.len()
+    if n == 0 { return GearRow { first: 0, n: 0, most: 0, at: [], way: way } }
+    let all = way * (n - 1).to_f64()
+    for w in widths { all += w }
+    let most = 0u64
+    if all > room {
+        // from the end back: what fits with an arrow on the left only
+        let used = widths[n - 1]
+        most = n - 1
+        while most > 0 && used + way + widths[most - 1] <= room - side { most -= 1; used += way + widths[most] }
+    }
+    let first = std.num.min(from, most)
+    if show is .Some(k) && k < n {
+        if k < first { first = std.num.min(k, most) }
+        while first < k && first < most && first + fit(widths, first, room, way, side) <= k { first += 1 }
+    }
+    let count = fit(widths, first, room, way, side)
+    let used = 0.0f64
+    for i in first..first + count { used += widths[i] }
+    let left = if first > 0 { side } else { 0.0 }
+    let right = if first + count < n { side } else { 0.0 }
+    let wide = if count > 1 { clamp((room - left - right - used) / (count - 1).to_f64(), way, 2.6 * way) } else { way }
+    let at: Vec<f64> = []
+    let x = left
+    for i in first..first + count {
+        at.push(x)
+        x += widths[i] + wide
+    }
+    GearRow { first: first, n: count, most: most, at: at, way: wide }
+}
+/// How many fit from `first` on, at least one.
+priv fn fit(widths: Vec<f64>, first: u64, room: f64, way: f64, side: f64) -> u64 {
+    let left = if first > 0 { side } else { 0.0 }
+    let used = widths[first]
+    let k = 1u64
+    while first + k < widths.len() {
+        let more = used + way + widths[first + k]
+        if more > room - left - (if first + k + 1 < widths.len() { side } else { 0.0 }) { break }
+        used = more
+        k += 1
+    }
+    k
+}
+
+/// The cable of the pieces that show, as straight lengths of core `CABLE * s` thick, from the row's top left: through the middle of what's
+/// on, and along the floor under what's off. `through` is whether each piece has the signal in it, `before` the one left of the first.
+/// Each length says which piece it leads to.
+pub struct Wire { at: Rect, to: u64 }
+pub fn gear_cable(row: GearRow, widths: Vec<f64>, through: Vec<bool>, s: f64) -> Vec<Wire> {
+    let out: Vec<Wire> = []
+    let k = CABLE * s
+    let mid = (GEAR_TOP + GEAR_HIGH / 2.0) * s - k / 2.0
+    let floor = (GEAR_TOP + GEAR_HIGH + 2.5) * s
+    for i in 0..row.n {
+        let to = row.first + i
+        let x = row.at[i]
+        if to > 0 {
+            let start = if i == 0 { std.f64.max(0.0, x - row.way) } else { x - row.way }
+            let half = start + (x - start) / 2.0
+            let a = if through[to - 1] { mid } else { floor }
+            let b = if through[to] { mid } else { floor }
+            out.push(Wire { at: Rect { x: start - (if i == 0 { 0.0 } else { s }), y: a, w: half + k / 2.0 - start + (if i == 0 { 0.0 } else { s }), h: k }, to: to })
+            if a != b { out.push(Wire { at: Rect { x: half - k / 2.0, y: min(a, b), w: k, h: (a - b).abs() + k }, to: to }) }
+            out.push(Wire { at: Rect { x: half - k / 2.0, y: b, w: x - half + k / 2.0 + s, h: k }, to: to })
+        }
+        if !through[to] { out.push(Wire { at: Rect { x: x - s, y: floor, w: widths[to] + 2.0 * s, h: k }, to: to }) }
+    }
+    out
+}
+
+// ---- light and shade
+
+/// A box with round corners as points round it from its top left corner, `steps` to a corner.
+pub fn rim(r: Rect, radius: f64, steps: u64) -> Vec<Point> {
+    let k = min(radius, min(r.w, r.h) / 2.0)
+    let out: Vec<Point> = []
+    let mids: [(f64, f64); 4] = [(r.x + k, r.y + k), (r.x + r.w - k, r.y + k), (r.x + r.w - k, r.y + r.h - k), (r.x + k, r.y + r.h - k)]
+    for c in 0..4u64 { for i in 0..=steps {
+        let a = std.f64.PI * (1.0 + (c.to_f64() + i.to_f64() / steps.to_f64()) / 2.0)
+        out.push(Point { x: mids[c].0 + k * std.f64.cos(a), y: mids[c].1 + k * std.f64.sin(a) })
+    } }
+    out
+}
+pub fn darker(c: Rgba, k: f64) -> Rgba { blend(c, Rgba { r: 0.0, g: 0.0, b: 0.0, a: c.a }, k) }
+pub fn paler(c: Rgba, k: f64) -> Rgba { blend(c, Rgba { r: 1.0, g: 1.0, b: 1.0, a: c.a }, k) }
+
+/// How turned metal catches the light at `a` round its edge (0 is right, a quarter is down): two bright streaks and two dark, brightest at
+/// the top left. 0 to 1.
+pub fn streak(a: f64) -> f64 {
+    let turn = a * 2.0 * std.f64.PI
+    0.5 + 0.32 * std.f64.cos(2.0 * (turn - 1.25 * std.f64.PI)) + 0.18 * std.f64.cos(turn - 1.25 * std.f64.PI)
+}
+
+/// A body's color when it's off: dark, with enough of its own hue to be told by.
+pub fn asleep(c: Rgba, back: Rgba) -> Rgba { blend(darker(c, 0.35), back, 0.5) }
+/// The more readable of an ink and its stand-ins on `face`.
+pub fn ink_over(want: Rgba, face: Rgba) -> Rgba {
+    if contrast(want, face) >= 4.5 { return want }
+    let light = rgb(0xf4f5f8)
+    let dark = rgb(0x101014)
+    if contrast(light, face) >= contrast(dark, face) { light } else { dark }
+}
+
+/// The treadle seen from above, `k` of the way to the toe: the end that's down is further from the eye, so it's narrower. -> how much of
+/// its width the toe's end has, and the heel's.
+pub fn treadle_ends(k: f64) -> (f64, f64) { (1.0 - 0.2 * clamp(k, 0.0, 1.0), 0.8 + 0.2 * clamp(k, 0.0, 1.0)) }
+
+/// How a maker letters its name: "script" is a slanted serif, "wide" spaced capitals, "slab" upright serif capitals, "slant" slanted capitals.
+pub fn lettering(brand: str) -> str {
+    match brand { "Marshall" => "script", "Fender" => "script", "Dumble" => "script", "Mesa/Boogie" => "wide", "Stormblade" => "wide", "Vox" => "slab", "Hiwatt" => "slab", "Peavey" => "slant", "Randall" => "slant", _ => "plain" }
+}

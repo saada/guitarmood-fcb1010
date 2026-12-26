@@ -1,0 +1,65 @@
+/// One thing plays at a time. What starts last is heard, and what played before it stops: Practice with its metronome, a song in Gig, a
+/// game's click, Studio's and Vibe's previews, a bar in Notes, a Take. A Take that records is the exception: nothing cuts it, so what
+/// starts meanwhile stops again.
+///
+/// This is the only place that says so. A page starts its sound and thinks of no other. `Screen.act` asks here before it does what a
+/// page wants, whoever pressed: the window, the pedal or the phone. A new page that plays is a line in each of the three lists.
+///
+/// The short cues of a third of a second aren't in it: they're meant to be heard over what plays.
+namespace app
+
+const PLAYERS: [Room; 8] = [.Filming, .Practice, .Gig, .Games, .Studio, .Notes, .Vibe, .Takes]
+
+/// It's heard now, or as soon as its program has started.
+priv fn Rooms.plays(r: Rooms, room: Room) -> bool {
+    match room {
+        .Filming => r.filming.hearing || r.records(),
+        .Practice => r.learn.sounds(),
+        .Gig => r.gig.sounds(),
+        .Games => !(r.games.click is .None),
+        .Studio => r.studio.player.on,
+        .Notes => r.notes.sounds(),
+        .Vibe => r.vibe.player.on,
+        .Takes => r.takes.sounds(),
+        _ => false,
+    }
+}
+
+/// Its own page's stop.
+priv fn Rooms.hush(mut r: Rooms, room: Room, here: Here) -> Vec<Act> {
+    match room {
+        .Filming => r.filming.hush(here),
+        .Practice => r.learn.hush(here),
+        .Gig => r.gig.hush(here),
+        .Games => r.games.hush(here),
+        .Studio => r.studio.hush(here),
+        .Notes => r.notes.hush(here),
+        .Vibe => r.vibe.hush(here),
+        .Takes => r.takes.hush(here),
+        _ => [],
+    }
+}
+
+/// A Take records, or is about to: Film's, or Practice's one.
+priv fn Rooms.records(r: Rooms) -> bool { r.filming.records() }
+
+/// Who stops because `room` just began: before what it asks for is done, and after.
+fn Screen.one_plays(mut s: Screen, room: Room) -> (Vec<Work>, Vec<Work>) {
+    let now: Vec<Room> = []
+    for x in PLAYERS { if s.rooms.plays(x) { now.push(x) } }
+    let new: Vec<Room> = []
+    for x in now { if !s.heard.contains(x) { new.push(x) } }
+    let had = s.heard.len() > 0
+    s.heard = now.clone()
+    let before: Vec<Work> = []
+    let after: Vec<Work> = []
+    if new.is_empty() || now.len() < 2 && had == false { return (before, after) }
+    if s.rooms.records() && !new.contains(.Filming) {
+        for x in new { for w in s.act(x, s.rooms.hush(x, s.here)) { after.push(w.clone()) } }
+        after.push(s.say("A Take is recording: end it first"))
+        return (before, after)
+    }
+    let last = if new.contains(room) { room } else { new[0] }
+    for x in now { if x != last { for w in s.act(x, s.rooms.hush(x, s.here)) { before.push(w.clone()) } } }
+    (before, after)
+}

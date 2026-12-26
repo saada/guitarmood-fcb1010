@@ -7,8 +7,6 @@
 /// semitone or dB, a millionth of a pitch bend step.
 namespace pedal.golden
 
-/// pedal/tables.blood as it was when the old Python gave its answers for the board (sha256). An edited board has none.
-const BOARD: str = "4f19dde709c4acca7f771d152ce9619ec67173aae07fad0eb0539ad06374e915"
 const CLOSE: f64 = 0.000000001
 
 @derive(std.Json)
@@ -251,10 +249,10 @@ priv fn verdict(b: pedal.Board, f: pedal.Fcb, universal: bool) -> str {
     } catch { pedal.Wrong { what } => what.clone() }
 }
 
-priv fn run_board(c: BoardCase, after: Vec<pedal.AfterPc>, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, pedal.Wrong } {
-    let songs: Vec<pedal.Song> = []
-    for s in pedal.SONGS { if c.without_songs_of != .Some(s.bank) { songs.push(s.clone()) } }
-    let b = pedal.Board.new(move songs, c.rigs, c.scene_banks)?
+priv fn run_board(whole: pedal.Tables, c: BoardCase, after: Vec<pedal.AfterPc>, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, pedal.Wrong } {
+    let tables = whole.clone()
+    tables.songs = [s.clone() for s in whole.songs if c.without_songs_of != .Some(s.bank)]
+    let b = pedal.Board.new(tables, c.rigs, c.scene_banks)?
     let f = b.build()
     check(mut t, b.show() == c.show, "${c.name}: show")?
     check(mut t, hex(flat(f)) == c.config, "${c.name}: build")?
@@ -421,23 +419,21 @@ priv fn run_host(c: HostCases, mut t: Tally) needs { std.sys.Stdio } fails { std
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
-    fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong, pedal.BadBands } {
+    fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong, pedal.BadBands, presets.NoBoard } {
     let golden = std.json.decode<Golden>(std.sys.Fs.read_text(std.os.args()[0])?)?
     let t = Tally {}
     run_sysex(golden.sysex, mut t)?
-    let same_board = hex(std.crypto.sha256(std.sys.Fs.read("pedal/tables.blood")?)) == BOARD
-    if same_board { for b in golden.boards { run_board(b, golden.after, mut t)? } }
+    // the board of the day the old program answered, not today's
+    let tables = pedal.Tables.new(presets.board_rows(std.sys.Fs.read_text("pedal/golden/board.csv")?)?)?
+    let first = pedal.Board.new(tables, golden.boards[0].rigs, [])?
+    for b in golden.boards { run_board(tables, b, golden.after, mut t)? }
     check(mut t, hex(flat(pedal.universal())) == golden.universal, "the universal map")?
     check(mut t, hex(pedal.verify_universal(pedal.universal())?) == golden.universal_dump, "the universal map's dump")?
     run_addresses(golden.addresses, mut t)?
-    if same_board { check(mut t, pedal.song_toggles_json() == golden.song_toggles, "the songs' own switches")? }
+    check(mut t, first.song_toggles_json() == golden.song_toggles, "the songs' own switches")?
     run_whammy(golden.whammy, mut t)?
     run_guitars(golden.guitars, mut t)?
-    if same_board {
-        let songs: Vec<pedal.Song> = []
-        for s in pedal.SONGS { songs.push(s.clone()) }
-        run_titles(golden.titles, pedal.Board.new(move songs, golden.boards[0].rigs, [])?, mut t)?
-    }
+    run_titles(golden.titles, first, mut t)?
     for i in 0..golden.undo.len() {
         let u = golden.undo[i]
         check(mut t, pedal.last_undoable(u.entries) == u.undo && pedal.last_redoable(u.entries) == u.redo, "undo $i")?
@@ -446,7 +442,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
     for r in golden.rounding {
         check(mut t, pedal.round1(r.x) == r.one && pedal.round2(r.x) == r.two && pedal.signed1(r.x) == r.text, "rounding ${r.x}")?
     }
-    if !same_board { std.sys.Stdio.write_out("pedal/tables.blood has changed since the old program's answers, so they don't cover the board: blood/check-board does\n")? }
     std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
     if t.wrong == 0 { 0 } else { 1 }
 }

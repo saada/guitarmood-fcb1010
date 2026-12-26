@@ -63,6 +63,13 @@ priv fn VibeRoom.told(mut r: VibeRoom, m: screens.rig.VibeMsg, here: Here) -> Ve
     out
 }
 
+/// Something else plays now.
+fn VibeRoom.hush(mut r: VibeRoom, here: Here) -> Vec<Act> {
+    let out = r.told(.Do(.SomethingElsePlays), here)
+    for a in r.player.stop() { out.push(a.clone()) }
+    out
+}
+
 priv fn VibeRoom.does(mut r: VibeRoom, d: shell.vibes.Do, playing: str, here: Here) -> Vec<Act> {
     match d {
         .ReadJobs => [vibe_run(here, "jobs", ["jobs"])],
@@ -76,7 +83,8 @@ priv fn VibeRoom.does(mut r: VibeRoom, d: shell.vibes.Do, playing: str, here: He
         .DiscardJob { id } => [vibe_run(here, "discard", ["discard", id.clone(), here.repo.clone()])],
         .MergeJob { id } => [vibe_run(here, "merge", ["merge", id.clone(), here.repo.clone()])],
         .Restart { press } => [.Rig(.Restart { press: press.clone(), pull: true })],
-        .StopPractice => [.StopPractice],
+        // one_plays.blood stops it
+        .StopPractice => [],
         .Play { file, gain_db, goes_on } => {
             let long = 0.0
             for x in r.lengths { if x.0 == file { long = x.1 } }

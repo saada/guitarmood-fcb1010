@@ -73,6 +73,9 @@ pub fn pitch(b: [u8]) -> Option<i32> {
     .Some(std.num.clamp(b[3].to_i32() - 64, -PITCH_RANGE, PITCH_RANGE))
 }
 
+/// `F0 7D 02 F7`, from a program that records: it's still there, so the take goes on. The old hosts pass over it.
+pub fn go_on(b: [u8]) -> bool { b.len() == 4 && b[0] == 0xF0 && b[1] == 0x7D && b[2] == 0x02 && b[3] == 0xF7 }
+
 /// An MMC command (`F0 7F <device> 06 <command> F7`), any device id.
 pub fn mmc(b: [u8]) -> Option<u8> {
     if b.len() != 6 || b[0] != 0xF0 || b[1] != 0x7F || b[3] != 0x06 || b[5] != 0xF7 { return .None }

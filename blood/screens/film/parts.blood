@@ -3,7 +3,7 @@ namespace screens.film
 
 /// The guitar as a camera sees it, in the viewfinder's four corners. `shows` is the camera's role: fretboard, picking or wide.
 /// It's drawn until there's a picture of the camera's own to show, `image`.
-fn viewfinder<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, w: f64, h: f64, shows: str, ok: bool, tone: drawing.Tone, image: ui.ImageId = ui.ImageId.none()) {
+fn viewfinder<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, w: f64, h: f64, shows: str, ok: bool, tone: drawing.Tone, image: kit.Pic = kit.Pic {}) {
     let c = t.c
     let st = v.style(ui.Style { clip_children: true })
     v.stack(key, ui.Box { w: kit.pt(w), h: kit.pt(h), style: st }) { mut v =>
@@ -39,10 +39,10 @@ fn guitar<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, w: f64, h: f64, shows: str
 }
 
 /// The newest picture of each camera, by its name.
-pub struct Picture { name: str, image: ui.ImageId }
-fn picture_of(all: Vec<Picture>, name: str) -> ui.ImageId {
+pub struct Picture { name: str, image: kit.Pic }
+fn picture_of(all: Vec<Picture>, name: str) -> kit.Pic {
     for x in all { if x.name == name { return x.image } }
-    ui.ImageId.none()
+    kit.Pic {}
 }
 
 /// How many equal columns of at least `least` fit, and how wide each is.

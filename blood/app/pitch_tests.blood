@@ -1,0 +1,89 @@
+namespace app
+
+/// Every place there is, by `open=`'s names and the modes'.
+const PLACES: [str; 32] = ["play", "learn", "film", "tone", "gig", "stage", "studio", "notes", "pipeline", "cameras", "takes", "games", "gear", "vibe", "options", "progress", "setup", "drops",
+    "fcb", "guitars", "search", "setlist", "phone", "section", "keys", "band", "doctor", "history", "plan", "done", "metronome", "pitch"]
+
+/// A rig that's up says `st`, while tone.csv has -2.
+priv fn rig_at(mut s: Screen, st: i64) {
+    s.rooms.pitch = PitchRoom {}
+    s.here.repo = "/r"
+    s.here.rig = true
+    s.here.state = "/s.json"
+    let _ = s.act(.Pitch, s.rooms.pitch.start(s.here))
+    let _ = s.tell(.Pitch, .Text { key: "sheet", text: "name,pitch_st\n*,-2\n", error: "" })
+    s.engine = "live"
+    s.here.engine = "live"
+    let _ = s.settle()
+    let _ = s.tell(.Pitch, .Text { key: "sheet", text: "name,pitch_st\n*,-2\n", error: "" })
+    let _ = s.tell(.Pitch, .Text { key: "now", text: "{\"pitch\": $st}", error: "" })
+}
+
+/// Whether some work could move the pitch.
+priv fn moves(all: Vec<Work>) -> bool {
+    for w in all { if w is .Run { program, args, .. } && (program == "aseqsend" || args.contains("tuning")) || w is .Read { path, .. } && path == "/proc/asound/seq/clients" { return true } }
+    false
+}
+
+/// The screen under a finger, and the work its clicks ask for.
+priv struct Pressed { s: Screen, done: Vec<Work> = [] }
+priv fn Pressed.took(mut p: Pressed, move m: Msg) { for w in on(mut p.s, move m) { p.done.push(w.clone()) } }
+
+test "the Pitch button is on every place at every width, says where the rig is, and one click opens its page" {
+    provide { std.sys.Host } {
+    let out: Vec<str> = []
+    let none: Vec<str> = []
+    for w in [1200.0f64, 600.0, 420.0] { for st in [0i64, -4, -12] { for name in PLACES {
+        let s = Screen.new(.Plain, w, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+        s.made_up()
+        s.board = .Some(screens.pages.made_board(""))
+        s.highway = .Some(screens.highway.State.new(drawing.View.read(std.json.Value.Null), [], 1.0, 1.0))
+        rig_at(mut s, st)
+        let _ = match name {
+            "play" | "learn" | "film" | "tone" | "gig" => on(mut s, .Mode { mode: name.clone() }),
+            "stage" => on(mut s, .Nav { msg: .PracticeNow }),
+            _ => s.open_at(name),
+        }
+        let where_ = "$name at $w, $st"
+        let words = if st == 0 { "Pitch" } else { "Pitch $st" }
+        let scene = ui.Scene.open<Msg>(8192, w.to_f32(), 700.0)
+        let sh = ui.FakeShell {}
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => draw(s, mut v) }
+        let .Some(b) = kit.button_at(scene, words) else {
+            out.push("$where_: no “$words”")
+            continue
+        }
+        if b.x < 0.0 || b.x + b.w > w || b.y < 0.0 || b.y + b.h > s.bar() || b.h < drawing.MIN_TOUCH { out.push("$where_: it's cut") }
+        let p = Pressed { s: move s }
+        let x = (b.x + b.w / 2.0).to_f32()
+        let y = (b.y + b.h / 2.0).to_f32()
+        scene.input_with(mut p, .Down { x, y }, { p, mut v => draw(p.s, mut v) }, { mut p, move m, move c => { p.took(move m); c } })
+        scene.input_with(mut p, .Up { x, y }, { p, mut v => draw(p.s, mut v) }, { mut p, move m, move c => { p.took(move m); c } })
+        let s = p.s
+        if s.place() != "pitch" { out.push("$where_: a click leads to ${s.place()}") }
+        // looking at it changes nothing, and it shows the rig's own value, not the file's
+        if moves(p.done) || s.nav.pending.is_some() { out.push("$where_: the click moved the pitch") }
+        if !(s.rooms.pitch.page is .Some(q) && q.st == st) || s.rooms.pitch.st != st { out.push("$where_: the page has another value") }
+    } } }
+    for f in out { std.sys.Stdio.eprintln(f) }
+    assert out == none
+    }
+}
+
+test "without a rig the page has what the next start plays" {
+    let r = PitchRoom {}
+    let h = Here { repo: "/r", state: "/s.json" }
+    let _ = r.start(h)
+    assert r.hear(.Text { key: "sheet", text: "name,pitch_st\n*,-4\n", error: "" }, h).is_empty() && r.st == -4
+    assert r.engine_is("off", h).is_empty() && r.engine_is("live", h).len() == 1 && r.engine_is("live", h).is_empty()
+    // a host that doesn't say: the file's
+    h.engine = "live"
+    let _ = r.hear(.Text { key: "sheet", text: "name,pitch_st\n*,-3\n", error: "" }, h)
+    let _ = r.hear(.Text { key: "now", text: "", error: "gone" }, h)
+    // back to none is a value like any other
+    let _ = r.hear(.Text { key: "now", text: "{\"pitch\": 0}", error: "" }, h)
+    assert r.st == 0
+    let _ = r.hear(.Text { key: "sheet", text: "name,pitch_st\n*,-3\n", error: "" }, h)
+    let _ = r.hear(.Text { key: "now", text: "", error: "gone" }, h)
+    assert r.st == -3 && r.page is .Some(p) && p.st == -3
+}

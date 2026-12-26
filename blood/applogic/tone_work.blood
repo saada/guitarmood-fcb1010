@@ -110,12 +110,17 @@ pub fn plan(f: Files, stem: str, word: str) -> Plan fails { Cant } {
     }
 }
 
+/// A word's moves, in the vocabulary's order: "8k +1.5 · 3.5k +1".
+pub fn does(w: presets.Word) -> str {
+    let cols = presets.columns()
+    std.text.join([applogic.tone_screen.say_step(cols[m.col].name, m.step) for m in w.moves], " · ")
+}
+
 /// Word `i` of the vocabulary as its button. The caller asks tone_screen.State.tap_waits between two, so a tap never waits for the list.
 pub fn word_row(f: Files, stem: str, i: u64) -> applogic.tone_screen.Word {
     let w = f.vocab.words[i].clone()
-    let cols = presets.columns()
     let moving = word_columns(f.vocab)
-    let does = std.text.join([applogic.tone_screen.say_step(cols[m.col].name, m.step) for m in w.moves], " · ")
+    let does = does(w)
     let out = applogic.tone_screen.Word { word: w.name.clone(), why: w.why.clone(), does }
     let p = plan(f, stem, w.name) catch {
         Cant { why } => {
