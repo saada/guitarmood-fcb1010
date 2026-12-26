@@ -18,7 +18,7 @@ pub fn f32_bytes(x: Vec<f64>) -> Vec<u8> {
 }
 
 /// The state a live TONE3000 has with this preset loaded.
-pub fn state_for(mut j: presets.Json, rig: u64, base: [u8], root: presets.Node) -> Vec<u8> fails { presets.BadPreset, presets.cli.Quit } {
+pub fn state_for(mut j: pyjson.Json, rig: u64, base: [u8], root: presets.Node) -> Vec<u8> fails { presets.BadPreset, presets.cli.Quit } {
     let state = presets.load_t3kb(base)?
     let ids: Vec<str> = []
     let values: Vec<f64> = []
@@ -77,7 +77,7 @@ pub struct Studio { host: str, folder: str, base: Vec<u8>, load_timeout: str, wo
 /// A preset ready for the host: the command that plays it, and what the rig adds afterwards.
 pub struct Job { rig: u64, at: str, play: std.sys.Command, stages: Vec<presets.Stage>, t_build: f64 }
 
-priv fn seconds(from: u64, to: u64) -> f64 { presets.round_to((to - from).to_f64() / 1000000000.0, 2) }
+priv fn seconds(from: u64, to: u64) -> f64 { pyjson.round_to((to - from).to_f64() / 1000000000.0, 2) }
 
 /// The one input all hosts of a run play.
 pub fn Studio.input(s: Studio) -> str needs { std.sys.Process } { "${s.folder}/host-${std.sys.Process.pid()}.in" }
@@ -88,9 +88,9 @@ pub fn Studio.input(s: Studio) -> str needs { std.sys.Process } { "${s.folder}/h
 /// TIMEOUT seconds for BLOCKS models and IRs, plays SETTLE samples of silence, then the mono 32-bit floats of IN to both
 /// inputs in blocks of 256, and writes both outputs, interleaved, to OUT. It prints {"loaded": true, "load_errors": []}.
 /// Several run at once, so each keeps its own log and settings folder.
-pub fn prepare(mut j: presets.Json, rig: u64, p: presets.cli.Places, s: Studio, exact: bool, n: u64) -> Job needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit, presets.BadPreset } {
+pub fn prepare(mut j: pyjson.Json, rig: u64, p: presets.cli.Places, s: Studio, exact: bool, n: u64) -> Job needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.cli.Quit, presets.BadPreset } {
     let t0 = std.sys.Clock.now()
-    let made = presets.cli.assembled(mut j, rig, p, s.works)?
+    let made = presets.cli.made(mut j, rig, p, s.works)?
     let state = state_for(mut j, rig, s.base, made.root)?
     let blocks: u64 = 0
     for side in ["left", "right"] { for b in presets.chain_of(j, rig, side) { if j.text(b, "type") != "insert" { blocks += 1 } } }
@@ -103,7 +103,7 @@ pub fn prepare(mut j: presets.Json, rig: u64, p: presets.cli.Places, s: Studio, 
 }
 
 /// Measures what the host played, as an object of `j`, and clears its files.
-pub fn finish(mut j: presets.Json, job: Job, out: std.sys.Output, take: Take, wav: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, NoRender } {
+pub fn finish(mut j: pyjson.Json, job: Job, out: std.sys.Output, take: Take, wav: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, NoRender } {
     let rig = job.rig
     let raw: Vec<u8> = []
     if out.status is .Code(0) { raw = std.sys.Fs.read("${job.at}.out") catch { std.sys.IoError { .. } => [] } }
@@ -141,17 +141,17 @@ pub fn finish(mut j: presets.Json, job: Job, out: std.sys.Output, take: Take, wa
     j.set_num(o, "centroid_hz", .I(m.centroid))
     let bands = presets.bench.BANDS.split(",")
     for i in 0..bands.len() { j.set_num(o, bands[i].split(" ")[0], .F(m.bands[i])) }
-    j.set_num(o, "pre_peak_dbfs", .F(presets.round_to(presets.bench.level_db(peak + 1e-20), 2)))
+    j.set_num(o, "pre_peak_dbfs", .F(pyjson.round_to(presets.bench.level_db(peak + 1e-20), 2)))
     j.set(o, "volume", volume)
     j.set_bool(o, "loaded", j.truthy(said, "loaded"))
     let errors = j.list(j.kids(j.get(said, "load_errors") ?? volume))
     j.set(o, "load_errors", errors)
-    let t_load = presets.round_to(out.elapsed_ms.to_f64() / 1000.0, 2)
+    let t_load = pyjson.round_to(out.elapsed_ms.to_f64() / 1000.0, 2)
     let t_render = seconds(t2, std.sys.Clock.now())
     j.set_num(o, "t_build", .F(job.t_build))
     j.set_num(o, "t_load", .F(t_load))
     j.set_num(o, "t_render", .F(t_render))
-    j.set_num(o, "t_total", .F(presets.round_to(job.t_build + t_load + t_render, 2)))
+    j.set_num(o, "t_total", .F(pyjson.round_to(job.t_build + t_load + t_render, 2)))
     if !wav.is_empty() { std.sys.Fs.write_atomic(wav, float_wav(y))? }
     o
 }

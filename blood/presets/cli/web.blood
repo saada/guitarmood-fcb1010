@@ -85,12 +85,12 @@ priv fn http_error(status: u64) -> str {
     "HTTPError: HTTP Error $status: $words"
 }
 
-priv fn read_json(mut j: presets.Json, text: str) -> u64 fails { Quit } {
+priv fn read_json(mut j: pyjson.Json, text: str) -> u64 fails { Quit } {
     j.parse(text) catch { std.json.Bad { .. } => fail Quit { text: "JSONDecodeError: TONE3000's answer isn't JSON" } }
 }
 
 /// The catalog's answer to `path`: a query, or a call when there's a body.
-pub fn rest(mut j: presets.Json, path: str, body: Option<str>) -> u64 needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Quit } {
+pub fn rest(mut j: pyjson.Json, path: str, body: Option<str>) -> u64 needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Quit } {
     let a = send(Ask { url: "$API/rest/v1/$path", post: body.clone(),
         headers: ["apikey: $ANON_KEY", "authorization: Bearer $ANON_KEY", "content-type: application/json", "content-profile: public"] })?
     if a.status < 200 || a.status > 299 { fail Quit { text: http_error(a.status) } }
@@ -99,8 +99,8 @@ pub fn rest(mut j: presets.Json, path: str, body: Option<str>) -> u64 needs { st
 
 pub struct Search { words: str, gear: str = "", arch: str = "", size: i64 = 50 }
 
-pub fn search(mut j: presets.Json, s: Search) -> u64 needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Quit } {
-    let q = presets.Json.new()
+pub fn search(mut j: pyjson.Json, s: Search) -> u64 needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Quit } {
+    let q = pyjson.Json.new()
     let o = q.obj()
     let none = q.null()
     q.set_str(o, "query_term", s.words)
@@ -117,10 +117,10 @@ pub fn search(mut j: presets.Json, s: Search) -> u64 needs { std.sys.Env, std.sy
     for k in ["size_filters", "usernames", "architecture_filter"] { q.set(o, k, none) }
     if !s.arch.is_empty() { q.set_str(o, "architecture_filter", s.arch) }
     q.set_bool(o, "verified_only", false)
-    rest(mut j, "rpc/search_tones_a2", .Some(q.dumps(o, presets.Style {})))?
+    rest(mut j, "rpc/search_tones_a2", .Some(q.dumps(o, pyjson.Style {})))?
 }
 
-priv fn need(j: presets.Json, o: u64, key: str) -> u64 fails { Quit } {
+priv fn need(j: pyjson.Json, o: u64, key: str) -> u64 fails { Quit } {
     j.get(o, key) ?? { fail Quit { text: "KeyError: '$key'" } }
 }
 
@@ -131,7 +131,7 @@ priv fn last_part(url: str) -> str {
 
 /// A tone's record as the plugin embeds it, asked of the catalog.
 priv fn fetch_tone(tone_id: i64) -> str needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Quit } {
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let tones = rest(mut j, "tones?id=eq.$tone_id&select=*", .None)?
     if j.kids(tones).is_empty() { fail Quit { text: "IndexError: list index out of range" } }
     let tone = j.kids(tones)[0]
@@ -202,11 +202,11 @@ priv fn fetch_tone(tone_id: i64) -> str needs { std.sys.Env, std.sys.Process } f
     j.set(r, "format", j.get(tone, "platform") ?? nam)
     j.set_str(r, "url", "$SITE/tones/${j.py(id)}")
     j.set(r, "models", models)
-    j.dumps(r, presets.Style { indent: 2 })
+    j.dumps(r, pyjson.Style { indent: 2 })
 }
 
 /// A value as Python's `str()` prints it.
-priv fn plain(j: presets.Json, v: u64) -> str { if j.is_str(v) { j.cells[v].s.clone() } else { j.py(v) } }
+priv fn plain(j: pyjson.Json, v: u64) -> str { if j.is_str(v) { j.cells[v].s.clone() } else { j.py(v) } }
 
 /// A tone's catalog record, from the cache or the catalog.
 pub fn tone_text(p: Places, tone: i64) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Quit } {
@@ -219,10 +219,10 @@ pub fn tone_text(p: Places, tone: i64) -> str needs { std.sys.Env, std.sys.Fs, s
 }
 
 /// A model's file, from the cache, the public storage, or the signed-in API when the storage refuses.
-pub fn model_file(p: Places, j: presets.Json, m: u64) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, Quit } {
+pub fn model_file(p: Places, j: pyjson.Json, m: u64) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, Quit } {
     if !j.truthy(m, "model_url") { fail Quit { text: "ValueError: model ${printed(j, m, "id", "None")} (${printed(j, m, "name", "None")}) has no downloadable file" } }
     let name = if j.truthy(m, "storage_name") { j.text(m, "storage_name") } else { last_part(j.text(m, "model_url")) }
-    if name.is_empty() || name == "." || name == ".." || name.contains("/") { fail Quit { text: "ValueError: a model file can't be called ${presets.quoted(name)}" } }
+    if name.is_empty() || name == "." || name == ".." || name.contains("/") { fail Quit { text: "ValueError: a model file can't be called ${pyjson.quoted(name)}" } }
     let path = "${p.cache()}/$name"
     if std.sys.Fs.exists(path)? { return std.sys.Fs.read(path)? }
     std.sys.Fs.make_dir_all(p.cache())?
@@ -244,7 +244,7 @@ pub fn model_file(p: Places, j: presets.Json, m: u64) -> Vec<u8> needs { std.sys
 /// A temporary file's name in the pattern `sweep` clears.
 priv fn temp_name(folder: str, name: str) -> str needs { std.sys.Process } { "$folder/.$name.blood-tmp-${std.sys.Process.pid()}-0" }
 
-priv fn download(p: Places, j: presets.Json, m: u64, name: str, part: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, Quit } {
+priv fn download(p: Places, j: pyjson.Json, m: u64, name: str, part: str) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, Quit } {
     let a = send(Ask { url: "$API/storage/v1/object/public/models/$name", headers: [], into: part.clone(), patience: 60 })?
     if a.status >= 200 && a.status < 300 { return std.sys.Fs.read(part)? }
     if a.status != 400 && a.status != 401 && a.status != 403 { fail Quit { text: http_error(a.status) } }
@@ -259,7 +259,7 @@ priv fn download(p: Places, j: presets.Json, m: u64, name: str, part: str) -> Ve
         let b = send(Ask { url: url.clone(), headers: ["authorization: Bearer $token"], into: part.clone(), patience: 120 })?
         if b.status < 200 || b.status > 299 { fail Quit { text: http_error(b.status) } }
         if b.kind.lower() != "application/json" { return std.sys.Fs.read(part)? }
-        let r = presets.Json.new()
+        let r = pyjson.Json.new()
         let rec = read_json(mut r, std.sys.Fs.read_text(part)?)?
         let next = need(r, rec, "model_url")?
         url = r.cells[next].s.clone()
@@ -273,7 +273,7 @@ priv fn auth_path(p: Places) -> str needs { std.sys.Env } {
 }
 
 /// The saved sign-in, in `j`; an empty object when there's none to read.
-priv fn auth_state(mut j: presets.Json, p: Places) -> u64 needs { std.sys.Env, std.sys.Fs } {
+priv fn auth_state(mut j: pyjson.Json, p: Places) -> u64 needs { std.sys.Env, std.sys.Fs } {
     let text = std.sys.Fs.read_text(auth_path(p)) catch { _ => "{}" }
     j.parse(text) catch { std.json.Bad { .. } => j.obj() }
 }
@@ -281,8 +281,8 @@ priv fn auth_state(mut j: presets.Json, p: Places) -> u64 needs { std.sys.Env, s
 priv fn now(ahead: f64) -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1000000000.0 + ahead }
 
 /// Saves the tokens in a file only the owner can read.
-priv fn store_tokens(p: Places, client: str, t: presets.Json, tokens: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
-    let j = presets.Json.new()
+priv fn store_tokens(p: Places, client: str, t: pyjson.Json, tokens: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let j = pyjson.Json.new()
     let was = auth_state(mut j, p)
     let o = j.obj()
     j.set_str(o, "client_id", client)
@@ -300,7 +300,7 @@ priv fn store_tokens(p: Places, client: str, t: presets.Json, tokens: u64) needs
     let part = temp_name(folder, last_part(path))
     std.sys.Fs.remove(part) ?? ()
     // `write` makes a new file for its owner alone; `write_atomic` would let everyone read it
-    std.sys.Fs.write(part, std.bytes.of_str(j.dumps(o, presets.Style { indent: 1 })))?
+    std.sys.Fs.write(part, std.bytes.of_str(j.dumps(o, pyjson.Style { indent: 1 })))?
     std.sys.Fs.rename(part, path)?
 }
 
@@ -323,7 +323,7 @@ priv fn form(fields: Vec<(str, str)>) -> str {
 }
 
 /// A form sent to the sign-in service: the status, and the answer's place in `j`.
-priv fn form_post(mut j: presets.Json, path: str, fields: Vec<(str, str)>) -> (u64, u64) needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Quit } {
+priv fn form_post(mut j: pyjson.Json, path: str, fields: Vec<(str, str)>) -> (u64, u64) needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Quit } {
     let a = send(Ask { url: "$API_V1$path", post: .Some(form(fields)), headers: ["content-type: application/x-www-form-urlencoded", "accept: application/json"] })?
     if a.status >= 200 && a.status < 300 { return (a.status, read_json(mut j, a.body)?) }
     let v = j.parse(a.body) catch { std.json.Bad { .. } => {
@@ -336,12 +336,12 @@ priv fn form_post(mut j: presets.Json, path: str, fields: Vec<(str, str)>) -> (u
 
 /// A token that works, refreshed when it's about to end, or none when the owner isn't signed in.
 priv fn access_token(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Quit } {
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let st = auth_state(mut j, p)
     if !j.truthy(st, "access_token") { return .None }
     if j.number(st, "expires_at", .I(0)).f() - 60.0 > now(0.0) { return .Some(j.text(st, "access_token")) }
     if !j.truthy(st, "refresh_token") { return .None }
-    let t = presets.Json.new()
+    let t = pyjson.Json.new()
     let client = j.text(st, "client_id")
     let r = form_post(mut t, "/oauth/token", [("grant_type", "refresh_token"), ("refresh_token", j.text(st, "refresh_token")), ("client_id", client.clone())])?
     if r.0 != 200 || !t.has(r.1, "access_token") { return .None }
@@ -352,7 +352,7 @@ priv fn access_token(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs, 
 /// connect: signs this machine in. The owner types the code shown on TONE3000's page.
 pub fn connect(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Quit } {
     if args.len() != 1 { fail Quit { text: "usage: connect PUBLISHABLE_KEY (tone3000.com/settings, API Keys)" } }
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let r = form_post(mut j, "/oauth/device_authorization", [("client_id", args[0].clone())])?
     if r.0 != 200 || !j.has(r.1, "device_code") {
         let why = if j.truthy(r.1, "error_description") { j.text(r.1, "error_description") } else if j.truthy(r.1, "error") { j.text(r.1, "error") } else { "HTTP ${r.0}" }
@@ -364,7 +364,7 @@ pub fn connect(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.s
     say("Open ${j.text(r.1, "verification_uri")} and type ${j.text(r.1, "user_code")}")?
     while now(0.0) < ends {
         std.sys.Clock.sleep(std.time.Duration { ns: (wait * 1000000000.0).to_i64() })
-        let t = presets.Json.new()
+        let t = pyjson.Json.new()
         let a = form_post(mut t, "/oauth/token", [("grant_type", DEVICE_GRANT), ("device_code", code.clone()), ("client_id", args[0].clone())])?
         if a.0 == 200 && t.has(a.1, "access_token") {
             store_tokens(p, args[0], t, a.1)?
@@ -379,12 +379,12 @@ pub fn connect(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.s
 /// auth: is this machine signed in?
 pub fn auth(p: Places) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Quit } {
     if access_token(p)?.is_some() {
-        let j = presets.Json.new()
+        let j = pyjson.Json.new()
         let st = auth_state(mut j, p)
         let until = j.number(st, "expires_at", .I(0)).f().to_i64()
         return say("TONE3000: signed in (token valid until ${local_minute(until)?}); new captures download through the API")?
     }
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let st = auth_state(mut j, p)
     if !j.keys(st).is_empty() { return say("TONE3000: the sign-in expired: GuitarMood -> VIBE -> Connect TONE3000")? }
     say("TONE3000: not signed in: only cached captures can be used (`tone3000.py cached`). GuitarMood -> VIBE -> Connect TONE3000 enables downloads.")?
@@ -426,7 +426,7 @@ pub fn cli_search(args: Vec<str>) needs { std.sys.Env, std.sys.Stdio, std.sys.Pr
         if !a.starts_with("--") { words.push(a.clone()) }
     }
     let kind = arch ?? "2"
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     for h in j_kids(mut j, Search { words: std.text.join(words, " "), gear: gear ?? "", arch: if kind == "any" { "" } else { kind }, size: 25 })? {
         let v = Vec.filled<str>(0, "")
         for k in ["id", "gear", "platform", "a2_models_count", "irs_count", "downloads_count", "favorites_count", "title", "username"] { v.push(plain(j, need(j, h, k)?)) }
@@ -436,7 +436,7 @@ pub fn cli_search(args: Vec<str>) needs { std.sys.Env, std.sys.Stdio, std.sys.Pr
     }
 }
 
-priv fn j_kids(mut j: presets.Json, s: Search) -> Vec<u64> needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Quit } {
+priv fn j_kids(mut j: pyjson.Json, s: Search) -> Vec<u64> needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Quit } {
     let hits = search(mut j, s)?
     j.kids(hits)
 }
@@ -444,7 +444,7 @@ priv fn j_kids(mut j: presets.Json, s: Search) -> Vec<u64> needs { std.sys.Env, 
 /// models TONE...: what's in each tone.
 pub fn cli_models(args: Vec<str>) needs { std.sys.Env, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, Quit } {
     for id in args {
-        let j = presets.Json.new()
+        let j = pyjson.Json.new()
         let tones = rest(mut j, "tones?id=eq.$id&select=id,title,gear,platform,description", .None)?
         if j.kids(tones).is_empty() { fail Quit { text: "IndexError: list index out of range" } }
         let t = j.kids(tones)[0]
@@ -465,7 +465,7 @@ pub fn cli_cached(p: Places, words: Vec<str>) needs { std.sys.Fs, std.sys.Stdio 
     if std.sys.Fs.exists(p.cache())? { all = std.sys.Fs.list(p.cache())? }
     for e in all {
         if !e.name.starts_with("tone-") || !e.name.ends_with(".json") { continue }
-        let j = presets.Json.new()
+        let j = pyjson.Json.new()
         let text = std.sys.Fs.read_text("${p.cache()}/${e.name}")?
         let t = j.parse(text) catch { std.json.Bad { .. } => continue }
         for m in presets.chain_of(j, t, "models") {

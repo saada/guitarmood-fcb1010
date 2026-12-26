@@ -176,7 +176,7 @@ priv fn Worker.base(w: Worker, stem: str) -> Option<Vec<presets.CellEdit>> {
 // ---------------------------------------------------------------- the steps
 
 /// The next thing to do, none once `outcome` says what came of it. `scale` is `presets.echo_scale` over the reverbs an echo has.
-pub fn Worker.next(mut w: Worker, answer: Answer, scale: (presets.Json, u64, f64) -> Option<f64>) -> Option<Do> {
+pub fn Worker.next(mut w: Worker, answer: Answer, scale: (pyjson.Json, u64, f64) -> Option<f64>) -> Option<Do> {
     match w.at {
         .Idle => .None,
         .Plan => {
@@ -382,7 +382,7 @@ pub fn Worker.next(mut w: Worker, answer: Answer, scale: (presets.Json, u64, f64
     }
 }
 
-priv fn Worker.recover_step(mut w: Worker, answer: Answer, scale: (presets.Json, u64, f64) -> Option<f64>) -> Option<Do> {
+priv fn Worker.recover_step(mut w: Worker, answer: Answer, scale: (pyjson.Json, u64, f64) -> Option<f64>) -> Option<Do> {
     let .Text(got) = answer else {
         if answer is .Failed(_) { return w.unrecovered() }
         return .Some(.ReadMarker)
@@ -428,9 +428,9 @@ priv fn Worker.planned(mut w: Worker, c: Change) -> Option<Do> {
 }
 
 /// What this sheet makes: which presets, and what the playing one needs sent.
-priv fn Worker.prepare(mut w: Worker, text: str, scale: (presets.Json, u64, f64) -> Option<f64>) fails { Refused } {
+priv fn Worker.prepare(mut w: Worker, text: str, scale: (pyjson.Json, u64, f64) -> Option<f64>) fails { Refused } {
     let stem = w.stem()
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let sheet = sheet_of(w.files, text)
     let rigs = rigs_of(mut j, w.files, sheet, scale)?
     let .Some(rig) = presets.find_rig(j, rigs, stem) else { fail Refused { why: "no preset $stem" } }
@@ -537,7 +537,7 @@ priv fn Worker.listed(mut w: Worker) -> Option<Do> {
 }
 
 /// The faders. A sheet they can't be read from has none: a picture never fails a word.
-priv fn Worker.look(mut w: Worker, ship: Option<str>, scale: (presets.Json, u64, f64) -> Option<f64>) {
+priv fn Worker.look(mut w: Worker, ship: Option<str>, scale: (pyjson.Json, u64, f64) -> Option<f64>) {
     w.shape = shape(w.files, w.vocab, w.stem(), w.base(w.stem()), w.text, ship, scale) catch { Refused { .. } => [] }
 }
 
@@ -550,7 +550,7 @@ priv fn sheet_of(files: Vec<presets.RigFile>, text: str) -> presets.Sheet {
     presets.tone_sheet(text, [presets.stem_of(f.name) for f in files], "tone.csv")
 }
 
-priv fn rigs_of(mut j: presets.Json, files: Vec<presets.RigFile>, sheet: presets.Sheet, scale: (presets.Json, u64, f64) -> Option<f64>) -> Vec<u64> fails { Refused } {
+priv fn rigs_of(mut j: pyjson.Json, files: Vec<presets.RigFile>, sheet: presets.Sheet, scale: (pyjson.Json, u64, f64) -> Option<f64>) -> Vec<u64> fails { Refused } {
     presets.load_rigs(mut j, files, sheet, scale) catch {
         presets.ToneError { errors } => fail Refused { why: applogic.tone_screen.plain_error(std.text.join(errors, "\n")) },
         std.json.Bad { .. } => fail Refused { why: "a preset in rigs/ isn't JSON" },
@@ -558,8 +558,8 @@ priv fn rigs_of(mut j: presets.Json, files: Vec<presets.RigFile>, sheet: presets
 }
 
 /// Every column's value on this preset, as the sheet's text makes it.
-priv fn settings(files: Vec<presets.RigFile>, stem: str, text: str, scale: (presets.Json, u64, f64) -> Option<f64>) -> Vec<(str, Vec<Option<f64>>)> fails { Refused } {
-    let j = presets.Json.new()
+priv fn settings(files: Vec<presets.RigFile>, stem: str, text: str, scale: (pyjson.Json, u64, f64) -> Option<f64>) -> Vec<(str, Vec<Option<f64>>)> fails { Refused } {
+    let j = pyjson.Json.new()
     let rigs = rigs_of(mut j, files, sheet_of(files, text), scale)?
     for r in rigs {
         if presets.rig_stem(j, r) != .Some(stem.clone()) { continue }
@@ -571,7 +571,7 @@ priv fn settings(files: Vec<presets.RigFile>, stem: str, text: str, scale: (pres
     fail Refused { why: "no preset $stem" }
 }
 
-priv fn values(j: presets.Json, v: u64) -> Vec<Option<f64>> {
+priv fn values(j: pyjson.Json, v: u64) -> Vec<Option<f64>> {
     if j.is_num(v) { return [.Some(j.n(v).f())] }
     let kids = j.kids(v)
     if kids.is_empty() { return [.None] }
@@ -591,7 +591,7 @@ priv fn moved(was: Vec<(str, Vec<Option<f64>>)>, now: Vec<(str, Vec<Option<f64>>
     out
 }
 
-priv fn plan(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, word: str, text: str, scale: (presets.Json, u64, f64) -> Option<f64>) -> Change fails { Refused } {
+priv fn plan(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, word: str, text: str, scale: (pyjson.Json, u64, f64) -> Option<f64>) -> Change fails { Refused } {
     let t = presets.tune_cells(stem, word, 1, text, files, vocab, scale) catch {
         presets.TuneError { why } => fail Refused { why },
         presets.ToneError { errors } => fail Refused { why: applogic.tone_screen.plain_error(std.text.join(errors, "\n")) },
@@ -602,7 +602,7 @@ priv fn plan(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, word:
     changed(files, vocab.words[i].name, stem, t.key, t.cells, t.notes, text, scale)?
 }
 
-priv fn changed(files: Vec<presets.RigFile>, word: str, stem: str, key: str, cells: Vec<presets.CellEdit>, notes: Vec<str>, text: str, scale: (presets.Json, u64, f64) -> Option<f64>) -> Change fails { Refused } {
+priv fn changed(files: Vec<presets.RigFile>, word: str, stem: str, key: str, cells: Vec<presets.CellEdit>, notes: Vec<str>, text: str, scale: (pyjson.Json, u64, f64) -> Option<f64>) -> Change fails { Refused } {
     let new = presets.cells_text(text, key, cells) catch { presets.NoColumn { name } => fail Refused { why: "tone.csv has no column $name" } }
     let diff = moved(settings(files, stem, text, scale)?, settings(files, stem, new, scale)?)
     if diff.is_empty() && word != "reset" { fail Refused { why: "changes nothing on this sound" } }
@@ -625,7 +625,7 @@ priv fn word_cells(vocab: presets.Vocab, stem: str, text: str) -> Vec<presets.Ce
 }
 
 /// Every word cell back as committed, or none when it is already.
-priv fn reset(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, text: str, ship: str, scale: (presets.Json, u64, f64) -> Option<f64>) -> Option<Change> fails { Refused } {
+priv fn reset(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, text: str, ship: str, scale: (pyjson.Json, u64, f64) -> Option<f64>) -> Option<Change> fails { Refused } {
     let cells: Vec<presets.CellEdit> = []
     for c in word_cells(vocab, stem, ship) { if presets.cell_text(text, stem, c.col) != c.text { cells.push(c.clone()) } }
     if cells.is_empty() { return .None }
@@ -633,7 +633,7 @@ priv fn reset(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, text
 }
 
 /// One word on this preset: what it moves, or why it can't.
-priv fn word_here(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, i: u64, text: str, scale: (presets.Json, u64, f64) -> Option<f64>) -> applogic.tone_screen.Word {
+priv fn word_here(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, i: u64, text: str, scale: (pyjson.Json, u64, f64) -> Option<f64>) -> applogic.tone_screen.Word {
     let cols = presets.columns()
     let v = vocab.words[i].clone()
     let steps: Vec<str> = [applogic.tone_screen.say_step(cols[m.col].name, m.step) for m in v.moves]
@@ -654,7 +654,7 @@ priv fn word_here(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, 
 /// TONE's faders, left to right: into the amp, the tone low to high, the room, the gate and the level.
 const FADERS: [str; 12] = ["in_db", "eq_100", "eq_250", "eq_650", "eq_1k6", "eq_3k5", "eq_8k", "hicut_hz", "verb_db", "gate_hold", "gate_release", "out_db"]
 
-priv fn shape(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, base: Option<Vec<presets.CellEdit>>, text: str, ship: Option<str>, scale: (presets.Json, u64, f64) -> Option<f64>) -> Vec<applogic.tone_screen.Fader> fails { Refused } {
+priv fn shape(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, base: Option<Vec<presets.CellEdit>>, text: str, ship: Option<str>, scale: (pyjson.Json, u64, f64) -> Option<f64>) -> Vec<applogic.tone_screen.Fader> fails { Refused } {
     let now = settings(files, stem, text, scale)?
     let a = if base is .Some(b) { settings(files, stem, edited(text, stem, b)?, scale)? } else { now.clone() }
     let was: Vec<(str, Vec<Option<f64>>)> = []

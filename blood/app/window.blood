@@ -1,0 +1,217 @@
+/// `guitarmood window [option=value ...]`: the real window. The screens' state and what they ask for (screen.blood), the files and
+/// programs beside it (work.blood), and the rig's life (blood/runner), on one loop. Nothing here waits: every 20 ms at most it takes
+/// what has come, and it draws only when something changed.
+namespace app
+
+struct Options {
+    look: drawing.Skin = .Plain, w: f64 = 1200.0, h: f64 = 700.0, store: str = "", song: str = "", board: str = "", presets: str = "", still: bool = false
+    /// Say on stderr where the window is and what plays, for the checks.
+    log: bool = false
+    /// Made-up songs, passes, gear and a made-up doctor's look, for the screens that can't read the owner's yet.
+    made_up: bool = false
+    /// The rig's life. Off until the owner switches over.
+    rig: bool = false
+    repo: str = "", python: str = "python3", guard: str = "", stand_ins: str = "", layout: str = "", own: str = "", pedal: str = "", client: str = ""
+}
+
+const WINDOW_USAGE: str = "guitarmood window [look=plain|forge] [board=BOARD.json presets=PRESETS.json] [song=VIEW.json] [history=FOLDER] [made-up=1] [width=1200] [height=700] [still=1] [rig=1 repo=FOLDER python= guard= ...]"
+
+priv fn options(args: Vec<str>) -> Option<Options> {
+    let o = Options {}
+    for a in args {
+        let cut = a.split_once("=") ?? return .None
+        let x = cut.after.clone()
+        match cut.before {
+            "look" => { o.look = match x { "plain" => .Plain, "forge" => .Forge, _ => return .None } }
+            "width" => { o.w = std.num.parse_f64(x) ?? return .None }
+            "height" => { o.h = std.num.parse_f64(x) ?? return .None }
+            "history" => { o.store = x }
+            "song" => { o.song = x }
+            "board" => { o.board = x }
+            "presets" => { o.presets = x }
+            "still" => { o.still = x == "1" }
+            "log" => { o.log = x == "1" }
+            "made-up" => { o.made_up = x == "1" }
+            "rig" => { o.rig = x == "1" }
+            "repo" => { o.repo = x }
+            "python" => { o.python = x }
+            "guard" => { o.guard = x }
+            "stand-ins" => { o.stand_ins = x }
+            "layout" => { o.layout = x }
+            "own" => { o.own = x }
+            "pedal" => { o.pedal = x }
+            "client" => { o.client = x }
+            _ => return .None,
+        }
+    }
+    if o.rig && (o.repo == "" || o.guard == "") { return .None }
+    .Some(o)
+}
+
+@derive(std.Json)
+struct GuitarOf { guitar: pedal.Guitar }
+
+/// golden/applogic/view.json has both: the layout, and a guitar for each run.
+@derive(std.Json)
+struct BoardFile { board: applogic.rig.Board, runs: Vec<GuitarOf> }
+
+priv fn read_desk(o: Options) -> Desk needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let f = std.json.decode<BoardFile>(std.sys.Fs.read_text(o.board)?)?
+    let b = f.board.clone()
+    let j = pyjson.Json.new()
+    let list = j.parse(std.sys.Fs.read_text(o.presets)?)?
+    let roots = j.kids(list)
+    Desk { rig: applogic.rig.Rig.new(b, false), board: move b, rigs: move j, roots: move roots, guitar: f.runs[0].guitar.clone() }
+}
+
+/// The program's own tools: the router is this program again, and with `stand-ins` everything around it is made up.
+priv fn tools(o: Options, home: str, me: str) -> runner.Tools {
+    let t = runner.Tools.rigd(o.repo, home, o.python, o.guard, me, 128)
+    if o.stand_ins != "" {
+        t.presets = [o.python.clone(), o.stand_ins.clone(), "presets"]
+        t.session = [[o.python.clone(), o.stand_ins.clone(), "session"]]
+        t.host = ["rigd", "run", "config.json"]
+        t.state = "$home/state.json"
+        t.first_song = [["B0", "50", "40"]]
+    }
+    t.router = [me.clone(), "router", "run", "--hooks"]
+    if o.layout != "" { for x in ["--layout", o.layout.clone()] { t.router.push(x.clone()) } } else { for x in ["--repo", o.repo.clone(), "--python", o.python.clone()] { t.router.push(x.clone()) } }
+    if o.pedal != "" { for x in ["--pedal", o.pedal.clone()] { t.router.push(x.clone()) } }
+    if o.own != "" { t.own = o.own.clone() }
+    if o.client != "" { t.client = o.client.clone() }
+    t
+}
+
+struct App { s: Screen, asks: Vec<Work> = [] }
+
+priv fn App.news(mut a: App, n: runner.News) -> bool {
+    match n {
+        .Engine { engine, detail } => {
+            a.s.engine = engine.clone()
+            a.s.detail = detail.clone()
+        }
+        .Warning(w) => a.asks.push(a.s.say(w)),
+        .RouterState { up, .. } => { a.s.router_up = up }
+        .Router(line) => for w in a.s.router_said(line) { a.asks.push(w.clone()) },
+        .Bye => return true,
+        _ => {}
+    }
+    false
+}
+
+@inline
+priv fn show(o: Options, mut a: App, mut lanes: Lanes, answers: std.sync.Channel<Answer>, to_files: std.sync.Channel<Work>, to_lanes: std.sync.Channel<Work>, asks: std.sync.Channel<runner.Ask>, news: std.sync.Channel<runner.News>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, window.Libc } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    r.set_idle_wait_ms(20)
+    let spec = ui.app.WindowSpec { capacity: 4096, ..ui.app.WindowSpec.standard(o.w.to_f32(), o.h.to_f32()) }
+    let began = std.sys.Clock.now()
+    let ready = false
+    let told = false
+    let was = ""
+    for w in a.s.begin() { lanes.ask(w, to_files, to_lanes) }
+    while r.next(mut a,
+        { _a, mut sh => sh.window_with(ui.app.MAIN, "GuitarMood", spec); sh.on_close(.Quit) },
+        { _id, a, mut v => draw(a.s, mut v) },
+        { mut a, move m, mut _c => for w in on(mut a.s, move m) { a.asks.push(w.clone()) } }) {
+        let changed = false
+        if !ready {
+            ready = true
+            let c = a.s.theme().c
+            let lights = kit.Lights {}
+            let there = r.with_window(ui.app.MAIN) { mut sh =>
+                if !kit.fonts(mut sh) { a.s.toast = "JetBrainsMono Nerd Font isn't installed" }
+                lights = kit.Lights.new(mut sh, c)
+            }
+            if !there {
+                std.sys.Stdio.eprintln("the window couldn't be opened")
+                return 2
+            }
+            a.s.lights = lights
+            std.sys.Stdio.eprintln("window open after ${(std.sys.Clock.now() - began) / 1_000_000} ms")
+            changed = true
+        }
+        if r.window(ui.app.MAIN) is .Some(i) && i.w > 0.0 && (i.w.to_f64() != a.s.w || i.h.to_f64() != a.s.h) {
+            a.s.resize(i.w.to_f64(), i.h.to_f64())
+            changed = true
+        }
+        for w in std.mem.take(mut a.asks) { lanes.ask(w, to_files, to_lanes) }
+        while lanes.next(answers, 0) is .Some(x) {
+            for w in on(mut a.s, .Came { answer: x.clone() }) { lanes.ask(w, to_files, to_lanes) }
+            changed = true
+        }
+        if o.rig {
+            while news.try_recv() is .Ok(n) {
+                if a.news(n) { return 0 }
+                changed = true
+            }
+        }
+        if a.s.closing {
+            if !o.rig { return 0 }
+            if !told { let _ = asks.send(.Rig(.Close)) }
+            told = true
+        }
+        if o.log {
+            let playing = if a.s.board is .Some(b) && screens.pages.playing(b.snap) is .Some(c) { c.label.clone() } else { "" }
+            let now = "at ${a.s.place()} | bank ${if a.s.board is .Some(b) { b.snap.bank.number } else { 0 }} | plays $playing | rig ${a.s.engine} | pedal ${a.s.router_up} | says ${a.s.toast}"
+            if now != was { std.sys.Stdio.eprintln(now) }
+            was = now
+        }
+        if changed { r.invalidate_all() }
+    }
+    0
+}
+
+fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, window.Libc, ui.WindowHost, runner.System, std.sys.ProcSys } {
+    let .Some(o) = options(args) else {
+        std.sys.Stdio.eprintln(WINDOW_USAGE)
+        return 2
+    }
+    if o.store == "" { o.store = history.store() }
+    let facts = shell.nav.Facts { pedal: "play", pinned: o.song != "", roomy: o.w >= 1500.0 }
+    let s = Screen.new(o.look, o.w, o.h, o.store, o.song, facts)
+    s.still = o.still
+    if o.board != "" {
+        s.desk = try { Option<Desk>.Some(read_desk(o)?) } catch { _ => {
+            std.sys.Stdio.eprintln("the board can't be read: ${o.board}, ${o.presets}")
+            return 1
+        } }
+        s.look()
+    }
+    if o.made_up { s.made_up() }
+    let a = App { s: move s }
+    let code: u8 = 0
+    if o.rig {
+        let home = std.sys.Env.var("HOME") ?? ""
+        // the whole path: a program that is started gets it through another one, whose own /proc/self/exe isn't this
+        let me = std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood"
+        let bye = runner.beside(tools(o, home, me), shell.rig.Rig {}, { asks, news =>
+            let _ = asks.send(.Rig(.Start))
+            beside_lanes { mut l, answers, to_files, to_lanes => code = show(o, mut a, mut l, answers, to_files, to_lanes, asks, news) }
+        }) catch { std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            return 1
+        } }
+        let again: Vec<str> = ["/proc/self/exe", "window"]
+        for x in args { again.push(x.clone()) }
+        runner.finish(bye, again) catch { _ => return 1 }
+        return if code != 0 { code } else { bye.code }
+    }
+    let asks: std.sync.Channel<runner.Ask> = std.sync.Channel.unbounded()
+    defer asks.release()
+    let news: std.sync.Channel<runner.News> = std.sync.Channel.unbounded()
+    defer news.release()
+    beside_lanes { mut l, answers, to_files, to_lanes => code = show(o, mut a, mut l, answers, to_files, to_lanes, asks, news) }
+    code
+}
+
+/// Made-up content for the screens that can't read the owner's files yet. Nothing in it is anyone's.
+fn Screen.made_up(mut s: Screen) {
+    s.doctor = .Some(screens.pages.made_doctor())
+    s.progress = (try screens.pages.made_progress()).ok()
+    s.gig = .Some(screens.play.made_gig())
+    s.games = .Some(screens.play.made_games(.Hunt))
+    s.gear = .Some(screens.play.made_gear())
+    s.studio = .Some(screens.songs.made_studio(0))
+    s.notes = .Some(screens.songs.made_notes(true))
+}

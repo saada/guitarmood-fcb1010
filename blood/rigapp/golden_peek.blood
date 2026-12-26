@@ -28,7 +28,7 @@ struct Looks { runs: Vec<Vec<Look>> }
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, pedal.BadBands } {
     let args = std.os.args()
     let c = std.json.decode<Moments>(std.sys.Fs.read_text(args[0])?)?
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let list = j.parse(std.sys.Fs.read_text(args[1])?)?
     let roots = j.kids(list)
     let looks = std.json.decode<Looks>(std.sys.Fs.read_text(args[2])?)?

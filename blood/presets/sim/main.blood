@@ -48,7 +48,7 @@ pub fn cell(before: Option<f64>, after: f64, whole: bool) -> str {
     if d.abs() < (if whole { 5.0 } else { 0.05 }) { "$a (=)" } else { "${fixed(b, places)}→$a (${signed(d, places)})" }
 }
 
-priv fn table(j: presets.Json, rows: Vec<Row>) -> str {
+priv fn table(j: pyjson.Json, rows: Vec<Row>) -> str {
     let lines: Vec<Vec<str>> = []
     let head: Vec<str> = ["PC", "preset"]
     for c in COLUMNS.split(",") { head.push(c.split(" ")[0].clone()) }
@@ -92,7 +92,7 @@ priv fn table(j: presets.Json, rows: Vec<Row>) -> str {
     std.text.join(out, "\n")
 }
 
-priv fn volume_table(j: presets.Json, rows: Vec<Row>) -> str {
+priv fn volume_table(j: pyjson.Json, rows: Vec<Row>) -> str {
     let levels = VOLUMES.split(" ")
     let head: Vec<str> = []
     for l in levels { head.push(right("$l dB", 14)) }
@@ -184,7 +184,7 @@ priv struct Todo { rig: u64, place: u64, key: str }
 
 /// Renders a few sounds at once. Each host has its own files, and the results go to their places in order, so how many
 /// run at once changes no answer.
-priv fn render_group(mut j: presets.Json, mut results: Vec<u64>, group: Vec<Todo>, p: presets.cli.Places, studio: Studio, take: Take, wav: str, cache: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.BadPreset } {
+priv fn render_group(mut j: pyjson.Json, mut results: Vec<u64>, group: Vec<Todo>, p: presets.cli.Places, studio: Studio, take: Take, wav: str, cache: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.BadPreset } {
     let jobs: Vec<Job> = []
     let ready: Vec<Todo> = []
     let plays: Vec<std.sys.Command> = []
@@ -213,12 +213,12 @@ priv fn render_group(mut j: presets.Json, mut results: Vec<u64>, group: Vec<Todo
             }
             _ => ?
         }
-        if wrong.is_empty() { std.sys.Fs.write_atomic("$cache/results/${t.key}.json", std.bytes.of_str(j.dumps(res, presets.Style {})))? } else { res = failed(mut j, wrong) }
+        if wrong.is_empty() { std.sys.Fs.write_atomic("$cache/results/${t.key}.json", std.bytes.of_str(j.dumps(res, pyjson.Style {})))? } else { res = failed(mut j, wrong) }
         results[t.place] = res
     }
 }
 
-priv fn failed(mut j: presets.Json, why: str) -> u64 {
+priv fn failed(mut j: pyjson.Json, why: str) -> u64 {
     let o = j.obj()
     j.set_str(o, "error", why)
     o
@@ -239,7 +239,7 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
     // rigd isn't in a render, so TONE3000 plays the whole shift
     works.downshifts = false
 
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let files = presets.cli.rig_files(p)?
     let live = presets.cli.read_lines(p.csv())?
     let rigs: Vec<u64> = []
@@ -362,9 +362,9 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
     }
     for r in rows { if !j.has(r.after, "error") { j.set(last, r.name, r.after) } }
     std.sys.Fs.make_dir_all(cache)?
-    std.sys.Fs.write_atomic(last_path, std.bytes.of_str(j.dumps(last, presets.Style {})))?
+    std.sys.Fs.write_atomic(last_path, std.bytes.of_str(j.dumps(last, pyjson.Style {})))?
 
-    let what = if a.exact { "4.0-14.5 s of the whole DI" } else { "${presets.repr(length)} s clip at ${presets.repr(start)} s (+0.75 s pre-roll)" }
+    let what = if a.exact { "4.0-14.5 s of the whole DI" } else { "${pyjson.repr(length)} s clip at ${pyjson.repr(start)} s (+0.75 s pre-roll)" }
     let against = if a.before == "none" { "" } else if a.before == "last" { ", before = last run" } else { ", before = ${then.label}" }
     presets.cli.say("DI: ${heard.name}, $what; limiter -1.0 dBFS; bands in dB of 40 Hz-10 kHz energy$against")?
     presets.cli.say(table(j, rows))?
@@ -376,7 +376,7 @@ priv fn run(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, st
     if !a.csv.is_empty() { presets.cli.replace_text(a.csv, spreadsheet(j, rows, a.volume))? }
 }
 
-priv fn spreadsheet(j: presets.Json, rows: Vec<Row>, volume: bool) -> str {
+priv fn spreadsheet(j: pyjson.Json, rows: Vec<Row>, volume: bool) -> str {
     let keys = "lufs,peak_dbfs,left_lufs,right_lufs,crest_db,centroid_hz,low,lowmid,mid,presence,air,t_build,t_load,t_render,t_total"
     let out = "pc,preset,$keys"
     if volume {

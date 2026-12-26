@@ -8,7 +8,7 @@ pub struct Switch { pub sw: u64, pub kind: str, pub key: str, pub label: str, pu
 
 pub struct Bank { pub number: u64, pub title: str, pub name: str, pub tagline: str, pub switches: Vec<Switch> }
 
-pub struct Board { pub layout: pedal.Board, pub rigs: Vec<pedal.Json>, pub banks: Vec<Bank> }
+pub struct Board { pub layout: pedal.Board, pub rigs: Vec<pyjson.Json>, pub banks: Vec<Bank> }
 
 /// A label's first clause, at most `limit` characters, an em dash's space and all.
 priv fn short(text: str, limit: u64) -> str { applogic.text.short(text, limit) }
@@ -71,7 +71,7 @@ pub fn song_detail(name: str, reference: str) -> str {
 }
 
 /// The key in a song's harmony note: "E natural minor (Rime ...)" gives "E minor". Else its harmony scale.
-pub fn key_name(song: pedal.Json) -> str {
+pub fn key_name(song: pyjson.Json) -> str {
     let note = song.at("harmony_scale_note").as_text()
     if !note.is_empty() && note.byte(0).to_u32() >= 'A' && (note.byte(0) & 223) <= 'G' && (note.byte(0) & 223) >= 'A' {
         let at = if note.len() > 1 && (note.byte(1) == '#' || note.byte(1) == 'b' || note.byte(1) == 'B') { 2u64 } else { 1u64 }
@@ -89,7 +89,7 @@ priv fn toggle_key(cc: u8) -> str {
     match cc { 20 => "wah", 21 => "octaver", 25 => "harmony", 92 => "vibe", 22 => "boost", 23 => "drive", 26 => "lead", 24 => "delay", 31 => "mod", 28 => "tuner", _ => "echo" }
 }
 
-priv fn toggle(sw: u64, cc: u8, song: pedal.Json) -> Switch {
+priv fn toggle(sw: u64, cc: u8, song: pyjson.Json) -> Switch {
     let key = toggle_key(cc)
     let (label, detail) = match key {
         "wah" => ("Wah", "EXP A sweeps it"),
@@ -108,13 +108,13 @@ priv fn toggle(sw: u64, cc: u8, song: pedal.Json) -> Switch {
     Switch { sw, kind: "toggle", key, label: label.clone(), detail: says }
 }
 
-pub fn Board.rig(b: Board, pc: u64) -> pedal.Json {
+pub fn Board.rig(b: Board, pc: u64) -> pyjson.Json {
     for r in b.rigs { if r.at("pc").as_f64() == pc.to_f64() { return r.clone() } }
-    .Null
+    pyjson.Json.of_null()
 }
 
 /// `titles` are the banks' names in the layout, `names` bank_names.json.
-pub fn Board.new(move layout: pedal.Board, move rigs: Vec<pedal.Json>, titles: Vec<str>, names: pedal.Json) -> Board {
+pub fn Board.new(move layout: pedal.Board, move rigs: Vec<pyjson.Json>, titles: Vec<str>, names: pyjson.Json) -> Board {
     let b = Board { layout: move layout, rigs: move rigs, banks: [] }
     for n in b.layout.banks_in_use() {
         let scenes: Option<pedal.SceneBank> = .None
@@ -127,7 +127,7 @@ pub fn Board.new(move layout: pedal.Board, move rigs: Vec<pedal.Json>, titles: V
         let title = if n < titles.len() { titles[n].clone() } else { "Songs $n" }
         let songs: Vec<pedal.Song> = [s.clone() for s in b.layout.songs if s.bank == n]
         let switches: Vec<Switch> = []
-        let song: pedal.Json = .Null
+        let song = pyjson.Json.of_null()
         for sw in 1..=5u64 {
             let s = Switch { sw, kind: "empty", key: "", label: "—", detail: "" }
             for x in songs {
@@ -141,7 +141,7 @@ pub fn Board.new(move layout: pedal.Board, move rigs: Vec<pedal.Json>, titles: V
         let shown = names.at(title)
         let tagline = shown.at("tagline").as_text()
         if tagline.is_empty() { tagline = std.text.join([s.name.clone() for s in songs], " · ") }
-        b.banks.push(Bank { number: n, title: title.clone(), name: if shown.has("name") { shown.at("name").as_text() } else { title }, tagline, switches })
+        b.banks.push(Bank { number: n, title: title.clone(), name: if shown.holds("name") { shown.at("name").as_text() } else { title }, tagline, switches })
     }
     b
 }
@@ -163,8 +163,8 @@ pub fn Board.switches(b: Board, bank: u64, pc: u64, boost: bool) -> Vec<Switch> 
     let song = rig.at("song")
     // The harmony plays in one key on every song of the bank, so SW7 names it on each.
     for x in b.layout.songs { if song.is_null() && x.bank == bank { song = b.rig(x.pc.to_u64()).at("song") } }
-    let j = presets.Json.new()
-    let fx = j.parse(rig.at("fx").dumps(0))?
+    let j = pyjson.Json.new()
+    let fx = j.parse(rig.at("fx").to_text(0))?
     let has = rig.at("fx").is_set()
     let scenes = presets.scenes(mut j, if has { fx } else { j.obj() })
     let plain = b.layout.toggles(bank)
@@ -176,14 +176,14 @@ pub fn Board.switches(b: Board, bank: u64, pc: u64, boost: bool) -> Vec<Switch> 
         if has {
             let section = rig.at("fx")
             match s.key {
-                "mod" => if section.has("mod") {
+                "mod" => if section.holds("mod") {
                     if !own { s.label = mod_name(j.text(scenes.rhythm, "mod.mode")) }
-                    s.detail = "${presets.general(j.number(scenes.rhythm, "mod.rate_hz", .I(0)).f())} Hz"
+                    s.detail = "${pyjson.general(j.number(scenes.rhythm, "mod.rate_hz", .I(0)).f())} Hz"
                 } else { s.detail = "not on this record" },
-                "delay" => s.detail = if section.has("delay") { "${presets.general(presets.times_ms(j, scenes.rhythm)[0])} ms" } else { "not on this record" },
+                "delay" => s.detail = if section.holds("delay") { "${pyjson.general(presets.times_ms(j, scenes.rhythm)[0])} ms" } else { "not on this record" },
                 "lead" => {
                     let db = j.number(scenes.lead, "level.db", .I(0)).f()
-                    s.detail = "${if db < 0.0 { "" } else { "+" }}${presets.general(db)} dB${if boost { " · its pedal" } else { "" }}${if j.truthy(scenes.lead, "delay.on") { " · delay" } else { "" }}"
+                    s.detail = "${if db < 0.0 { "" } else { "+" }}${pyjson.general(db)} dB${if boost { " · its pedal" } else { "" }}${if j.truthy(scenes.lead, "delay.on") { " · delay" } else { "" }}"
                 },
                 _ => {},
             }
@@ -200,7 +200,7 @@ pub fn Board.block(b: Board, pc: u64, drive: bool) -> (Option<bool>, str) {
     let left = rig.at("left").items()
     let i: u64 = if drive { 1 } else { 0 }
     if i >= left.len() || left[i].at("type").is_text("insert") { return (.None, "empty slot") }
-    (.Some(!left[i].has("enabled") || left[i].at("enabled").is_set()), short(left[i].at("label").as_text(), 40))
+    (.Some(!left[i].holds("enabled") || left[i].at("enabled").is_set()), short(left[i].at("label").as_text(), 40))
 }
 
 // ---------------------------------------------------------------- banks that play one song's scenes
@@ -219,7 +219,7 @@ priv fn bare(s: str) -> str {
 }
 
 /// A scene bank, its presets by what they play: the bottom row is one song's scenes.
-priv fn Board.scene_bank(b: Board, s: pedal.SceneBank, titles: Vec<str>, names: pedal.Json) -> Bank {
+priv fn Board.scene_bank(b: Board, s: pedal.SceneBank, titles: Vec<str>, names: pyjson.Json) -> Bank {
     let song = b.rig(s.heavy.pc.to_u64()).at("song")
     let title = short(s.heavy.name, 48)
     if s.bank < titles.len() { title = titles[s.bank].clone() }
@@ -242,7 +242,7 @@ priv fn Board.scene_bank(b: Board, s: pedal.SceneBank, titles: Vec<str>, names: 
     }
     let tagline = names.at(title).at("tagline").as_text()
     if tagline.is_empty() { tagline = bare("Brave New World tone · ${song.at("reference").as_text()}") }
-    Bank { number: s.bank, title: title.clone(), name: if names.at(title).has("name") { names.at(title).at("name").as_text() } else { title }, tagline, switches }
+    Bank { number: s.bank, title: title.clone(), name: if names.at(title).holds("name") { names.at(title).at("name").as_text() } else { title }, tagline, switches }
 }
 
 /// What a press of that switch reaches the rig as while song `pc` plays. `rows` is the router's layout. Empty for a switch
@@ -295,7 +295,7 @@ pub fn Board.index(b: Board, records: Vec<Record>, recipes: Vec<pedal.Recipe>) -
     for bank in b.banks {
         for s in bank.switches {
             if s.kind != "song" && s.kind != "scene" { continue }
-            let rig: pedal.Json = .Null
+            let rig = pyjson.Json.of_null()
             if s.kind == "song" { rig = b.rig(std.num.parse_u64(s.key) ?? 1000) }
             for x in b.layout.scenes { if s.kind == "scene" && x.bank == bank.number { rig = b.rig((match s.key { "clean" => x.clean.pc, "acoustic" => x.acoustic.pc, _ => x.heavy.pc }).to_u64()) } }
             let preset = rig.at("name").as_text()

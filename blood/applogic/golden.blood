@@ -627,7 +627,7 @@ priv fn numbers(ms: Vec<presets.Midi>) -> Vec<Vec<i64>> {
 }
 
 priv fn check_view(mut r: Report, cases: ViewCases, text: str) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, pedal.BadBands } {
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let list = j.parse(text)?
     let roots = j.kids(list)
     let size = j.cells.len()

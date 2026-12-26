@@ -3,7 +3,7 @@ namespace rigapp.peek
 
 /// The board while `bank` is looked at: that bank's switches and names with nothing lit as playing, and what plays, its
 /// sound and its pedalboard as they are. None when it's the bank that plays, or no bank.
-pub fn peek(r: applogic.rig.Rig, bank: u64, b: applogic.rig.Board, mut rigs: presets.Json, roots: Vec<u64>, d: applogic.rig.Desk) -> Option<applogic.rig.Snapshot> fails { pedal.BadBands } {
+pub fn peek(r: applogic.rig.Rig, bank: u64, b: applogic.rig.Board, mut rigs: pyjson.Json, roots: Vec<u64>, d: applogic.rig.Desk) -> Option<applogic.rig.Snapshot> fails { pedal.BadBands } {
     if bank == r.bank || !b.banks.any({ x => x.number == bank }) { return .None }
     let live = r.snapshot(b, mut rigs, roots, d)?
     let looking = r.clone()

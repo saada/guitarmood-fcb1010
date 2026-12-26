@@ -110,7 +110,7 @@ struct Take { reports: Vec<str>, kept: u64 = 0, error: str = "", stops: u64 = 0 
 fn Take.did(mut t: Take, dos: Vec<rigapp.record.Do>) {
     for d in dos {
         match d {
-            .Report(j) => t.reports.push(j.dumps(0)),
+            .Report(j) => t.reports.push(j.to_text(0)),
             .Analyse(x) => { t.kept = x.len() },
             .Failed(why) => { t.error = why.clone() },
             .StopRecorder => { t.stops += 1 },

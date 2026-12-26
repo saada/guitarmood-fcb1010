@@ -60,7 +60,7 @@ struct Golden {
     downs: Vec<DownCase>
 }
 
-priv fn json_of(v: std.json.Value) -> pedal.Json fails { std.json.Bad } { pedal.Json.parse(std.json.encode(v))? }
+priv fn json_of(v: std.json.Value) -> pyjson.Json fails { std.json.Bad } { pyjson.Json.read(std.json.encode(v))? }
 
 priv fn base64(b: [u8]) -> str {
     let out = Vec.filled<u8>(std.enc.base64_encoded_len(b.len(), .Standard), 0)
@@ -122,7 +122,7 @@ priv fn run_state(c: StateCase, k: u64, mut t: pedal.golden.Tally, mut same_stre
     if packed == c.packed { same_stream += 1 }
 }
 
-priv fn labels(slots: Vec<pedal.Json>) -> Vec<str> { [s.at("label").as_text() for s in slots] }
+priv fn labels(slots: Vec<pyjson.Json>) -> Vec<str> { [s.at("label").as_text() for s in slots] }
 
 priv fn run_chain(c: ChainCase, i: u64, mut t: pedal.golden.Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let root = pedal.xml("session")

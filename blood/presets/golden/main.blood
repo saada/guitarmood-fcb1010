@@ -22,9 +22,9 @@ priv fn clip(a: str, b: str) -> str {
     "at $i: ${a[from..to]}"
 }
 
-priv fn t3kb(j: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn t3kb(j: pyjson.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
     for c in j.kids(j.get(root, "trees") ?? 0) {
-        let want = j.dumps(j.get(c, "tree") ?? 0, presets.Style {})
+        let want = j.dumps(j.get(c, "tree") ?? 0, pyjson.Style {})
         for name in ["t3kb", "preset"] {
             let hex = j.text(c, name)
             let got = try { tree_text(presets.load_t3kb(unhex(hex))?) } catch { presets.BadPreset { at, why } => "refused at $at: $why" }
@@ -48,7 +48,7 @@ priv fn t3kb(j: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } f
     for c in members(j, root, "odd") {
         let p = j.kids(c)
         let got = try { tree_text(presets.load_t3kb(unhex(j.cells[p[0]].s))?) } catch { presets.BadPreset { at, why } => "refused at $at: $why" }
-        check(mut t, got, j.dumps(p[1], presets.Style {}), "negative counts")?
+        check(mut t, got, j.dumps(p[1], pyjson.Style {}), "negative counts")?
     }
     for c in members(j, root, "base64") {
         let p = j.kids(c)
@@ -68,12 +68,12 @@ priv fn t3kb(j: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } f
         let r = j.kids(row)
         let x = std.f64.from_bits(bits(unhex(j.cells[r[1]].s)))
         let name = j.cells[r[2]].s
-        check(mut t, presets.repr(x), name, "repr")?
-        check(mut t, presets.general(x), j.cells[r[3]].s, "general $name")?
+        check(mut t, pyjson.repr(x), name, "repr")?
+        check(mut t, pyjson.general(x), j.cells[r[3]].s, "general $name")?
         check(mut t, presets.format_number(.F(x)), j.cells[r[10]].s, "format_number $name")?
         let places: Vec<u64> = [0, 1, 2, 3, 4, 6]
         for k in 0..places.len() {
-            check(mut t, presets.repr(presets.round_to(x, places[k])), j.cells[r[4 + k]].s, "round $name to ${places[k]}")?
+            check(mut t, pyjson.repr(pyjson.round_to(x, places[k])), j.cells[r[4 + k]].s, "round $name to ${places[k]}")?
         }
     }
 }
@@ -104,12 +104,12 @@ pub fn hex_of(b: Vec<u8>) -> str {
 
 /// A tree as the golden file writes it: [type, [[name, value type, value]], [children]].
 pub fn tree_text(n: presets.Node) -> str {
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let v = tree_json(mut j, n)
-    j.dumps(v, presets.Style {})
+    j.dumps(v, pyjson.Style {})
 }
 
-priv fn tree_json(mut j: presets.Json, n: presets.Node) -> u64 {
+priv fn tree_json(mut j: pyjson.Json, n: presets.Node) -> u64 {
     let props: Vec<u64> = []
     for p in n.props {
         let name = j.str(p.name)
@@ -134,7 +134,7 @@ priv fn tree_json(mut j: presets.Json, n: presets.Node) -> u64 {
     j.list([kind, p, k])
 }
 
-priv fn node_of(j: presets.Json, v: u64) -> presets.Node {
+priv fn node_of(j: pyjson.Json, v: u64) -> presets.Node {
     let at = j.kids(v)
     let n = presets.Node.new(j.cells[at[0]].s)
     for p in j.kids(at[1]) {
@@ -150,15 +150,15 @@ priv fn node_of(j: presets.Json, v: u64) -> presets.Node {
     n
 }
 
-priv fn no_echo(_j: presets.Json, _b: u64, _level: f64) -> Option<f64> { .None }
+priv fn no_echo(_j: pyjson.Json, _b: u64, _level: f64) -> Option<f64> { .None }
 
-priv fn members(g: presets.Json, c: u64, key: str) -> Vec<u64> {
+priv fn members(g: pyjson.Json, c: u64, key: str) -> Vec<u64> {
     let .Some(v) = g.get(c, key) else { return [] }
     g.kids(v)
 }
 
 /// One value's text, or its CRC when the golden file holds only that.
-priv fn same(mut t: Tally, got: str, j: presets.Json, v: u64, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn same(mut t: Tally, got: str, j: pyjson.Json, v: u64, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     if j.is_str(v) { check(mut t, got, j.cells[v].s, what) ? }
     else { check(mut t, "crc ${std.hash.crc32(std.bytes.of_str(got))}", "crc ${j.cells[v].i}", what)? }
 }
@@ -174,7 +174,7 @@ priv fn layout_text(b: presets.Board) -> str {
 }
 
 /// The pedal's layout, and the delay switch's controller.
-priv fn board_of(g: presets.Json, root: u64) -> (presets.Board, i64) {
+priv fn board_of(g: pyjson.Json, root: u64) -> (presets.Board, i64) {
     let out = presets.Board { banks: [], songs: [] }
     let .Some(b) = g.get(root, "board") else { return (out, 0) }
     for r in members(g, b, "banks") {
@@ -190,7 +190,7 @@ priv fn board_of(g: presets.Json, root: u64) -> (presets.Board, i64) {
     (out, g.number(b, "delay_cc", .I(0)).f().to_i64())
 }
 
-priv fn files_of(g: presets.Json, set: u64) -> Vec<presets.RigFile> {
+priv fn files_of(g: pyjson.Json, set: u64) -> Vec<presets.RigFile> {
     let out: Vec<presets.RigFile> = []
     for f in g.kids(set) { out.push(presets.RigFile { name: g.text(f, "name"), text: g.text(f, "text") }) }
     out
@@ -203,10 +203,10 @@ priv fn tuned(target: str, word: str, times: i64, csv: str, files: Vec<presets.R
     try {
         let u = presets.tune_cells(target, word, times, csv, files, vocab, no_echo)?
         after = presets.tuned_text(csv, u)
-        let o = presets.Json.new()
+        let o = pyjson.Json.new()
         let cells = o.obj()
         for e in u.cells { o.set_str(cells, e.col, e.text) }
-        said = "${u.key} ${o.dumps(cells, presets.Style {})} ${std.text.join(u.names, "|")} ${std.text.join(u.notes, "|")}"
+        said = "${u.key} ${o.dumps(cells, pyjson.Style {})} ${std.text.join(u.names, "|")} ${std.text.join(u.notes, "|")}"
     } catch {
         presets.TuneError { why } => return why.clone(),
         presets.ToneError { errors } => return std.text.join(errors, "\n"),
@@ -215,7 +215,7 @@ priv fn tuned(target: str, word: str, times: i64, csv: str, files: Vec<presets.R
     }
     let stems: Vec<str> = []
     for f in files { stems.push(presets.stem_of(f.name)) }
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     try { let _ = presets.load_rigs(mut j, files, presets.tone_sheet(after, stems, "tone.csv"), no_echo)? } catch {
         presets.ToneError { errors } => return "tune left tone.csv unchanged:\n${std.text.join(errors, "\n")}",
         std.json.Bad { .. } => return "bad json",
@@ -223,7 +223,7 @@ priv fn tuned(target: str, word: str, times: i64, csv: str, files: Vec<presets.R
     "$said ${std.hash.crc32(std.bytes.of_str(after))}"
 }
 
-priv fn tunes(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn tunes(g: pyjson.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let vocab = presets.read_vocab(g.text(root, "vocab_csv"), "vocab.csv")
     let sets = members(g, root, "file_sets")
     for c in members(g, root, "tunes") {
@@ -231,7 +231,7 @@ priv fn tunes(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } 
         let files = files_of(g, sets[g.number(c, "files", .I(0)).f().to_u64()])
         let got = tuned(g.text(c, "target"), g.text(c, "word"), g.number(c, "times", .I(1)).f().to_i64(), csv, files, vocab)
         let want = if g.has(c, "refused") { g.text(c, "refused") } else {
-            "${g.text(c, "key")} ${g.dumps(g.get(c, "cells") ?? 0, presets.Style {})} ${lines_of(g, g.get(c, "names") ?? 0).replace("\n", "|")} ${lines_of(g, g.get(c, "notes") ?? 0).replace("\n", "|")} ${g.number(c, "after", .I(0)).f().to_u64()}"
+            "${g.text(c, "key")} ${g.dumps(g.get(c, "cells") ?? 0, pyjson.Style {})} ${lines_of(g, g.get(c, "names") ?? 0).replace("\n", "|")} ${lines_of(g, g.get(c, "notes") ?? 0).replace("\n", "|")} ${g.number(c, "after", .I(0)).f().to_u64()}"
         }
         check(mut t, got, want, "tune ${g.text(c, "target")} ${g.text(c, "word")}")?
     }
@@ -239,7 +239,7 @@ priv fn tunes(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } 
     for c in members(g, root, "vocabs") {
         let p = g.kids(c)
         let v = presets.read_vocab(g.cells[p[0]].s, "vocab.csv")
-        let o = presets.Json.new()
+        let o = pyjson.Json.new()
         let words: Vec<u64> = []
         for w in v.words {
             let moves: Vec<u64> = []
@@ -254,11 +254,11 @@ priv fn tunes(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } 
             words.push(o.list([a, b, d]))
         }
         let all = o.list(words)
-        check(mut t, "${o.dumps(all, presets.Style {})} ${std.text.join(v.errors, "\n")}", "${g.dumps(p[1], presets.Style {})} ${lines_of(g, p[2])}", "vocabulary")?
+        check(mut t, "${o.dumps(all, pyjson.Style {})} ${std.text.join(v.errors, "\n")}", "${g.dumps(p[1], pyjson.Style {})} ${lines_of(g, p[2])}", "vocabulary")?
     }
 }
 
-priv fn checks(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn checks(g: pyjson.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let n: u64 = 0
     for c in members(g, root, "rigs") {
         n += 1
@@ -277,7 +277,7 @@ priv fn checks(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
     }
 }
 
-priv fn sheets(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+priv fn sheets(g: pyjson.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
     let sets = g.kids(g.get(root, "file_sets") ?? 0)
     for c in g.kids(g.get(root, "sheets") ?? 0) {
         let what = g.text(c, "name")
@@ -297,7 +297,7 @@ priv fn sheets(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
         }
         if g.get(c, "edited") is .Some(want) { same(mut t, csv, g, want, "$what: csv")? }
         let sheet = presets.tone_sheet(csv, stems, "tone.csv")
-        let j = presets.Json.new()
+        let j = pyjson.Json.new()
         let rigs: Vec<u64> = []
         let failed = ""
         try { rigs = presets.load_rigs(mut j, files, sheet, no_echo)? } catch {
@@ -314,17 +314,17 @@ priv fn sheets(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
             let w = g.kids(want[i])
             let r = rigs[i]
             let name = "$what: ${j.text(r, "name")}"
-            same(mut t, j.dumps(r, presets.Style {}), g, w[0], "$name resolved")?
+            same(mut t, j.dumps(r, pyjson.Style {}), g, w[0], "$name resolved")?
             let settings = presets.tone_settings(mut j, r)
-            same(mut t, j.dumps(settings, presets.Style {}), g, w[1], "$name settings")?
+            same(mut t, j.dumps(settings, pyjson.Style {}), g, w[1], "$name settings")?
             let params = presets.preset_params(mut j, r)
-            same(mut t, j.dumps(params, presets.Style {}), g, w[2], "$name params")?
+            same(mut t, j.dumps(params, pyjson.Style {}), g, w[2], "$name params")?
             let a = presets.file_pitch(j, params, false)
             let b = presets.file_pitch(j, params, true)
-            check(mut t, "${presets.repr(a.enabled)} ${presets.repr(a.semitones)} ${presets.repr(b.enabled)} ${presets.repr(b.semitones)}", g.cells[w[3]].s, "$name pitch")?
+            check(mut t, "${pyjson.repr(a.enabled)} ${pyjson.repr(a.semitones)} ${pyjson.repr(b.enabled)} ${pyjson.repr(b.semitones)}", g.cells[w[3]].s, "$name pitch")?
             let knobs = j.obj()
             for k in presets.knob_list() { if presets.knob_value(mut j, r, k.name) is .Some(v) { j.set_num(knobs, k.name, .F(v)) } }
-            same(mut t, j.dumps(knobs, presets.Style {}), g, w[4], "$name knobs")?
+            same(mut t, j.dumps(knobs, pyjson.Style {}), g, w[4], "$name knobs")?
         }
         let board = board_of(g, root)
         check(mut t, "${layout_text(presets.layout_board())} ${presets.DELAY_CC}", "${layout_text(board.0)} ${board.1}", "the layout built in")?
@@ -332,7 +332,7 @@ priv fn sheets(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
         let wp = members(g, c, "pedal")
         for i in 0..std.num.min(wp.len(), pedal.len()) {
             let p = pedal[i].clone()
-            let o = presets.Json.new()
+            let o = pyjson.Json.new()
             let row: Vec<u64> = [o.num(.I(p.pc))]
             let both: Vec<u64> = []
             for l in p.scenes {
@@ -346,7 +346,7 @@ priv fn sheets(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
             if p.legacy is .Some(l) { for x in [l.lead, l.delay, l.modulation] { old.push(o.num(.I(x))) } }
             row.push(o.list(old))
             let all = o.list(row)
-            check(mut t, o.dumps(all, presets.Style {}), g.dumps(wp[i], presets.Style {}), "$what: pedal")?
+            check(mut t, o.dumps(all, pyjson.Style {}), g.dumps(wp[i], pyjson.Style {}), "$what: pedal")?
         }
         for q in members(g, c, "reach") {
             let p = g.kids(q)
@@ -360,7 +360,7 @@ priv fn sheets(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
                 let cell = try { presets.cell_for(mut j, f, knob, g.n(p[2]).f(), sheet, no_echo)? } catch { _ => .None }
                 check(mut t, match cell { .Some(n) => "${n.repr()} ${presets.knob_text(n)}", .None => "none" }, g.cells[p[3]].s, "$what: ${f.name} $knob to ${g.n(p[2]).f()}")?
                 let d = try { presets.knob_default(mut j, f, knob, sheet, g.text(root, "tone_csv"), no_echo)? } catch { _ => .None }
-                check(mut t, match d { .Some(x) => presets.repr(x), .None => "None" }, g.cells[p[4]].s, "$what: ${f.name} $knob default")?
+                check(mut t, match d { .Some(x) => pyjson.repr(x), .None => "None" }, g.cells[p[4]].s, "$what: ${f.name} $knob default")?
             }
         }
     }
@@ -372,13 +372,13 @@ priv fn midi(events: Vec<presets.Midi>) -> str {
     std.text.join(out, " ")
 }
 
-priv fn lines_of(g: presets.Json, v: u64) -> str {
+priv fn lines_of(g: pyjson.Json, v: u64) -> str {
     let out: Vec<str> = []
     for x in g.kids(v) { out.push(g.cells[x].s.clone()) }
     std.text.join(out, "\n")
 }
 
-priv fn effects(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn effects(g: pyjson.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let table = presets.fx_params()
     let want = members(g, root, "params")
     check(mut t, "${table.len()} parameters", "${want.len()} parameters", "table")?
@@ -386,7 +386,7 @@ priv fn effects(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio 
         let p = table[i]
         let kind = match p.kind { .Lin => "lin", .Log => "log", .Switch => "switch", .Choice => "choice", .Ir => "ir" }
         let w = g.kids(want[i])
-        let got = "${p.name} ${p.cc} $kind ${presets.repr(p.min)} ${presets.repr(p.max)} ${presets.repr(p.default)} ${std.text.join(p.names, ",")}"
+        let got = "${p.name} ${p.cc} $kind ${pyjson.repr(p.min)} ${pyjson.repr(p.max)} ${pyjson.repr(p.default)} ${std.text.join(p.names, ",")}"
         check(mut t, got, "${g.cells[w[0]].s} ${g.cells[w[1]].i} ${g.cells[w[2]].s} ${g.n(w[3]).repr()} ${g.n(w[4]).repr()} ${g.n(w[5]).repr()} ${g.cells[w[6]].s}", "parameter")?
     }
     let n: u64 = 0
@@ -395,8 +395,8 @@ priv fn effects(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio 
         let j = g.clone()
         let fx = j.get(c, "fx") ?? 0
         let both = presets.scenes(mut j, fx)
-        same(mut t, j.dumps(both.rhythm, presets.Style {}), g, g.get(c, "rhythm") ?? 0, "fx $n rhythm")?
-        same(mut t, j.dumps(both.lead, presets.Style {}), g, g.get(c, "lead") ?? 0, "fx $n lead")?
+        same(mut t, j.dumps(both.rhythm, pyjson.Style {}), g, g.get(c, "rhythm") ?? 0, "fx $n rhythm")?
+        same(mut t, j.dumps(both.lead, pyjson.Style {}), g, g.get(c, "lead") ?? 0, "fx $n lead")?
         let words = members(g, c, "words")
         check(mut t, presets.describe(j, both.rhythm), g.cells[words[0]].s, "fx $n in words")?
         check(mut t, presets.describe(j, both.lead), g.cells[words[1]].s, "fx $n lead in words")?
@@ -421,7 +421,7 @@ priv fn effects(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio 
     for w in members(g, root, "wrong") {
         let j = g.clone()
         let p = g.kids(w)
-        check(mut t, std.text.join(presets.validate_fx(mut j, p[0]), "\n"), lines_of(g, p[1]), "mistakes in ${g.dumps(p[0], presets.Style {})}")?
+        check(mut t, std.text.join(presets.validate_fx(mut j, p[0]), "\n"), lines_of(g, p[1]), "mistakes in ${g.dumps(p[0], pyjson.Style {})}")?
     }
 }
 
@@ -432,7 +432,7 @@ priv fn sum_text(x: Vec<f64>) -> str {
     "${x.len()} ${std.hash.crc32(b)}"
 }
 
-priv fn builds(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+priv fn builds(g: pyjson.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
     let catalog: Vec<presets.Capture> = []
     for c in members(g, root, "captures") {
         catalog.push(presets.Capture { tone: g.number(c, "tone", .I(0)).f().to_i64(), model: g.number(c, "model", .I(0)).f().to_i64(),
@@ -447,7 +447,7 @@ priv fn builds(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
     for c in members(g, root, "builds") {
         shop.tails = g.truthy(c, "tails")
         let what = g.text(c, "name")
-        let j = presets.Json.new()
+        let j = pyjson.Json.new()
         let rig = j.parse(g.text(c, "rig"))?
         let verb = g.text(c, "verb_csv")
         if !verb.is_empty() {
@@ -456,7 +456,7 @@ priv fn builds(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
                 presets.apply_tone(mut j, rig, sheet, { x, b, level => presets.echo_scale(x, b, level, catalog) })?
                 ""
             } catch { presets.ToneError { errors } => std.text.join(errors, "\n") }
-            check(mut t, if why.is_empty() { j.dumps(rig, presets.Style {}) } else { why }, g.text(c, "resolved"), "$what resolved")?
+            check(mut t, if why.is_empty() { j.dumps(rig, pyjson.Style {}) } else { why }, g.text(c, "resolved"), "$what resolved")?
         }
         let got = ""
         let stages: Vec<presets.Stage> = []
@@ -466,7 +466,7 @@ priv fn builds(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
             stages = b.stages.clone()
         } catch { presets.NoBuild { why } => { got = "refused: $why" } }
         let said: Vec<str> = []
-        for s in stages { said.push("${presets.repr(s.mix)} ${std.text.join(s.labels, "|")} ${sum_text(s.left)} ${sum_text(s.right)}") }
+        for s in stages { said.push("${pyjson.repr(s.mix)} ${std.text.join(s.labels, "|")} ${sum_text(s.left)} ${sum_text(s.right)}") }
         let want: Vec<str> = []
         for s in members(g, c, "stages") { want.push(lines_of(g, s).replace("\n", " ")) }
         check(mut t, std.text.join(said, "\n"), std.text.join(want, "\n"), "$what tails")?
@@ -481,7 +481,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     if args.len() == 2 && args[0] == "--bench" { return bench(args[1])? }
     let total = Tally {}
     for path in args {
-        let j = presets.Json.new()
+        let j = pyjson.Json.new()
         let root = j.parse(std.sys.Fs.read_text(path)?)?
         let t = Tally {}
         if j.has(root, "builds") { builds(j, root, mut t)? }

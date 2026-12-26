@@ -17,14 +17,14 @@ pub fn read_rigs(repo: str) -> Vec<pedal.RigInfo> needs { std.sys.Fs } fails { s
     let rigs: Vec<pedal.RigInfo> = []
     for e in std.sys.Fs.list("$repo/rigs")? {
         if !e.name.ends_with(".json") { continue }
-        let j = pedal.Json.parse(std.sys.Fs.read_text("$repo/rigs/${e.name}")?)?
+        let j = pyjson.Json.read(std.sys.Fs.read_text("$repo/rigs/${e.name}")?)?
         rigs.push(pedal.RigInfo {
             pc: j.at("pc").as_f64().to_u8()
-            bank: if j.has("bank") { .Some(j.at("bank").as_f64().to_u64()) } else { .None }
+            bank: if j.holds("bank") { .Some(j.at("bank").as_f64().to_u64()) } else { .None }
             name: j.at("name").as_text()
-            scene: if j.has("scene") { .Some(j.at("scene").as_text()) } else { .None }
-            instance: if j.has("instance") { .Some(j.at("instance").as_text()) } else { .None }
-            vibe: j.has("vibe")
+            scene: if j.holds("scene") { .Some(j.at("scene").as_text()) } else { .None }
+            instance: if j.holds("instance") { .Some(j.at("instance").as_text()) } else { .None }
+            vibe: j.holds("vibe")
         })
     }
     rigs.sort_by { a, b => a.pc.cmp(b.pc) }
@@ -47,9 +47,9 @@ pub fn layout_line(b: pedal.Board, rigs: Vec<pedal.RigInfo>, facts: Facts) -> st
     let dives: Vec<str> = []
     let pcs: Vec<u8> = []
     for r in rigs { pcs.push(r.pc) }
-    for d in pedal.ranges(pcs) { dives.push("\"${d.pc}\": ${pedal.float_text(d.st)}") }
+    for d in pedal.ranges(pcs) { dives.push("\"${d.pc}\": ${pyjson.repr(d.st)}") }
     let whammy = std.text.join(dives, ", ")
-    let fx = pedal.Json.parse(std.json.encode(facts.fx))?.dumps(0)
+    let fx = pyjson.Json.read(std.json.encode(facts.fx))?.to_text(0)
     "{\"layout\": ${pedal.layout_json(b.layout(facts.after))}, \"whammy\": {$whammy}, \"exp_a\": \"${facts.exp_a}\", \"fx\": $fx, \"song_toggles\": ${pedal.song_toggles_json()}}\n"
 }
 

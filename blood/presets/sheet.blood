@@ -5,7 +5,7 @@ namespace presets
 
 /// A tone.csv column. `chains` is which chains it reaches (L, R). `role` is a block's role, or "end" (a chain's last
 /// capture), "verb" (always-on reverbs), "daw", "fx", or "" for a TONE3000 parameter. `band` is an EQ band, else -1.
-pub struct Column { name: str, add: bool, unit: str, lo: N, hi: N, chains: str, role: str, types: str, field: str, band: i64 }
+pub struct Column { name: str, add: bool, unit: str, lo: pyjson.N, hi: pyjson.N, chains: str, role: str, types: str, field: str, band: i64 }
 
 const COLUMN_TABLE: str = """
     out_db add dB -24 24 LR end nam,ir out_db
@@ -54,7 +54,7 @@ const COLUMN_TABLE: str = """
 
 priv fn dash(s: str) -> str { if s == "-" { "" } else { s.clone() } }
 
-priv fn limit(s: str) -> N { (parse_number(s) catch { std.Malformed { .. } => .None }) ?? .I(0) }
+priv fn limit(s: str) -> pyjson.N { (parse_number(s) catch { std.Malformed { .. } => .None }) ?? .I(0) }
 
 pub fn columns() -> Vec<Column> {
     let out: Vec<Column> = []
@@ -74,7 +74,7 @@ pub fn column_at(cols: Vec<Column>, name: str) -> Option<u64> {
 }
 
 /// One row's numbers, a place for each of `columns()`.
-pub struct Cells { at: Vec<Option<N>> }
+pub struct Cells { at: Vec<Option<pyjson.N>> }
 
 pub struct TagRow { tag: str, cells: Cells, line: u64 }
 
@@ -84,7 +84,7 @@ pub struct RowLine { key: str, line: u64 }
 
 pub struct Sheet { star: Cells, tag_rows: Vec<TagRow>, rows: Vec<PresetRow>, lines: Vec<RowLine>, errors: Vec<str> }
 
-priv fn no_cells() -> Cells { Cells { at: Vec.filled<Option<N>>(columns().len(), .None) } }
+priv fn no_cells() -> Cells { Cells { at: Vec.filled<Option<pyjson.N>>(columns().len(), .None) } }
 
 pub fn Sheet.empty() -> Sheet { Sheet { star: no_cells(), tag_rows: [], rows: [], lines: [], errors: [] } }
 
@@ -190,7 +190,7 @@ priv fn read_row(mut sheet: Sheet, cells: Vec<str>, header: Vec<str>, cols: Vec<
 priv fn range_of(c: Column) -> str { "${c.lo.repr()}..${c.hi.repr()} ${c.unit}" }
 
 /// Python's `sum`: whole numbers stay whole, and floats carry the bits each addition drops.
-priv fn sum(xs: Vec<N>) -> N {
+priv fn sum(xs: Vec<pyjson.N>) -> pyjson.N {
     let whole: i64 = 0
     let f = 0.0
     let lost = 0.0
@@ -236,7 +236,7 @@ priv fn voicing(name: str) -> Option<Vec<f64>> {
 }
 
 /// Turns a preset's `voicing` into pre-model EQ on the blocks that carry it. A block with its own `eq_pre` keeps it.
-priv fn expand_voicing(mut j: Json, rig: u64, mut errs: Vec<str>) {
+priv fn expand_voicing(mut j: pyjson.Json, rig: u64, mut errs: Vec<str>) {
     let .Some(spec) = j.get(rig, "voicing") else { return }
     if j.cells[spec].kind is .Null { return }
     let sides: Vec<str> = ["left", "right"]
@@ -251,7 +251,7 @@ priv fn expand_voicing(mut j: Json, rig: u64, mut errs: Vec<str>) {
     if !unknown.is_empty() {
         unknown.sort()
         let parts: Vec<str> = []
-        for u in unknown { parts.push(quoted(u)) }
+        for u in unknown { parts.push(pyjson.quoted(u)) }
         errs.push("voicing: unknown chain(s) [${std.text.join(parts, ", ")}] (left, right)")
         return
     }
@@ -295,18 +295,18 @@ pub fn left_slot(role: str) -> u64 {
 
 pub fn right_slot(role: str) -> u64 { match role { "amp" => 1, "cab" => 2, "echo" => 3, "echo2" => 4, _ => 0 } }
 
-pub fn chain_of(j: Json, rig: u64, side: str) -> Vec<u64> {
+pub fn chain_of(j: pyjson.Json, rig: u64, side: str) -> Vec<u64> {
     let .Some(c) = j.get(rig, side) else { return [] }
     j.kids(c)
 }
 
-priv fn is_verb(j: Json, b: u64) -> bool {
+priv fn is_verb(j: pyjson.Json, b: u64) -> bool {
     let kind = j.text(b, "type")
     kind == "ir" && j.text(b, "role") == "ambience" || kind == "echo" && j.truthy(b, "reverb") && (!j.has(b, "enabled") || j.truthy(b, "enabled"))
 }
 
 /// The blocks a column sets in this preset; none for a parameter's column.
-pub fn tone_targets(j: Json, rig: u64, c: Column) -> Vec<u64> {
+pub fn tone_targets(j: pyjson.Json, rig: u64, c: Column) -> Vec<u64> {
     let out: Vec<u64> = []
     if c.role.is_empty() || c.role == "daw" || c.role == "fx" { return out }
     for side in ["left", "right"] {
@@ -327,7 +327,7 @@ pub fn tone_targets(j: Json, rig: u64, c: Column) -> Vec<u64> {
 }
 
 /// A chain's last capture: its cab, or its amp when the cab's slot is empty.
-priv fn end_block(j: Json, chain: Vec<u64>, types: Vec<str>) -> Option<u64> {
+priv fn end_block(j: pyjson.Json, chain: Vec<u64>, types: Vec<str>) -> Option<u64> {
     for role in ["cab", "amp"] {
         let hit: Option<u64> = .None
         for b in chain { if j.text(b, "role") == role && types.contains(j.text(b, "type")) { hit = .Some(b) } }
@@ -339,7 +339,7 @@ priv fn end_block(j: Json, chain: Vec<u64>, types: Vec<str>) -> Option<u64> {
 pub struct FxPlace { block: u64, key: str }
 
 /// The `fx` block a column's field lives in, and its key there. None when the preset hasn't that block.
-priv fn fx_place(j: Json, rig: u64, field: str) -> Option<FxPlace> {
+priv fn fx_place(j: pyjson.Json, rig: u64, field: str) -> Option<FxPlace> {
     let path = field.split(".")
     let .Some(at) = j.get(rig, "fx") else { return .None }
     for i in 0..path.len() - 1 {
@@ -349,7 +349,7 @@ priv fn fx_place(j: Json, rig: u64, field: str) -> Option<FxPlace> {
 }
 
 /// What an effects column's field plays: the preset's own value, else what rigd assumes.
-pub fn fx_value(mut j: Json, rig: u64, field: str) -> Option<f64> {
+pub fn fx_value(mut j: pyjson.Json, rig: u64, field: str) -> Option<f64> {
     if fx_place(j, rig, field).is_none() { return .None }
     let both = scenes(mut j, j.get(rig, "fx") ?? 0)
     if field == "delay.time" { return .Some(times_ms(j, both.rhythm)[0]) }
@@ -358,7 +358,7 @@ pub fn fx_value(mut j: Json, rig: u64, field: str) -> Option<f64> {
 }
 
 /// The preset's own value for a column on one block, or what the builder assumes.
-pub fn block_value(j: Json, b: u64, c: Column) -> N {
+pub fn block_value(j: pyjson.Json, b: u64, c: Column) -> pyjson.N {
     if c.band >= 0 {
         if j.get(b, "eq") is .Some(eq) && j.truth(eq) { return j.n(j.kids(eq)[c.band.to_u64()]) }
         return .F(0.0)
@@ -367,10 +367,10 @@ pub fn block_value(j: Json, b: u64, c: Column) -> N {
 }
 
 /// Does this block's one EQ run before its model?
-priv fn pre_eq(j: Json, b: u64) -> bool { j.truthy(b, "eq_pre") || j.truthy(b, "tight_db") }
+priv fn pre_eq(j: pyjson.Json, b: u64) -> bool { j.truthy(b, "eq_pre") || j.truthy(b, "tight_db") }
 
 /// Sets a column's value on one block; the text says why it can't.
-priv fn set_block_value(mut j: Json, b: u64, c: Column, v: N) -> str {
+priv fn set_block_value(mut j: pyjson.Json, b: u64, c: Column, v: pyjson.N) -> str {
     if c.field == "tight_db" {
         if j.truthy(b, "eq") && !j.truthy(b, "eq_pre") {
             return "its EQ runs after the model (tone.csv eq_* on a full-rig amp), and a block has one EQ"
@@ -392,12 +392,12 @@ priv fn set_block_value(mut j: Json, b: u64, c: Column, v: N) -> str {
 }
 
 /// Moves one always-on reverb by `db`; the text says why it can't.
-priv fn apply_verb(mut j: Json, b: u64, db: N, echo_scale: (Json, u64, f64) -> Option<f64>) -> str {
+priv fn apply_verb(mut j: pyjson.Json, b: u64, db: pyjson.N, echo_scale: (pyjson.Json, u64, f64) -> Option<f64>) -> str {
     let m = j.number(b, "mix", .F(1.0)).f()
     if j.text(b, "type") == "echo" && j.truthy(b, "delay_ms") {
         let rev = j.shallow(j.get(b, "reverb") ?? 0)
         let old = j.number(rev, "level_db", .F(-6.0)).f()
-        let new = round_to(old + db.f(), 3)
+        let new = pyjson.round_to(old + db.f(), 3)
         // the echo keeps its level through TONE3000's unit-energy normalisation of echo and reverb together
         let .Some(before) = echo_scale(j, b, old) else { return "its reverb's capture isn't here" }
         let .Some(after) = echo_scale(j, b, new) else { return "its reverb's capture isn't here" }
@@ -407,18 +407,18 @@ priv fn apply_verb(mut j: Json, b: u64, db: N, echo_scale: (Json, u64, f64) -> O
         }
         j.set_num(rev, "level_db", .F(new))
         j.set(b, "reverb", rev)
-        j.set_num(b, "mix", .F(round_to(mix, 4)))
+        j.set_num(b, "mix", .F(pyjson.round_to(mix, 4)))
         return ""
     }
     if m >= 1.0 { return "a fully wet block (mix 1) has no dry to scale its reverb against" }
     let r = std.f64.pow(10.0, db.f() / 20.0) * m / (1.0 - m)
-    j.set_num(b, "mix", .F(round_to(r / (1.0 + r), 4)))
+    j.set_num(b, "mix", .F(pyjson.round_to(r / (1.0 + r), 4)))
     ""
 }
 
-priv fn name_or_none(j: Json, b: u64, key: str) -> str { if j.has(b, key) { j.text(b, key) } else { "None" } }
+priv fn name_or_none(j: pyjson.Json, b: u64, key: str) -> str { if j.has(b, key) { j.text(b, key) } else { "None" } }
 
-priv fn label_or_type(j: Json, b: u64) -> str { if j.has(b, "label") { j.text(b, "label") } else { name_or_none(j, b, "type") } }
+priv fn label_or_type(j: pyjson.Json, b: u64) -> str { if j.has(b, "label") { j.text(b, "label") } else { name_or_none(j, b, "type") } }
 
 /// The sheet's layers for one preset: the `*` row, its tags' rows, and its own.
 priv struct Layers { shared: Vec<Cells>, own: Cells }
@@ -441,7 +441,7 @@ pub fn stem_of(file: str) -> str {
 }
 
 /// Lays the sheet over one preset, in place.
-pub fn apply_tone(mut j: Json, rig: u64, sheet: Sheet, echo_scale: (Json, u64, f64) -> Option<f64>) fails { ToneError } {
+pub fn apply_tone(mut j: pyjson.Json, rig: u64, sheet: Sheet, echo_scale: (pyjson.Json, u64, f64) -> Option<f64>) fails { ToneError } {
     let stem = stem_of(j.text(rig, "_file"))
     let layers = layers_of(sheet, stem)
     let line = match sheet.line_of(stem) { .Some(n) => "$n", .None => "?" }
@@ -459,12 +459,12 @@ pub fn apply_tone(mut j: Json, rig: u64, sheet: Sheet, echo_scale: (Json, u64, f
         let c = cols[i]
         let at = "${where_}, column ${c.name}"
         let cell = layers.own.at[i]
-        let inherited: Vec<N> = []
+        let inherited: Vec<pyjson.N> = []
         for l in layers.shared { if l.at[i] is .Some(v) { inherited.push(v) } }
-        let default: Option<N> = if cell.is_some() { cell } else if inherited.is_empty() { .None } else { .Some(inherited[inherited.len() - 1]) }
+        let default: Option<pyjson.N> = if cell.is_some() { cell } else if inherited.is_empty() { .None } else { .Some(inherited[inherited.len() - 1]) }
         let offset = sum(inherited).round(6)
         let own = cell ?? .I(0)
-        let fader = (if own.is_zero() { N.I(0) } else { own }).add(offset).round(6)
+        let fader = (if own.is_zero() { pyjson.N.I(0) } else { own }).add(offset).round(6)
         if c.name == "out_db" { j.set_num(rig, "_out_db", fader) }
         if c.role == "daw" {
             if default is .Some(v) {
@@ -503,7 +503,7 @@ pub fn apply_tone(mut j: Json, rig: u64, sheet: Sheet, echo_scale: (Json, u64, f
         if c.name == "verb_db" {
             j.set_num(rig, "_verb_db", fader)
             if !targets.is_empty() && !(c.lo.f() <= fader.f() && fader.f() <= c.hi.f()) {
-                errors.push("$at: resolves to ${general(fader.f())}, outside ${range_of(c)}")
+                errors.push("$at: resolves to ${pyjson.general(fader.f())}, outside ${range_of(c)}")
                 continue
             }
             if fader.is_zero() { continue }
@@ -516,7 +516,7 @@ pub fn apply_tone(mut j: Json, rig: u64, sheet: Sheet, echo_scale: (Json, u64, f
             continue
         }
         for b in targets {
-            let found: Option<N> = default
+            let found: Option<pyjson.N> = default
             if c.name == "out_db" {
                 found = if fader.is_zero() { .None } else { .Some(block_value(j, b, c).add(fader).round(3)) }
             } else if c.add {
@@ -527,7 +527,7 @@ pub fn apply_tone(mut j: Json, rig: u64, sheet: Sheet, echo_scale: (Json, u64, f
             if c.band >= 0 && cell.is_none() && pre_eq(j, b) { continue }
             let role = name_or_none(j, b, "role")
             if !(c.lo.f() <= v.f() && v.f() <= c.hi.f()) {
-                errors.push("$at: resolves to ${general(v.f())} on $role '${label_or_type(j, b)}', outside ${range_of(c)}")
+                errors.push("$at: resolves to ${pyjson.general(v.f())} on $role '${label_or_type(j, b)}', outside ${range_of(c)}")
                 continue
             }
             let why = set_block_value(mut j, b, c, v)
@@ -544,7 +544,7 @@ priv fn last_part(field: str) -> str {
 }
 
 /// `verb_db` on a preset whose reverb is rigd's: it moves the reverb in both scenes. False when it has none.
-priv fn fx_reverb(mut j: Json, rig: u64, db: N) -> bool {
+priv fn fx_reverb(mut j: pyjson.Json, rig: u64, db: pyjson.N) -> bool {
     let .Some(fx) = j.get(rig, "fx") else { return false }
     if !j.truthy(fx, "reverb") { return false }
     j.set_num(rig, "_verb_db", db)
@@ -552,7 +552,7 @@ priv fn fx_reverb(mut j: Json, rig: u64, db: N) -> bool {
     if j.get(fx, "lead") is .Some(lead) { if j.get(lead, "reverb") is .Some(r) { blocks.push(r) } }
     for r in blocks {
         if !j.has(r, "db") || db.is_zero() { continue }
-        j.set_num(r, "db", most(.F(-60.0), least(.F(6.0), j.number(r, "db", .I(0)).add(db))).round(3))
+        j.set_num(r, "db", pyjson.most(.F(-60.0), pyjson.least(.F(6.0), j.number(r, "db", .I(0)).add(db))).round(3))
     }
     true
 }
@@ -560,7 +560,7 @@ priv fn fx_reverb(mut j: Json, rig: u64, db: N) -> bool {
 pub struct RigFile { name: str, text: str }
 
 /// Every preset with the sheet laid over it, by PC, then a generated harmony preset for each scene bank.
-pub fn load_rigs(mut j: Json, files: Vec<RigFile>, sheet: Sheet, echo_scale: (Json, u64, f64) -> Option<f64>) -> Vec<u64> fails { ToneError, std.json.Bad } {
+pub fn load_rigs(mut j: pyjson.Json, files: Vec<RigFile>, sheet: Sheet, echo_scale: (pyjson.Json, u64, f64) -> Option<f64>) -> Vec<u64> fails { ToneError, std.json.Bad } {
     if !sheet.errors.is_empty() { fail ToneError { errors: sheet.errors.clone() } }
     let sorted: Vec<u64> = []
     for i in 0..files.len() { sorted.push(i) }
@@ -582,10 +582,10 @@ pub fn load_rigs(mut j: Json, files: Vec<RigFile>, sheet: Sheet, echo_scale: (Js
     rigs
 }
 
-pub fn pc_of(j: Json, rig: u64) -> i64 { j.number(rig, "pc", .I(0)).f().to_i64() }
+pub fn pc_of(j: pyjson.Json, rig: u64) -> i64 { j.number(rig, "pc", .I(0)).f().to_i64() }
 
 /// Sorts by a whole-number member; equals keep their order.
-priv fn by_number(j: Json, mut rigs: Vec<u64>, key: str) {
+priv fn by_number(j: pyjson.Json, mut rigs: Vec<u64>, key: str) {
     let order: Vec<u64> = []
     for i in 0..rigs.len() { order.push(i) }
     order.sort_by { a, b =>
@@ -599,7 +599,7 @@ priv fn by_number(j: Json, mut rigs: Vec<u64>, key: str) {
 }
 
 /// The harmony guitarist's rig for a scene bank: the heavy preset's partner side, amp and cab only.
-priv fn harmony_rig(mut j: Json, heavy: u64, pc: i64) -> u64 {
+priv fn harmony_rig(mut j: pyjson.Json, heavy: u64, pc: i64) -> u64 {
     let side = chain_of(j, heavy, "right")
     if side.is_empty() {
         let left = chain_of(j, heavy, "left")
@@ -619,7 +619,7 @@ priv fn harmony_rig(mut j: Json, heavy: u64, pc: i64) -> u64 {
     if j.get(heavy, "song") is .Some(song) && j.truthy(song, "harmony_trim_db") {
         let last = chain[chain.len() - 1]
         let out = j.number(last, "out_db", .F(0.0)).add(j.number(song, "harmony_trim_db", .I(0)))
-        j.set_num(last, "out_db", most(.F(-24.0), least(.F(24.0), out)).round(1))
+        j.set_num(last, "out_db", pyjson.most(.F(-24.0), pyjson.least(.F(24.0), out)).round(1))
     }
     let name = j.text(heavy, "name")
     let rig = j.obj()
@@ -650,7 +650,7 @@ priv fn harmony_rig(mut j: Json, heavy: u64, pc: i64) -> u64 {
 const BASE_PARAMS: str = "inputLevel=0.5 outputLevel=0.5299999713897705 outputBalance=0.5 toneBass=5 toneMid=5 toneTreble=5 gateThreshold=-70 gateEnabled=1 toneEqEnabled=1 spreadEnabled=0 spreadOffset=0.8100000023841858 spreadWobble=0.25 spreadWobbleEnabled=1 spreadCrossover=0.5 spreadCrossoverEnabled=1 spreadDiffuseEnabled=1 alignEnabled=0 alignOffset=0.5 alignWobble=0.25 alignWobbleEnabled=0 alignCrossover=0.5 alignCrossoverEnabled=0 alignDiffuseEnabled=0 chainPanLeft=0 chainPanRight=1 chainPanLinked=1 chainInvertLeft=0 chainInvertRight=0 gateRelease=100 gateHold=50 gateRange=80 pitchEnabled=0 pitchSemitones=0 pitchStep=1 pitchTonality=20000 pitchWindow=1"
 
 /// Every TONE3000 parameter a preset sets on load: the baseline, the JSON's `params`, the global ones, then the sheet's.
-pub fn preset_params(mut j: Json, rig: u64) -> u64 {
+pub fn preset_params(mut j: pyjson.Json, rig: u64) -> u64 {
     let out = j.obj()
     for pair in BASE_PARAMS.split(" ") {
         let kv = pair.split("=")
@@ -666,7 +666,7 @@ pub fn preset_params(mut j: Json, rig: u64) -> u64 {
     out
 }
 
-priv fn lay_over(mut j: Json, onto: u64, rig: u64, key: str) {
+priv fn lay_over(mut j: pyjson.Json, onto: u64, rig: u64, key: str) {
     let .Some(o) = j.get(rig, key) else { return }
     let keys = j.keys(o)
     let vals = j.kids(o)
@@ -677,7 +677,7 @@ priv fn lay_over(mut j: Json, onto: u64, rig: u64, key: str) {
 @derive(Copy)
 pub struct FilePitch { enabled: f64, semitones: f64 }
 
-pub fn file_pitch(j: Json, params: u64, rigd_downshifts: bool) -> FilePitch {
+pub fn file_pitch(j: pyjson.Json, params: u64, rigd_downshifts: bool) -> FilePitch {
     let st = 0.0
     if j.truthy(params, "pitchEnabled") { st = j.number(params, "pitchSemitones", .I(0)).f().round_ties_even() }
     if rigd_downshifts && -12.0 <= st && st < 0.0 { st = 0.0 }
@@ -686,7 +686,7 @@ pub fn file_pitch(j: Json, params: u64, rigd_downshifts: bool) -> FilePitch {
 }
 
 /// Each column's value in a resolved preset: a number, a list where the chains differ, null where it has no such block.
-pub fn tone_settings(mut j: Json, rig: u64) -> u64 {
+pub fn tone_settings(mut j: pyjson.Json, rig: u64) -> u64 {
     let params = preset_params(mut j, rig)
     let out = j.obj()
     for c in columns() {
@@ -695,7 +695,7 @@ pub fn tone_settings(mut j: Json, rig: u64) -> u64 {
         else if c.role == "fx" { if fx_value(mut j, rig, c.field) is .Some(f) { v = .Some(j.float(f)) } }
         else if c.role.is_empty() { v = j.get(params, c.field) }
         else {
-            let vals: Vec<N> = []
+            let vals: Vec<pyjson.N> = []
             for b in tone_targets(j, rig, c) { vals.push(block_value(j, b, c)) }
             if c.name == "out_db" || c.name == "verb_db" {
                 let fx = false
@@ -718,20 +718,20 @@ pub fn tone_settings(mut j: Json, rig: u64) -> u64 {
 }
 
 /// A preset's file name without .json, or none for a generated one.
-pub fn rig_stem(j: Json, rig: u64) -> Option<str> {
+pub fn rig_stem(j: pyjson.Json, rig: u64) -> Option<str> {
     let file = j.text(rig, "_file")
     if file.ends_with(".json") { .Some(stem_of(file)) } else { .None }
 }
 
 /// A preset by file stem, name or PC.
-pub fn find_rig(j: Json, rigs: Vec<u64>, name: str) -> Option<u64> {
+pub fn find_rig(j: pyjson.Json, rigs: Vec<u64>, name: str) -> Option<u64> {
     for r in rigs { if rig_stem(j, r) == .Some(name.clone()) || j.text(r, "name") == name || "${pc_of(j, r)}" == name { return .Some(r) } }
     .None
 }
 
 /// The names of the presets a tune target reaches, by PC: `*`, `@tag`, or one preset. A generated harmony preset
 /// follows its bank's heavy one.
-pub fn affected(j: Json, rigs: Vec<u64>, sheet: Sheet, target: str) -> Vec<str> {
+pub fn affected(j: pyjson.Json, rigs: Vec<u64>, sheet: Sheet, target: str) -> Vec<str> {
     let hit: Vec<u64> = []
     if target == "*" { hit = rigs.clone() }
     else if target.starts_with("@") {

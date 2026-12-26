@@ -141,7 +141,8 @@ pub fn Tools.rigd(repo: str, home: str, python: str, guard: str, router: str, qu
     }
 }
 
-/// Runs the rig's life while `window` runs, and ends it after.
+/// Runs the rig's life while `window` runs, and ends it after. Inlined so that `window` may draw: it stays on this thread.
+@inline
 pub fn beside(tools: Tools, rig: shell.rig.Rig, window: |std.sync.Channel<Ask>, std.sync.Channel<News>| -> ()) -> Bye
     needs { std.sys.Fs, std.sys.Process, System, std.sys.Clock, std.sys.Signals, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError } {
     // held back on this thread and all it starts; the rig's thread reads them

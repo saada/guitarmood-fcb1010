@@ -60,7 +60,7 @@ pub fn search_url(r: Record) -> str {
 }
 
 /// The best release group in MusicBrainz's answer: the first from the record's year, or the first.
-pub fn release_group(answer: pedal.Json, r: Record) -> Option<str> {
+pub fn release_group(answer: pyjson.Json, r: Record) -> Option<str> {
     let groups = answer.at("release-groups").items()
     for g in groups { if g.at("first-release-date").as_text().starts_with(r.year) { return .Some(g.at("id").as_text()) } }
     if groups.is_empty() { .None } else { .Some(groups[0].at("id").as_text()) }

@@ -8,10 +8,22 @@ pub enum Msg {
     Came { answer: Answer }
     /// The song is at `t` seconds.
     SongAt { t: f64 }
-    Undo { id: str }
-    UndoLast
-    RedoLast
+    Page { ask: screens.pages.Ask }
+    Start { msg: screens.pages.StartMsg }
+    Progress { msg: screens.pages.ProgressMsg }
+    Gig { msg: screens.play.GigMsg }
+    Games { msg: screens.play.GamesMsg }
+    Gear { msg: screens.play.GearMsg }
+    Studio { msg: screens.songs.StudioMsg }
+    Notes { msg: screens.songs.NotesMsg }
+    /// A mode's button in the bar: that mode, with nothing over it.
+    Mode { mode: str }
+    /// The window's close button.
+    Quit
 }
+
+/// The board and what the pedal did to it, kept by `applogic.rig` as the router's lines come in.
+pub struct Desk { board: applogic.rig.Board, rig: applogic.rig.Rig, rigs: pyjson.Json, roots: Vec<u64>, guitar: pedal.Guitar, peek: Option<u64> = .None }
 
 pub struct Screen {
     /// The look. This is the one place that says it: every color, and which highway is drawn, follow from it.
@@ -23,23 +35,46 @@ pub struct Screen {
     /// Reduced motion.
     pub still: bool = false
     pub nav: shell.nav.Nav
-    pub history: History
+    /// Where the history's store is.
+    pub store: str
+    pub history: history.Panel = history.Panel {}
     /// Where the song and how it's played come from, until the rig's own parts are on this loop.
     pub song: str = ""
     pub highway: Option<screens.highway.State> = .None
     pub song_error: str = ""
-    /// What the shell asked for that nothing here does yet.
+    pub desk: Option<Desk> = .None
+    pub board: Option<screens.pages.Board> = .None
+    pub start: screens.pages.Start = screens.pages.Start { data: onboarding.Shown {} }
+    pub doctor: Option<screens.pages.Doctor> = .None
+    pub progress: Option<screens.pages.Progress> = .None
+    pub gig: Option<screens.play.Gig> = .None
+    pub games: Option<screens.play.Games> = .None
+    pub gear: Option<screens.play.Gear> = .None
+    pub studio: Option<screens.songs.Studio> = .None
+    pub notes: Option<screens.songs.Notes> = .None
+    /// What the rig says of itself.
+    pub engine: str = ""
+    pub detail: str = ""
+    pub router_up: bool = false
+    pub toast: str = ""
+    toast_id: u64 = 0
+    /// What was asked for that nothing here does yet. The owner is told so each time.
     pub missed: Vec<str> = []
     /// Work that hasn't answered, by id.
     pub waits: Vec<u64> = []
+    pub closing: bool = false
     next: u64 = 1
 }
 
-pub fn Screen.new(skin: drawing.Skin, w: f64, h: f64, history: str, song: str, facts: shell.nav.Facts) -> Screen {
-    Screen { skin, w, h, nav: shell.nav.Nav.new(facts), history: History { folder: history.clone() }, song: song.clone() }
+pub fn Screen.new(skin: drawing.Skin, w: f64, h: f64, store: str, song: str, facts: shell.nav.Facts) -> Screen {
+    Screen { skin, w, h, nav: shell.nav.Nav.new(facts), store: store.clone(), song: song.clone() }
 }
 
 fn Screen.theme(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h, s.still) }
+
+/// The bar over the pages: its height, and the look of what's under it.
+fn Screen.bar(s: Screen) -> f64 { drawing.Tokens.new(s.w, s.h).touch + 2.0 * drawing.Tokens.new(s.w, s.h).gap_xs }
+fn Screen.under(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h - s.bar(), s.still) }
 
 priv fn Screen.id(mut s: Screen) -> u64 {
     let id = s.next
@@ -49,30 +84,46 @@ priv fn Screen.id(mut s: Screen) -> u64 {
 }
 
 /// What the screen does first.
-pub fn Screen.start(mut s: Screen) -> Vec<Work> {
-    let out: Vec<Work> = [.Edits { id: s.id(), folder: s.history.folder.clone() }]
+pub fn Screen.begin(mut s: Screen) -> Vec<Work> {
+    let out: Vec<Work> = [s.ask_history(.Look), .Setup { id: s.id(), skip: .None, dismiss: .None }]
     if s.song != "" { out.push(.Read { id: s.id(), path: s.song.clone() }) }
     out
 }
 
-priv fn Screen.undo(mut s: Screen, id: Option<str>, none: str) -> Vec<Work> {
-    if s.history.busy { return [] }
-    let .Some(entry) = id else {
-        s.history.message = none.clone()
-        s.history.failed = false
-        return []
+/// The window has another size.
+pub fn Screen.resize(mut s: Screen, w: f64, h: f64) {
+    s.w = w
+    s.h = h
+    let room = h - s.bar()
+    if s.highway is .Some(x) {
+        let r = x.clone()
+        r.w = w
+        r.h = room
+        s.highway = .Some(move r)
     }
-    s.history.busy = true
-    let title = ""
-    let verb = "Undone"
-    for e in s.history.edits {
-        if e.id == entry {
-            title = if e.title.starts_with("Undo: ") { e.title[6..].clone() } else { e.title.clone() }
-            if e.is_undo { verb = "Redone" }
-        }
-    }
-    s.history.message = "$verb: $title"
-    [.Undo { id: s.id(), folder: s.history.folder.clone(), entry: entry.clone() }, .Edits { id: s.id(), folder: s.history.folder.clone() }]
+}
+
+priv fn Screen.ask_history(mut s: Screen, ask: history.Ask) -> Work { .History { id: s.id(), folder: s.store.clone(), panel: s.history.clone(), ask: ask.clone() } }
+
+priv fn Screen.undo(mut s: Screen, ask: history.Ask) -> Vec<Work> {
+    if s.history.busy != "" { return [] }
+    let w = s.ask_history(ask)
+    s.history.busy = "undo"
+    [move w]
+}
+
+/// Says it, for four seconds.
+fn Screen.say(mut s: Screen, words: str) -> Work {
+    s.toast = words.clone()
+    s.toast_id = s.next
+    s.next += 1
+    .After { id: s.toast_id, ms: 4000 }
+}
+
+/// Something that only GuitarMood in Python does so far.
+priv fn Screen.not_yet(mut s: Screen, what: str) -> Work {
+    s.missed.push(what.clone())
+    s.say("$what isn't connected in Blood yet")
 }
 
 priv fn read_song(text: str, w: f64, h: f64) -> screens.highway.State fails { std.json.Bad } {
@@ -82,26 +133,31 @@ priv fn read_song(text: str, w: f64, h: f64) -> screens.highway.State fails { st
     screens.highway.State.new(view, played, w, h)
 }
 
-priv fn Screen.came(mut s: Screen, a: Answer) {
+priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
     let of: u64 = match a {
-        .Text { id, .. } | .Saved { id, .. } | .Edits { id, .. } | .Ended { id, .. } => id,
-        _ => return,
+        .Text { id, .. } | .Saved { id, .. } | .History { id, .. } | .Setup { id, .. } | .Ended { id, .. } | .Fired { id } => id,
+        _ => return [],
     }
     s.waits.retain { w => w != of }
     match a {
-        .Edits { edits, .. } => {
-            s.history.came(edits)
-            s.history.busy = false
-        }
-        .Saved { error, .. } => {
-            s.history.failed = error != ""
+        .History { panel, effects, error, .. } => {
+            s.history = panel.clone()
+            s.history.busy = ""
             if error != "" { s.history.message = error.clone() }
+            let out: Vec<Work> = []
+            for e in effects { if e.0 != "after" { out.push(s.not_yet(if e.0 == "restart" { "Restarting the rig after an undo" } else { "Taking an installed tone back" })) } }
+            return out
         }
+        .Setup { data, error, .. } => {
+            s.start.data = data.clone()
+            if error != "" { return [s.say(error)] }
+        }
+        .Fired { id } => { if id == s.toast_id { s.toast = "" } }
         .Text { text, error, .. } => {
             s.song_error = error.clone()
             if error == "" {
                 try {
-                    let h = read_song(text, s.w, s.h)?
+                    let h = read_song(text, s.w, s.h - s.bar())?
                     h.still = s.still
                     h.skin = s.skin
                     h.lights = s.lights
@@ -111,6 +167,7 @@ priv fn Screen.came(mut s: Screen, a: Answer) {
         }
         _ => {}
     }
+    []
 }
 
 priv fn Screen.play(mut s: Screen, m: screens.highway.Msg) {
@@ -121,55 +178,332 @@ priv fn Screen.play(mut s: Screen, m: screens.highway.Msg) {
     }
 }
 
-pub fn on(mut s: Screen, move m: Msg) -> Vec<Work> {
-    match m {
-        .Nav { msg } => {
-            let shown = s.nav.shows(.History)
-            let out: Vec<Work> = []
-            for d in shell.nav.on(mut s.nav, msg) {
-                match d {
-                    .Undo => { for w in s.undo(s.history.undo.clone(), "Nothing to undo.") { out.push(w.clone()) } }
-                    .Redo => { for w in s.undo(s.history.redo.clone(), "Nothing to redo.") { out.push(w.clone()) } }
-                    _ => s.missed.push("$d"),
-                }
-            }
-            if !shown && s.nav.shows(.History) { out.push(.Edits { id: s.id(), folder: s.history.folder.clone() }) }
-            return out
+// ---- the board
+
+/// The snapshot again, after the pedal or the setlist moved.
+fn Screen.look(mut s: Screen) {
+    let held = std.mem.replace(mut s.desk, .None)
+    if move held is .Some(d) {
+        let on_desk = applogic.rig.Desk { guitar: d.guitar.clone(), on_screen: true }
+        try {
+            let snap = d.rig.snapshot(d.board, mut d.rigs, d.roots, on_desk)?
+            s.nav.facts.up = if snap.up is .Some(n) { n.to_i64() } else { -1 }
+            s.nav.facts.down = if snap.down is .Some(n) { n.to_i64() } else { -1 }
+            if d.peek is .Some(b) && rigapp.peek.peek(d.rig, b, d.board, mut d.rigs, d.roots, on_desk)? is .Some(other) { snap = other.clone() }
+            s.board = .Some(screens.pages.Board { snap: move snap })
+        } catch { pedal.BadBands { .. } => {} }
+        s.desk = .Some(move d)
+    }
+}
+
+/// `event BANK,SW|pc 0 5;cc 0 81 127`: a burst the router has played (router/README.md, "News").
+pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
+    if !line.starts_with("event ") { return [] }
+    let cut = line[6..].split_once("|") ?? return []
+    let held = std.mem.replace(mut s.desk, .None)
+    let mode: Option<str> = .None
+    if move held is .Some(d) {
+        let was = d.rig.pedal_bank
+        if cut.before != "-" {
+            let at = cut.before.split(",")
+            if at.len() == 2 { d.rig.address(d.board, std.text.parse_u64(at[0]) ?? 0, std.text.parse_u64(at[1]) ?? 0) }
+            d.peek = .None
         }
-        .Highway { msg } => s.play(msg),
-        .SongAt { t } => s.play(.SongAt { t }),
-        .Came { answer } => s.came(answer),
-        .Undo { id } => return s.undo(.Some(id.clone()), ""),
-        .UndoLast => return s.undo(s.history.undo.clone(), "Nothing to undo."),
-        .RedoLast => return s.undo(s.history.redo.clone(), "Nothing to redo."),
+        for e in cut.after.split(";") {
+            let w = e.split(" ")
+            let n: Vec<u64> = []
+            for x in w.slice(1, w.len()) { n.push(std.text.parse_u64(x) ?? 0) }
+            if w[0] == "pc" && n.len() == 2 { let _ = d.rig.feed(d.board, .Program { ch: n[0], program: n[1] }) }
+            if w[0] == "cc" && n.len() == 3 { let _ = d.rig.feed(d.board, .Control { ch: n[0], cc: n[1], value: n[2] }) }
+        }
+        if d.rig.pedal_bank != was { mode = .Some(d.rig.mode(applogic.rig.Desk { guitar: d.guitar.clone() }).name()) }
+        s.desk = .Some(move d)
+    }
+    s.look()
+    if mode is .Some(m) {
+        let f = s.nav.facts.clone()
+        f.pedal = m.clone()
+        return on(mut s, .Nav { msg: .Facts { facts: f } })
     }
     []
 }
 
-pub fn draw(s: Screen, mut v: ui.View<Msg>) {
-    let t = s.theme()
-    let back = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
-    v.stack("app", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
-        if s.nav.shows(.History) {
-            draw_history(s.history, t, mut v)
-        } else if s.nav.highway_wide() && s.highway is .Some(h) {
-            v.scope("highway", |move m: screens.highway.Msg| -> Msg { .Highway { msg: m } }) { mut v =>
-                match s.skin {
-                    .Forge => screens.highway.draw_forge(h, mut v, true),
-                    .Plain => screens.highway.draw_today(h, mut v),
-                }
+// ---- what comes in
+
+priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
+    match d {
+        .Undo => return s.undo(.UndoLast),
+        .Redo => return s.undo(.RedoLast),
+        .LoadBank { bank } => {
+            let held = std.mem.replace(mut s.desk, .None)
+            if move held is .Some(x) {
+                x.peek = .Some(bank.to_u64())
+                s.desk = .Some(move x)
             }
-        } else {
-            let place = if s.nav.page() == "" { s.nav.mode.clone() } else { s.nav.page() }
-            v.col("nothing", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                kit.word(mut v, t, "words", if s.nav.highway_wide() && s.song_error != "" { "The song can't be shown: ${s.song_error}" } else { "“$place” isn't drawn in Blood yet" }, .Large, t.c.foreground)
+            s.look()
+            return []
+        }
+        .GigShown { on } => {
+            let held = std.mem.replace(mut s.gig, .None)
+            if move held is .Some(g) {
+                let _ = g.update(.Do(.Shown(on)))
+                s.gig = .Some(move g)
+            }
+            return []
+        }
+        .FocusSearch | .RecapCancel | .FilmClose => return [],
+        _ => {}
+    }
+    [s.not_yet(match d {
+        .Press { .. } | .ToggleTuner => "Pressing a switch on the screen",
+        .RetuneAfter { .. } | .SetTuning { .. } => "Retuning",
+        .RecapDone => "Done for today",
+        .Shorts { .. } => "Practicing a Section",
+        .OpenVibe { .. } => "Vibe",
+        .FilmSection | .FilmSong { .. } => "Filming a Section",
+        .CloseShort | .OpenShort { .. } | .RenderShort { .. } => "Shorts",
+        .GameBack => "Going back in a game",
+        _ => "This",
+    })]
+}
+
+priv fn Screen.asked(mut s: Screen, a: screens.pages.Ask) -> Vec<Work> {
+    match a {
+        .Close => on(mut s, .Nav { msg: .Back }),
+        .Open { panel } => on(mut s, .Nav { msg: .Open { name: panel.clone() } }),
+        .Undo { id } => s.undo(.Undo { id: id.clone() }),
+        .UndoLast => s.undo(.UndoLast),
+        .RedoLast => s.undo(.RedoLast),
+        .Check => [.Setup { id: s.id(), skip: .None, dismiss: .None }],
+        .Skip { id, on } => [.Setup { id: s.id(), skip: .Some((id.clone(), on)), dismiss: .None }],
+        .Dismiss { on } => [.Setup { id: s.id(), skip: .None, dismiss: .Some(on) }],
+        .Fix { .. } => [s.not_yet("The doctor's fix")],
+        .Recheck => [s.not_yet("Checking the rig again")],
+        .Press { .. } | .Job { .. } => [s.not_yet("Pressing a switch on the screen")],
+        .Bank { number } => s.did(.LoadBank { bank: number.to_i64() }),
+        .NewSong { .. } => [s.not_yet("Vibe")],
+    }
+}
+
+pub fn on(mut s: Screen, move m: Msg) -> Vec<Work> {
+    let out: Vec<Work> = []
+    match move m {
+        .Nav { msg } => {
+            let shown = s.nav.shows(.History)
+            let setup = s.nav.page() == "setup"
+            for d in shell.nav.on(mut s.nav, msg) { for w in s.did(d) { out.push(w.clone()) } }
+            if !shown && s.nav.shows(.History) { out.push(s.ask_history(.Look)) }
+            if !setup && s.nav.page() == "setup" { out.push(.Setup { id: s.id(), skip: .None, dismiss: .None }) }
+        }
+        .Mode { mode } => {
+            s.nav.doctor = false
+            for i in 1..7u64 { s.nav.sheets[i] = false }
+            if !s.nav.facts.listening { s.nav.sheets[0] = false }
+            return on(mut s, .Nav { msg: .PickMode { mode: mode.clone() } })
+        }
+        .Highway { msg } => s.play(msg),
+        .SongAt { t } => s.play(.SongAt { t }),
+        .Came { answer } => return s.came(answer),
+        .Page { ask } => return s.asked(ask),
+        .Start { msg } => for a in s.start.on(move msg) { for w in s.asked(a) { out.push(w.clone()) } },
+        .Progress { msg } => {
+            let held = std.mem.replace(mut s.progress, .None)
+            if move held is .Some(p) {
+                let asks = p.on(move msg)
+                s.progress = .Some(move p)
+                for a in asks { for w in s.asked(a) { out.push(w.clone()) } }
             }
         }
+        .Gig { msg } => {
+            let held = std.mem.replace(mut s.gig, .None)
+            if move held is .Some(g) {
+                let does = g.update(move msg)
+                s.gig = .Some(move g)
+                for d in does {
+                    match d {
+                        .Leave => return on(mut s, .Nav { msg: .Go { mode: "play", page: "" } }),
+                        .OpenGame(_) => return on(mut s, .Nav { msg: .Go { mode: "learn", page: "games" } }),
+                        .OpenPitch => return on(mut s, .Nav { msg: .Open { name: "pitch" } }),
+                        .Host(.SavePrefs { .. }) | .Host(.StopLearn) | .Host(.ReadSongs { .. }) | .Host(.Cue(_)) => {}
+                        .Host(_) => { out = [s.not_yet("Playing a song in Gig")] }
+                        .AskForTab => { out = [s.not_yet("Adding a tab file")] }
+                        .SetPitch(_) => { out = [s.not_yet("Retuning")] }
+                    }
+                }
+            }
+        }
+        .Games { msg } => {
+            let held = std.mem.replace(mut s.games, .None)
+            if move held is .Some(g) {
+                let does = g.update(move msg)
+                s.games = .Some(move g)
+                for d in does {
+                    match d {
+                        .LeavePage => return on(mut s, .Nav { msg: .Back }),
+                        .Listen(_) | .PlayClick { .. } => { out = [s.not_yet("Hearing the guitar for a game")] }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        .Gear { msg } => {
+            let held = std.mem.replace(mut s.gear, .None)
+            if move held is .Some(g) {
+                let does = g.update(move msg)
+                s.gear = .Some(move g)
+                for d in does {
+                    match d {
+                        .Close => return on(mut s, .Nav { msg: .Go { mode: "play", page: "" } }),
+                        .Preview { .. } => { out = [s.not_yet("Turning a knob for real")] }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        .Studio { msg } => {
+            let held = std.mem.replace(mut s.studio, .None)
+            if move held is .Some(x) {
+                x.update(move msg)
+                let closed = x.closed
+                let asked = !x.asks.is_empty()
+                x.closed = false
+                x.asks = []
+                s.studio = .Some(move x)
+                if closed { return on(mut s, .Nav { msg: .Back }) }
+                if asked { out = [s.not_yet("That part of Studio")] }
+            }
+        }
+        .Notes { msg } => {
+            let held = std.mem.replace(mut s.notes, .None)
+            if move held is .Some(x) {
+                x.update(move msg)
+                let closed = x.closed
+                let asked = !x.asks.is_empty()
+                x.closed = false
+                x.asks = []
+                s.notes = .Some(move x)
+                if closed { return on(mut s, .Nav { msg: .Back }) }
+                if asked { out = [s.not_yet("That part of Notes")] }
+            }
+        }
+        .Quit => { s.closing = true }
+    }
+    out
+}
+
+// ---- the picture
+
+priv fn nothing(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>, words: str) {
+    v.col("nothing", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: t.ui.gap_m.to_f32(), pad: kit.pad(t.ui.gap_l, 0.0) }) { mut v =>
+        kit.say(mut v, t, "words", words, .Large, t.c.foreground)
+        kit.word(mut v, t, "where", "The Python GuitarMood still has it", .Body, t.c.quiet)
+    }
+}
+
+/// What a place is called on the screen.
+priv fn title(place: str) -> str {
+    match place {
+        "learn" => "Learn's home", "film" => "Film", "tone" => "Tone", "play" => "The board", "gig" => "Gig", "options" => "Practice options", "takes" => "Takes", "vibe" => "Vibe", "cameras" => "Cameras",
+        "drops" => "Dropouts", "fcb" => "Pedal setup", "pipeline" => "Pipeline", _ => place.clone(),
+    }
+}
+
+priv fn sheet(s: Screen) -> str {
+    let all: [(shell.nav.Sheet, str); 6] = [(.Guitars, "Guitars"), (.Search, "Search"), (.Pitch, "Tuning"), (.Setlist, "The setlist"), (.Plan, "Today's plan"), (.Phone, "The phone page")]
+    for x in all { if s.nav.shows(x.0) { return x.1.clone() } }
+    ""
+}
+
+priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
+    let small = kit.narrow(t)
+    let edge = v.style(ui.Style { bg: .Some(kit.color(t.c.lighter)) })
+    v.row("bar", ui.Box { w: .Fill, h: kit.pt(s.bar()), gap: t.ui.gap_xs.to_f32(), align: .Center, pad: kit.pad(t.ui.gap_s, 0.0), style: edge }) { mut v =>
+        for m in s.nav.modes() {
+            let name = match m { "play" => "Play", "learn" => "Learn", "film" => "Film", "tone" => "Tone", _ => "Gig" }
+            kit.button(mut v, t, m, name, kit.Btn { small: true, on: s.nav.mode == m }, .Mode { mode: m.clone() })
+        }
+        if small { return }
+        if s.engine != "" {
+            v.spacer("gap", .Fill, kit.pt(1.0))
+            kit.mark(mut v, t, "mark", if s.engine == "live" { .Good } else if s.engine == "error" { .Bad } else { .Warn }, t.ui.label)
+            kit.word(mut v, t, "engine", if s.engine == "live" { if s.router_up { "Rig live" } else { "Rig live, no pedal" } } else if s.engine == "display" { "Display only" } else { drawing.cut(if s.detail == "" { s.engine } else { s.detail }, 40) }, .Label, t.c.foreground)
+        }
+        v.spacer("gap2", .Fill, kit.pt(1.0))
+        kit.button(mut v, t, "history", "History", kit.Btn { small: true, on: s.nav.shows(.History) }, .Nav { msg: .Key { key: "H" } })
+        kit.button(mut v, t, "doctor", "Doctor", kit.Btn { small: true, on: s.nav.doctor }, .Nav { msg: .Key { key: "D" } })
+        kit.button(mut v, t, "setup", "Setup", kit.Btn { small: true, on: s.nav.page() == "setup" }, .Nav { msg: .Key { key: "?" } })
+    }
+}
+
+priv fn wrap_page(move a: screens.pages.Ask) -> Msg { .Page { ask: move a } }
+
+priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
+    if s.nav.doctor {
+        if s.doctor is .Some(d) { v.scope("doctor", wrap_page) { mut v => d.draw(t, mut v) } } else { nothing(s, t, mut v, "The doctor's look at the rig isn't connected in Blood yet") }
+        return
+    }
+    if s.nav.shows(.History) {
+        v.scope("history", wrap_page) { mut v => screens.pages.draw_history(s.history, t, mut v) }
+        return
+    }
+    let up = sheet(s)
+    if up != "" {
+        nothing(s, t, mut v, if up.starts_with("Guitars") { "Guitars aren't drawn in Blood yet" } else { "$up isn't drawn in Blood yet" })
+        return
+    }
+    let page = s.nav.page()
+    match if page == "" { s.nav.mode.clone() } else { page } {
+        "setup" => v.scope("setup", |move m: screens.pages.StartMsg| -> Msg { .Start { msg: move m } }) { mut v => s.start.draw(t, mut v) },
+        "play" => { if s.board is .Some(b) { v.scope("board", wrap_page) { mut v => b.draw(t, mut v) }; return }; nothing(s, t, mut v, "The board needs board= and presets= so far") }
+        "progress" => { if s.progress is .Some(p) { v.scope("progress", |move m: screens.pages.ProgressMsg| -> Msg { .Progress { msg: move m } }) { mut v => p.draw(t, mut v) }; return }; nothing(s, t, mut v, "Progress isn't connected to your passes in Blood yet") }
+        "gig" => { if s.gig is .Some(g) { v.scope("gig", |move m: screens.play.GigMsg| -> Msg { .Gig { msg: move m } }) { mut v => g.draw(t, mut v) }; return }; nothing(s, t, mut v, "Gig isn't connected to your songs in Blood yet") }
+        "games" => { if s.games is .Some(g) { v.scope("games", |move m: screens.play.GamesMsg| -> Msg { .Games { msg: move m } }) { mut v => g.draw(t, mut v) }; return }; nothing(s, t, mut v, "The mini-games can't hear the guitar in Blood yet") }
+        "tone" => { if s.gear is .Some(g) { v.scope("gear", |move m: screens.play.GearMsg| -> Msg { .Gear { msg: move m } }) { mut v => g.draw(t, mut v) }; return }; nothing(s, t, mut v, "Tone isn't connected in Blood yet") }
+        "studio" => { if s.studio is .Some(x) { v.scope("studio", |move m: screens.songs.StudioMsg| -> Msg { .Studio { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Studio isn't connected to your songs in Blood yet") }
+        "notes" => { if s.notes is .Some(x) { v.scope("notes", |move m: screens.songs.NotesMsg| -> Msg { .Notes { msg: move m } }) { mut v => x.draw(t, mut v) }; return }; nothing(s, t, mut v, "Notes isn't connected to your songs in Blood yet") }
+        _ => {
+            if s.nav.highway_wide() && s.highway is .Some(h) {
+                v.scope("highway", |move m: screens.highway.Msg| -> Msg { .Highway { msg: m } }) { mut v =>
+                    match s.skin {
+                        .Forge => screens.highway.draw_forge(h, mut v, true),
+                        .Plain => screens.highway.draw_today(h, mut v),
+                    }
+                }
+                return
+            }
+            let place = if s.nav.learn_stage() { "The practice stage" } else { title(if page == "" { s.nav.mode } else { page }) }
+            nothing(s, t, mut v, if s.nav.highway_wide() && s.song_error != "" { "The song can't be shown: ${s.song_error}" } else { "$place isn't drawn in Blood yet" })
+        }
+    }
+}
+
+pub fn draw(s: Screen, mut v: ui.View<Msg>) {
+    let t = s.under()
+    let back = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
+    v.stack("app", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        kit.place(mut v, "top", kit.at(0.0, 0.0, s.w, s.bar()), true) { mut v => modes(s, t, mut v) }
+        kit.place(mut v, "page", kit.at(0.0, s.bar(), s.w, s.h - s.bar()), true) { mut v => body(s, t, mut v) }
+        kit.toast(mut v, t, "toast", s.toast, .Warn)
         for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") }, .Nav { msg: .Key { key: k.1.clone() } }) }
     }
 }
 
-/// The keys the screens drawn so far answer, as `ui` and as the shell name them.
-const KEYS: [(ui.KeyIn, str); 4] = [
-    (.Escape, "Escape"), (.Char { ch: 104 }, "H"), (.Char { ch: 122 }, "Ctrl+Z"), (.Char { ch: 122 }, "Ctrl+Shift+Z"),
+/// Where the owner is, for the checks: "learn", "learn/studio", "history", "doctor".
+pub fn Screen.place(s: Screen) -> str {
+    if s.nav.doctor { return "doctor" }
+    if s.nav.shows(.History) { return "history" }
+    let up = sheet(s)
+    if up != "" { return "$up (not drawn)" }
+    let page = s.nav.page()
+    if page == "" { if s.nav.learn_stage() { "learn stage" } else { s.nav.mode.clone() } } else { "${s.nav.mode}/$page" }
+}
+
+/// The shell's keys, as `ui` and as the shell name them.
+const KEYS: [(ui.KeyIn, str); 34] = [
+    (.Escape, "Escape"), (.Char { ch: 104 }, "H"), (.Char { ch: 122 }, "Ctrl+Z"), (.Char { ch: 122 }, "Ctrl+Shift+Z"), (.Char { ch: 121 }, "Ctrl+Y"),
+    (.Char { ch: 49 }, "Ctrl+1"), (.Char { ch: 50 }, "Ctrl+2"), (.Char { ch: 51 }, "Ctrl+3"), (.Char { ch: 52 }, "Ctrl+4"), (.Char { ch: 53 }, "Ctrl+5"),
+    (.Char { ch: 103 }, "G"), (.Char { ch: 116 }, "T"), (.Char { ch: 118 }, "V"), (.Char { ch: 115 }, "S"), (.Char { ch: 115 }, "Shift+S"), (.Char { ch: 102 }, "F"),
+    (.Char { ch: 100 }, "D"), (.Char { ch: 108 }, "L"), (.Char { ch: 47 }, "?"), (.F { n: 1 }, "F1"), (.Char { ch: 112 }, "P"), (.Char { ch: 105 }, "I"), (.Char { ch: 110 }, "N"),
+    (.Char { ch: 47 }, "/"), (.Char { ch: 107 }, "Ctrl+K"), (.Char { ch: 44 }, "Ctrl+,"), (.Char { ch: 91 }, "["), (.Char { ch: 93 }, "]"), (.Up, "Up"), (.Down, "Down"),
+    (.PageUp, "PgUp"), (.PageDown, "PgDown"), (.Char { ch: 49 }, "1"), (.Char { ch: 48 }, "0"),
 ]

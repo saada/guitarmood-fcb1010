@@ -40,25 +40,25 @@ priv fn Xml.below(x: Xml, tag: str) -> Vec<Xml> {
 
 priv fn Xml.is_on(x: Xml, tag: str) -> bool { x.field(tag) == "1" }
 
-priv fn whole(n: u64) -> Json { .Number("$n") }
+priv fn whole(n: u64) -> pyjson.Json { pyjson.Json.of_digits("$n") }
 
-priv fn object(members: Vec<(str, Json)>) -> Json {
-    let j = Json.Object([])
-    for m in members { j.set(m.0, m.1.clone()) }
+priv fn object(members: Vec<(str, pyjson.Json)>) -> pyjson.Json {
+    let j = pyjson.Json.of_object()
+    for m in members { j.put(m.0, m.1) }
     j
 }
 
 /// One controller as rigd binds it: a CC or the pitch bend to a port, or to the plugin's bypass.
-priv fn binding(c: Xml) -> Json {
+priv fn binding(c: Xml) -> pyjson.Json {
     let kind = match c.attr("type") {
         "PITCHBEND" => "pitchbend",
         "CONTROL14" => "cc14",
         _ => "cc",
     }
     object([
-        ("port", if c.attr("name") == "Activate" { Json.text("activate") } else { .Number(c.attr("index")) })
-        ("kind", Json.text(kind)), ("channel", .Number(c.field("channel"))), ("cc", .Number(c.field("param")))
-        ("log", .Bool(c.is_on("logarithmic"))), ("invert", .Bool(c.is_on("invert"))), ("hook", .Bool(c.is_on("hook"))), ("latch", .Bool(c.is_on("latch")))
+        ("port", if c.attr("name") == "Activate" { pyjson.Json.of_text("activate") } else { pyjson.Json.of_digits(c.attr("index")) })
+        ("kind", pyjson.Json.of_text(kind)), ("channel", pyjson.Json.of_digits(c.field("channel"))), ("cc", pyjson.Json.of_digits(c.field("param")))
+        ("log", pyjson.Json.of_bool(c.is_on("logarithmic"))), ("invert", pyjson.Json.of_bool(c.is_on("invert"))), ("hook", pyjson.Json.of_bool(c.is_on("hook"))), ("latch", pyjson.Json.of_bool(c.is_on("latch")))
     ])
 }
 
@@ -75,25 +75,25 @@ priv fn off_cc(label: str) -> Option<u64> {
 
 const HARMONY_OFF_CC: u64 = 116
 
-priv fn slot(p: Xml) -> Json {
-    let params = Json.Object([])
-    for k in p.kids { if k.tag == "params" { for q in k.kids { params.set(q.attr("index"), Json.float(std.num.parse_f64(q.text) ?? 0.0)) } } }
-    let bindings: Vec<Json> = []
+priv fn slot(p: Xml) -> pyjson.Json {
+    let params = pyjson.Json.of_object()
+    for k in p.kids { if k.tag == "params" { for q in k.kids { params.put(q.attr("index"), pyjson.Json.of_float(std.num.parse_f64(q.text) ?? 0.0)) } } }
+    let bindings: Vec<pyjson.Json> = []
     for c in p.below("controller") { bindings.push(binding(c)) }
     if off_cc(p.field("label")) is .Some(cc) {
         bindings.push(object([
-            ("port", Json.text("activate")), ("kind", Json.text("cc")), ("channel", whole(0)), ("cc", whole(cc))
-            ("log", .Bool(false)), ("invert", .Bool(false)), ("hook", .Bool(false)), ("latch", .Bool(true))
+            ("port", pyjson.Json.of_text("activate")), ("kind", pyjson.Json.of_text("cc")), ("channel", whole(0)), ("cc", whole(cc))
+            ("log", pyjson.Json.of_bool(false)), ("invert", pyjson.Json.of_bool(false)), ("hook", pyjson.Json.of_bool(false)), ("latch", pyjson.Json.of_bool(true))
         ]))
     }
     object([
-        ("uri", Json.text(p.field("filename"))), ("label", Json.text(p.field("label"))), ("activated", .Bool(p.is_on("activated")))
-        ("params", move params), ("bindings", .List(move bindings))
+        ("uri", pyjson.Json.of_text(p.field("filename"))), ("label", pyjson.Json.of_text(p.field("label"))), ("activated", pyjson.Json.of_bool(p.is_on("activated")))
+        ("params", move params), ("bindings", pyjson.Json.of_list(bindings))
     ])
 }
 
 /// A track's plugins where rigd runs them: once for every instance, before its TONE3000, and after it.
-struct Chain { front: Vec<Json> = [], pre: Vec<Json> = [], post: Vec<Json> = [] }
+struct Chain { front: Vec<pyjson.Json> = [], pre: Vec<pyjson.Json> = [], post: Vec<pyjson.Json> = [] }
 
 fn chain_of(root: Xml, track: str) -> Chain {
     let out = Chain {}
@@ -131,7 +131,7 @@ priv fn stem(path: str) -> str {
 }
 
 /// An effect's impulse response as rigd loads it: its name, its file and how much of it to keep.
-priv fn ir_entry(spec: Json, input: RigdInput) -> Json {
+priv fn ir_entry(spec: pyjson.Json, input: RigdInput) -> pyjson.Json {
     let path = spec.at("file").as_text()
     let name = ""
     if path.is_empty() {
@@ -143,86 +143,86 @@ priv fn ir_entry(spec: Json, input: RigdInput) -> Json {
         if path.starts_with("~/") { path = "${input.home}${path[1..path.len()]}" }
         name = stem(path)
     }
-    let seconds = if spec.has("seconds") { spec.at("seconds").as_f64() } else { 2.5 }
-    object([("name", Json.text("$name@${short_text(seconds)}")), ("file", Json.text(path)), ("seconds", Json.float(seconds))])
+    let seconds = if spec.holds("seconds") { spec.at("seconds").as_f64() } else { 2.5 }
+    object([("name", pyjson.Json.of_text("$name@${short_text(seconds)}")), ("file", pyjson.Json.of_text(path)), ("seconds", pyjson.Json.of_float(seconds))])
 }
 
 /// Takes a scene's impulse response out into `irs` and leaves its name.
-priv fn name_ir(mut scene: Json, mut irs: Json, input: RigdInput) {
+priv fn name_ir(mut scene: pyjson.Json, mut irs: pyjson.Json, input: RigdInput) {
     let reverb = scene.at("reverb")
     let ir = reverb.at("ir")
-    if !(ir is .Object(_)) { return }
+    if !(ir.kind() is .Obj) { return }
     let entry = ir_entry(ir, input)
     let name = entry.at("name")
-    irs.set(name.as_text(), move entry)
-    reverb.set("ir", move name)
-    scene.set("reverb", move reverb)
+    irs.put(name.as_text(), entry)
+    reverb.put("ir", name)
+    scene.put("reverb", reverb)
 }
 
 /// rigd's `fx`, from the presets that have effects, or nothing when none has.
-pub fn fx_section(rigs: Vec<Json>, input: RigdInput) -> Json {
-    let irs = Json.Object([])
-    let presets: Vec<Json> = []
+pub fn fx_section(rigs: Vec<pyjson.Json>, input: RigdInput) -> pyjson.Json {
+    let irs = pyjson.Json.of_object()
+    let presets: Vec<pyjson.Json> = []
     for r in rigs {
-        if !r.has("fx") { continue }
+        if !r.holds("fx") { continue }
         let fx = r.at("fx")
         name_ir(mut fx, mut irs, input)
-        if fx.has("lead") {
+        if fx.holds("lead") {
             let lead = fx.at("lead")
             name_ir(mut lead, mut irs, input)
-            fx.set("lead", move lead)
+            fx.put("lead", lead)
         }
         let p = object([("pc", r.at("pc")), ("name", r.at("name"))])
-        for m in fx.members() { p.set(m.key, m.value.clone()) }
+        for m in fx.members() { p.put(m.key, m.value) }
         presets.push(move p)
     }
-    if presets.is_empty() { return .Null }
-    let all: Vec<Json> = []
+    if presets.is_empty() { return pyjson.Json.of_null() }
+    let all: Vec<pyjson.Json> = []
     for m in irs.members() { all.push(m.value.clone()) }
-    object([("irs", .List(move all)), ("presets", .List(move presets))])
+    object([("irs", pyjson.Json.of_list(all)), ("presets", pyjson.Json.of_list(presets))])
 }
 
 /// The text of rigd's config.json.
-pub fn rigd_config(input: RigdInput, rigs: Vec<Json>) -> str fails { BadBands } {
+pub fn rigd_config(input: RigdInput, rigs: Vec<pyjson.Json>) -> str fails { BadBands } {
     let s = input.session.clone()
     let root = session_tree(s)?
-    let instances: Vec<Json> = []
-    let front: Vec<Json> = []
+    let instances: Vec<pyjson.Json> = []
+    let front: Vec<pyjson.Json> = []
     for i in 0..3u64 {
         let name = ["heavy", "clean", "harmony"][i].clone()
         let chain = chain_of(root, ["Heavy", "Clean", "Harmony"][i])
         if i == 0 { front = chain.front.clone() }
-        let tails: Vec<Json> = []
-        if i < s.tails.len() { for t in s.tails[i] { tails.push(object([("file", Json.text(t.file)), ("mix", Json.float(t.mix)), ("enabled", .Bool(t.enabled))])) } }
+        let tails: Vec<pyjson.Json> = []
+        if i < s.tails.len() { for t in s.tails[i] { tails.push(object([("file", pyjson.Json.of_text(t.file)), ("mix", pyjson.Json.of_float(t.mix)), ("enabled", pyjson.Json.of_bool(t.enabled))])) } }
         instances.push(object([
-            ("name", Json.text(name)), ("role", Json.text(name)), ("channel", whole(i)), ("tail_channel", whole(i + 8))
-            ("state", Json.text("${input.out}/$name.t3kb")), ("tails", .List(move tails)), ("pre", .List(chain.pre.clone())), ("post", .List(chain.post.clone()))
+            ("name", pyjson.Json.of_text(name)), ("role", pyjson.Json.of_text(name)), ("channel", whole(i)), ("tail_channel", whole(i + 8))
+            ("state", pyjson.Json.of_text("${input.out}/$name.t3kb")), ("tails", pyjson.Json.of_list(tails)), ("pre", pyjson.Json.of_list(chain.pre)), ("post", pyjson.Json.of_list(chain.post))
         ]))
     }
-    let bus: Vec<Json> = []
+    let bus: Vec<pyjson.Json> = []
     for b in root.below("audio-bus") {
         if b.attr("name") != "Rig" { continue }
         for k in b.kids { if k.tag == "output-plugins" { for p in k.kids { bus.push(slot(p)) } } }
     }
-    let guitars: Vec<Json> = []
-    for p in input.guitar_ports { guitars.push(Json.text("${p.client}:${p.port}")) }
+    let guitars: Vec<pyjson.Json> = []
+    for p in input.guitar_ports { guitars.push(pyjson.Json.of_text("${p.client}:${p.port}")) }
     let ccs = object([
         ("control_channel", whole(0)), ("select", whole(SELECT_CC.to_u64())), ("tuner_mute", whole(CC_TUNER_MUTE)), ("harmony", whole(CC_HARMONY))
         ("harmony_state", whole(HARMONY_OFF_CC)), ("volume_msb", whole(VOLUME_CC.to_u64())), ("volume_lsb", whole(VOLUME_CC.to_u64() + 32))
     ])
-    let out = Json.Object([])
+    let out = pyjson.Json.of_object()
     let fx = fx_section(rigs, input)
-    if !fx.is_null() { out.set("fx", move fx) }
-    out.set("plugin", Json.text(s.tone3000))
-    out.set("guitar_port", guitars[0].clone())
-    out.set("guitar_ports", .List(move guitars))
-    out.set("out_ports", .List([Json.text("${s.output}:playback_FL"), Json.text("${s.output}:playback_FR")]))
-    out.set("seq_client", Json.text("rigd"))
-    out.set("record_dir", Json.text(s.dir))
-    out.set("ccs", move ccs)
-    out.set("front", .List(move front))
-    out.set("instances", .List(move instances))
-    out.set("downshift", Json.text(input.downshift))
-    out.set("bus", .List(move bus))
-    "${out.dumps(1)}\n"
+    if !fx.is_null() { out.put("fx", fx) }
+    out.put("plugin", pyjson.Json.of_text(s.tone3000))
+    out.put("guitar_port", guitars[0])
+    out.put("guitar_ports", pyjson.Json.of_list(guitars))
+    out.put("out_ports", pyjson.Json.of_list([pyjson.Json.of_text("${s.output}:playback_FL"), pyjson.Json.of_text("${s.output}:playback_FR")]))
+    out.put("seq_client", pyjson.Json.of_text("rigd"))
+    out.put("record_dir", pyjson.Json.of_text(s.dir))
+    out.put("ccs", ccs)
+    out.put("front", pyjson.Json.of_list(front))
+    out.put("instances", pyjson.Json.of_list(instances))
+    out.put("downshift", pyjson.Json.of_text(input.downshift))
+    out.put("bus", pyjson.Json.of_list(bus))
+    "${out.to_text(1)}\n"
 }

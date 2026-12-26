@@ -53,7 +53,7 @@ pub fn fx_name(role: str) -> str {
 priv fn g(x: f64) -> str { applogic.num.general(x) }
 priv fn signed(x: f64) -> str { if x < 0.0 || x.to_bits() >> 63 == 1 { g(x) } else { "+${g(x)}" } }
 priv fn percent(x: f64) -> str { "${applogic.num.whole(x * 100.0)}%" }
-priv fn num(j: presets.Json, at: u64, key: str) -> f64 { j.number(at, key, .I(0)).f() }
+priv fn num(j: pyjson.Json, at: u64, key: str) -> f64 { j.number(at, key, .I(0)).f() }
 /// A level on the dial: -30 dB is 0 and 0 dB is 10.
 priv fn level(db: f64) -> f64 { std.f64.clamp((db + 30.0) / 3.0, 0.0, 10.0) }
 priv fn dial(name: str, value: f64, text: str) -> Knob { Knob { name: name.clone(), value, text: text.clone() } }
@@ -104,7 +104,7 @@ pub fn vibe(rate_hz: f64, depth: f64, mix: f64) -> Face {
 }
 
 /// One of the preset's own blocks. `label` stands in for a block that has none.
-pub fn block(j: presets.Json, rig: u64, b: u64, label: str) -> Face {
+pub fn block(j: pyjson.Json, rig: u64, b: u64, label: str) -> Face {
     let role = if j.has(b, "role") { j.text(b, "role") } else { j.text(b, "type") }
     let own = j.text(b, "label")
     let text = if own == "" { label.clone() } else { own }
@@ -160,7 +160,7 @@ priv fn lift(out_db: f64) -> Face {
 
 /// One block of rigd's effects section, as the scene playing now has it. Levels are against the dry guitar: -30 dB is
 /// 0 on the dial and 0 dB is 10.
-pub fn fx_pedal(mut j: presets.Json, rig: u64, role: str, scene: u64, lead: bool) -> Face {
+pub fn fx_pedal(mut j: pyjson.Json, rig: u64, role: str, scene: u64, lead: bool) -> Face {
     let key = match role { "mod" => j.text(scene, "mod.mode"), "delay" => j.text(scene, "delay.type"), _ => role.clone() }
     let f = stomp(fx_coat(role, key), [])
     let fx = j.get(rig, "fx") ?? 0
@@ -209,7 +209,7 @@ priv fn on_dial(x: f64) -> f64 { applogic.num.round_to(std.f64.clamp(x, 0.0, 10.
 priv fn rounded(name: str, value: f64, text: str) -> Knob { dial(name, on_dial(value), text) }
 
 /// A knob that turns `knob`, where that has a value: the dial then shows the setting, not the scene's number.
-priv fn turned(mut j: presets.Json, rig: u64, name: str, value: f64, text: str, knob: str) -> Knob {
+priv fn turned(mut j: pyjson.Json, rig: u64, name: str, value: f64, text: str, knob: str) -> Knob {
     let k = rounded(name, value, text)
     if presets.knob_value(mut j, rig, knob) is .Some(v) && applogic.turns.spec(knob, v, .None) is .Some(live) {
         k.value = on_dial((v - live.lo) * live.dial)

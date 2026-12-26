@@ -214,7 +214,8 @@ struct Tm {
     zone: u64 = 0
 }
 
-extern service Libc {
+// each of these is safe on any thread (localtime_r, not localtime), and the app reads the history off the window's own
+pub shareable extern service Libc {
     fn localtime_r(@ptr t: [i64], mut out: Tm) -> u64 = "localtime_r"
     fn chmod(@ptr path: [u8], mode: u32) -> i32 = "chmod"
     fn getrlimit(what: i32, @ptr mut out: [u64]) -> i32 = "getrlimit"

@@ -214,7 +214,7 @@ pub fn Rig.foot(r: Rig, switches: Vec<Cell>, d: Desk) -> Foot {
 }
 
 /// Everything the board's screen shows. `rigs` holds the resolved presets that `roots` lists, for the signal path.
-pub fn Rig.snapshot(r: Rig, b: Board, mut rigs: presets.Json, roots: Vec<u64>, d: Desk) -> Snapshot fails { pedal.BadBands } {
+pub fn Rig.snapshot(r: Rig, b: Board, mut rigs: pyjson.Json, roots: Vec<u64>, d: Desk) -> Snapshot fails { pedal.BadBands } {
     let at = bank_at(b, r.bank)
     let bank = b.banks[at].clone()
     let switches = r.cells(b)

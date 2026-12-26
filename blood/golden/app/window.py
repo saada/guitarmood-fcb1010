@@ -1,0 +1,284 @@
+"""The real window, driven by keys and clicks on a display of its own: sway without a screen, a scratch HOME, made-up songs, and
+runner/side/stand_ins.py as rigd and TONE3000. Needs sway, wtype and grim, and installs nothing.
+
+    uv run --project ../guitarmood python golden/app/window.py APP GUARD SCRATCH     (from blood/; under a minute)
+
+It can't reach the desktop it's started from: sway gets a clean environment, its own config and its own XDG_RUNTIME_DIR, no input
+devices and no screen, and every key and click goes to that display's socket by its whole path. What systemd's user session has in
+its environment is compared before and after, by names and a hash. At the end everything it started must be gone.
+Pictures and what the window said stay in SCRATCH.
+"""
+
+import hashlib
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BLOOD = HERE.parents[1]
+APP, GUARD, SCRATCH = (Path(p).resolve() for p in sys.argv[1:4])
+sys.argv = [sys.argv[0], str(APP), str(GUARD), str(APP)]  # as life.py reads them: SIDE GUARD ROUTER
+sys.path[:0] = [str(BLOOD / "runner/side"), str(HERE)]
+import life  # noqa: E402
+from alsa_midi import ProgramChangeEvent  # noqa: E402
+
+RUN = SCRATCH / "run"
+DISPLAY = RUN / "wayland-1"
+checks, wrong = 0, []
+
+
+def ok(what, good, more=""):
+    global checks
+    checks += 1
+    if not good:
+        wrong.append(what)
+        print(f"  wrong: {what} {more}", flush=True)
+
+
+def session():
+    """The user session's environment: its names and a hash, never a value."""
+    out = sorted(subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True).stdout.splitlines())
+    return [x.split(b"=")[0] for x in out], hashlib.sha256(b"\n".join(out)).hexdigest()
+
+
+def clean(**more):
+    env = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": str(SCRATCH / "home"), "XDG_RUNTIME_DIR": str(RUN)}
+    return env | {f"XDG_{x.upper()}_HOME": str(SCRATCH / f"xdg-{x}") for x in ("config", "data", "state", "cache")} | more
+
+
+class Desk:
+    """The private display."""
+
+    def __enter__(self):
+        for d in ("home", "run", "xdg-config", "xdg-data", "xdg-state", "xdg-cache"):
+            (SCRATCH / d).mkdir(parents=True)
+        RUN.chmod(0o700)
+        config = SCRATCH / "sway.config"
+        config.write_text("output HEADLESS-1 resolution 1200x700 position 0 0\nxwayland disable\ndefault_border none\nfocus_follows_mouse no\n")
+        env = clean(WLR_BACKENDS="headless", WLR_LIBINPUT_NO_DEVICES="1", WLR_RENDER_DRM_DEVICE="/dev/dri/renderD128")
+        self.sway = subprocess.Popen(["/usr/bin/sway", "-c", str(config)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=open(SCRATCH / "sway.log", "w"), start_new_session=True)
+        for _ in range(100):
+            if DISPLAY.is_socket():
+                break
+            time.sleep(0.05)
+        time.sleep(0.3)
+        self.env = clean(WAYLAND_DISPLAY=str(DISPLAY))
+        # the seat has a pointer only while somebody holds one
+        self.mouse = subprocess.Popen([sys.executable, str(HERE / "hands.py"), str(DISPLAY), "1200", "700"], env=clean(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.click(600, 690)
+        return self
+
+    def tell(self, *words):
+        ipc = str(next(RUN.glob("sway-ipc.*.sock")))
+        return subprocess.run(["swaymsg", "-s", ipc, *words], env=clean(), capture_output=True, text=True, check=True).stdout
+
+    def click(self, x, y):
+        self.mouse.stdin.write(f"click {x} {y}\n")
+        self.mouse.stdin.flush()
+        self.mouse.stdout.readline()
+
+    def key(self, *keys):
+        """"ctrl", "z" is Ctrl+Z. wtype makes a new keyboard each time, and a key within its first moment is lost 5 times in 30: not with 60 ms before it."""
+        args = ["-s", "60"] + [x for m in keys[:-1] for x in ("-M", m)] + ["-k", keys[-1]] + [x for m in keys[:-1] for x in ("-m", m)] + ["-s", "30"]
+        subprocess.run(["wtype", *args], env=self.env, check=True)
+
+    def picture(self, name):
+        subprocess.run(["grim", str(SCRATCH / f"{name}.png")], env=self.env, check=True)
+
+    def __exit__(self, *_):
+        self.mouse.stdin.close()
+        self.mouse.wait(5)
+        self.sway.terminate()
+        self.sway.wait(5)
+
+
+class Mood:
+    """One GuitarMood on it, with the rig's programs of a life.Case."""
+
+    def __init__(self, desk, name, *more, case=None):
+        self.desk, self.log = desk, SCRATCH / f"{name}.log"
+        g = BLOOD / "golden"
+        args = [f"board={g}/applogic/view.json", f"presets={g}/applogic/presets.json", f"song={BLOOD}/screens/highway/demo.json",
+                f"history={SCRATCH}/history", "made-up=1", "log=1", *more]
+        env = clean(WAYLAND_DISPLAY=str(DISPLAY))
+        if case:
+            env |= case.env | {"XDG_RUNTIME_DIR": str(RUN)}
+            args += ["rig=1", f"repo={BLOOD.parent}", f"python={sys.executable}", f"guard={GUARD}", f"stand-ins={life.HERE}/stand_ins.py",
+                     f"layout={g}/router/layout.json", f"own={case.own}", f"pedal={case.pedal}", f"client={case.rig}"]
+        self.began = time.monotonic()
+        self.p = subprocess.Popen([str(APP), "window", *args], env=env, cwd=case.dir if case else SCRATCH, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=open(self.log, "w"), start_new_session=True)
+
+    def at(self):
+        lines = [x for x in self.log.read_text().splitlines() if x.startswith("at ")]
+        return lines[-1] if lines else ""
+
+    def until(self, text, limit=6.0):
+        """The last thing it says of itself has `text` in it. -> seconds since it was started, or None"""
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            if text in self.at():
+                return time.monotonic() - self.began
+            time.sleep(0.005)
+        return None
+
+    def ends(self, limit):
+        try:
+            return self.p.wait(limit)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            return "killed"
+
+    def memory(self):
+        m = Path(f"/proc/{self.p.pid}/smaps_rollup").read_text()
+        return round(int(re.search(r"^Pss: +(\d+)", m, re.M)[1]) / 1024)
+
+    def cpu(self):
+        f = Path(f"/proc/{self.p.pid}/stat").read_text().rsplit(") ", 1)[1].split()
+        return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
+
+
+# what is clicked or typed, where that must lead, and the picture's name
+BAR = {"Play": 30, "Learn": 82, "Film": 134, "Tone": 183, "Gig": 228, "History": 1040, "Doctor": 1107, "Setup": 1167}
+TOUR = [
+    (("click", "History"), "at history |", "history"),
+    (("key", "Escape"), "at play |", ""),
+    (("click", "Doctor"), "at doctor |", "doctor"),
+    (("click", "Tone"), "at tone |", "gear"),
+    (("click", "Gig"), "at gig |", "gig"),
+    (("click", "Film"), "at film |", "film-not-drawn"),
+    (("click", "Learn"), "at learn |", "learn-not-drawn"),
+    (("click", "Setup"), "at learn/setup |", "setup"),
+    (("key", "Escape"), "at learn |", ""),
+    (("key", "p"), "at learn/progress |", "progress"),
+    (("key", "Escape"), "at learn |", ""),
+    (("key", "shift", "s"), "at learn/studio |", "studio"),
+    (("click", "Learn"), "at learn |", ""),
+    (("key", "n"), "at learn/notes |", "notes"),
+    (("click", "Learn"), "at learn |", ""),
+    (("key", "i"), "at learn/pipeline |", "pipeline-not-drawn"),
+    (("key", "ctrl", "2"), "at learn |", ""),
+    (("key", "s"), "at learn/options |", ""),
+    (("key", "ctrl", "1"), "at play |", ""),
+    (("key", "g"), "at Guitars (not drawn) |", "guitars-not-drawn"),
+    (("key", "Escape"), "at play |", "board"),
+    (("key", "Up"), "bank 2 |", "board-other-bank"),
+]
+
+
+def tour(desk, m):
+    for what, where, name in TOUR:
+        if what[0] == "click":
+            desk.click(BAR[what[1]], 18)
+        else:
+            desk.key(*what[1:])
+        ok(f"{' '.join(what)} leads to “{where}”", m.until(where, 3.0), "but " + m.at()[:80])
+        if name:
+            time.sleep(0.3)
+            desk.picture(name)
+    shots = [n for _, _, n in TOUR if n]
+    ok("every screen looks different", len({(SCRATCH / f"{n}.png").read_bytes() for n in shots}) == len(shots))
+
+
+def undo(desk, m):
+    """A real change in a real store, taken back and put back by keys."""
+    f, e = SCRATCH / "file", SCRATCH / "history/20260101-010000-000000000-abcd"
+    f.write_text("after")
+    e.mkdir(parents=True)
+    (e / "0.bak").write_text("before")
+    (e / "meta.json").write_text(json.dumps({"id": e.name, "t": 1767225600.0, "kind": "section", "title": "Changed the section Verse",
+                                             "files": [{"path": str(f), "saved": "0.bak"}], "undoes": "", "is_undo": False}))
+    desk.key("h")
+    m.until("at history |")
+    time.sleep(0.4)
+    desk.key("ctrl", "z")
+    time.sleep(0.6)
+    ok("Ctrl+Z puts the file back", f.read_text() == "before")
+    desk.picture("history-undone")
+    desk.key("ctrl", "shift", "z")
+    time.sleep(0.6)
+    ok("Ctrl+Shift+Z takes that back", f.read_text() == "after")
+
+
+def left(case):
+    return [" ".join(Path(w).name for w in c.split()[:4]) for c in life.ours(case.dir).values()]
+
+
+def rig(desk, result):
+    """With the rig's life: started, played on, closed, and killed."""
+    c = life.Case("window")
+    try:
+        m = Mood(desk, "rig", case=c)
+        result["rig live after, s"] = round(m.until("rig live", 15) or -1, 2)
+        ok("the pedal's router is up", m.until("pedal true", 8), m.at())
+        ok("a press reaches the rig", c.plays())
+        # the pedal's own address for bank 2, switch 1: the router maps it, the rig gets it, and the board shows it
+        c.client.event_output(ProgramChangeEvent(channel=15, value=20), port=c.port)
+        c.client.drain_output()
+        ok("the board follows the pedal", m.until("bank 2 | plays ", 3) and "plays  |" not in m.at(), m.at())
+        time.sleep(0.4)
+        desk.picture("board-live")
+        result["memory of GuitarMood, MB"] = m.memory()
+        result["programs while it plays"] = len(left(c))
+        desk.tell("[app_id=guitarmood] kill")
+        ok("the close button ends it", m.ends(12) == 0)
+        time.sleep(0.5)
+        result["left after close"] = left(c)
+        ok("nothing is left after close", not left(c), left(c))
+        m = Mood(desk, "killed", case=c)
+        ok("it starts again", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        m.p.kill()
+        m.p.wait()
+        time.sleep(1.5)
+        result["left after kill -9"] = left(c)
+        ok("the rig plays on after kill -9, without a router or a guard", any("rigd" in x for x in left(c)) and not any(re.match("exe|guard|guitarmood", x) for x in left(c)), left(c))
+        m = Mood(desk, "joined", case=c)
+        ok("the next start joins that rig", m.until("rig live", 15) and m.until("pedal true", 8) and c.log().count("systemd-run") == 2, m.at())
+        m.p.send_signal(signal.SIGTERM)
+        ok("SIGTERM ends it", m.ends(12) == 0)
+        time.sleep(0.5)
+        ok("and nothing is left", not left(c), left(c))
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def main():
+    if SCRATCH.exists() and any(SCRATCH.iterdir()):
+        sys.exit(f"{SCRATCH} isn't empty")
+    was = session()
+    result = {}
+    with Desk() as desk:
+        ok("the display has no screen", [o["name"] for o in json.loads(desk.tell("-t", "get_outputs"))] == ["HEADLESS-1"])
+        for look in ("plain", "forge"):
+            m = Mood(desk, look, f"look={look}")
+            result[f"{look} opens after, s"] = round(m.until("at play |") or -1, 2)
+            time.sleep(0.8)
+            ok("it's on the private display", f"WAYLAND_DISPLAY={DISPLAY}\0".encode() in Path(f"/proc/{m.p.pid}/environ").read_bytes())
+            if look == "plain":
+                tour(desk, m)
+                undo(desk, m)
+                at = m.cpu()
+                time.sleep(3)
+                result["idle, % of a core"] = round((m.cpu() - at) / 3 * 100, 1)
+                result["memory, MB"] = m.memory()
+            else:
+                desk.picture("board-forge")
+            m.p.terminate()
+            ok(f"{look}: SIGTERM ends it", m.ends(5) != "killed")
+        rig(desk, result)
+    ok("the user session's environment is as it was", session() == was)
+    print(json.dumps(result))
+    print(f"{checks} checks, {len(wrong)} wrong")
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -138,26 +138,26 @@ pub fn start(a: Ask, p: Places, at: str, template: str) -> Start {
 
 /// job.json for a job that has started.
 pub fn job_json(a: Ask, s: Start, model: str, created: f64, pid: u64) -> str {
-    let j = pedal.Json.Object([])
-    j.set("id", pedal.Json.text(s.id))
-    j.set("prompt", pedal.Json.text(a.prompt))
-    j.set("kind", pedal.Json.text(a.kind.name()))
-    j.set("created", pedal.Json.float(created))
-    j.set("pid", .Number("$pid"))
-    j.set("worktree", pedal.Json.text(s.worktree))
-    j.set("branch", pedal.Json.text(s.branch))
-    j.set("model", pedal.Json.text(model))
-    if !a.current.is_empty() { j.set("current", pedal.Json.text(a.current)) }
-    if a.kind == .Song || a.kind == .Album { if a.at is .Some(w) { j.set("where", .List([.Number("${w.0}"), .Number("${w.1}")])) } }
-    j.dumps(1)
+    let j = pyjson.Json.of_object()
+    j.put("id", pyjson.Json.of_text(s.id))
+    j.put("prompt", pyjson.Json.of_text(a.prompt))
+    j.put("kind", pyjson.Json.of_text(a.kind.name()))
+    j.put("created", pyjson.Json.of_float(created))
+    j.put("pid", pyjson.Json.of_digits("$pid"))
+    j.put("worktree", pyjson.Json.of_text(s.worktree))
+    j.put("branch", pyjson.Json.of_text(s.branch))
+    j.put("model", pyjson.Json.of_text(model))
+    if !a.current.is_empty() { j.put("current", pyjson.Json.of_text(a.current)) }
+    if a.kind == .Song || a.kind == .Album { if a.at is .Some(w) { j.put("where", pyjson.Json.of_list([pyjson.Json.of_digits("${w.0}"), pyjson.Json.of_digits("${w.1}")])) } }
+    j.to_text(1)
 }
 
 // What a job's files say
 
 /// A job's files and whether its agent still runs.
-pub struct JobFiles { pub job: pedal.Json, pub events: str = "", pub result: Option<str> = .None, pub errors: Option<str> = .None, pub running: bool = false }
+pub struct JobFiles { pub job: pyjson.Json, pub events: str = "", pub result: Option<str> = .None, pub errors: Option<str> = .None, pub running: bool = false }
 
-priv fn parsed(line: str) -> Option<pedal.Json> { try { .Some(pedal.Json.parse(line)?) } catch { std.json.Bad { .. } => .None } }
+priv fn parsed(line: str) -> Option<pyjson.Json> { try { .Some(pyjson.Json.read(line)?) } catch { std.json.Bad { .. } => .None } }
 
 /// At most `n` characters of `s`, from its start or its end.
 priv fn clipped(s: str, n: u64, from_end: bool) -> str {
@@ -174,16 +174,16 @@ priv fn clipped(s: str, n: u64, from_end: bool) -> str {
 }
 
 /// The job with its state, its result, and what it cost.
-pub fn status(f: JobFiles, now: f64) -> pedal.Json {
-    let last: pedal.Json = .Null
+pub fn status(f: JobFiles, now: f64) -> pyjson.Json {
+    let last = pyjson.Json.of_null()
     for line in f.events.lines() {
         if line.replace(" ", "").contains("\"type\":\"result\"") { if parsed(line) is .Some(j) { last = j.clone() } }
     }
-    let result: pedal.Json = .Null
+    let result = pyjson.Json.of_null()
     if f.result is .Some(text) {
         if parsed(text) is .Some(j) { result = j.clone() } else {
-            result = .Object([])
-            result.set("summary", pedal.Json.text("result.json is not valid JSON"))
+            result = pyjson.Json.of_object()
+            result.put("summary", pyjson.Json.of_text("result.json is not valid JSON"))
         }
     }
     let state = if f.running { "running" } else if f.job.at("installed").is_set() { "installed" } else if f.job.at("discarded").is_set() { "discarded" }
@@ -193,13 +193,13 @@ pub fn status(f: JobFiles, now: f64) -> pedal.Json {
     if state == "failed" {
         if last.is_set() { error = clipped(last.at("result").as_text(), 400, false) } else if f.errors is .Some(e) { error = clipped(e, 400, true) }
     }
-    let ms = if last.has("duration_ms") { last.at("duration_ms").as_f64() } else { (now - f.job.at("created").as_f64()) * 1000.0 }
+    let ms = if last.holds("duration_ms") { last.at("duration_ms").as_f64() } else { (now - f.job.at("created").as_f64()) * 1000.0 }
     let out = f.job.clone()
-    out.set("state", pedal.Json.text(state))
-    out.set("result", move result)
-    out.set("cost", last.at("total_cost_usd"))
-    out.set("elapsed", pedal.Json.float(ms / 1000.0))
-    out.set("error", pedal.Json.text(error))
+    out.put("state", pyjson.Json.of_text(state))
+    out.put("result", result)
+    out.put("cost", last.at("total_cost_usd"))
+    out.put("elapsed", pyjson.Json.of_float(ms / 1000.0))
+    out.put("error", pyjson.Json.of_text(error))
     out
 }
 
@@ -210,12 +210,12 @@ pub struct Line { pub kind: str, pub text: str }
 priv fn one_line(s: str) -> str { std.text.join([w.clone() for w in s.split_whitespace()], " ") }
 
 /// How Python's `str` writes a JSON value.
-priv fn as_str(j: pedal.Json) -> str { if j is .Text(s) { s.clone() } else if j.is_null() { "None" } else { j.dumps(0) } }
+priv fn as_str(j: pyjson.Json) -> str { if j.kind() is .Str { j.as_text() } else if j.is_null() { "None" } else { j.to_text(0) } }
 
-priv fn said(input: pedal.Json, key: str) -> str { if input.has(key) { as_str(input.at(key)) } else { "" } }
+priv fn said(input: pyjson.Json, key: str) -> str { if input.holds(key) { as_str(input.at(key)) } else { "" } }
 
 /// What a tool call did, in a few words.
-pub fn tool_line(name: str, input: pedal.Json) -> str {
+pub fn tool_line(name: str, input: pyjson.Json) -> str {
     match name {
         "Bash" => "$$ ${clipped(one_line(said(input, "command")), 160, false)}",
         "WebSearch" => "search: ${clipped(said(input, "query"), 140, false)}",
@@ -267,17 +267,17 @@ priv fn two_decimals(x: f64) -> str {
 // After a job
 
 /// The commands that install a finished job, in the repo: its PR goes in as one commit.
-pub fn install(status: pedal.Json) -> Vec<str> fails { Refused } {
+pub fn install(status: pyjson.Json) -> Vec<str> fails { Refused } {
     let pr = status.at("result").at("pr_number")
     if !status.at("state").is_text("done") || !pr.is_set() { fail Refused { why: "nothing to install (${status.at("state").as_text()})" } }
-    ["gh", "pr", "merge", pr.dumps(0), "--squash", "--delete-branch"]
+    ["gh", "pr", "merge", pr.to_text(0), "--squash", "--delete-branch"]
 }
 
 /// The commands that throw a job away. The agent is stopped first when it still runs.
-pub fn discard(status: pedal.Json, worktree_there: bool) -> Vec<Vec<str>> {
+pub fn discard(status: pyjson.Json, worktree_there: bool) -> Vec<Vec<str>> {
     let out: Vec<Vec<str>> = []
     let pr = status.at("result").at("pr_number")
-    if pr.is_set() { out.push(["gh", "pr", "close", pr.dumps(0), "--delete-branch"]) }
+    if pr.is_set() { out.push(["gh", "pr", "close", pr.to_text(0), "--delete-branch"]) }
     let tree = status.at("worktree").as_text()
     if !tree.is_empty() && worktree_there { out.push(["git", "worktree", "remove", "--force", tree]) }
     out.push(["git", "branch", "-D", status.at("branch").as_text()])
@@ -287,7 +287,7 @@ pub fn discard(status: pedal.Json, worktree_there: bool) -> Vec<Vec<str>> {
 /// The PR that takes back an install, from its history entry: the branch, and the PR's title and text.
 pub struct Revert { pub branch: str, pub title: str, pub body: str }
 
-pub fn revert(entry: Option<pedal.Json>, now: f64) -> Revert fails { Refused } {
+pub fn revert(entry: Option<pyjson.Json>, now: f64) -> Revert fails { Refused } {
     let .Some(e) = entry else { fail Refused { why: "not an install" } }
     if !e.at("kind").is_text("tone") { fail Refused { why: "not an install" } }
     if e.at("undone_by").is_set() { fail Refused { why: "already undone" } }

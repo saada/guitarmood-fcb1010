@@ -71,7 +71,7 @@ fn Desk.set(mut d: Desk, name: str, text: str) { for i in 0..d.live.len() { if d
 
 /// A stand-in for a preset's file: its settings but the High Cut, which the host plays.
 fn stand_in(files: Vec<presets.RigFile>, sheet: str, names: Vec<str>) -> Vec<(str, str)> fails { presets.ToneError, std.json.Bad } {
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let rigs = presets.load_rigs(mut j, files, presets.tone_sheet(sheet, [presets.stem_of(f.name) for f in files], "tone.csv"), { _, _, _ => .None })?
     let out: Vec<(str, str)> = []
     for r in rigs {
@@ -80,7 +80,7 @@ fn stand_in(files: Vec<presets.RigFile>, sheet: str, names: Vec<str>) -> Vec<(st
         let all = presets.tone_settings(mut j, r)
         let s = j.obj()
         for c in presets.columns() { if c.name != "hicut_hz" { if j.get(all, c.name) is .Some(v) { j.set(s, c.name, v) } } }
-        out.push((name.clone(), "$name\n${j.dumps(s, presets.Style { sort_keys: true })}"))
+        out.push((name.clone(), "$name\n${j.dumps(s, pyjson.Style { sort_keys: true })}"))
     }
     out.sort_by({ a, b => a.0.cmp(b.0) })
     out
@@ -95,7 +95,7 @@ fn Desk.carry(mut d: Desk, x: rigapp.tone.Do) -> rigapp.tone.Answer fails { pres
         .ReadSheet => .Text(d.sheet.clone()),
         .ReadShipped => if d.head { .Text(d.shipped.clone()) } else { .Failed("no head") },
         .Record(e) => {
-            let cells = std.text.join(["[${presets.quoted(c.0).replace("'", "\"")}, ${presets.quoted(c.1).replace("'", "\"")}]" for c in e.cells], ", ")
+            let cells = std.text.join(["[${pyjson.quoted(c.0).replace("'", "\"")}, ${pyjson.quoted(c.1).replace("'", "\"")}]" for c in e.cells], ", ")
             let diff = std.text.join(["\"$l\"" for l in e.diff], ", ")
             d.log.push(["record", e.title.clone(), e.stem.clone(), e.word.clone(), "${e.pc}", "[$cells]", "[$diff]"])
             if d.meanwhile is .Some(text) { d.sheet = text.clone() }

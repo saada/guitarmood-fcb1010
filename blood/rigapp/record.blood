@@ -12,7 +12,7 @@ const NOTE_SAMPLES: u64 = 8192
 pub enum Do {
     /// Ask the recorder to end, and kill it 2 s later.
     StopRecorder
-    Report(pedal.Json)
+    Report(pyjson.Json)
     /// The take is complete: `match_`'s work, off this thread.
     Analyse(Vec<f64>)
     Cancelled
@@ -96,11 +96,11 @@ priv fn Recorder.hear(mut r: Recorder, bytes: Vec<u8>, at: f64, mut out: Vec<Do>
         },
         .Noise { seconds } => {
             let (elapsed, db) = rigapp.match_.noise_progress(r.take.len(), x)
-            let j = pedal.Json.Object([])
-            j.set("phase", pedal.Json.text("listening"))
-            j.set("elapsed", pedal.Json.float(elapsed))
-            j.set("target", pedal.Json.float(seconds))
-            j.set("level_db", pedal.Json.float(db))
+            let j = pyjson.Json.of_object()
+            j.put("phase", pyjson.Json.of_text("listening"))
+            j.put("elapsed", pyjson.Json.of_float(elapsed))
+            j.put("target", pyjson.Json.of_float(seconds))
+            j.put("level_db", pyjson.Json.of_float(db))
             out.push(.Report(j))
             r.take.len().to_f64() >= seconds * RATE
         },

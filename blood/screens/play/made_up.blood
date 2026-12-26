@@ -1,7 +1,7 @@
 /// Made-up songs and scores, for the pictures and the tests.
 namespace screens.play
 
-fn made_gig() -> Gig {
+pub fn made_gig() -> Gig {
     let records = applogic.gig.Records.new()
     let counts = applogic.gig.Counts { hit: 90, early: 4, late: 5, wrong: 1, miss: 0 }
     records.records.insert(applogic.gig.record_key("alpha", 3, 100, "file"), applogic.gig.Record { score: 24350, stars: 5, accuracy: 99, best_streak: 54, counts, t: "2026-01-31T18:00:00" })
@@ -42,7 +42,7 @@ priv fn made_road(t: drawing.Theme) -> screens.highway.State {
 }
 
 /// GIG with a song on: loaded, counted in, and `notes` of it heard.
-fn made_song(t: drawing.Theme, notes: u64) -> Gig {
+pub fn made_song(t: drawing.Theme, notes: u64) -> Gig {
     let g = made_gig()
     let _ = g.update(.Do(.Start))
     let _ = g.update(.Do(.Ready(applogic.gig_screen.Loaded { song: "alpha", title: "Alpha Song", artist: "The Makers", source: "file", beats: [0.5 * i.to_f64() for i in 0..40u64], bars: [2.0 * i.to_f64() for i in 0..10u64], first_note: 2.0, end: 20.0, to: .Some(20.0), required: 60 })))
@@ -74,7 +74,7 @@ fn made_end(t: drawing.Theme) -> Gig {
 
 priv fn at(mono: f64) -> applogic.games_screen.Now { applogic.games_screen.Now { mono, click: .Some(mono - 100.0), random: 3 } }
 
-fn made_games(game: applogic.games_screen.Game) -> Games {
+pub fn made_games(game: applogic.games_screen.Game) -> Games {
     let strings: Vec<applogic.arcade.OpenString> = [applogic.arcade.OpenString { n: 1, name: "E", midi: 64 }, applogic.arcade.OpenString { n: 2, name: "B", midi: 59 }, applogic.arcade.OpenString { n: 3, name: "G", midi: 55 }]
     let s = applogic.games_screen.State.new(game, false, move strings, [applogic.games_screen.Best { key: "hunt", score: 11000 }], [])
     let _ = applogic.games_screen.on(mut s, .Shown(true))
@@ -105,7 +105,7 @@ priv fn turning(name: str, knob: str, v: f64, shipped: f64) -> applogic.gear.Kno
     applogic.gear.Knob { name: name.clone(), value: 5.0, text: "" }
 }
 
-fn made_gear() -> Gear {
+pub fn made_gear() -> Gear {
     let drive = applogic.gear.pedal("TS9", "drive")
     let echo = applogic.gear.plain("delay")
     echo.knobs = [turning("Level", "delay.db", -14.0, -12.0), turning("Time", "delay.time", 380.0, 380.0), turning("Feedback", "delay.feedback", 0.3, 0.3)]
