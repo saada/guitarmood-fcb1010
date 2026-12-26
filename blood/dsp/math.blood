@@ -1,0 +1,211 @@
+/// What the tuner, the shifter and the onset detector share: the C library's functions, numpy's sum and mean, and a real
+/// FFT. Every buffer lives in the caller's state, so nothing here allocates.
+namespace dsp
+
+/// The C library's own, as Rust calls them, so the results are the same to the last bit.
+extern service M {
+    fn sin(x: f64) -> f64 = "sin"
+    fn cos(x: f64) -> f64 = "cos"
+    fn exp2(x: f64) -> f64 = "exp2"
+    fn ln(x: f64) -> f64 = "log"
+    fn log2(x: f64) -> f64 = "log2"
+    fn log10(x: f64) -> f64 = "log10"
+    fn exp(x: f64) -> f64 = "exp"
+    fn atan2(y: f64, x: f64) -> f64 = "atan2"
+}
+
+priv const PI: f64 = 3.141592653589793
+
+/// Rust's f64::max and min: a NaN loses.
+@inline(always)
+priv fn most(a: f64, b: f64) -> f64 { if a > b || b != b { a } else { b } }
+
+@inline(always)
+priv fn least(a: f64, b: f64) -> f64 { if a < b || b != b { a } else { b } }
+
+/// numpy's pairwise summation (np.sum of a contiguous float64 array).
+priv fn pairwise(a: [f64]) -> f64 {
+    let n = a.len()
+    if n < 8 {
+        let sum: f64 = 0.0
+        for x in a { sum += x }
+        return sum
+    }
+    if n > 128 {
+        let half = n / 2 - n / 2 % 8
+        return pairwise(a[0..half]) + pairwise(a[half..n])
+    }
+    let p = std.simd.f64x4.load_slice(a, 0)
+    let q = std.simd.f64x4.load_slice(a, 4)
+    let i: u64 = 8
+    while i + 8 <= n {
+        p = p + std.simd.f64x4.load_slice(a, i)
+        q = q + std.simd.f64x4.load_slice(a, i + 4)
+        i += 8
+    }
+    let r = std.simd.f64x4.to_array(p)
+    let s = std.simd.f64x4.to_array(q)
+    let sum = ((r[0] + r[1]) + (r[2] + r[3])) + ((s[0] + s[1]) + (s[2] + s[3]))
+    while i < n {
+        sum += a[i]
+        i += 1
+    }
+    sum
+}
+
+priv fn mean(a: [f64]) -> f64 { pairwise(a) / a.len().to_f64() }
+
+/// Python's round(x, digits), ties to even; `p` is 10^digits.
+priv fn round_to(x: f64, p: f64) -> f64 { std.f64.round_ties_even(x * p) / p }
+
+/// The longest real transform, and half of it.
+priv const LONGEST: u64 = 16384
+priv const HALF: u64 = 8192
+
+/// The FFT's twiddles. Those of the stage that joins halves of `h` are cis(-pi j / h), at h + j.
+@repr(C)
+pub struct Plan { cos: [f64; 16384], sin: [f64; 16384] }
+
+/// A real signal's spectrum, or on the way there its even samples and its odd ones.
+@repr(C)
+pub struct Work { re: [f64; 8193], im: [f64; 8193] }
+
+priv fn plan_init(mut p: Plan) needs { M } {
+    let h: u64 = 1
+    while h <= HALF {
+        for j in 0..h {
+            let a = -PI * j.to_f64() / h.to_f64()
+            p.cos[h + j] = M.cos(a)
+            p.sin[h + j] = M.sin(a)
+        }
+        h *= 2
+    }
+}
+
+/// Bit-reversed order, in place.
+@overflow(wrap)
+priv fn shuffle(mut re: [f64], mut im: [f64]) {
+    let n = re.len()
+    let j: u64 = 0
+    for i in 1..n {
+        let bit = n >> 1
+        while j & bit != 0 {
+            j = j ^ bit
+            bit = bit >> 1
+        }
+        j = j | bit
+        if i < j {
+            let a = re[i]
+            re[i] = re[j]
+            re[j] = a
+            let b = im[i]
+            im[i] = im[j]
+            im[j] = b
+        }
+    }
+}
+
+/// A complex FFT in place, forward and unnormalised. The length is a power of two from 4 to HALF.
+@overflow(wrap)
+priv fn fft(p: Plan, mut re: [f64], mut im: [f64]) {
+    let n = re.len()
+    assert im.len() == n && n >= 4 && n <= HALF && n & (n - 1) == 0
+    shuffle(mut re, mut im)
+    // the first two stages at once: their twiddles are 1 and -i
+    let i: u64 = 0
+    while i < n {
+        let ar = re[i] + re[i + 1]
+        let ai = im[i] + im[i + 1]
+        let br = re[i] - re[i + 1]
+        let bi = im[i] - im[i + 1]
+        let cr = re[i + 2] + re[i + 3]
+        let ci = im[i + 2] + im[i + 3]
+        let dr = re[i + 2] - re[i + 3]
+        let di = im[i + 2] - im[i + 3]
+        re[i] = ar + cr
+        im[i] = ai + ci
+        re[i + 1] = br + di
+        im[i + 1] = bi - dr
+        re[i + 2] = ar - cr
+        im[i + 2] = ai - ci
+        re[i + 3] = br - di
+        im[i + 3] = bi + dr
+        i += 4
+    }
+    let h: u64 = 4
+    while h < n {
+        let at: u64 = 0
+        while at < n {
+            let j: u64 = 0
+            while j < h {
+                let c = std.simd.f64x4.load_slice(p.cos, h + j)
+                let s = std.simd.f64x4.load_slice(p.sin, h + j)
+                let a = at + j
+                let b = a + h
+                let xr = std.simd.f64x4.load_slice(re, b)
+                let xi = std.simd.f64x4.load_slice(im, b)
+                let tr = xr * c - xi * s
+                let ti = xr * s + xi * c
+                let ur = std.simd.f64x4.load_slice(re, a)
+                let ui = std.simd.f64x4.load_slice(im, a)
+                std.simd.f64x4.store_slice(ur + tr, mut re, a)
+                std.simd.f64x4.store_slice(ui + ti, mut im, a)
+                std.simd.f64x4.store_slice(ur - tr, mut re, b)
+                std.simd.f64x4.store_slice(ui - ti, mut im, b)
+                j += 4
+            }
+            at += 2 * h
+        }
+        h *= 2
+    }
+}
+
+/// The spectrum (0..=m) of the 2 m real samples whose even ones are in w.re and odd ones in w.im.
+@overflow(wrap)
+priv fn forward(p: Plan, mut w: Work, m: u64) {
+    fft(p, mut w.re[0..m], mut w.im[0..m])
+    let first = w.re[0]
+    w.re[0] = first + w.im[0]
+    w.re[m] = first - w.im[0]
+    w.im[0] = 0.0
+    w.im[m] = 0.0
+    for k in 1..=m / 2 {
+        let o = m - k
+        let er = 0.5 * (w.re[k] + w.re[o])
+        let ei = 0.5 * (w.im[k] - w.im[o])
+        let or = 0.5 * (w.im[k] + w.im[o])
+        let oi = 0.5 * (w.re[o] - w.re[k])
+        let tr = or * p.cos[m + k] - oi * p.sin[m + k]
+        let ti = or * p.sin[m + k] + oi * p.cos[m + k]
+        w.re[o] = er - tr
+        w.im[o] = ti - ei
+        w.re[k] = er + tr
+        w.im[k] = ei + ti
+    }
+}
+
+/// `forward` undone, times m: a spectrum (0..=m) to its 2 m real samples, even ones in w.re and odd ones in w.im.
+@overflow(wrap)
+priv fn backward(p: Plan, mut w: Work, m: u64) {
+    let a = w.re[0]
+    let b = w.re[m]
+    w.re[0] = 0.5 * (a + b)
+    w.im[0] = 0.5 * (a - b)
+    for k in 1..=m / 2 {
+        let o = m - k
+        let er = 0.5 * (w.re[k] + w.re[o])
+        let ei = 0.5 * (w.im[k] - w.im[o])
+        let tr = 0.5 * (w.re[k] - w.re[o])
+        let ti = 0.5 * (w.im[k] + w.im[o])
+        let or = tr * p.cos[m + k] + ti * p.sin[m + k]
+        let oi = ti * p.cos[m + k] - tr * p.sin[m + k]
+        w.re[o] = er + oi
+        w.im[o] = or - ei
+        w.re[k] = er - oi
+        w.im[k] = ei + or
+    }
+    fft(p, mut w.im[0..m], mut w.re[0..m]) // the two swapped: the inverse
+}
+
+@inline(always)
+priv fn magnitude(w: Work, k: u64) -> f64 { (w.re[k] * w.re[k] + w.im[k] * w.im[k]).sqrt() }
