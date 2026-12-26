@@ -59,7 +59,19 @@ priv fn count(r: std.ffi.MutPtr<Ring>) -> u64 needs { Rings } {
     n
 }
 
+/// check-all's audio.sh tries again after this one only.
+const LATE: str = "late cycles"
+
 priv fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+/// Links two ports. `activate` returns before the other client has heard of them, which takes a busy machine longer.
+priv fn joined(b: std.ffi.MutPtr<Client>, from: std.ffi.CStr, to: std.ffi.CStr) -> bool needs { Jack, std.sys.Clock } {
+    for _ in 0..150u64 {
+        if Jack.link(b, from, to) == 0 { return true }
+        wait(20)
+    }
+    false
+}
 
 priv fn made_up_take(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let t = open_take(dir, 48000)?
@@ -134,10 +146,16 @@ priv fn live(dir: str) needs { Jack, Callbacks, Rings, Disk, Memory, Processing,
     need(Jack.activate(a) == 0 && Jack.activate(b) == 0, "not activated")?
     let there = [c"check-bus:in_l", c"check-bus:in_r", c"check-bus:di", c"check-bus:print_l", c"check-bus:print_r"]
     let here = [c"check-source:o0", c"check-source:o1", c"check-source:o2", c"check-source:o3", c"check-source:o4"]
-    for c in 0..CHANNELS { need(Jack.link(b, here[c], there[c]) == 0, "not connected")? }
+    for c in 0..CHANNELS { need(joined(b, here[c], there[c]), "not connected")? }
     // the server's clock: it plays to nowhere
-    need(Jack.link(b, c"check-bus:out_l", c"Nowhere:playback_FL") == 0 && Jack.link(b, c"check-bus:out_r", c"Nowhere:playback_FR") == 0, "no output")?
+    need(joined(b, c"check-bus:out_l", c"Nowhere:playback_FL") && joined(b, c"check-bus:out_r", c"Nowhere:playback_FR"), "no output")?
     wait(300)
+    // PipeWire's libjack keeps the first late cycle to itself: made here, so that each one during a take is heard of
+    for _ in 0..3u64 {
+        say(naps, 60_000)
+        wait(300)
+    }
+    let woken = count(xruns)
 
     let commands: std.sync.Channel<u8> = std.sync.Channel.new(16)
     let takes: std.sync.Channel<Vec<str>> = std.sync.Channel.new(16)
@@ -161,11 +179,8 @@ priv fn live(dir: str) needs { Jack, Callbacks, Rings, Disk, Memory, Processing,
     let one = verify(dir, 1)?
     let two = verify(dir, 2)?
     let quiet = count(xruns)
-    // PipeWire's libjack keeps the first late cycle to itself
-    for _ in 0..3u64 {
-        say(naps, 60_000)
-        wait(300)
-    }
+    say(naps, 60_000)
+    wait(300)
     let late = count(xruns)
     let warmed: u64 = 0
     let before = false
@@ -173,7 +188,7 @@ priv fn live(dir: str) needs { Jack, Callbacks, Rings, Disk, Memory, Processing,
         if w >= FIRST_BLOCK { before = warmed == w - FIRST_BLOCK } else { warmed = w }
     }
     std.sys.Stdio.write_out("takes: ${one.0} frames, ${one.1} samples wrong; ${two.0} frames, ${two.1} wrong\n")?
-    std.sys.Stdio.write_out("ready on the audio thread before its first block: $before; block callbacks ${count(blocks)}, now ${Jack.block(b)}; xruns $quiet, then $late\n")?
+    std.sys.Stdio.write_out("ready on the audio thread before its first block: $before; block callbacks ${count(blocks)}, now ${Jack.block(b)}; xruns $woken made, $quiet in the takes, then $late made\n")?
     std.sys.Stdio.write_out("waiting for the server to end\n")?
     let left: u64 = 50
     while left > 0 && Rings.waiting(ends) == 0 {
@@ -182,7 +197,9 @@ priv fn live(dir: str) needs { Jack, Callbacks, Rings, Disk, Memory, Processing,
     }
     std.sys.Stdio.write_out("shutdown callback ${count(ends)}\n")?
     if left == 0 { let _ = Jack.deactivate(b) }
-    need(one.1 + two.1 + quiet == 0 && late > 0 && before && Jack.block(b) == 256 && left > 0, "it isn't right")?
+    // a late cycle's sound never came, so a take beside one says nothing of the recorder
+    need(quiet == 0, "${LATE}: $quiet in the takes")?
+    need(one.1 + two.1 == 0 && woken > 0 && late > 0 && before && Jack.block(b) == 256 && left > 0, "it isn't right")?
 }
 
 priv fn wire(b: std.ffi.MutPtr<Bus>, input: [u64; 5], output: [u64; 2], w: Wires, ready: u64) needs { std.Unsafe } {
