@@ -358,6 +358,10 @@ LEARN's live mode and its note highway can't hear the guitar. Scoring after a pa
 `learning.live_screen` takes the ears' lines as messages and says so when they're gone. With Qtractor as the host it says
 "live scoring needs rigd" in the highway's place, and starts by itself once rigd hosts the rig.
 
+`learning.coach` gives Practice's panel what `coach_status` gives (`golden/learning/check_coach.py`: 902 checks, 0 wrong; the stem mixer
+isn't in it). `learning.practicing.play` takes loop, click, trainer and drill presses while it plays, and starts the chain's next bar itself
+(D137). Not there: hear first, the stems' levels while it plays, finding the beat, and the drill in a live session is untested.
+
 **Deliberate differences in `blood/learning`:**
 - "can't read" messages for a Section's file say what to do (fix line 3, give read permission, mark it again in STUDIO)
   instead of the system's own words.

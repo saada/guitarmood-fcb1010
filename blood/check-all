@@ -48,7 +48,7 @@ rigfx|sh:golden/effects/full.sh|@
 ELSEWHERE="
 dsp|against rigd's Rust in rigfx's line; every tuning with --full rigfx
 rigd|its ears and metronome against the Rust rigd's, two rigds on a private server: rigd/check
-learning|its player with mpv itself: golden/learning/check_play.py, and learning/play/check.sh on a graph of its own; the listen clip and the doctors fixes (stand-in programs only): golden/learning/check_clip.py, check_fixes.py with learning/bench; a whole session on an audio server of its own: golden/learning/check_session.sh
+learning|its player with mpv itself: golden/learning/check_play.py, and learning/play/check.sh on a graph of its own; the listen clip and the doctors fixes (stand-in programs only): golden/learning/check_clip.py, check_fixes.py, and what Practice's panel gets: check_coach.py, with learning/bench; a whole session on an audio server of its own: golden/learning/check_session.sh
 screens|pictures: tools/compare in its own folder
 app|the whole rig it makes against Python's, needs numpy: golden/app/end_to_end.py
 remote|its answers against remote.py: remote/side/compare.py and limits.py, with Python

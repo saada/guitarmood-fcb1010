@@ -8244,3 +8244,15 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **The note that was 35 ms apart** goes both ways on both sides (20.3 or -14.7 ms in Python, 20.3 or -14.5 in Blood). In both, it reads late when the recording starts at most 1956 ms before the first note, and early from 1961 ms: the 50 ms poll decides the cut, and the scorer then probably picks another onset.
 - **Lost sound:** 11 ms was missing or added in one Blood pass, about 53 ms in one of each. The machine's load was 3.6, 6.7 (Python) and 9.7: other builds were running.
 - **Not measured:** a real guitar, a quiet machine throughout, and a small difference. Six passes each show only a large one.
+
+## D137 — Loop, click, trainer and the chain while Practice plays: Blood does what Python does, except at a recording's first sound
+
+*Code:* `blood/learning/practicing.blood`, `blood/golden/learning/check_session.py` (`controls`, `edge`; both rules were committed before they ran).
+
+- **Question:** do presses during practice lead to the same session in Blood as in Python?
+- **Method:** a player who misses nothing, on an audio server without devices. Trainer on and bars 1 and 2 looped, three clean passes, the step from 90 to 95 %, the whole Section again with the click on. Then the chain from the last bar to the first.
+- **Result:** in two runs, 1 and then 2 of 82 checks failed, each on where the sounds sit in a recording. All the words, the saved state, and each pass's loop, speed, notes hit and clean are the same.
+- **The failures:** in the one looked at, Python's recording of the chain's first pass began 95 ms into the run-in's first note. The comparison counts from the first sound, so everything after it moved.
+- **Why, probably:** the test links each new player to the "guitar" after the player starts. Five starts each: 11, 32, 21, 7 and 21 ms of silence in Python, 0, 22, 22, 11 and 0 in Blood, so it happens on both sides. None came near 95 ms; the load was about 14 in that run and 5 here. The other two failures (load 5) weren't looked into.
+- **Deliberate break:** saving a press without starting the loop again fails 31 of 82.
+- **Not measured:** the drill, a speed change by hand during a pass, a real guitar, the click by ear, the rig itself.
