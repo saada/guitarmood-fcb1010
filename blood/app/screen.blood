@@ -447,7 +447,8 @@ priv fn Screen.room_now(s: Screen) -> Option<Room> {
     for x in [(shell.nav.Sheet.Guitars, Room.Guitars), (.Search, .Find), (.Pitch, .Pitch), (.Setlist, .Setlist), (.Phone, .Phone)] { if s.nav.shows(x.0) { return .Some(x.1) } }
     if s.nav.shows(.Plan) { return .Some(.Plan) }
     if s.over.is_some() { return s.over }
-    if s.here.desk is .Some(d) && d.rig.tuning { return .Some(.Tuner) }
+    // the pedal's own test asks for SW10 among the rest: the tuner doesn't take its place
+    if s.here.desk is .Some(d) && d.rig.tuning && s.nav.page() != "fcb" { return .Some(.Tuner) }
     let page = s.nav.page()
     if page == "" && s.nav.mode == "learn" { return .Some(if s.nav.learn_stage() { .Practice } else { .Home }) }
     room_at(if page == "" { s.nav.mode } else { page })

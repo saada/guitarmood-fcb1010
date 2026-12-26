@@ -43,7 +43,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
     provide { ui.WindowHost } {
         let found = if name.starts_with("vibe") { shoot<Vibe, VibeMsg>(o, t, made_vibe(name)) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("guitars") { shoot<Guitars, GuitarsMsg>(o, t, made_guitars(name)) { x, mut v => x.s.draw(x.t, mut v) } }
-            else if name.starts_with("pedal") { shoot<rigapp.setup.State, PedalMsg>(o, t, made_pedal(name.replace("pedal-", ""))) { x, mut v => draw_pedal(x.s, x.t, mut v) } }
+            else if name.starts_with("pedal") { shoot<rigapp.setup.State, PedalMsg>(o, t, made_pedal(name.replace("pedal-", ""))) { x, mut v => draw_pedal(x.s, name == "pedal-ask", x.t, mut v) } }
             else if name.starts_with("find") { shoot<Find, FindMsg>(o, t, made_find(name)) { x, mut v => x.s.with(x.art).draw(x.t, mut v) } }
             else if name.starts_with("home") { shoot<Home, HomeMsg>(o, t, made_home(name)) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("section") { shoot<Section, SectionMsg>(o, t, made_section(name)) { x, mut v => x.s.draw(x.t, mut v) } }

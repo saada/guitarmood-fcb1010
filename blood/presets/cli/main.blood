@@ -481,7 +481,12 @@ priv fn tune(p: Places, all: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.
     say("$changed preset(s) changed")?
     if all.contains("--apply") { apply(mut j, second, names, p, works(p, all.contains("--count-ids"))?)? }
     if all.contains("--no-sim") || names.is_empty() { return }
-    let c = std.sys.command("uv")
+    let sheet = if undo { "is back as it was" } else { "has the change" }
+    let c = std.sys.command(std.sys.which("uv", .AllowScripts) ?? "")
+    if c.program.is_empty() {
+        say("Not run: the render that checks how it sounds (rigsim.py), because uv isn't here. tone.csv $sheet. `--no-sim` leaves the render out.")?
+        return
+    }
     c.args = ["run", "--quiet", "${std.path.parent(p.rigs) ?? "."}/rigsim.py"]
     for n in names { c.args.push(n.clone()) }
     c.args.push("--before")
@@ -489,10 +494,7 @@ priv fn tune(p: Places, all: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.
     c.stdout = .Inherit
     c.stderr = .Inherit
     // the tune is made whatever the render says
-    let _ = std.sys.Process.run(c) catch {
-        std.sys.Nonzero { .. } => return,
-        _ => ?
-    }
+    let _ = std.sys.Process.run(c) catch { _ => { say("Not finished: the render that checks how it sounds (rigsim.py). tone.csv $sheet.")? } }
 }
 
 /// tune --apply: rewrites these presets where they're live, so the running rig loads each on its next Program Change.

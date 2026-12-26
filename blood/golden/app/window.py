@@ -1093,6 +1093,70 @@ def cover_comes(desk):
         c.close()
 
 
+def pedal_guide(desk):
+    """The FCB1010's setup, to a stand-in pedal on a port made here: nothing goes out before the yes, then the whole map to that port alone."""
+    from alsa_midi import PortCaps as Caps
+    from alsa_midi import SysExEvent
+    c = life.Case("pedal-guide")
+    plug(c)
+    try:
+        ear = c.client.create_port("in", Caps.WRITE | Caps.SUBS_WRITE)
+        got = bytearray()
+
+        def came():
+            while c.client.event_input_pending(True):
+                e = c.client.event_input()
+                if isinstance(e, SysExEvent):
+                    got.extend(e.data)
+            return len(got)
+        m = Mood(desk, "pedal-guide", "open=fcb", case=c, made_up=False)
+        ok("the setup opens beside a live rig", m.until("rig live", 15) and m.until("/fcb |", 3), m.at())
+        time.sleep(1.2)
+        desk.picture("pedal-1")
+        for i, at in enumerate(PEDAL_CLICKS):
+            desk.click(*at)
+            time.sleep(0.7)
+            desk.picture(f"pedal-{i + 2}")
+            if i < len(PEDAL_CLICKS) - 1:
+                ok(f"click {i + 1} sends nothing", came() == 0, came())
+        c.wait("the yes sends the map", lambda: came() >= 2352, 6)
+        want = subprocess.run([str(APP), "rig", "syx", str(c.dir / "map.syx")], env=c.env, capture_output=True, text=True)
+        ok("it's the universal address map, once", want.returncode == 0 and bytes(got) == (c.dir / "map.syx").read_bytes(), (len(got), want.stderr))
+        time.sleep(1.5)
+        desk.picture("pedal-sent")
+        for at in PEDAL_TO_TEST:
+            desk.click(*at)
+            time.sleep(0.8)
+        desk.picture("pedal-test")
+        c.wait("the test listens", lambda: any("monitor" in x for x in life.ours(c.dir).values()), 5)
+        for sw in range(5):
+            c.client.event_output(ProgramChangeEvent(channel=15, value=sw), port=c.port)
+            c.client.event_output(ControlChangeEvent(channel=15, param=102 + sw, value=0), port=c.port)
+        c.client.event_output(ProgramChangeEvent(channel=15, value=10), port=c.port)
+        for cc in (7, 27):
+            for v in (0, 127):
+                c.client.event_output(ControlChangeEvent(channel=0, param=cc, value=v), port=c.port)
+        c.client.drain_output()
+        time.sleep(1)
+        desk.picture("pedal-tested")
+        desk.click(*PEDAL_FINISH)
+        done = c.dir / ".config/guitarmood/fcb-setup.json"
+        c.wait("the test passes and it's kept", lambda: done.exists() and json.loads(done.read_text())["how"] == "guide" and "Life pedal" in done.read_text(), 5)
+        c.wait("and it listens no more", lambda: not any("monitor" in x for x in life.ours(c.dir).values()), 5)
+        ok("nothing more was sent", came() == 2352, came())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+# the pedal's port, Next, Send the layout…, Send it to …; then It's saved, Done; then Finish
+PEDAL_CLICKS, PEDAL_TO_TEST, PEDAL_FINISH = [(200, 500), (90, 632), (120, 632), (300, 632)], [(100, 632), (80, 632)], (90, 632)
+
+
 WATCH_IT = (667, 468)
 
 

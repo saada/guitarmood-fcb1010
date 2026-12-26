@@ -1,7 +1,8 @@
-/// The FCB1010's setup (FcbSetupPanel.qml): five steps, once. The logic is `rigapp.setup`, and so are the messages. Nothing here sends.
+/// The FCB1010's setup (FcbSetupPanel.qml): five steps, once. The logic is `rigapp.setup`, and so are the messages. Nothing here sends: "Send the layout" asks first,
+/// by the port's name, and only the yes to that is `Send`.
 namespace screens.rig
 
-pub enum PedalMsg { Do(rigapp.setup.Msg), Leave }
+pub enum PedalMsg { Do(rigapp.setup.Msg), AskSend, DontSend, Leave }
 const STEPS: [(str, str); 5] = [("port", "Connect"), ("receive", "Receive mode"), ("save", "Save"), ("calibrate", "Calibrate"), ("test", "Test")]
 
 pub fn step_of(step: str) -> u64 {
@@ -10,7 +11,8 @@ pub fn step_of(step: str) -> u64 {
 }
 priv fn goto(step: str) -> PedalMsg { .Do(.Goto(step.clone())) }
 
-pub fn draw_pedal(s: rigapp.setup.State, t: drawing.Theme, mut v: ui.View<PedalMsg>) {
+/// `asks`: whether the layout really goes out is being asked.
+pub fn draw_pedal(s: rigapp.setup.State, asks: bool, t: drawing.Theme, mut v: ui.View<PedalMsg>) {
     let u = t.ui
     let c = t.c
     let w = kit.inner(t)
@@ -30,6 +32,7 @@ pub fn draw_pedal(s: rigapp.setup.State, t: drawing.Theme, mut v: ui.View<PedalM
             ports.push(kit.Choice { label: "Look again", look: kit.Btn {}, msg: PedalMsg.Do(.Scan) })
             kit.buttons(mut v, t, "ports", ports, w)
         }
+        if asks { kit.say(mut v, t, "asks", "Send GuitarMood's layout to ${rigapp.setup.stable_name(s.port)}? It takes the place of what the pedal on that port holds now.", .Title, c.bright, true) }
         if s.step == "test" { kit.say(mut v, t, "heard", "${s.pressed.len()} of 11 switches heard. EXP A ${travel(s.exp_a)}, EXP B ${travel(s.exp_b)}.", .Title, if s.passed { c.green } else { c.bright }, true) }
         let bad = if s.foreign != "" { s.foreign.clone() } else { s.message.clone() }
         if bad != "" { kit.row(mut v, "wrong", u.gap_s) { mut v =>
@@ -39,9 +42,15 @@ pub fn draw_pedal(s: rigapp.setup.State, t: drawing.Theme, mut v: ui.View<PedalM
     }, { mut v =>
         let all: Vec<kit.Choice<PedalMsg>> = []
         let busy = s.busy != ""
+        if asks {
+            all.push(kit.Choice { label: "Cancel", look: kit.Btn {}, msg: PedalMsg.DontSend })
+            all.push(kit.Choice { label: "Send it to ${rigapp.setup.stable_name(s.port)}", look: kit.Btn { tone: .Bad, primary: true, off: busy }, msg: PedalMsg.Do(.Send) })
+            kit.buttons(mut v, t, "acts", all, w)
+            return
+        }
         all.push(match s.step {
             "port" => kit.Choice { label: "Next", look: kit.Btn { primary: true, off: busy || s.port == "" }, msg: goto("receive") },
-            "receive" | "send" => kit.Choice { label: if busy { "Sending…" } else { "Send the layout" }, look: kit.Btn { primary: true, off: busy }, msg: PedalMsg.Do(.Send) },
+            "receive" | "send" => kit.Choice { label: if busy { "Sending…" } else { "Send the layout…" }, look: kit.Btn { primary: true, off: busy || s.port == "" }, msg: PedalMsg.AskSend },
             "save" => kit.Choice { label: "It's saved", look: kit.Btn { primary: true }, msg: goto("calibrate") },
             "calibrate" => kit.Choice { label: "Done", look: kit.Btn { primary: true }, msg: goto("test") },
             "test" => kit.Choice { label: "Finish", look: kit.Btn { primary: true, off: !s.passed }, msg: goto("done") },

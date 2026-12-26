@@ -56,7 +56,8 @@ class Case:
         browser = self.dir / "bin/xdg-open"
         browser.write_text(f'#!/bin/sh\necho "$1" >> "{self.dir}/opened"\n')
         browser.chmod(0o755)
-        self.env = {"PATH": f"{self.dir}/bin:/usr/bin", "HOME": str(self.dir), "LIFE_DIR": str(self.dir), "LIFE_RIG": self.rig}
+        self.env = {"PATH": f"{self.dir}/bin:/usr/bin", "HOME": str(self.dir), "LIFE_DIR": str(self.dir), "LIFE_RIG": self.rig,
+                    "GUITARMOOD_PORTS": tag}  # the pedal's setup sees this case's ports only
         self.client = SequencerClient(self.pedal)
         self.port = self.client.create_port("out", PortCaps.READ | PortCaps.SUBS_READ)
         self.on, self.n = True, 0

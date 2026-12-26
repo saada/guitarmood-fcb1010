@@ -168,5 +168,25 @@ for w in ("knobs", "knobs.py"):
 for w in ("guitar_match", "guitar_match.py", "studio", "rigsim.py"):
     r = blood(home, w, *(["--nothing"] if w == "rigsim.py" else []))
     ok(f"{w} is in it", "guitarmood shot OUT" not in r[2] and (r[1] or r[2] or w == "studio"), r)
+# studio_analysis's words, and nothing else's
+a, b = blood(home, "studio_analysis.py", "overview", "nosuch"), blood(home, "listen", "overview", "nosuch")
+ok("studio_analysis.py overview is listen's", a == b and a[0] == 1 and a[2].startswith("listen: "), (a, b))
+for w in ([], ["bars", "x"], ["score", "x", "y", "1"], ["separate", "x", "y"]):
+    r = blood(home, "studio_analysis", *w)
+    ok(f"studio_analysis {w} says its four words", r[0] == 2 and r[1].count("\n  studio_analysis ") == 4 and "listen" not in r[1], r)
+
+# tune with no uv anywhere: the sheet is changed, and what didn't run is said
+copy = SCRATCH / "tuned"
+shutil.copytree(REPO / "rigs", copy / "rigs", ignore=shutil.ignore_patterns(".tune-history"))
+sheet = (copy / "rigs/tone.csv").read_text()
+bare = env(home) | {"RIG_REPO": str(copy), "PATH": str(BIN)}
+for words, after in ((["@clean", "fatter"], "has the change"), (["--undo"], "is back as it was")):
+    r = subprocess.run([OWN, "tone3000", "tune", *words], env=bare, cwd=SCRATCH, capture_output=True, text=True)
+    ok(f"tune {words[0]} without uv says the render didn't run", r.returncode == 0 and r.stdout.count("Not run: the render") == 1 and after in r.stdout and "preset(s) changed" in r.stdout, r)
+    ok("and the sheet is what it says", ((copy / "rigs/tone.csv").read_text() == sheet) == (words[0] == "--undo"))
+(BIN / "uv").write_text("#!/bin/sh\nexit 3\n")
+(BIN / "uv").chmod(0o755)
+r = subprocess.run([OWN, "tone3000", "tune", "@clean", "fatter"], env=bare, cwd=SCRATCH, capture_output=True, text=True)
+ok("a render that fails is said too", r.returncode == 0 and "Not finished: the render" in r.stdout, r)
 print(f"{checks} checks, {wrong} wrong")
 sys.exit(1 if wrong else 0)
