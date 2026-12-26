@@ -301,7 +301,7 @@ fn Takes.details(s: Takes, x: filming.takes.Short, t: drawing.Theme, mut v: ui.V
     s.edits(view, t, mut v)
 }
 
-/// The words it goes up with. The description has a field for each of its lines, because `ui`'s field is one line.
+/// The words it goes up with. The description has a field for each of its lines, blank ones too, because `ui`'s field is one line.
 fn Takes.edits(s: Takes, view: filming.py.Val, t: drawing.Theme, mut v: ui.View<TakesMsg>) {
     let u = t.ui
     let c = t.c
@@ -311,18 +311,19 @@ fn Takes.edits(s: Takes, view: filming.py.Val, t: drawing.Theme, mut v: ui.View<
         let label = EDITS[e].1
         kit.heading(mut v, t, "name-$key", label)
         let now = s.words(view, key)
-        let lines: Vec<str> = if key == "description" { now.lines().map { l => l.clone() } } else { [now.clone()] }
-        if lines.is_empty() { lines.push("") }
+        let long = key == "description"
+        let lines: Vec<str> = if long { now.split("\n") } else { [now.clone()] }
         for i in 0..lines.len() {
-            if lines[i] == "" && lines.len() > 1 { continue }
-            v.row_at(key, i, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.row_at(key, i, ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
                 kit.field(mut v, t, "field", if lines.len() > 1 { "$label, line ${i + 1}" } else { label }, lines[i]) { move text =>
                     let all = lines.clone()
                     all[i] = text
                     TakesMsg.Type { key: key.clone(), value: std.text.join(all, "\n") }
                 }
+                if lines.len() > 1 { kit.button(mut v, t, "remove", "Remove", kit.Btn {}, .Type { key: key.clone(), value: without(lines, i) }) }
             }
         }
+        if long { kit.buttons(mut v, t, "more-$key", [kit.Choice { label: "Add a line", look: kit.Btn {}, msg: TakesMsg.Type { key: key.clone(), value: "$now\n" } }], kit.inner(t)) }
     }
     let wrong = view.text_at("meta_error")
     if wrong != "" { kit.say(mut v, t, "wrong", "$wrong${if s.words(view, "title") == "" { " (or type a title above)" } else { "" }}", .Body, c.red) } else if !view.truth_at("edited") && s.typed.is_empty() { kit.say(mut v, t, "from", "Filled from the song's tags. Edit anything.", .Body, c.light) }
@@ -331,4 +332,10 @@ fn Takes.edits(s: Takes, view: filming.py.Val, t: drawing.Theme, mut v: ui.View<
     if view.truth_at("edited") { all.push(kit.Choice { label: "Undo edits", look: kit.Btn {}, msg: .Do(.ResetMeta) }) }
     if !all.is_empty() { kit.buttons(mut v, t, "words", all, kit.inner(t)) }
     v.spacer("end", .Fill, kit.pt(u.gap_s))
+}
+
+fn without(lines: Vec<str>, i: u64) -> str {
+    let left: Vec<str> = []
+    for k in 0..lines.len() { if k != i { left.push(lines[k].clone()) } }
+    std.text.join(left, "\n")
 }

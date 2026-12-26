@@ -1,0 +1,99 @@
+namespace app
+
+/// What a filming screen asks of the program beside the window, and what else it wants.
+priv fn wants(acts: Vec<Act>) -> str {
+    let out: Vec<str> = []
+    for a in acts {
+        out.push(match a {
+            .Run { argv, .. } => after(argv),
+            .Keep { key, argv, .. } => "keep $key ${after(argv)}",
+            .Read { path, .. } => "read $path",
+            .Write { path, text, .. } => "write $path ${text.trim()}",
+            .Remove { path, .. } => "remove $path",
+            .End { key } => "end $key",
+            .After { key, ms } => "after $key $ms",
+            .Forget { key } => "forget $key",
+            .Go(.Go { mode, page }) => "go $mode/$page",
+            .Go(.Open { name }) => "open $name",
+            .Go(.Back) => "back",
+            .Say(x) => "say $x",
+            .NotYet(x) => "not yet $x",
+            _ => "other",
+        })
+    }
+    std.text.join(out, "; ")
+}
+
+const LIBRARY: str = "{\"sections\": [{\"id\": \"lanterns-solo\", \"name\": \"Paper Lanterns: Solo\", \"record\": \"/r/lanterns.flac\", \"seconds\": 9.5}], \"rig\": true, \"word\": \"/w/.word\"}"
+const CHECKED: str = "{\"id\": \"lanterns-solo\", \"name\": \"Paper Lanterns: Solo\", \"seconds\": 30.0, \"whole\": 30.5, \"specs\": [{\"name\": \"fretboard\", \"kind\": \"srt\", \"port\": 9001}], \"shots\": [{\"name\": \"fretboard\", \"ok\": true, \"thumb\": \"/t.jpg\", \"gray\": [100, 120]}], \"free\": 900000000000, \"ms\": 5}"
+
+test "filming: opened, checked, filmed, a program that dies, and a hand-over to Takes" {
+    let h = Here { home: "/h", me: "/bin/guitarmood", now: 10.0, wall_ns: 1000000000000 }
+    let r = FilmingRoom {}
+    assert wants(r.hear(.Shown(true), h)) == "forget tick; read /h/.cache/guitarmood/open-next.json; after tick 500"
+    assert wants(r.hear(.Text { key: "note", text: "", error: "none" }, h)) == "sections"
+    assert wants(r.hear(.Line { key: "sections|", text: LIBRARY.clone() }, h)).contains("preflight lanterns-solo")
+    let _ = r.hear(.Line { key: "preflight|lanterns-solo", text: CHECKED.clone() }, h)
+    assert r.page is .Some(p) && p.desk.verdict().truth_at("can_start")
+    assert wants(r.on(.OpenCameras, h)) == "open cameras"
+    assert wants(r.on(.Do(.Start), h)).contains("keep session1 session lanterns-solo")
+    let _ = r.hear(.Line { key: "session1", text: "{\"session\": {\"state\": \"recording\", \"section\": \"lanterns-solo\", \"name\": \"S\", \"of\": 3, \"n\": 1, \"takes\": []}}" }, h)
+    assert r.page is .Some(p) && p.sign().recording
+    assert wants(r.on(.Do(.Stop), h)) == "write /w/.word stop"
+    // it dies in the middle: the big sign must not go on saying "Recording"
+    let _ = r.hear(.Ended { key: "session1", code: 137, err: "" }, h)
+    assert r.page is .Some(p) && !p.sign().recording && p.sign().big == "Stopped"
+    // an old session's end isn't the new one's
+    assert wants(r.on(.Do(.Start), h)).contains("keep session2")
+    let _ = r.hear(.Line { key: "session2", text: "{\"session\": {\"state\": \"recording\", \"section\": \"lanterns-solo\", \"name\": \"S\", \"of\": 3, \"n\": 1, \"takes\": []}}" }, h)
+    let _ = r.hear(.Ended { key: "session1", code: 0, err: "" }, h)
+    assert r.page is .Some(p) && p.sign().recording
+}
+
+test "takes: heard, kept, thrown away and put back" {
+    let h = Here { home: "/h", me: "/bin/guitarmood" }
+    let r = TakesRoom {}
+    let _ = r.hear(.Shown(true), h)
+    let _ = r.hear(.Line { key: "list|", text: "{\"takes\": [{\"dir\": \"/t/1\", \"section\": \"s\", \"take\": 1, \"keeper\": false}]}" }, h)
+    assert wants(r.on(.Do(.Hear { dir: "/t/1" }), h)).contains("mix /t/1")
+    assert wants(r.hear(.Line { key: "mix|/t/1", text: "{\"wav\": \"/t/1/preview.wav\"}" }, h)).contains("keep play1 play /t/1/preview.wav")
+    assert wants(r.on(.Do(.Keep { dir: "/t/1" }), h)).contains("keep /t/1")
+    assert !wants(r.on(.Do(.Remove { dir: "/t/1" }), h)).contains("delete")
+    assert wants(r.on(.Do(.Remove { dir: "/t/1" }), h)).contains("delete /t/1")
+    assert wants(r.on(.Undo, h)) == ""
+    let _ = r.hear(.Line { key: "delete|", text: "{\"gone\": {\"dir\": \"/t/1\"}}" }, h)
+    assert wants(r.on(.Undo, h)) == "restore {\"dir\":\"/t/1\"}"
+}
+
+test "songs: each next step opens its own screen" {
+    let h = Here { home: "/h" }
+    let note = "write /h/.cache/guitarmood/open-next.json"
+    for x in [
+        ("film", "$note {\"film\":\"lanterns\"}; go film/"), ("preview", "$note {\"short\":\"/t/1\"}; go film/takes"), ("render", "queue /t/1; $note {\"short\":\"/t/1\"}; go film/takes"),
+        ("practise", "go learn/"), ("plan", "go learn/"), ("studio", "go learn/studio"), ("backing", "go learn/studio"), ("url", "not yet Opening YouTube"),
+    ] {
+        let next = filming.py.Val.Obj([filming.py.pair("kind", filming.py.text(x.0)), filming.py.pair("song", filming.py.text("lanterns")), filming.py.pair("take", filming.py.text("/t/1"))])
+        assert wants(step_to(next, h)) == x.1
+    }
+}
+
+/// Everything after the program and its place.
+priv fn after(argv: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for i in 2..argv.len() { out.push(argv[i].clone()) }
+    std.text.join(out, " ")
+}
+
+test "opened on a place, its screen's first requests go out; and without the filming program the screen says so" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.here.home = "/h"
+    s.here.me = "/bin/guitarmood"
+    let out = s.open_at("film")
+    assert s.toast == ""
+    let read = ""
+    for w in out { if w is .Read { path, .. } { read = path.clone() } }
+    assert read == "/h/.cache/guitarmood/open-next.json"
+    s.here.film = false
+    for w in out { if w is .Read { id, .. } { let _ = on(mut s, .Came { answer: .Text { id, text: "", error: "none" } }) } }
+    assert s.toast.contains("filming program isn't here")
+}

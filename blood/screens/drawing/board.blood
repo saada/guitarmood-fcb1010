@@ -114,6 +114,8 @@ pub fn cut(s: str, n: u64) -> str {
 /// Only a single word longer than a line is cut.
 pub fn short(words: str, n: u64, most: u64) -> Vec<str> {
     let said = words.trim()
+    // cut already where it came from: without its last half word
+    if said.ends_with("…") { said = said[0..said.rfind(" ") ?? said.len()].clone() }
     loop {
         if letters(said) <= n { return [said] }
         let at = said.rfind(" · ") ?? break

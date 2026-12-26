@@ -302,6 +302,7 @@ test "words in a small place are whole words: what comes after a dot goes first"
     assert short("Where the Streets Have No Name · 1987", 21, 2) == ["Where the Streets", "Have No Name"]
     assert short("Marshall Super Lead", 8, 1) == ["Marshall"]
     assert short("reference", 6, 1) == ["refer…"]
+    assert short("Marshall 1960TV 4x12 G12M…", 12, 3) == ["Marshall", "1960TV 4x12"]
     assert short("", 6, 1) == [""]
 }
 

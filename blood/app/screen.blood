@@ -105,6 +105,9 @@ priv fn Screen.id(mut s: Screen) -> u64 {
     id
 }
 
+/// Opens on a place, and what its screen asks for then.
+pub fn Screen.open_at(mut s: Screen, name: str) -> Vec<Work> { on(mut s, .Nav { msg: .Open { name: name.clone() } }) }
+
 /// What the screen does first.
 pub fn Screen.begin(mut s: Screen) -> Vec<Work> {
     let out: Vec<Work> = [s.ask_history(.Look), .Setup { id: s.id(), skip: .None, dismiss: .None }]
@@ -216,6 +219,13 @@ fn Screen.tell(mut s: Screen, room: Room, h: Heard) -> Vec<Work> {
     s.act(room, acts)
 }
 
+const NO_FILM: str = "The filming program isn't here. Build it with blood/build-app"
+
+/// The key of what asks for the filming program.
+priv fn of_film(a: Act) -> Option<str> {
+    match a { .Run { key, argv, .. } | .Keep { key, argv, .. } => if argv[0].ends_with("-film") { .Some(key.clone()) } else { .None }, _ => .None }
+}
+
 /// Who waits for the answer with this id, and by what word.
 priv fn Screen.owes(s: Screen, id: u64) -> Option<(Room, str)> {
     for x in s.owed { if x.id == id { return .Some((x.room, x.key.clone())) } }
@@ -233,6 +243,10 @@ priv fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
     let out: Vec<Work> = []
     let name = room_name(room)
     for a in acts {
+        if !s.here.film { if of_film(a) is .Some(key) {
+            for w in s.tell(room, .Ended { key, code: -1, err: NO_FILM.clone() }) { out.push(w.clone()) }
+            continue
+        } }
         match a {
             .Read { key, path } => out.push(.Read { id: s.owe(room, key, false), path: path.clone() }),
             .Write { key, path, text } => out.push(.Write { id: s.owe(room, key, false), path: path.clone(), text: text.clone() }),
@@ -378,8 +392,9 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
             s.look()
             return []
         }
-        .GigShown { .. } => return [],
-        .FilmSection if s.rooms.filming.missing() == "" => return [],
+        .GigShown { .. } | .OpenVibe { .. } => return [],
+        // the screen itself finds the Section to film
+        .FilmSection => return [],
         .RefreshPipeline | .FocusSearch | .RecapCancel | .FilmClose => return [],
         _ => {}
     }
@@ -388,8 +403,7 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
         .RetuneAfter { .. } | .SetTuning { .. } => "Retuning",
         .RecapDone => "Done for today",
         .Shorts { .. } => "Practicing a Section",
-        .OpenVibe { .. } => "Vibe",
-        .FilmSection | .FilmSong { .. } => "Filming a Section",
+        .FilmSong { .. } => "Filming a Section",
         .CloseShort | .OpenShort { .. } | .RenderShort { .. } => "Shorts",
         .GameBack => "Going back in a game",
         _ => "This",

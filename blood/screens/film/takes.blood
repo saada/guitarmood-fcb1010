@@ -20,6 +20,8 @@ pub struct Takes {
     show_all: bool = false
     /// Words typed and not kept yet, by field.
     typed: Vec<Named> = []
+    /// A Take just moved to the trash can come back.
+    undo: bool = false
 }
 
 pub enum TakesMsg {
@@ -35,6 +37,7 @@ pub enum TakesMsg {
     Publish
     CancelPublish
     ShowAll
+    Undo
     Type { key: str, value: str }
     KeepWords
 }
@@ -44,6 +47,8 @@ pub enum TakesDo {
     Open { url: str }
     FilmIt { section: str }
     DoneForToday
+    /// Puts the Take deleted last back.
+    Undo
 }
 
 fn Takes.tell(mut s: Takes, m: filming.takes.Msg, mut out: Vec<TakesDo>) { for d in filming.takes.on(mut s.desk, m) { out.push(.Desk(d.clone())) } }
@@ -98,6 +103,10 @@ pub fn Takes.on(mut s: Takes, m: TakesMsg) -> Vec<TakesDo> {
         .CancelPublish => {
             s.asking = false
             s.tell(.CancelUpload, mut out)
+        },
+        .Undo => {
+            if s.undo { out.push(.Undo) }
+            s.undo = false
         },
         .ShowAll => s.show_all = !s.show_all,
         .Type { key, value } => {
@@ -196,7 +205,8 @@ pub fn Takes.draw(s: Takes, t: drawing.Theme, mut v: ui.View<TakesMsg>) {
         kit.grid(mut v, "takes", all.len(), n, u.gap_m) { mut v, i => s.card(all[i], t, mut v, wide, all[i].text_at("dir") == first) }
     }, { mut v =>
         v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
-            kit.say(mut v, t, "message", s.desk.message, .Body, c.bright, true)
+            kit.say(mut v, t, "message", if s.desk.confirm != "" { "Press Delete again: this Take and its Short go to the trash." } else if s.undo && s.desk.message == "Deleted" { "It's in the trash." } else { s.desk.message.clone() }, .Body, c.bright, true)
+            if s.undo { kit.button(mut v, t, "undo", "Put it back", kit.Btn { primary: true }, .Undo) }
             if s.desk.youtube is .Some(y) && !y.signed_in && y.client_secret { sign_in(s, t, mut v) }
         }
     })
@@ -236,7 +246,7 @@ fn Takes.card(s: Takes, row: filming.py.Val, t: drawing.Theme, mut v: ui.View<Ta
                 if row.truth_at("short") { all.push(kit.Choice { label: "Hear its sound", look: kit.Btn { off: doing }, msg: .Do(.Hear { dir: dir.clone() }) }) }
                 if !keeper && word != "Keep" { all.push(kit.Choice { label: "Keep", look: kit.Btn {}, msg: .Do(.Keep { dir: dir.clone() }) }) }
                 if !rendering(row) && word != "Render its Short" { all.push(kit.Choice { label: if row.truth_at("short") { "Render again" } else { "Render its Short" }, look: kit.Btn {}, msg: .Do(.Render { dir: dir.clone() }) }) }
-                all.push(kit.Choice { label: if sure { "Delete for good" } else { "Delete" }, look: kit.Btn { tone: .Bad, primary: sure, off: doing }, msg: .Do(.Remove { dir: dir.clone() }) })
+                all.push(kit.Choice { label: if sure { "Yes, delete it" } else { "Delete" }, look: kit.Btn { tone: .Bad, primary: sure, off: doing }, msg: .Do(.Remove { dir: dir.clone() }) })
                 all.push(kit.Choice { label: "Back", look: kit.Btn {}, msg: .More { dir: dir.clone() } })
                 kit.buttons(mut v, t, "rare", all, room)
             } else {

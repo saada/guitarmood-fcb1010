@@ -18,6 +18,7 @@ Workspace {
         "learning/bench",
         "applogic",
         "filming",
+        "filming/hands",
         "filming/golden",
         "window",
         "router",
