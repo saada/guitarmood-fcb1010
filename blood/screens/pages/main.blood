@@ -44,11 +44,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         tabs: if args.len() > a + 5 { std.num.parse_u64(args[a + 5])? } else { 0 }, scroll: if args.len() > a + 6 { std.num.parse_f64(args[a + 6])? } else { 0.0 } }
     let t = drawing.Theme.new(skin, o.w, o.h)
     provide { ui.WindowHost } {
-        let found = if name == "history" { shoot<History, HistoryMsg>(o, t, made_history()) { x, mut v => x.s.draw(x.t, mut v) } }
-            else if name == "progress" { shoot<Progress, ProgressMsg>(o, t, made_progress()) { x, mut v => x.s.draw(x.t, mut v) } }
+        let found = if name == "history" { shoot<history.Panel, Ask>(o, t, made_history()) { x, mut v => draw_history(x.s, x.t, mut v) } }
+            else if name == "progress" { shoot<Progress, ProgressMsg>(o, t, made_progress()?) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name == "start" { shoot<Start, StartMsg>(o, t, made_start(false)) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name == "start-list" { shoot<Start, StartMsg>(o, t, made_start(true)) { x, mut v => x.s.draw(x.t, mut v) } }
-            else if name == "doctor" { shoot<Doctor, DoctorMsg>(o, t, made_doctor()) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name == "doctor" { shoot<Doctor, Ask>(o, t, made_doctor()) { x, mut v => x.s.draw(x.t, mut v) } }
             else { shoot<Controls, ControlsMsg>(o, t, Controls { asking: name == "dialog", toast: if name == "toast" { "Saved. The Section loops from here." } else { "" } }) { x, mut v => x.s.draw(x.t, mut v) } }
         let .Some(all) = found else {
             say("couldn't save ${o.out}")?

@@ -1,19 +1,18 @@
-/// ProgressPanel.qml: is practice paying off? (D72)
+/// ProgressPanel.qml: is practice paying off? (D72) Its numbers are `learning.progress_screen.State`; the page keeps only what's picked.
 namespace screens.pages
 
-pub struct Best { pct: str, when: str, score: i64 = 0 }
-/// One day of a Section's trend, or of its Takes, where `score` is the points lost: the medians at the speed most of that day's passes were played at.
-@derive(Copy)
-pub struct Trend { day: u64, speed: i64, score: f64, timing: f64, pitch: f64 }
-pub struct Part { id: str, name: str, clean: Option<Best>, score: Option<Best>, passes: i64, minutes: f64, last: str, trend: Vec<Trend>, takes: Vec<Trend>, camera: Option<i64> = Option.None, change: str = "" }
+pub enum ProgressMsg { Pick { id: str }, Explain, Ask(Ask) }
 
-pub enum ProgressMsg { Pick { i: u64 }, Explain, Close }
+/// `pick` is a Section's id, "" for the one Practice has open (`current`), or else the first.
+pub struct Progress { data: learning.progress_screen.State, current: str = "", pick: str = "", explain: bool = false }
 
-/// `guards` are gentle words about a jump in practice (D104); `rescoring` says older passes are being scored again.
-pub struct Progress { guards: Vec<(drawing.Tone, str)>, rescoring: str = "", week: f64, minutes: f64, passes: i64, days: i64, streak: i64, longest: i64, daily: Vec<f64>, names: Vec<str>, parts: Vec<Part>, note: str, pick: u64 = 0, explain: bool = false, asked: str = "" }
-
-pub fn Progress.update(mut s: Progress, move m: ProgressMsg) {
-    match move m { .Pick { i } => s.pick = i, .Explain => s.explain = !s.explain, .Close => s.asked = "close" }
+pub fn Progress.on(mut s: Progress, move m: ProgressMsg) -> Vec<Ask> {
+    match move m {
+        .Pick { id } => s.pick = move id,
+        .Explain => s.explain = !s.explain,
+        .Ask(a) => return [move a],
+    }
+    []
 }
 
 pub fn minutes(m: f64) -> str {
@@ -21,78 +20,144 @@ pub fn minutes(m: f64) -> str {
     let tenths = drawing.round(m / 6.0).to_i64()
     if tenths % 10 == 0 { "${tenths / 10} h" } else { "${tenths / 10}.${tenths % 10} h" }
 }
-pub fn count(n: i64, one: str, many: str) -> str { if n == 1 { "$n $one" } else { "$n $many" } }
+pub fn count(n: u64, one: str, many: str) -> str { if n == 1 { "$n $one" } else { "$n $many" } }
+priv fn passes(n: u64) -> str { count(n, "pass", "passes") }
+
+/// A Section logged by its file name ("night-study-solo") reads as words.
+pub fn plain_name(n: str) -> str {
+    let b = std.bytes.of_str(n)
+    let dash = false
+    for i in 0..b.len() {
+        if b[i] == '-' {
+            if i == 0 || i + 1 == b.len() || b[i - 1] == '-' { return n.clone() }
+            dash = true
+        } else if !(b[i] >= 'a' && b[i] <= 'z' || b[i] >= '0' && b[i] <= '9') { return n.clone() }
+    }
+    if !dash { return n.clone() }
+    let w = n.replace("-", " ")
+    "${w[0..1].upper()}${w[1..w.len()]}"
+}
+
+/// Which passes the trends and bests use, and why the others don't.
+pub fn rule_note(t: learning.progress.Totals, waiting: u64) -> str {
+    let s = "Every scored pass of Practice, by day. Trends and bests compare passes scored under today's score rule only"
+    let one = t.rescored == 1
+    s.push(if t.rescored > 0 { ": ${passes(t.rescored)} from before it ${if one { "was" } else { "were" }} scored again from ${if one { "its" } else { "their" }} recording." } else { "." })
+    if t.old == 0 { return s }
+    if waiting == 0 {
+        s.push(" ${passes(t.old)} from an older rule, ${if t.old == 1 { "its recording" } else { "their recordings" }} gone, count in minutes and the streak only.")
+        return s
+    }
+    s.push(" ${passes(t.old)} from an older rule count in minutes and the streak only: ${if waiting == t.old { if waiting == 1 { "it is" } else { "all are" } } else { "$waiting are" }} waiting to be scored again (with the rig up and Practice idle)")
+    if waiting < t.old { s.push(", ${t.old - waiting} no longer ${if t.old - waiting == 1 { "has its" } else { "have their" }} recording") }
+    s.push(".")
+    s
+}
+
+priv fn tone_of(name: str) -> drawing.Tone { match name { "warn" => .Warn, "bad" => .Bad, "red" => .Bad, "good" => .Good, "ok" => .Good, "info" => .Info, _ => .Calm } }
+
+/// The Section to chart, by its place in the list.
+pub fn Progress.shown(s: Progress) -> Option<u64> {
+    let .Some(d) = s.data.summary else { return .None }
+    let want = if s.pick != "" { s.pick } else { s.current }
+    for i in 0..d.sections.len() { if d.sections[i].id == want { return .Some(i) } }
+    if d.sections.len() > 0 { .Some(0) } else { .None }
+}
 
 pub fn Progress.draw(s: Progress, t: drawing.Theme, mut v: ui.View<ProgressMsg>) {
     let c = t.c
     let u = t.ui
     let w = kit.inner(t)
     let high = drawing.clamp(u.h * 0.2, u.dp(130.0), u.dp(220.0))
-    kit.page(mut v, t, "Progress", "", .Close, { mut v =>
-        if s.passes == 0 {
-            kit.say(mut v, t, "none", "Practice a Section and each scored pass shows up here: how fast you play it clean, and how your timing changes.", .Large, c.light)
+    kit.page(mut v, t, "Progress", "", .Ask(.Close), { mut v =>
+        for i in 0..s.data.guards.len() { v.col_at("guard", i, ui.Box { w: .Fill, h: .Hug }) { mut v => kit.say(mut v, t, "words", s.data.guards[i].text, .Body, c.tone(tone_of(s.data.guards[i].tone)), true) } }
+        kit.say(mut v, t, "rescoring", s.data.rescoring, .Body, c.yellow, true)
+        let none = "Practice a Section and each scored pass shows up here: how fast you play it clean, and how your timing changes."
+        let .Some(d) = s.data.summary else {
+            kit.say(mut v, t, "none", none, .Large, c.light)
             return
         }
-        for i in 0..s.guards.len() { v.col_at("guard", i, ui.Box { w: .Fill, h: .Hug }) { mut v => kit.say(mut v, t, "words", s.guards[i].1, .Body, c.tone(s.guards[i].0), true) } }
-        kit.say(mut v, t, "rescoring", s.rescoring, .Body, c.yellow, true)
-        kit.grid(mut v, "totals", if s.streak > 1 { 3 } else { 2 }, drawing.columns(w, 170.0, u.gap_m, 3), u.gap_m) { mut v, i =>
-            if i == 0 { kit.tile(mut v, t, "week", minutes(s.week), "in the last 7 days") }
-            if i == 1 { kit.tile(mut v, t, "all", count(s.passes, "pass", "passes"), "in ${minutes(s.minutes)} over ${count(s.days, "day", "days")}") }
-            if i == 2 { kit.tile(mut v, t, "streak", count(s.streak, "day", "days"), "in a row, ${s.longest} at most") }
+        if d.totals.passes == 0 {
+            kit.say(mut v, t, "none", none, .Large, c.light)
+            return
+        }
+        kit.grid(mut v, "totals", if d.streak > 1 { 3 } else { 2 }, drawing.columns(w, 170.0, u.gap_m, 3), u.gap_m) { mut v, i =>
+            if i == 0 { kit.tile(mut v, t, "week", minutes(d.totals.week_minutes), "in the last 7 days") }
+            if i == 1 { kit.tile(mut v, t, "all", passes(d.totals.passes), "in ${minutes(d.totals.minutes)} over ${count(d.totals.days, "day", "days")}") }
+            if i == 2 { kit.tile(mut v, t, "streak", count(d.streak, "day", "days"), "in a row, ${d.longest} at most") }
         }
         let daily: Vec<kit.Day> = []
-        for i in 0..s.daily.len() { daily.push(kit.Day { label: s.names[i].clone(), v: .Some(s.daily[i]) }) }
+        for x in d.days { daily.push(kit.Day { label: x.label.clone(), v: .Some(x.minutes) }) }
         kit.chart(mut v, t, "daily", "Minutes a day, last 4 weeks", "min", daily, 0.0, true, .Info, w, high, "No passes in the last four weeks.")
 
+        let .Some(at) = s.shown() else { return }
         kit.heading(mut v, t, "bests", "Your bests")
-        for i in 0..s.parts.len() { bests(s.parts[i], i, t, mut v) }
+        for i in 0..d.sections.len() { bests(d.sections[i], i, t, mut v) }
 
         kit.heading(mut v, t, "one", "One Section")
-        let names: Vec<str> = []
-        for p in s.parts { names.push(p.name.clone()) }
-        kit.tabs(mut v, t, "picks", names, s.pick, w) { i => .Pick { i: i } }
-        if s.pick < s.parts.len() { section(s, s.parts[s.pick], t, mut v, w, high) }
+        if d.sections.len() > 1 {
+            let names: Vec<str> = []
+            for x in d.sections { names.push(plain_name(x.name)) }
+            kit.tabs(mut v, t, "picks", names, at, w) { i => .Pick { id: d.sections[i].id.clone() } }
+        }
+        section(d.sections[at], t, mut v, w, high)
         v.row("how", ui.Box { w: .Fill, h: .Hug }) { mut v => kit.button(mut v, t, "explain", "How this is counted", kit.Btn { on: s.explain }, .Explain) }
-        if s.explain { kit.say(mut v, t, "note", s.note, .Body, c.light) }
+        if s.explain {
+            let old = d.sections[at].old
+            let left = if old > 0 { " ${passes(old)} here from an older score rule ${if old == 1 { "is" } else { "are" }} left out." } else { "" }
+            kit.say(mut v, t, "note", "${rule_note(d.totals, s.data.waiting)} A chart has one point a day: the median of that day's passes at the speed most of them were played at (under each day). Bar loops count in passes and minutes, not in the charts.$left", .Body, c.light)
+        }
     }, { mut _v => })
 }
 
-priv fn bests(p: Part, i: u64, t: drawing.Theme, mut v: ui.View<ProgressMsg>) {
+priv fn whole(x: f64) -> i64 { drawing.round(x).to_i64() }
+
+priv fn bests(p: learning.progress.SectionSummary, i: u64, t: drawing.Theme, mut v: ui.View<ProgressMsg>) {
     let c = t.c
-    let clean = if p.clean is .Some(b) { "clean at ${b.pct}, ${b.when}" } else { "no clean pass yet" }
-    let score = if p.score is .Some(b) { "best score ${b.score} at ${b.pct}, ${b.when}" } else { "" }
-    let ink = if p.clean is .Some(_) { c.green } else { c.quiet }
+    let name = plain_name(p.name)
+    let clean = if p.best_clean is .Some(b) { "clean at ${b.pct}, ${b.when}" } else { "no clean pass yet" }
+    let score = if p.best_score is .Some(b) { "best score ${whole(b.score)} at ${b.pct}, ${b.when}" } else { "" }
+    let ink = if p.best_clean is .Some(_) { c.green } else { c.quiet }
     if kit.narrow(t) {
         v.col_at("best", i, ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-            kit.say(mut v, t, "name", p.name, .Body, c.bright, true)
+            kit.say(mut v, t, "name", name, .Body, c.bright, true)
             kit.say(mut v, t, "clean", clean, .Label, ink)
             kit.say(mut v, t, "score", score, .Label, c.light)
         }
         return
     }
     v.row_at("best", i, ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_m.to_f32() }) { mut v =>
-        kit.say(mut v, t, "name", p.name, .Body, c.bright, true)
+        kit.say(mut v, t, "name", name, .Body, c.bright, true)
         kit.say(mut v, t, "clean", clean, .Body, ink)
         kit.say(mut v, t, "score", if score == "" { "no score yet" } else { score }, .Body, c.light)
     }
 }
 
-priv fn section(s: Progress, p: Part, t: drawing.Theme, mut v: ui.View<ProgressMsg>, w: f64, high: f64) {
+priv fn section(p: learning.progress.SectionSummary, t: drawing.Theme, mut v: ui.View<ProgressMsg>, w: f64, high: f64) {
     let u = t.ui
+    let n = p.gap.len()
     kit.grid(mut v, "facts", 5, drawing.columns(w, 170.0, u.gap_m, 5), u.gap_m) { mut v, i =>
-        if i == 0 { if p.clean is .Some(b) { kit.tile(mut v, t, "clean", b.pct, "best clean speed", "", .Some(.Good)) } else { kit.tile(mut v, t, "clean", "None yet", "best clean speed") } }
-        if i == 1 { if p.score is .Some(b) { kit.tile(mut v, t, "score", "${b.score}", "best score, at ${b.pct}") } else { kit.tile(mut v, t, "score", "—", "best score") } }
-        if i == 2 { kit.tile(mut v, t, "passes", count(p.passes, "pass", "passes"), "in ${minutes(p.minutes)}", "last ${p.last}") }
-        if i == 3 { if p.camera is .Some(n) { kit.tile(mut v, t, "camera", if n > 0 { "−$n pts" } else if n < 0 { "+${-n} pts" } else { "0" }, "on camera", "filmed, against practice", .Some(if n >= 5 { .Warn } else { .Good })) } else { kit.tile(mut v, t, "camera", "—", "on camera", "no Take yet") } }
-        if i == 4 { kit.tile(mut v, t, "change", if p.change == "" { "—" } else { p.change }, "score since the first day") }
+        if i == 0 { if p.best_clean is .Some(b) { kit.tile(mut v, t, "clean", b.pct, "best clean speed", "", .Some(.Good)) } else { kit.tile(mut v, t, "clean", "None yet", "best clean speed") } }
+        if i == 1 { if p.best_score is .Some(b) { kit.tile(mut v, t, "score", "${whole(b.score)}", "best score, at ${b.pct}") } else { kit.tile(mut v, t, "score", "—", "best score") } }
+        if i == 2 { kit.tile(mut v, t, "passes", passes(p.passes), "in ${minutes(p.minutes)}", "last ${p.last}") }
+        if i == 3 { if n > 0 {
+            let g = p.gap[n - 1]
+            let words = if g.gap > 0.0 { "−${whole(g.gap)} pts" } else if g.gap < 0.0 { "+${whole(-g.gap)} pts" } else { "0" }
+            kit.tile(mut v, t, "camera", words, "on camera", "${whole(g.take ?? 0.0)} filmed, ${whole(g.practice ?? 0.0)} in practice", .Some(if g.gap >= 5.0 { .Warn } else { .Good }))
+        } else { kit.tile(mut v, t, "camera", "—", "on camera", "no Take yet") } }
+        if i == 4 {
+            let cut = p.change.find(" ") ?? p.change.len()
+            kit.tile(mut v, t, "change", if p.change == "" { "—" } else { p.change[0..cut].clone() }, "score since the first day", if cut < p.change.len() { p.change[cut + 1..p.change.len()].clone() } else { "" })
+        }
     }
     let score: Vec<kit.Day> = []
     let timing: Vec<kit.Day> = []
     let pitch: Vec<kit.Day> = []
     for d in p.trend {
-        score.push(kit.Day { label: s.names[d.day].clone(), sub: "${d.speed} %", v: .Some(d.score) })
-        timing.push(kit.Day { label: s.names[d.day].clone(), sub: "${d.speed} %", v: .Some(d.timing) })
-        pitch.push(kit.Day { label: s.names[d.day].clone(), sub: "${d.speed} %", v: .Some(d.pitch) })
+        let sub = "${whole(d.speed * 100.0)} %"
+        score.push(kit.Day { label: d.label.clone(), sub: sub.clone(), v: d.score })
+        timing.push(kit.Day { label: d.label.clone(), sub: sub.clone(), v: d.timing })
+        pitch.push(kit.Day { label: d.label.clone(), sub: sub.clone(), v: d.pitch })
     }
     let cols = drawing.columns(w, 300.0, u.gap_xl, 3)
     let each = (w - (cols - 1).to_f64() * u.gap_xl) / cols.to_f64()
@@ -102,9 +167,9 @@ priv fn section(s: Progress, p: Part, t: drawing.Theme, mut v: ui.View<ProgressM
         if i == 1 { kit.chart(mut v, t, "timing", "Notes on time, within 25 ms", "%", timing, 100.0, false, .Info, each, high, none) }
         if i == 2 { kit.chart(mut v, t, "pitch", "Hits on the right note", "%", pitch, 100.0, false, .Info, each, high, none) }
     }
-    if p.takes.len() > 0 {  // the camera gap over time: points lost when it's a Take
+    if p.takes > 0 {  // the camera gap over time: points lost when it's a Take
         let lost: Vec<kit.Day> = []
-        for d in p.takes { lost.push(kit.Day { label: s.names[d.day].clone(), sub: "${d.speed} %", v: .Some(d.score) }) }
-        kit.chart(mut v, t, "lost", "Points lost on camera", "", lost, 0.0, false, .Warn, w, high, none)
+        for g in p.gap { lost.push(kit.Day { label: g.label.clone(), sub: "${whole(g.speed * 100.0)} %", v: .Some(std.f64.max(0.0, g.gap)) }) }
+        kit.chart(mut v, t, "lost", "Points lost on camera", "", lost, 0.0, false, .Warn, w, high, "Takes so far have no practice passes at their speed to compare with (within 14 days).")
     }
 }
