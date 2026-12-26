@@ -3,11 +3,11 @@
 namespace filming.golden
 
 /// The rig for these runs: one that may be playing. A rigd started with --silent is some other test's.
-layer Loud: filming.child.Rig needs { std.sys.Process } {
+layer Loud: filming.child.Rig needs { std.sys.Fs } {
     fn live() -> bool {
-        let r = std.sys.Process.run_status(std.sys.argv_command(["pgrep", "-ax", "qtractor|rigd"])) catch { std.sys.IoError { .. } => return true }
-        for line in r.stdout.lines() { if !line.contains(" --silent") && (line.contains(" run ") || line.contains("qtractor")) { return true } }
-        r.status != (.Code { code: 1 }) && r.status != (.Code { code: 0 })
+        let r: Option<Vec<str>> = try { filming.child.running("qtractor|rigd|bfrig")? }
+        let .Some(lines) = r else { return true }
+        lines.any({ l => !l.contains(" --silent") && (l.contains(" run ") || l.contains("qtractor") || l.contains("bfrig")) })
     }
 }
 

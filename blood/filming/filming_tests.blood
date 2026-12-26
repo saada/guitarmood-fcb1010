@@ -16,7 +16,7 @@ test "the hook cut starts with the hook and ends on a downbeat" {
 test "a time in the Short reads as minutes and seconds" { assert filming.qc.clock(74.9) == "1:14" }
 
 /// A rig by a name of our own, and a watch that goes on until a file is there.
-layer Dummy(rig: str): filming.child.Rig needs { std.sys.Process } { fn live() -> bool { filming.child.named(rig) } }
+layer Dummy(rig: str): filming.child.Rig needs { std.sys.Fs } { fn live() -> bool { filming.child.named(rig) } }
 
 layer Until(file: str): filming.child.Watch needs { std.sys.Fs } { fn on(_done: f64, _note: str) -> bool { !(std.sys.Fs.exists(file) ?? false) } }
 
