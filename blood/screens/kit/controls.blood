@@ -46,11 +46,12 @@ pub fn button_width(t: drawing.Theme, label: str, small: bool = false) -> f64 {
 /// Tonal; filled when `primary`; edged when `on`; faint and dead when `off`.
 pub fn button<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, b: Btn, move msg: Msg) {
     let u = t.ui
+    let primary = b.primary && !b.off  // dark words on a dimmed face can't be read
     let base = t.c.lighter  // the lightest face a button stands on, so it shows on every one
-    let hue = if b.primary && b.tone == .Calm { t.c.accent } else { t.c.tone(b.tone) }
-    let ink = if b.primary { t.c.ink } else if b.on { t.c.bright } else if b.tone == .Calm { t.c.light } else { hue }
-    let rest = if b.primary { hue } else { if b.tone == .Calm && !b.on { t.c.foreground.alpha(0.17).on(base) } else { hue.alpha(if b.on { 0.30 } else { 0.20 }).on(base) } }
-    let over = if b.primary { drawing.blend(hue, t.c.bright, 0.25) } else { hue.alpha(if b.on { 0.40 } else { 0.32 }).on(base) }
+    let hue = if primary && b.tone == .Calm { t.c.accent } else { t.c.tone(b.tone) }
+    let ink = if primary { t.c.ink } else if b.on { t.c.bright } else if b.tone == .Calm { t.c.light } else { hue }
+    let rest = if primary { hue } else { if b.tone == .Calm && !b.on { t.c.foreground.alpha(0.17).on(base) } else { hue.alpha(if b.on { 0.30 } else { 0.20 }).on(base) } }
+    let over = if primary { drawing.blend(hue, t.c.bright, 0.25) } else { hue.alpha(if b.on { 0.40 } else { 0.32 }).on(base) }
     let st = v.style(ui.Style {
         radius: u.radius_s.to_f32(), bg: .Some(color(rest)), hover_bg: .Some(color(over)), pressed_bg: .Some(color(over)),
         border_w: 2.0, border: .Some(color(if b.on { hue } else { rest })), pressed_border: .Some(color(t.c.bright)),
@@ -277,19 +278,24 @@ pub fn progress<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, part: f64,
 }
 
 /// A screen: its name and `Close` always on top, `foot` always at the bottom, and the middle scrolls. Escape closes it.
+/// `shut`: it can't close now, so it has no `Close`.
 @inline
-pub fn page<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, sub: str, move close: Msg, body: (mut ui.View<Msg>) -> (), foot: (mut ui.View<Msg>) -> ()) {
+pub fn page<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, sub: str, move close: Msg, body: (mut ui.View<Msg>) -> (), foot: (mut ui.View<Msg>) -> (), shut: bool = false) {
     let u = t.ui
     let back = v.style(ui.Style { bg: .Some(color(t.c.background)), pad: pad(margin(t), u.gap_l) })
     v.col("page", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), style: back }) { mut v =>
-        v.key(.Escape, ui.Mods {}, close.clone())
+        if !shut { v.key(.Escape, ui.Mods {}, close.clone()) }
+        // a name too long for the row wraps, and what's beside it goes under it, so Close always has its place
+        let left = inner(t) - (if shut { 0.0 } else { button_width(t, "Close") + u.gap_m })
+        let long = ink_width(title, px(t, .Headline)) > left
+        let under = sub != "" && ink_width(title, px(t, .Headline)) + u.gap_m + ink_width(sub, px(t, .Body)) > left
         v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
-            word(mut v, t, "title", title, .Headline, t.c.bright, true)
+            if long { say(mut v, t, "title", title, .Title, t.c.bright, true) } else { word(mut v, t, "title", title, .Headline, t.c.bright, true) }
             v.describe_heading()
-            say(mut v, t, "sub", sub, .Body, t.c.foreground)
-            if sub == "" { v.spacer("gap", .Fill, pt(1.0)) }
-            button(mut v, t, "close", "Close", Btn {}, close.clone())
+            if sub != "" && !under { say(mut v, t, "sub", sub, .Body, t.c.foreground) } else if !long { v.spacer("gap", .Fill, pt(1.0)) }
+            if !shut { button(mut v, t, "close", "Close", Btn {}, close.clone()) }
         }
+        if under { say(mut v, t, "sub", sub, .Body, t.c.foreground) }
         v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32() }) { mut v => body(mut v) }
         foot(mut v)
     }

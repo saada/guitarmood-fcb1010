@@ -40,6 +40,27 @@ pub fn Pitch.draw(s: Pitch, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
     }, { mut _v => })
 }
 
+// ---- over every page
+
+pub enum BannerMsg { Fix { action: str }, Doctor, Hide }
+/// What stops the sound and how to fix it, across the top of whatever page is up. `busy` while its fix runs. `Hide` lasts until the cause changes.
+pub fn draw_banner(f: applogic.doctor.Finding, busy: bool, t: drawing.Theme, mut v: ui.View<BannerMsg>) {
+    let c = t.c
+    let face = c.red.alpha(0.24).on(c.background)
+    v.col("banner", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32(), pad: kit.pad(kit.margin(t), t.ui.gap_m), style: v.style(ui.Style { bg: .Some(kit.color(face)) }) }) { mut v =>
+        kit.row(mut v, "head", t.ui.gap_m) { mut v =>
+            kit.mark(mut v, t, "mark", .Bad, t.ui.headline)
+            kit.say(mut v, t, "headline", f.headline, .Headline, c.bright, true)
+        }
+        kit.say(mut v, t, "fix", f.fix, .Large, c.bright)
+        let all: Vec<kit.Choice<BannerMsg>> = []
+        if f.action != "" { all.push(kit.Choice { label: if busy { "Working" } else { drawing.calm(f.action_label) }, look: kit.Btn { primary: true, tone: .Bad, off: busy }, msg: BannerMsg.Fix { action: f.action.clone() } }) }
+        all.push(kit.Choice { label: "Open the doctor", look: kit.Btn {}, msg: BannerMsg.Doctor })
+        all.push(kit.Choice { label: "Hide", look: kit.Btn {}, msg: BannerMsg.Hide })
+        kit.buttons(mut v, t, "acts", all, kit.inner(t))
+    }
+}
+
 // ---- the setlist
 
 pub fn draw_setlist(all: Vec<applogic.rig.BankCard>, now: u64, covers: Vec<Cover>, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
@@ -53,9 +74,9 @@ pub fn draw_setlist(all: Vec<applogic.rig.BankCard>, now: u64, covers: Vec<Cover
                 for x in covers { if x.name == b.cover { art = x.image } }
                 let size = u.dp(48.0)
                 kit.word(mut v, t, "n", "${b.number}", .Title, if b.number == now { t.c.accent } else { t.c.light }, true)
-                v.stack("cover", ui.Box { w: kit.pt(size), h: kit.pt(size) }) { mut v => if !art.is_none() { kit.picture(mut v, t, "art", kit.at(0.0, 0.0, size, size), art) } }
                 kit.say(mut v, t, "name", if b.name != "" { b.name } else { b.title }, .Large, t.c.bright, true)
                 if b.number == now { kit.word(mut v, t, "on", "On", .Label, t.c.accent, true) }
+                v.stack("cover", ui.Box { w: kit.pt(if art.is_none() { 1.0 } else { size }), h: kit.pt(size) }) { mut v => if !art.is_none() { kit.picture(mut v, t, "art", kit.at(0.0, 0.0, size, size), art) } }
             }
         }
     }, { mut _v => })

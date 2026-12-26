@@ -79,8 +79,8 @@ pub fn Vibe.draw(s: Vibe, t: drawing.Theme, mut v: ui.View<VibeMsg>) {
                 v.col("builds", ui.Box { w: kit.pt(right), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.builds(t, mut v, right) }
             }
         } else {
-            s.ask(t, mut v, w)
-            s.builds(t, mut v, w)
+            v.col("ask", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.ask(t, mut v, w) }
+            v.col("builds", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.builds(t, mut v, w) }
         }
     }, { mut v => kit.buttons(mut v, t, "acts", s.acts(), w) })
 }
@@ -154,7 +154,7 @@ priv fn Vibe.builds(s: Vibe, t: drawing.Theme, mut v: ui.View<VibeMsg>, w: f64) 
     kit.say(mut v, t, "prompt", j.at("prompt").as_text(), .Title, c.bright, true)
     kit.row(mut v, "state", u.gap_s) { mut v =>
         kit.mark(mut v, t, "mark", words.1, u.title)
-        let cost = if j.at("cost").is_null() { "" } else { " for $$${applogic.num.one_decimal(j.at("cost").as_f64(), false)}" }
+        let cost = if j.at("cost").is_null() { "" } else { " for $$${applogic.num.two_decimals(j.at("cost").as_f64())}" }
         kit.say(mut v, t, "words", "${words.0} ${mins(j.at("elapsed").as_f64())}$cost", .Large, c.light, true)
     }
     let r = j.at("result")

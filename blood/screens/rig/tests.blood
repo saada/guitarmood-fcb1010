@@ -110,3 +110,55 @@ test "the pitch in words" {
 test "the pedal's steps, and sending belongs to the second" {
     assert step_of("port") == 0 && step_of("send") == 1 && step_of("receive") == 1 && step_of("test") == 4 && step_of("done") == 5
 }
+
+test "nothing is cut, and every Tab stop has the bright edge: Learn's home, the Section editor and the banner" {
+    let none: Vec<str> = []
+    for k in ["home", "home-new"] { assert faults<Home, HomeMsg>(k, made_home(k)) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for k in ["section", "section-new"] { assert faults<Section, SectionMsg>(k, made_section(k)) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    assert faults<applogic.doctor.Finding, BannerMsg>("banner", made_stop()) { x, mut v => draw_banner(x.s, false, x.t, mut v) } == none
+}
+
+test "a marker goes to a steady beat near it, and nowhere else" {
+    let beats: Vec<(f64, bool)> = [(0.0, true), (0.5, true), (1.0, true), (1.5, false), (3.5, true), (5.5, true)]
+    assert snap(0.6, beats) == 0.5 && snap(0.75, beats) == 0.5 && snap(0.76, beats) == 1.0
+    assert snap(1.45, beats) == 1.45 && snap(3.85, beats) == 3.85 && snap(3.75, beats) == 3.5 && snap(9.0, beats) == 9.0 && snap(2.0, []) == 2.0
+}
+
+test "the markers keep their order: the cue two bars before the first note, the end after it" {
+    let s = made_section("section-new")
+    assert !s.drafted() && s.on(.Save { practice: false }).is_empty()
+    let _ = s.on(.Put { which: .First, t: 60.1, free: false })
+    assert s.first == 60.0 && s.cue == 56.0
+    let _ = s.on(.Put { which: .End, t: 40.0, free: false })
+    assert s.end == 60.5
+    let _ = s.on(.Put { which: .End, t: 80.13, free: true })
+    let _ = s.on(.Put { which: .Cue, t: 70.0, free: false })
+    assert s.end == 80.13 && s.cue == 60.0
+    let _ = s.on(.Put { which: .First, t: 90.0, free: false })
+    assert s.end == 91.0 && s.cue == 60.0
+    assert s.on(.Save { practice: false }).is_empty()
+    let _ = s.on(.Name("Outro"))
+    let out = s.on(.Save { practice: true })
+    assert out.len() == 1
+    if out[0] is .Do(d) { if d is .SaveSection { song, edit } { assert song == "example-song" && edit.text_at("name") == "Outro" && edit.num_at("first_note") == .Some(90.0) && edit.text_at("remove") == "guitar" } else { assert false } } else { assert false }
+}
+
+test "on the waveform a press near a marker takes it, elsewhere it plays" {
+    let s = made_section("section")
+    let played = s.on(.Wave { t: 35.0, reach: 0.5, phase: 0 })
+    assert played.len() > 0 && s.held is .None
+    assert s.on(.Wave { t: 47.3, reach: 0.5, phase: 0 }).is_empty() && s.held == .Some(Marker.End)
+    let _ = s.on(.Wave { t: 44.1, reach: 0.5, phase: 1 })
+    let _ = s.on(.Wave { t: 44.1, reach: 0.5, phase: 2 })
+    assert s.end == 44.0 && s.held is .None && s.first == 25.0
+}
+
+test "Learn's home says where today stands" {
+    let s = made_home("home")
+    assert s.today() == "Slow and clean"
+    s.plan.state = "paused"
+    assert s.today() == "Slow and clean, paused"
+    s.plan.state = "none"
+    assert s.today() == "21 min on Night Study, intro"
+    assert made_home("home-new").today() == "Add a song and mark a Section to practice"
+}

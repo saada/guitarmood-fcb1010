@@ -91,3 +91,38 @@ pub fn made_covers(mut sh: ui.Window) -> Vec<Cover> needs { ui.WindowHost } {
     }
     out
 }
+
+pub fn made_stop() -> applogic.doctor.Finding {
+    applogic.doctor.Finding { cause: "usb", level: "stop", headline: "The interface isn't plugged in", fix: "Plug the Example 2i2 into a USB port on the laptop, not into the hub.", action: "restart", action_label: "Restart the rig" }
+}
+
+priv fn step(i: u64, title: str) -> learning.plan.Step { learning.plan.Step { i: i, kind: "loop", title: title.clone(), section: "a", name: "Night Study, intro", speed: 0.8, minutes: 4.0, why: "" } }
+pub fn made_home(which: str) -> Home {
+    let empty = learning.plan.Plan { day: "2026-01-02", kind: "none", note: "" }
+    if which == "home-new" { return Home { plan: learning.today.Status { state: "none", plan: empty }, now: 0.0 } }
+    let plan = learning.plan.Plan { day: "2026-01-02", kind: "study", main_name: "Night Study, intro", minutes: 21.0, note: "", steps: [step(0, "Warm up"), step(1, "Slow and clean"), step(2, "The weak bars"), step(3, "Up to speed"), step(4, "One Take")] }
+    Home { plan: learning.today.Status { state: "running", plan: plan, step: .Some(1), states: ["done", "now", "todo", "todo", "todo"], left_s: .Some(200) }, now: 0.0, current: "b", week_minutes: 84.0,
+        sections: [HomeSection { id: "a", name: "Night Study, intro", song: "Night Study", clean: .Some(85) }, HomeSection { id: "b", name: "Night Study, solo", song: "Night Study", clean: .Some(70) }, HomeSection { id: "c", name: "Paper Lanterns Over the Harbor, the long bridge", song: "Paper Lanterns Over the Harbor" }],
+        songs: [HomeSong { id: "s1", title: "Night Study", artist: "Sample Trio", next: act("film", "FILM IT", "Two clean passes at full speed: it's ready to film.", true) }, HomeSong { id: "s2", title: "Glass River", artist: "Example Band", next: act("studio", "MARK A SECTION", "", true) }, HomeSong { id: "s3", title: "Slow Machines", artist: "The Placeholders", next: act("wait", "BACKING 42 %", "", false) }] }
+}
+priv fn act(kind: str, label: str, why: str, on: bool) -> filming.py.Val { .Obj([filming.py.pair("kind", filming.py.text(kind)), filming.py.pair("label", filming.py.text(label)), filming.py.pair("why", filming.py.text(why)), filming.py.pair("enabled", .Bool(on))]) }
+
+pub fn made_section(which: str) -> Section {
+    let s = Section { s: filming.desk.State {} }
+    s.s.song = filming.py.parse("{\"id\":\"example-song\",\"title\":\"Example Song\",\"duration\":200.0,\"suggested\":{\"name\":\"Night Lead\",\"bank\":2,\"switch\":1},\"sections\":[{\"id\":\"a\",\"name\":\"Riff and lead\",\"cue\":21.0,\"first_note\":25.0,\"end\":47.0,\"bpm\":120.0,\"sound\":{\"name\":\"Night Lead\",\"bank\":2,\"switch\":1},\"hasPitch\":true,\"pitch_st\":-1},{\"id\":\"b\",\"name\":\"Bridge\",\"cue\":98.0,\"first_note\":102.0,\"end\":121.0}]}") ?? .Null
+    let peaks: Vec<filming.py.Val> = []
+    let guitar: Vec<filming.py.Val> = []
+    let beats: Vec<filming.py.Val> = []
+    for i in 0..4000u64 {
+        let x = i.to_f64() / 20.0
+        let part = (x / 17.0).floor() % 4.0
+        peaks.push(.Int(drawing.round((120.0 + 34.0 * part) * (0.55 + 0.45 * std.f64.sin(x * 9.0).abs())).to_i64()))
+        guitar.push(.Int(if part == 0.0 { 0 } else { drawing.round((40.0 + 40.0 * part) * (0.5 + 0.5 * std.f64.sin(x * 3.1).abs())).to_i64() }))
+    }
+    for i in 0..400u64 { beats.push(.List([.Num(i.to_f64() * 0.5), .Bool(i < 300)])) }
+    s.s.wave = .Obj([filming.py.pair("id", filming.py.text("example-song")), filming.py.pair("rate", .Int(20)), filming.py.pair("duration", .Num(200.0)), filming.py.pair("peaks", .List(peaks)), filming.py.pair("guitar", .List(guitar))])
+    s.s.grid = .Obj([filming.py.pair("id", filming.py.text("example-song")), filming.py.pair("state", filming.py.text("ready")), filming.py.pair("beats", .List(beats))])
+    s.s.play = .Obj([filming.py.pair("playing", .Bool(false)), filming.py.pair("pos", .Num(31.0)), filming.py.pair("source", filming.py.text("song"))])
+    if which != "section-new" { let _ = s.on(.Load { id: "a" }) }
+    s
+}

@@ -51,10 +51,10 @@ pub fn Guitars.draw(s: Guitars, t: drawing.Theme, mut v: ui.View<GuitarsMsg>) {
                 v.col("match", ui.Box { w: kit.pt(right), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.steps(t, mut v, right) }
             }
         } else {
-            s.hands(t, mut v, w)
-            s.steps(t, mut v, w)
+            v.col("mine", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.hands(t, mut v, w) }
+            v.col("match", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.steps(t, mut v, w) }
         }
-    }, { mut v => kit.buttons(mut v, t, "acts", s.acts(), w) })
+    }, { mut v => kit.buttons(mut v, t, "acts", s.acts(), w) }, s.locked())
 }
 
 fn Guitars.acts(s: Guitars) -> Vec<kit.Choice<GuitarsMsg>> {
@@ -212,18 +212,20 @@ fn guitar_art(t: drawing.Theme, mut v: ui.View<GuitarsMsg>, look: pyjson.Json, w
     let k = std.f64.min(w / 200.0, h / 84.0)
     let mid = h / 2.0
     let headless = look.at("shape").is_text("headless")
-    let edge = t.c.quiet
-    // the horns, the body over them, then the neck and what's screwed on
-    kit.framed(mut v, spot(k, mid, 52.0, -40.0, 50.0, 26.0), finish, 12.0 * k, 1.5, edge)
-    kit.framed(mut v, spot(k, mid, 50.0, 15.0, 42.0, 24.0), finish, 11.0 * k, 1.5, edge)
-    kit.framed(mut v, spot(k, mid, 2.0, -41.0, 76.0, 82.0), finish, 32.0 * k, 1.5, edge)
-    kit.fill(mut v, spot(k, mid, 48.0, -36.0, 32.0, 18.0), finish, 8.0 * k)
-    kit.fill(mut v, spot(k, mid, 46.0, 17.0, 32.0, 18.0), finish, 8.0 * k)
-    kit.fill(mut v, spot(k, mid, 14.0, -29.0, 50.0, 58.0), light, 24.0 * k)
+    // the same shapes twice: a little bigger in the edge's color, then in the finish, so the outline has no seams
+    let body: [(f64, f64, f64, f64, f64); 5] = [(2.0, -40.0, 52.0, 80.0, 28.0), (30.0, -31.0, 40.0, 62.0, 14.0), (48.0, -38.0, 44.0, 20.0, 10.0), (48.0, 19.0, 36.0, 18.0, 9.0), (24.0, -36.0, 40.0, 72.0, 18.0)]
+    let edge = 1.5 / k
+    for b in body { kit.fill(mut v, spot(k, mid, b.0 - edge, b.1 - edge, b.2 + 2.0 * edge, b.3 + 2.0 * edge), t.c.quiet, (b.4 + edge) * k) }
+    for b in body { kit.fill(mut v, spot(k, mid, b.0, b.1, b.2, b.3), finish, b.4 * k) }
+    // the burst: lighter toward the middle
+    for i in 0..5u64 {
+        let d = i.to_f64() * 3.0
+        kit.fill(mut v, spot(k, mid, 10.0 + d, -28.0 + d, 52.0 - 2.0 * d, 56.0 - 2.0 * d), drawing.blend(finish, light, 0.16 * (i + 1).to_f64()), std.f64.max(4.0, 20.0 - d) * k)
+    }
     kit.fill(mut v, spot(k, mid, 62.0, -6.0, if headless { 128.0 } else { 112.0 }, 12.0), drawing.rgb(0x5b4636), 1.0)
     for i in 0..9u64 { kit.fill(mut v, spot(k, mid, 92.0 + i.to_f64() * 9.0, -6.0, 1.2, 12.0), metal) }
     if headless { kit.fill(mut v, spot(k, mid, 188.0, -7.0, 6.0, 14.0), metal, 1.0) } else {
-        kit.framed(mut v, spot(k, mid, 172.0, -9.0, 26.0, 17.0), finish, 4.0 * k, 1.0, edge)
+        kit.framed(mut v, spot(k, mid, 172.0, -9.0, 26.0, 17.0), finish, 4.0 * k, 1.0, t.c.quiet)
         for i in 0..4u64 { kit.fill(mut v, spot(k, mid, 176.0 + i.to_f64() * 5.5, -13.0, 3.0, 4.0), metal, 1.0) }
         for i in 0..3u64 { kit.fill(mut v, spot(k, mid, 178.0 + i.to_f64() * 5.5, 8.0, 3.0, 4.0), metal, 1.0) }
     }

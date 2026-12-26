@@ -3,7 +3,8 @@
 ///     rig SCREEN SKIN W H OUT.png [TABS] [SCROLL]
 ///
 /// SCREEN is vibe, vibe-new, guitars, guitars-listening, guitars-done, pedal-port, -receive, -save, -calibrate, -test or -done, find, find-text,
-/// pitch, pitch-down, setlist, dropouts, phone, phone-off, keys or band; the rest is as for `pages`.
+/// pitch, pitch-down, setlist, dropouts, phone, phone-off, keys, band,
+/// banner, home, home-new, section or section-new; the rest is as for `pages`.
 namespace screens.rig
 
 priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$s\n")? }
@@ -44,6 +45,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             else if name.starts_with("guitars") { shoot<Guitars, GuitarsMsg>(o, t, made_guitars(name)) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("pedal") { shoot<rigapp.setup.State, PedalMsg>(o, t, made_pedal(name.replace("pedal-", ""))) { x, mut v => draw_pedal(x.s, x.t, mut v) } }
             else if name.starts_with("find") { shoot<Find, FindMsg>(o, t, made_find(name)) { x, mut v => x.s.with(x.art).draw(x.t, mut v) } }
+            else if name.starts_with("home") { shoot<Home, HomeMsg>(o, t, made_home(name)) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("section") { shoot<Section, SectionMsg>(o, t, made_section(name)) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name == "banner" { shoot<applogic.doctor.Finding, BannerMsg>(o, t, made_stop()) { x, mut v => draw_banner(x.s, false, x.t, mut v) } }
             else { shoot<str, SheetMsg>(o, t, name.clone()) { x, mut v => made_sheet(x.s, x.art, x.t, mut v) } }
         let .Some(all) = found else {
             say("couldn't save ${o.out}")?

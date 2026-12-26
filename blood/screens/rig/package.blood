@@ -3,5 +3,5 @@ Package {
     name: "screens.rig"
     entry: "screens.rig.main"
     caps: [.Fs, .Env, .Stdio]
-    deps: [Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "applogic" }, Dep { name: "pyjson" }, Dep { name: "pedal" }, Dep { name: "rigapp" }, Dep { name: "shell" }, Dep { name: "ui", allow_ffi: true }]
+    deps: [Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "applogic" }, Dep { name: "pyjson" }, Dep { name: "pedal" }, Dep { name: "rigapp" }, Dep { name: "shell" }, Dep { name: "learning" }, Dep { name: "filming" }, Dep { name: "screens.pages", allow_ffi: true, caps: [.Fs, .Env, .Stdio] }, Dep { name: "ui", allow_ffi: true }]
 }
