@@ -25,6 +25,7 @@ Workspace {
         "tabs",
         "tabs/golden",
         "tabs/cli",
+        "audio",
     ]
     toolchain: "0.0.23"
 }
