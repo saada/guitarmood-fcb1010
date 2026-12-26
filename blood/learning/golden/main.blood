@@ -349,7 +349,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     run_plan_file(std.sys.Fs.read_text(std.os.args()[2])?, mut t)?
     run_files_file(std.sys.Fs.read_text(std.os.args()[3])?, scratch, mut t)?
     run_today_file(std.sys.Fs.read_text(std.os.args()[4])?, scratch, mut t)?
-    run_bridges_file(std.sys.Fs.read_text(std.os.args()[6])?, mut t)?
+    run_bridges_file(std.sys.Fs.read_text(std.os.args()[6])?, scratch, mut t)?
     run_doctor_file(std.sys.Fs.read_text(std.os.args()[7])?, mut t)?
     run_notes_file(std.sys.Fs.read_text(std.os.args()[8])?, mut t)?
     run_player_file(std.sys.Fs.read_text(std.os.args()[9])?, mut t)?

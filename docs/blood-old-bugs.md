@@ -63,3 +63,11 @@ Each is matched on purpose or fixed in both, so old and new can be compared.
   100 threads.
 - `HEAD /api/events` opens the stream, though a HEAD has no body. The Blood server does the same.
 - A Take whose file is gone ends the connection with no answer. The Blood server does the same.
+
+## Practice, NOTES and "Done for today"
+
+| Where | What the owner sees | The port |
+|---|---|---|
+| `studio.job` and `session_bridge.Session._tick` | After "Done for today", a queue file that can't be read (cut short when the disk filled up, say) counts as a job that isn't there. The screen says the queue is finished and shows the recap, though a Backing or a render may still be waiting and never ran. No message | Differs on purpose: the screen stays on the queue, names the broken file and says to delete it and queue that job again (`learning.queue`, `learning.session_screen`). It goes on by itself once the file is gone |
+| `notes_bridge.ab_clip` | The listen check of a bar with a note up to 1 ms before its start plays nothing and says "listen: operands could not be broadcast together…" | Differs on purpose: it plays, with that note on the bar's start |
+| `notes_bridge.ab_clip` | The listen check of a bar that starts after the stem's end plays nothing and says "listen: zero-size array…" | Differs on purpose: it plays the tab, and nothing follows it |
