@@ -271,9 +271,22 @@ systemctl --user set-environment RIGD_FX_LIB=$HOME/.local/lib/librigfx.so
 Start GuitarMood as always. `journalctl --user -u rigd` says "effects: all from Blood", or why not.
 
 If an effect hangs, rigd ends itself after 1 s and comes back with its Rust effects, about 6 s in all (D131). It then stays with
-Rust until the library is built anew or `~/Music/fcb-rig/rigd/fx-lib-in-use` is deleted.
+Rust, without `RIGD_DSP_LIB` too, until a library is built anew or `~/Music/fcb-rig/rigd/blood-libs-in-use` is deleted.
 
 Off: close GuitarMood, `systemctl --user unset-environment RIGD_FX_LIB`, start it again. A reboot turns it off too.
+
+## rigd's shifter, tuner and onsets
+
+[`blood/dsp/`](../blood/dsp/dsp.blood) holds rigd's own downshift, the tuner and the onset detector. rigd opens it when `RIGD_DSP_LIB` names it. Off by default.
+
+```
+cd blood && $BLOOD build dsp --release --emit cdylib -o /tmp/libdsp.so
+```
+
+- Same samples, readings and onsets as Rust on made-up notes and on the owner's guitar, for less CPU. No heap calls on the audio path.
+- On and off, the fallback to Rust and the restart after a hang work as for the effects, with `RIGD_DSP_LIB`. After a hang neither
+  library plays (D132).
+- `blood/dsp/parity/` holds the comparisons, and `hang.sh` tries a library that never returns. They refuse while the rig runs.
 
 ## The first module: `live_levels`
 
