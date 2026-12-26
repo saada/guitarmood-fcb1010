@@ -1,0 +1,46 @@
+/// A mini-game's own picture and color (MiniGameArt.qml): a neck with one note lit, the rings a click lands in, a chord's shape. It stands
+/// still, and costs a handful of boxes.
+namespace screens.play
+
+fn hue(g: applogic.games_screen.Game, c: drawing.Palette) -> drawing.Rgba { match g { .Hunt => c.cyan, .Pocket => c.metal[2], .Shapes => c.magenta } }
+
+priv fn dot<Msg>(mut v: ui.View<Msg>, x: f64, y: f64, d: f64, ink: drawing.Rgba) { kit.fill(mut v, kit.at(x - d / 2.0, y - d / 2.0, d, d), ink, d / 2.0) }
+
+fn art<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, g: applogic.games_screen.Game, w: f64, h: f64) {
+    let c = t.c
+    let own = hue(g, c)
+    let back = own.alpha(0.24).on(c.darker)
+    let least = std.f64.min(w, h)
+    v.stack("art", ui.Box { w: kit.pt(w), h: kit.pt(h) }) { mut v =>
+        kit.fill(mut v, kit.at(0.0, 0.0, w, h), back, t.ui.radius_s)
+        match g {
+            .Hunt => {
+                for i in 0..5u64 { kit.fill(mut v, kit.at(w * (0.1 + 0.2 * i.to_f64()), 0.0, 1.5, h), c.foreground.alpha(0.35).on(back)) }
+                for i in 0..6u64 { kit.fill(mut v, kit.at(0.0, h * (0.14 + 0.145 * i.to_f64()), w, std.f64.max(1.0, h * (0.008 + 0.004 * i.to_f64()))), c.foreground.alpha(0.5).on(back)) }
+                dot(mut v, w * 0.6, h * 0.43, least * 0.62, own.alpha(0.5).on(back))
+                dot(mut v, w * 0.6, h * 0.43, least * 0.32, c.bright)
+            },
+            .Pocket => {
+                let under = back
+                for i in 1..4u64 {
+                    under = if i == 3 { c.bright } else { own.alpha(0.10 + 0.14 * i.to_f64()).on(under) }
+                    dot(mut v, w / 2.0, h / 2.0, std.f64.min(h, least * (1.5 - 0.36 * i.to_f64())), under)
+                }
+            },
+            .Shapes => {
+                let high = h * 0.8
+                let wide = std.f64.min(w * 0.8, high * 1.15)
+                let x = (w - wide) / 2.0
+                let y = (h - high) / 2.0
+                for i in 0..4u64 {
+                    let k = i.to_f64() / 3.0
+                    kit.fill(mut v, kit.at(x + wide * k - 1.0, y, 2.0, high), c.foreground.alpha(0.5).on(back))
+                    kit.fill(mut v, kit.at(x, y + high * k - 0.75, wide, 1.5), c.foreground.alpha(0.35).on(back))
+                }
+                let shape: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 2.0), (2.0, 2.0), (3.0, 0.0)]
+                for p in shape { dot(mut v, x + wide * p.0 / 3.0, y + high * (p.1 + 0.5) / 3.0, high * 0.26, c.bright) }
+            },
+        }
+    }
+    v.decorative()
+}

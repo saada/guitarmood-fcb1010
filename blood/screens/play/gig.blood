@@ -112,7 +112,7 @@ priv fn Gig.list(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
     let wide = !kit.narrow(t)
     let half = if wide { (w - u.gap_xl) / 2.0 } else { w }
     let ready = g.s.phase is .List && g.s.card().is_some()
-    sheet(mut v, t, "Gig", "", .Leave, { mut v =>
+    kit.page(mut v, t, "Gig", "", .Leave, { mut v =>
         v.key(.Right, ui.Mods {}, .Do(.NextSong))
         v.key(.Left, ui.Mods {}, .Do(.PrevSong))
         if ready { v.key(.Enter, ui.Mods {}, .Do(.Start)) }
@@ -139,12 +139,12 @@ priv fn Gig.chosen(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64) {
     let c = t.c
     let s = g.s
     let .Some(card) = s.card() else { return }
-    big(mut v, t, "title", card.title, w, t.ui.stage, c.bright, .Left)
+    kit.big(mut v, t, "title", card.title, w, t.ui.stage, c.bright, .Left)
     let long = if g.fact() is .Some(f) && f.seconds > 0.0 { clock(f.seconds) } else { "" }
     kit.say(mut v, t, "artist", if long == "" { card.artist } else if card.artist == "" { long } else { "${card.artist}, $long" }, .Large, c.light)
     if s.record() is .Some(r) {
         v.row("best", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_m.to_f32(), align: .Center }) { mut v =>
-            stars(mut v, t, "stars", r.stars, t.ui.title)
+            kit.stars(mut v, t, "stars", r.stars, t.ui.title)
             kit.say(mut v, t, "score", "Best ${applogic.gig.group(r.score)}", .Title, c.yellow, true)
         }
     } else { kit.say(mut v, t, "best", "No score yet at this level and speed", .Body, c.quiet) }
@@ -196,7 +196,7 @@ priv fn Gig.others(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
                 kit.say(mut v, t, "title", x.title, .Large, c.bright, true)
                 kit.say(mut v, t, "artist", x.artist, .Label, c.light)
             }
-            if has > 0 { stars(mut v, t, "stars", has, t.ui.body) }
+            if has > 0 { kit.stars(mut v, t, "stars", has, t.ui.body) }
             if x.tab != "file" { kit.word(mut v, t, "tab", if x.tab == "auto" { "Guessed tab" } else { "No tab" }, .Label, c.yellow) }
         }
     }
@@ -311,11 +311,11 @@ priv fn Gig.end(g: Gig, r: applogic.gig.EndResult, t: drawing.Theme, mut v: ui.V
     let c = t.c
     let w = kit.inner(t)
     let again = if g.s.level != r.level { "Play level ${g.s.level}" } else { "Play again" }
-    sheet(mut v, t, r.title, "Level ${r.level} at ${r.speed} % speed", .Do(.Back), { mut v =>
+    kit.page(mut v, t, r.title, "Level ${r.level} at ${r.speed} % speed", .Do(.Back), { mut v =>
         v.key(.Enter, ui.Mods {}, .Do(.Start))
         v.key(.Space, ui.Mods {}, .Do(.Start))
-        big(mut v, t, "score", r.score_text, w, u.hero, if r.new_record { c.yellow } else { c.bright }, .Left)
-        stars(mut v, t, "stars", r.stars, u.headline * 1.4)
+        kit.big(mut v, t, "score", r.score_text, w, u.hero, if r.new_record { c.yellow } else { c.bright }, .Left)
+        kit.stars(mut v, t, "stars", r.stars, u.headline * 1.4)
         let record = if r.new_record { "New record! It was ${r.record_before_text}" } else if r.first_record { "First record" } else if r.record_before.is_some() { "Your record: ${r.record_before_text}" } else { "" }
         kit.say(mut v, t, "record", record, .Title, if r.new_record || r.first_record { c.yellow } else { c.light }, true)
         let n = r.counts

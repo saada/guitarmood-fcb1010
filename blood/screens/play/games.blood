@@ -14,17 +14,43 @@ pub struct Games {
     now: applogic.games_screen.Now = applogic.games_screen.Now { mono: 0.0 }
     /// The last thing the ear said, under the target.
     last: Option<applogic.arcade.Verdict> = .None
+    lights: kit.Lights = kit.Lights {}
+    /// How many hits this round, and when the newest hit, the newest slip and the phase came.
+    hits: u64 = 0
+    hit_at: f64 = -1.0e9
+    slip_at: f64 = -1.0e9
+    since: f64 = -1.0e9
 }
 
+/// Whether something still moves: the window draws every frame only then.
+pub fn Games.moving(g: Games) -> bool { g.s.phase is .Round | .Count || g.now.mono - g.since < drawing.CHEERED }
+
 pub fn Games.update(mut g: Games, move m: GamesMsg) -> Vec<applogic.games_screen.Effect> {
+    let was = g.s.phase
+    let count = g.s.count
+    if m is .Do(.Heard { now, .. } | .Tick(now) | .Count(now) | .ClickReady(now)) { g.now = now }
     let out = match move m {
         .At(now) => { g.now = now; return [] },
         .Stop => applogic.games_screen.on(mut g.s, .Stop(g.now)),
         .Back => applogic.games_screen.on(mut g.s, .Back(g.now)),
         .Do(m) => applogic.games_screen.on(mut g.s, move m),
     }
-    if !(g.s.phase is .Round) { g.last = .None }
-    for e in out { if e is .Flash(x) { g.last = .Some(x.clone()) } }
+    if g.s.phase != was || g.s.count != count { g.since = g.now.mono }
+    if !(g.s.phase is .Round) {
+        g.last = .None
+        g.hits = 0
+        g.hit_at = -1.0e9
+        g.slip_at = -1.0e9
+    }
+    for e in out {
+        if e is .Flash(x) && x.kind != "over" {
+            g.last = .Some(x.clone())
+            if x.kind == "wrong" || x.kind == "miss" || x.kind == "off" { g.slip_at = x.at } else {
+                g.hits += 1
+                g.hit_at = x.at
+            }
+        }
+    }
     out
 }
 
@@ -53,17 +79,19 @@ priv fn Games.best(g: Games, x: applogic.games_screen.Game) -> str {
 }
 
 priv fn Games.pick(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
-    sheet(mut v, t, "Mini-games", "", .Back, { mut v =>
+    kit.page(mut v, t, "Mini-games", "", .Back, { mut v =>
         g.moves(mut v)
         let all: [applogic.games_screen.Game; 3] = [.Hunt, .Pocket, .Shapes]
         for i in 0..3u64 {
-            kit.item(mut v, t, "game", i, g.s.game == all[i]) { mut v =>
+            let lit = g.s.game == all[i]
+            let high = drawing.clamp(t.ui.h * 0.2, t.ui.dp(96.0), t.ui.dp(180.0))
+            kit.card(mut v, t, "game", i, lit, all[i].name(), kit.pt(high + 2.0 * t.ui.gap_s), .Do(.Pick(all[i]))) { mut v =>
+                art(mut v, t, all[i], high * 1.33, high)
                 v.col("words", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_xs.to_f32() }) { mut v =>
                     kit.say(mut v, t, "name", all[i].name(), .Headline, t.c.bright, true)
                     kit.say(mut v, t, "rule", first_up(all[i].short()), .Body, t.c.light)
-                    kit.say(mut v, t, "best", g.best(all[i]), .Body, t.c.quiet)
+                    kit.say(mut v, t, "best", if g.s.opening && lit { "Listening" } else { g.best(all[i]) }, .Large, hue(all[i], t.c), true)
                 }
-                kit.button(mut v, t, "open", if g.s.opening && g.s.game == all[i] { "Listening" } else { "Open" }, kit.Btn { primary: g.s.game == all[i], off: g.s.opening }, .Do(.Pick(all[i])))
             }
         }
         if g.s.error != "" { kit.say(mut v, t, "error", g.s.error, .Body, t.c.red, true) }
@@ -73,8 +101,10 @@ priv fn Games.pick(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
 priv fn Games.card(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
     let w = kit.inner(t)
     let c = t.c
-    sheet(mut v, t, g.s.game.name(), "", .Back, { mut v =>
+    kit.page(mut v, t, g.s.game.name(), "", .Back, { mut v =>
         g.moves(mut v)
+        let high = drawing.clamp(t.ui.h * 0.3, t.ui.dp(120.0), t.ui.dp(280.0))
+        art(mut v, t, g.s.game, std.f64.min(w, high * 1.6), high)
         kit.say(mut v, t, "rule", g.s.game.rule(), .Title, c.light)
         if g.s.game is .Hunt {
             kit.say(mut v, t, "where", "Find it", .Large, c.bright, true)
@@ -91,22 +121,41 @@ priv fn Games.card(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
     })
 }
 
-/// The bare stage of a round: no title, one Stop.
-priv fn stage(t: drawing.Theme, mut v: ui.View<GamesMsg>, body: (mut ui.View<GamesMsg>) -> ()) {
+/// The bare stage of a round: no title, one Stop. Lights lie under the words and sparks fly over them.
+priv fn Games.stage(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>, body: (mut ui.View<GamesMsg>) -> ()) {
     let u = t.ui
-    let st = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
-    v.col("stage", ui.Box { w: .Fill, h: .Fill, gap: u.gap_l.to_f32(), pad: kit.pad(kit.margin(t), u.gap_l), align: .Center, style: st }) { mut v =>
-        v.key(.Escape, ui.Mods {}, .Stop)
-        v.key(.Space, ui.Mods {}, .Stop)
-        body(mut v)
-        v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v => kit.button(mut v, t, "stop", "Stop", kit.Btn {}, .Stop) }
+    let c = t.c
+    let whole = kit.at(0.0, 0.0, u.w, u.h)
+    let row = g.shown()
+    let combo = if row is .Some(x) { x.row.combo } else { 0 }
+    let on = t.m.on
+    let now = g.now.mono
+    let own = hue(g.s.game, c)
+    let slip = drawing.flash(now - g.slip_at, 0.26, on)
+    let st = v.style(ui.Style { bg: .Some(kit.color(drawing.blend(c.background, c.red, 0.10 * slip))) })
+    v.stack("round", ui.Box { w: .Fill, h: .Fill, style: st }) { mut v =>
+        kit.place(mut v, "light", whole, true) { mut v =>
+            let mid = u.h * 0.42
+            // the run's own heat, and each hit's flash over it
+            kit.shine(mut v, "heat", 0, u.w / 2.0, mid, u.w * 0.5, u.h * 0.46, g.lights.warm, 0.5 * drawing.heat(combo * 3))
+            kit.shine(mut v, "hit", 0, u.w / 2.0, mid, u.w * 0.34, u.h * 0.34, g.lights.hot, 0.8 * drawing.flash(now - g.hit_at, 0.35, on))
+        }
+        v.col("stage", ui.Box { w: .Fill, h: .Fill, gap: u.gap_l.to_f32(), pad: kit.pad(kit.margin(t), u.gap_l), align: .Center }) { mut v =>
+            v.key(.Escape, ui.Mods {}, .Stop)
+            v.key(.Space, ui.Mods {}, .Stop)
+            body(mut v)
+            v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v => kit.button(mut v, t, "stop", "Stop", kit.Btn {}, .Stop) }
+        }
+        let bursts: [kit.Burst] = [kit.Burst { n: g.hits, x: u.w / 2.0, y: u.h * 0.42, age: now - g.hit_at, count: std.num.min(40, 14 + 2 * combo.to_u64()), reach: u.h * 0.75, hue: own }]
+        let _ = kit.sparks(mut v, t, "sparks", u.w, u.h, bursts)
     }
 }
 
 priv fn Games.count(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
-    stage(t, mut v) { mut v =>
+    let pop = 1.0 + drawing.spring(g.now.mono - g.since, if t.m.on { 0.18 } else { 0.0 })
+    g.stage(t, mut v) { mut v =>
         v.col("middle", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
-            big(mut v, t, "n", "${g.s.count}", kit.inner(t), t.ui.hero * 1.5, if g.s.count == 1 { t.c.accent } else { t.c.bright }, .Center)
+            kit.big(mut v, t, "n", "${g.s.count}", kit.inner(t), t.ui.hero * 1.5 * pop, if g.s.count == 1 { t.c.accent } else { t.c.bright }, .Center)
         }
     }
 }
@@ -140,28 +189,33 @@ priv fn Games.round(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
     let c = t.c
     let w = kit.inner(t)
     let shown = g.shown()
-    stage(t, mut v) { mut v =>
+    let now = g.now.mono
+    let pop = 1.0 + drawing.spring(now - g.hit_at, if t.m.on { 0.12 } else { 0.0 })
+    let side = drawing.shake(now - g.slip_at, u.dp(18.0), t.m.on)
+    g.stage(t, mut v) { mut v =>
         let .Some(x) = shown else { return }
         v.row("numbers", ui.Box { w: .Fill, h: .Hug, gap: u.gap_l.to_f32() }) { mut v =>
-            kit.say(mut v, t, "left", clock(x.row.left), .Title, c.light, true)
-            kit.say(mut v, t, "combo", if x.row.mult > 1 { "×${x.row.mult}, ${x.row.combo} in a row" } else { "" }, .Title, c.quiet)
+            kit.say(mut v, t, "left", clock(x.row.left), .Title, if x.row.left < 10.0 { c.red } else { c.light }, true)
+            kit.say(mut v, t, "combo", if x.row.mult > 1 { "×${x.row.mult}, ${x.row.combo} in a row" } else { "" }, .Title, c.tier(std.num.min(4, x.row.mult - 1)), true)
             kit.word(mut v, t, "score", applogic.gig.group(x.row.score), .Title, c.light, true)
         }
         v.col("middle", ui.Box { w: .Fill, h: .Fill, gap: u.gap_l.to_f32(), justify: .Center, align: .Center }) { mut v =>
-            big(mut v, t, "target", x.target, w, u.hero * 1.6, c.bright, .Center)
-            big(mut v, t, "under", first_up(x.under), w, u.title, c.light, .Center)
+            v.col("sway", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: std.f64.max(0.0, side * 2.0).to_f32(), top: 0.0, right: std.f64.max(0.0, -side * 2.0).to_f32(), bottom: 0.0 } }) { mut v =>
+                kit.big(mut v, t, "target", x.target, w * 0.9, u.hero * 1.6 * pop, if now - g.slip_at < 0.26 { c.red } else { c.bright }, .Center)
+            }
+            kit.big(mut v, t, "under", first_up(x.under), w, u.title, c.light, .Center)
             match g.s.play {
                 .Hunt(h) => if h.view(g.now.mono) is .Some(q) {
                     let part = if q.limit > 0.0 { q.left / q.limit } else { 0.0 }
                     kit.progress(mut v, t, "bar", part, std.f64.min(w, 480.0), if part < 0.3 { .Bad } else { .Info })
                 },
-                .Pocket(p) => beats(p.view(applogic.arcade.Clock { mono: g.now.mono, pos: g.now.click }), t, mut v),
+                .Pocket(p) => beats(p.view(applogic.arcade.Clock { mono: now, pos: g.now.click }), since_beat(p, g.now.click ?? 0.0), t, mut v),
                 .Shapes(s) => if s.view() is .Some(q) { notes(q, t, mut v, w) },
                 .None => {},
             }
             if g.last is .Some(l) {
                 let (words, ink) = said(l, t.c)
-                big(mut v, t, "last", words, w, u.title, ink, .Center)
+                kit.big(mut v, t, "last", words, w, u.title, ink, .Center)
             }
         }
     }
@@ -178,13 +232,27 @@ priv fn said(l: applogic.arcade.Verdict, c: drawing.Palette) -> (str, drawing.Rg
     (if n > 0 { "$words  +$n" } else { words }, ink)
 }
 
-/// Four boxes, the beat's one bright.
-priv fn beats(x: applogic.arcade.PocketView, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
-    let side = t.ui.headline
+/// Seconds since the click's last beat.
+priv fn since_beat(p: applogic.arcade.Pocket, pos: f64) -> f64 {
+    let out: f64 = 9.0
+    for b in p.beats { if b.t <= pos { out = pos - b.t } else { break } }
+    out
+}
+
+/// Four lights: the beat's one is bright, and lands with a ring.
+priv fn beats(x: applogic.arcade.PocketView, age: f64, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
+    let side = t.ui.headline * 1.6
+    let (far, strong) = drawing.ring(age, 0.3, t.m.on)
     kit.row(mut v, "beats", t.ui.gap_l) { mut v =>
         for i in 0..4u64 {
             let on = i.to_i64() == x.bar
-            v.stack_at("beat", i, ui.Box { w: kit.pt(side), h: kit.pt(side) }) { mut v => kit.fill(mut v, kit.at(0.0, 0.0, side, side), if on { t.c.accent } else { t.c.selection }, side / 2.0) }
+            let own = hue(.Pocket, t.c)
+            v.stack_at("beat", i, ui.Box { w: kit.pt(side), h: kit.pt(side) }) { mut v =>
+                let d = side * (0.55 + 0.45 * far)
+                if on && strong > 0.0 { kit.fill(mut v, kit.at((side - d) / 2.0, (side - d) / 2.0, d, d), own.alpha(0.5 * strong).on(t.c.background), d / 2.0) }
+                let r = side * 0.55
+                kit.fill(mut v, kit.at((side - r) / 2.0, (side - r) / 2.0, r, r), if on { drawing.blend(own, t.c.bright, strong) } else { t.c.selection }, r / 2.0)
+            }
         }
     }
 }
@@ -211,9 +279,11 @@ priv fn Games.end(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
     let c = t.c
     let w = kit.inner(t)
     let .Some(e) = g.s.end else { return }
-    sheet(mut v, t, e.game.name(), "", .Back, { mut v =>
+    let age = g.now.mono - g.since
+    v.stack("ended", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    kit.page(mut v, t, e.game.name(), "", .Back, { mut v =>
         g.moves(mut v)
-        big(mut v, t, "score", applogic.gig.group(e.result.score), w, t.ui.hero, if e.new_best { c.yellow } else { c.bright }, .Left)
+        kit.big(mut v, t, "score", applogic.gig.group(drawing.counted(e.result.score, age, t.m.on)), w, t.ui.hero, if e.new_best { c.yellow } else { c.bright }, .Left)
         let best = if e.new_best && e.before > 0 { "New best! It was ${applogic.gig.group(e.before)}" } else if e.new_best { "Your first best" } else { "Best ${applogic.gig.group(e.before)}" }
         kit.say(mut v, t, "best", best, .Title, if e.new_best { c.yellow } else { c.light }, true)
         for i in 0..e.lines.len() { v.col_at("line", i, ui.Box { w: .Fill, h: .Hug }) { mut v => kit.say(mut v, t, "words", first_up(e.lines[i].replace(" · ", ", ")), .Large, c.light) } }
@@ -223,4 +293,6 @@ priv fn Games.end(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
         all.push(kit.Choice { label: "Next game", look: kit.Btn { off: g.s.opening }, msg: GamesMsg.Do(.Next) })
         kit.buttons(mut v, t, "what", all, w)
     })
+    if e.new_best { rockets(mut v, t, age, hue(e.game, c)) }
+    }
 }

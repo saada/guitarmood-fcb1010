@@ -7,35 +7,6 @@ fn clock(seconds: f64) -> str {
     "${s / 60}:${if s % 60 < 10 { "0" } else { "" }}${s % 60}"
 }
 
-/// One line as large as fits in `w`, up to `most`.
-fn big<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, w: f64, most: f64, color: drawing.Rgba, align: ui.TextAlign) {
-    if words == "" { return }
-    let px = drawing.fit_px(kit.chars(words), w, most * kit.LINE + 1.0, most, t.ui.title, kit.ADVANCE, kit.LINE)
-    let st = v.style(ui.Style { color: .Some(kit.color(color)), font: kit.Ink { px, color, bold: true, align }.font(), text_align: .Some(align) })
-    v.text_box(key, words, .Fill, .Hug, st)
-}
-
-/// Five stars, `got` of them lit. Drawn, because the kit's font has no star.
-fn stars<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, got: i64, size: f64) {
-    let on = kit.color(t.c.yellow)
-    let off = kit.color(t.c.selection)
-    let step = size * 1.2
-    v.canvas(key, ui.Size { w: (step * 5.0).to_f32(), h: size.to_f32() }) { mut g, _t =>
-        for i in 0..5i64 {
-            let x = step * i.to_f64() + size / 2.0
-            let ink = if i < got { on } else { off }
-            for k in 0..10i64 { g.tri_solid(ui.canvas.Pt.new(x.to_f32(), (size / 2.0).to_f32()), star_tip(x, size, k), star_tip(x, size, k + 1), ink, 0) }
-        }
-    }
-    v.describe(0, "$got of 5 stars")
-}
-
-priv fn star_tip(x: f64, size: f64, k: i64) -> ui.canvas.Pt {
-    let r = size / 2.0 * (if k % 2 == 0 { 1.0 } else { 0.45 })
-    let a = std.f64.PI * (k.to_f64() / 5.0 - 0.5)
-    ui.canvas.Pt.new((x + r * std.f64.cos(a)).to_f32(), (size / 2.0 + r * std.f64.sin(a)).to_f32())
-}
-
 /// The first letter a capital.
 fn first_up(s: str) -> str {
     if s.len() == 0 { return "" }
@@ -44,21 +15,13 @@ fn first_up(s: str) -> str {
     "${s[0..1].upper()}${s[1..s.len()]}"
 }
 
-/// kit.page without the Forge look's colored bar beside the title.
-fn sheet<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, sub: str, move close: Msg, body: (mut ui.View<Msg>) -> (), foot: (mut ui.View<Msg>) -> ()) {
-    let u = t.ui
-    let back = v.style(ui.Style { bg: .Some(kit.color(t.c.background)), pad: kit.pad(kit.margin(t), u.gap_l) })
-    v.col("page", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), style: back }) { mut v =>
-        v.key(.Escape, ui.Mods {}, close.clone())
-        v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
-            v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                kit.say(mut v, t, "title", title, .Headline, t.c.bright, true)
-                v.describe_heading()
-                kit.say(mut v, t, "sub", sub, .Body, t.c.light)
-            }
-            kit.button(mut v, t, "close", "Close", kit.Btn {}, close.clone())
-        }
-        v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32() }) { mut v => body(mut v) }
-        foot(mut v)
+/// A new record: three bursts over the page.
+fn rockets<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, age: f64, own: drawing.Rgba) {
+    let all: Vec<kit.Burst> = []
+    let hues: [drawing.Rgba; 3] = [t.c.yellow, own, t.c.bright]
+    for k in 0..3u64 {
+        let (p, a) = drawing.rocket(k, age)
+        if a >= 0.0 { all.push(kit.Burst { n: 900 + k, x: p.x * t.ui.w, y: p.y * t.ui.h, age: a, count: drawing.CHEER / 3, reach: t.ui.h * 0.8, hue: hues[k] }) }
     }
+    let _ = kit.sparks(mut v, t, "sparks", t.ui.w, t.ui.h, all)
 }
