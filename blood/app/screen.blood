@@ -200,8 +200,23 @@ priv fn Screen.play(mut s: Screen, m: screens.highway.Msg) {
 
 /// A live screen hears `h`, and what it asks for is on its way.
 fn Screen.tell(mut s: Screen, room: Room, h: Heard) -> Vec<Work> {
+    s.here.theme = .Some(s.under())
+    s.here.lights = s.lights
     let acts = s.rooms.hear(room, h, s.here)
-    s.act(room, acts)
+    s.act(owner(room), acts)
+}
+
+/// The plan, the metronome and the end of the day are Practice's: its program answers for all four.
+priv fn owner(room: Room) -> Room { if room == .Plan || room == .Day || room == .Metronome { .Practice } else { room } }
+
+/// Practice's part of what the shell knows: does it play, and is the end of the day up?
+priv fn Screen.learned(mut s: Screen) -> Vec<Work> {
+    let out: Vec<Work> = s.act(.Practice, s.rooms.learn.engine_is(s.engine, s.detail, s.here))
+    let f = s.nav.facts.clone()
+    f.practicing = s.rooms.learn.on || s.rooms.learn.planning
+    f.recap = s.rooms.learn.recap()
+    if f != s.nav.facts { for w in turn(mut s, .Nav { msg: .Facts { facts: f } }) { out.push(w.clone()) } }
+    out
 }
 
 const NO_FILM: str = "The filming program isn't here. Build it with blood/build-app"
@@ -256,6 +271,13 @@ priv fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
             .Bank { number } => for w in s.did(.LoadBank { bank: number.to_i64() }) { out.push(w.clone()) },
             .Leave => { s.over = .None }
             .Go(msg) => for w in turn(mut s, .Nav { msg: msg.clone() }) { out.push(w.clone()) },
+            .Practice { section, bars } => {
+                for w in turn(mut s, .Nav { msg: .Open { name: "learn-stage" } }) { out.push(w.clone()) }
+                for w in s.act(.Practice, s.rooms.learn.practice(section, bars, s.here)) { out.push(w.clone()) }
+            }
+            .StopPractice => for w in s.act(.Practice, s.rooms.learn.stop(s.here)) { out.push(w.clone()) },
+            .Rig(m) => out.push(.Runner { ask: .Rig(m.clone()) }),
+            .CloseApp => { s.closing = true }
             .Say(words) => out.push(s.say(words)),
             .NotYet(what) => out.push(s.not_yet(what)),
         }
@@ -274,19 +296,20 @@ fn Screen.kept(mut s: Screen, id: str, make: (str) -> Heard) -> Vec<Work> {
 
 /// The live screen on the window now, if any.
 priv fn Screen.room_now(s: Screen) -> Option<Room> {
+    if s.nav.facts.recap != "idle" { return .Some(.Day) }
     if s.nav.doctor || s.nav.shows(.History) { return .None }
     for x in [(shell.nav.Sheet.Guitars, Room.Guitars), (.Search, .Find), (.Pitch, .Pitch), (.Setlist, .Setlist), (.Phone, .Phone)] { if s.nav.shows(x.0) { return .Some(x.1) } }
-    if s.nav.shows(.Plan) { return .None }
+    if s.nav.shows(.Plan) { return .Some(.Plan) }
     if s.over.is_some() { return s.over }
     if s.here.desk is .Some(d) && d.rig.tuning { return .Some(.Tuner) }
     let page = s.nav.page()
-    if page == "" && s.nav.mode == "learn" && !s.nav.learn_stage() { return .Some(.Home) }
+    if page == "" && s.nav.mode == "learn" { return .Some(if s.nav.learn_stage() { .Practice } else { .Home }) }
     room_at(if page == "" { s.nav.mode } else { page })
 }
 
 /// Tells the live screens who came and who left.
-priv fn Screen.settle(mut s: Screen) -> Vec<Work> {
-    let out: Vec<Work> = []
+fn Screen.settle(mut s: Screen) -> Vec<Work> {
+    let out = s.learned()
     for _ in 0..4u64 {
         let now = s.room_now()
         if now == s.room { break }
@@ -331,8 +354,10 @@ pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
     let cut = line[6..].split_once("|") ?? return []
     let held = std.mem.replace(mut s.here.desk, .None)
     let mode: Option<str> = .None
+    let tuning = false
     if move held is .Some(d) {
         let was = d.rig.pedal_bank
+        tuning = d.rig.tuning
         if cut.before != "-" {
             let at = cut.before.split(",")
             if at.len() == 2 { d.rig.address(d.board, std.text.parse_u64(at[0]) ?? 0, std.text.parse_u64(at[1]) ?? 0) }
@@ -350,8 +375,11 @@ pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
     }
     s.look()
     let more: Vec<Work> = []
+    let tuned = if s.here.desk is .Some(d) { d.rig.tuning } else { false }
     if s.room is .Some(r) { for w in s.tell(r, .Board) { more.push(w.clone()) } }
     for r in ROOMS { for w in s.tell(r.0, .Router(line.clone())) { more.push(w.clone()) } }
+    // three taps of the tuner in two seconds end the day
+    if tuned != tuning { for w in s.act(.Practice, s.rooms.learn.day_on(.TunerTap, s.here)) { more.push(w.clone()) } }
     if mode is .Some(m) {
         let f = s.nav.facts.clone()
         f.pedal = m.clone()
@@ -379,14 +407,15 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
         .GigShown { .. } | .OpenVibe { .. } => return [],
         // the screen itself finds the Section to film
         .FilmSection => return [],
-        .RefreshPipeline | .FocusSearch | .RecapCancel | .FilmClose => return [],
+        .RefreshPipeline | .FocusSearch | .FilmClose => return [],
+        .RecapDone => return s.act(.Practice, s.rooms.learn.day_on(.Stop, s.here)),
+        .RecapCancel => return s.act(.Practice, s.rooms.learn.day_on(.Cancel, s.here)),
+        .Shorts { action, arg } => return s.act(.Practice, s.rooms.learn.shorts(action, arg, s.here)),
         _ => {}
     }
     [s.not_yet(match d {
         .Press { .. } | .ToggleTuner => "Pressing a switch on the screen",
         .RetuneAfter { .. } | .SetTuning { .. } => "Retuning",
-        .RecapDone => "Done for today",
-        .Shorts { .. } => "Practicing a Section",
         .FilmSong { .. } => "Filming a Section",
         .CloseShort | .OpenShort { .. } | .RenderShort { .. } => "Shorts",
         .GameBack => "Going back in a game",
@@ -483,8 +512,6 @@ priv fn title(place: str) -> str {
     }
 }
 
-priv fn sheet(s: Screen) -> str { if s.nav.shows(.Plan) { "Today's plan" } else { "" } }
-
 priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
     let small = kit.narrow(t)
     let edge = v.style(ui.Style { bg: .Some(kit.color(t.c.lighter)) })
@@ -515,11 +542,6 @@ priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
     }
     if s.nav.shows(.History) {
         v.scope("history", wrap_page) { mut v => screens.pages.draw_history(s.history, t, mut v) }
-        return
-    }
-    let up = sheet(s)
-    if up != "" {
-        nothing(s, t, mut v, "$up isn't drawn in Blood yet")
         return
     }
     if s.room is .Some(room) {
@@ -565,9 +587,7 @@ pub fn Screen.place(s: Screen) -> str {
     if s.room is .Some(.Tuner) { return "tuner" }
     if s.nav.doctor { return "doctor" }
     if s.nav.shows(.History) { return "history" }
-    let up = sheet(s)
-    if up != "" { return "$up (not drawn)" }
-    if s.room is .Some(x) { for y in [Room.Guitars, .Find, .Pitch, .Setlist, .Phone, .Section, .Keys, .Band] { if x == y { return room_name(x) } } }
+    if s.room is .Some(x) { for y in [Room.Plan, .Day, .Guitars, .Find, .Pitch, .Setlist, .Phone, .Section, .Keys, .Band] { if x == y { return room_name(x) } } }
     let page = s.nav.page()
     if page == "" { if s.nav.learn_stage() { "learn stage" } else { s.nav.mode.clone() } } else { "${s.nav.mode}/$page" }
 }

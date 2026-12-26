@@ -33,6 +33,8 @@ pub struct Told {
     @std.Json(omit_empty) pub sound: Option<str> = .None
     /// What the screens show may be another now.
     @std.Json(omit_empty) pub changed: Option<bool> = .None
+    /// Today's plan runs, and doesn't wait since the last start.
+    @std.Json(omit_empty) pub planning: Option<bool> = .None
     /// The plan's step is a Take of this Section: that's Film's.
     @std.Json(omit_empty) pub film: Option<str> = .None
 }
@@ -40,13 +42,13 @@ pub struct Told {
 @derive(Copy, std.Json)
 pub struct Place { pub t: f64, pub pos: Option<f64> = .None, pub speed: f64 }
 
-/// The loop that plays. `key` is its Section's, `lag` how late the played file runs against the beat.
+/// The loop that plays. `key` is its Section's, `lag` how late the played file runs against `grid`, its beat.
 @derive(std.Json)
-pub struct Loop { pub key: str, pub from: f64, pub first: f64, pub to: f64, pub bars: Option<learning.progress.LoopBars> = .None, pub hearing: bool = false, pub lag: f64 = 0.0 }
+pub struct Loop { pub key: str, pub from: f64, pub first: f64, pub to: f64, pub bars: Option<learning.progress.LoopBars> = .None, pub hearing: bool = false, pub lag: f64 = 0.0, pub grid: Option<learning.grid.Grid> = .None }
 
 fn tell(t: Told) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${std.json.encode(t)}\n") ?? () }
 fn say(words: str) needs { std.sys.Stdio } { if words != "" { tell(Told { say: .Some(words.clone()) }) } }
-priv fn changed() needs { std.sys.Stdio } { tell(Told { changed: .Some(true) }) }
+priv fn Desk.changed(d: Desk) needs { std.sys.Stdio } { tell(Told { changed: .Some(true), planning: .Some(d.planning) }) }
 
 /// Stdin's lines, without waiting for them.
 struct Lines { poll: std.sys.Poller, held: std.bytes.Bytes, ready: Vec<str> = [], open: bool = true }
@@ -403,7 +405,7 @@ priv fn Desk.tick(mut d: Desk, playing: bool, went_round: bool) -> (str, Then) n
     d.run = .Some(move r)
     if moved || seconds() - d.saved >= PLAN_SAVE_S {
         d.keep_plan()
-        changed()
+        d.changed()
     }
     (words, .Nothing)
 }
@@ -416,18 +418,19 @@ priv fn Desk.between(mut d: Desk, v: learning.practicing.View, mut l: Lines) -> 
     tell(Told { at: .Some(Place { t: v.at, pos: v.position, speed: v.speed }) })
     let hearing = v.turn == .Some(.Hear)
     if v.starts != d.starts || hearing != d.hearing {
-        if v.starts != d.starts { changed() }
+        if v.starts != d.starts { d.changed() }
         d.starts = v.starts
         d.hearing = hearing
         if d.section() is .Some(s) {
             let backing = learning.player.playing(learning.practice_state.load(d.rig.section), s).0 != s.record
-            let lag = if learning.grid.cached(s, learning.grid.folder_of(d.rig.section)) is .Some(g) && backing { g.stem_lag } else { 0.0 }
-            tell(Told { playing: .Some(Loop { key: s.key(), from: v.from, first: v.first, to: v.to, bars: v.loop_bars, hearing, lag }) })
+            let grid = learning.grid.cached(s, learning.grid.folder_of(d.rig.section))
+            let lag = if grid is .Some(g) && backing { g.stem_lag } else { 0.0 }
+            tell(Told { playing: .Some(Loop { key: s.key(), from: v.from, first: v.first, to: v.to, bars: v.loop_bars, hearing, lag, grid }) })
         }
     }
     if v.scored != d.scored {
         d.scored = v.scored
-        changed()
+        d.changed()
     }
     let round = v.wraps != d.wraps
     d.wraps = v.wraps
@@ -438,7 +441,7 @@ priv fn Desk.between(mut d: Desk, v: learning.practicing.View, mut l: Lines) -> 
             let (w, t) = d.does(line)
             if w != "" { say(w) }
             then = t
-            changed()
+            d.changed()
         } else if !l.open { then = .Stop }
     }
     match then {
@@ -478,7 +481,7 @@ priv fn Desk.plays(mut d: Desk, mut l: Lines) needs { std.sys.Host } {
         d.keep_plan()
     }
     say(why)
-    tell(Told { on: .Some(false), changed: .Some(true) })
+    tell(Told { on: .Some(false), changed: .Some(true), planning: .Some(d.planning) })
 }
 
 /// Until stdin closes.
@@ -492,7 +495,7 @@ fn serve(rig: learning.practicing.Rig) needs { std.sys.Host } fails { std.sys.Io
         if n.state == "running" { n.resume(listen.seconds_now()) }
         d.run = .Some(move n)
     }
-    changed()
+    d.changed()
     while l.open || !l.ready.is_empty() {
         if d.on {
             d.plays(mut l)
@@ -501,7 +504,7 @@ fn serve(rig: learning.practicing.Rig) needs { std.sys.Host } fails { std.sys.Io
         if l.next(500_000_000) is .Some(line) {
             let (words, _) = d.does(line)
             say(words)
-            changed()
+            d.changed()
         }
     }
 }

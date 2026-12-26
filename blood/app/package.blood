@@ -16,6 +16,8 @@ Package {
         Dep { name: "screens.highway", caps: [.Clock, .Env, .Fs, .Stdio] }
         Dep { name: "screens.pages", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
         Dep { name: "screens.play", caps: [.Fs, .Env, .Stdio, .Clock], allow_ffi: true }
+        Dep { name: "screens.learn", caps: [.Fs, .Env, .Stdio, .Clock], allow_ffi: true }
+        Dep { name: "live_levels" }
         Dep { name: "screens.songs", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
         Dep { name: "screens.rig", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
         Dep { name: "screens.film", caps: [.Fs, .Env, .Stdio], allow_ffi: true }

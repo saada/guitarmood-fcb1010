@@ -515,7 +515,7 @@ priv fn rounds(rig: Rig, now: Now, first_turn: Option<learning.player.Turn>, mut
     while mpv.alive() {
         let there = hear(mut guitar, mut ears.rest, mut ears.heard, mut ears.last, 0.02)
         if !there { fail learning.mpv.NoPlayer { why: "Scoring off: the guitar's recorder stopped" } }
-        if seconds() - polled < POLL_S { continue }
+        if seconds() - polled < (if rig.metronome { learning.metronome.POLL_MS.to_f64() / 1000.0 } else { POLL_S }) { continue }
         let asked = seconds()
         view.position = mpv.position()
         polled = seconds()

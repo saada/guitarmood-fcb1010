@@ -20,6 +20,8 @@ pub struct Live {
     priv shown_at: f64 = 0.0
 }
 
+pub fn Live.new(move road: screens.highway.State, view: applogic.state.LearnView, level: i64) -> Live { Live { road: move road, view: view.clone(), level: level } }
+
 priv fn go(a: Ask) -> LiveMsg { .Do(a.clone()) }
 
 /// The highway with nothing judged.

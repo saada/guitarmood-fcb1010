@@ -135,8 +135,7 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
             if r.page is .Some(g) { r.keep_records(g.s.records.clone()) }
             r.save(here)
         }
-        // LEARN has no player of its own in Blood yet
-        .StopLearn => [],
+        .StopLearn => [.StopPractice],
         .Load { song, .. } => {
             r.asked_ai = false
             let out: Vec<Act> = [.Read { key: "live", path: shorts(here, "live-state.json") }, .Read { key: "practice", path: shorts(here, "practice-state.json") }]
@@ -190,7 +189,7 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
         }
         .Cue(name) => if here.rig && r.cues { [sounds("${here.repo}/sounds/cues/$name.flac")] } else { [] },
         .MakeSection { song, name, t0, t1, bpm } => [.Run { key: "section", argv: play_part(here, ["section", song.clone(), "$t0", "$t1", "$bpm", name.clone()]), folder: "", limit_ms: 30000 }],
-        .OpenSection(id) => [.Run { key: "select", argv: play_part(here, ["select", id.clone()]), folder: "", limit_ms: 10000 }],
+        .OpenSection(id) => [.Practice { section: id.clone(), bars: .None }],
         .ReadTab { .. } | .LayTab { .. } => [.NotYet("Adding a tab file")],
         .KeepTabInHistory(_) => [],
     }
@@ -552,7 +551,6 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
         .Ended { key, code, err } if key == r.load_key() && code != 0 => r.say_to(.LoadFailed(last_line(err)), here),
         .Ended { key, .. } if key == r.write_key() => if r.page is .Some(g) && g.s.phase is .Loading { [r.load(g.s.song.clone(), here)] } else { [] },
         .Ended { key: "section", code, err } if code != 0 => r.say_to(.SectionFailed(last_line(err)), here),
-        .Ended { key: "select", code, err } => if code == 0 { [.Go(.Go { mode: "learn", page: "" })] } else { r.say_to(.SectionFailed(last_line(err)), here) },
         .Ended { key, err, .. } if key == r.player_key() => r.player_gone(err, here),
         // the player's socket wasn't there yet, so this wire found nothing
         .Ended { key, .. } if key == r.wire() && r.player is .Opening => [.After { key: "connect", ms: 20 }],
@@ -601,5 +599,8 @@ pub fn GigRoom.on(mut r: GigRoom, move m: screens.play.GigMsg, here: Here) -> Ve
 pub fn GigRoom.draw(r: GigRoom, t: drawing.Theme, mut v: ui.View<screens.play.GigMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
 
 pub fn GigRoom.missing(r: GigRoom) -> str { if r.page.is_some() { "" } else { "Reading your songs" } }
+
+/// LEARN's bank does Gig's jobs now.
+pub fn GigRoom.has_pedal(r: GigRoom) -> bool { if r.page is .Some(g) { g.s.pedal("play").is_some() } else { false } }
 
 pub fn GigRoom.moving(r: GigRoom) -> bool { if r.page is .Some(g) { g.moving() } else { false } }

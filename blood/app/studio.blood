@@ -182,8 +182,7 @@ priv fn StudioRoom.asked(mut r: StudioRoom, here: Here, mut out: Vec<Act>) {
     for a in asks {
         match a {
             .Practice { section } => {
-                out.push(r.desk.quick("practice", [word("section", section)]))
-                out.push(.NotYet("Practice"))
+                out.push(.Practice { section: section.clone(), bars: .None })
             }
             .Do { d } => r.does(d, here, mut out),
         }
