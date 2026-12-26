@@ -313,6 +313,8 @@ struct Chain {
     pre: Stage,
     /// rigd's own downshift, right before TONE3000 where TONE3000's shifter is (config `downshift`).
     shift: Option<shift::Shift>,
+    /// What TONE3000's own shifter must be at while rigd plays the downshifts, and whether to say so again.
+    theirs: Arc<Theirs>,
     proc: clap::Processor,
     tails: Vec<Tail>,
     post: Stage,
@@ -326,6 +328,26 @@ struct Chain {
     pitch: Option<Arc<AtomicI32>>,
 }
 
+/// Where TONE3000's shifter belongs (D124). TUNING is the rig's, never a preset's: but a preset loading sets
+/// TONE3000's shifter to what its file says (nothing said: 0). A stale -4 would turn it on under rigd's, and the two
+/// add up. The main thread compares (`check`), and the audio thread sets it again.
+#[derive(Default)]
+struct Theirs {
+    /// A tuning was given: without one the plugin's state has the say.
+    owned: AtomicBool,
+    want: AtomicI32,
+    again: AtomicBool,
+}
+
+impl Theirs {
+    /// Main thread: is TONE3000's shifter where rigd put it? `have` is None for a plugin without one.
+    fn check(&self, have: Option<i32>) {
+        if self.owned.load(Ordering::Acquire) && have.is_some_and(|st| st != self.want.load(Ordering::Acquire)) {
+            self.again.store(true, Ordering::Release);
+        }
+    }
+}
+
 impl Chain {
     fn new(cfg: &InstanceCfg, ccs: &Ccs, plugin: &clap::Plugin, host: &lv2::Host, verbose: bool) -> Result<Self> {
         let tails = cfg.tails.iter().map(|t| Tail::load(t, TAIL_BLOCK, MAX_FRAMES)).collect::<Result<_>>()?;
@@ -336,6 +358,7 @@ impl Chain {
             ccs: ccs.clone(),
             pre: Stage::new(host, &cfg.pre, verbose)?,
             shift: None,
+            theirs: Arc::default(),
             proc: plugin.processor(MAX_FRAMES),
             tails,
             post: Stage::new(host, &cfg.post, verbose)?,
@@ -363,6 +386,8 @@ impl Chain {
                 (ours, theirs) = shift::split(st);
                 s.set(ours);
             }
+            self.theirs.want.store(theirs, Ordering::Release);
+            self.theirs.owned.store(true, Ordering::Release);
             self.proc.pitch(theirs); // GuitarMood's retune: TONE3000's shifter, live, no restart
             if let Some(p) = &self.pitch {
                 p.store(st, Ordering::Relaxed);
@@ -405,6 +430,9 @@ impl Chain {
         self.pre.process(bl, br);
         if let Some(s) = &mut self.shift {
             s.process(bl, br);
+        }
+        if self.theirs.again.swap(false, Ordering::AcqRel) {
+            self.proc.pitch(self.theirs.want.load(Ordering::Acquire));
         }
         self.proc.process(bl, br, l, r);
         for t in &mut self.tails {
@@ -729,6 +757,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
     link_guitar(front.as_client(), &cfg.guitar_candidates(), &["rigd-front:in", "rigd-bus:di"]);
 
     let mut plugins = vec![];
+    let mut theirs = vec![];
     let mut clients = vec![];
     let mut stopped_flags = vec![];
     for (k, inst) in cfg.instances.iter().enumerate() {
@@ -750,7 +779,10 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
         }
         if cfg.downshift == rig::Downshift::Rigd {
             chain.own_downshift(plugin.pitch_st().unwrap_or(0));
+        } else if let Some(st) = plugin.pitch_st() {
+            chain.midi(0, &[midi::PITCH, (st + 64) as u8]);
         }
+        let own = chain.theirs.clone();
         let handler = InstanceHandler {
             chain,
             in_l: c.register_port("in_l", jack::AudioIn::default())?,
@@ -770,6 +802,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
         link(c, &format!("{me}:out_r"), "rigd-bus:in_r");
         println!("rigd: {me} up ({} plugins before TONE3000, {} tails, {} after)", inst.pre.len(), inst.tails.len(), inst.post.len());
         plugins.push(plugin);
+        theirs.push(own);
         clients.push(active);
         stopped_flags.push(stopped);
     }
@@ -782,8 +815,9 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
     // inside TONE3000, not waiting for this loop.
     let mut tick = 0u32;
     while !stop.load(Ordering::Acquire) {
-        for p in &plugins {
+        for (p, theirs) in plugins.iter().zip(&theirs) {
             p.idle();
+            theirs.check(p.pitch_now());
         }
         host.run_workers();
         tick += 1;
@@ -827,6 +861,8 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose
     let mut chain = Chain::new(inst, &cfg.ccs, &plugin, &host, verbose)?;
     if cfg.downshift == rig::Downshift::Rigd {
         chain.own_downshift(plugin.pitch_st().unwrap_or(0));
+    } else if let Some(st) = plugin.pitch_st() {
+        chain.midi(0, &[midi::PITCH, (st + 64) as u8]);
     }
     let mut bus = Stage::new(&host, &cfg.bus, verbose)?;
     let mut fx = Effects::new(cfg)?;
@@ -861,6 +897,7 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose
     }
     // The audio thread renders; this (main) thread services the plugins meanwhile, as live.
     let done = AtomicBool::new(false);
+    let theirs = chain.theirs.clone();
     let (l, r, errors) = std::thread::scope(|s| {
         let worker = s.spawn(|| {
             no_denormals();
@@ -886,6 +923,7 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose
         });
         while !done.load(Ordering::Acquire) {
             plugin.idle();
+            theirs.check(plugin.pitch_now());
             host.run_workers();
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -938,6 +976,22 @@ fn fx_render(cfg: &Config, input: &str, out: &str, key: Option<&str>, midi: Vec<
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_preset_that_turns_tone3000s_shifter_on_is_put_back() {
+        let t = Theirs::default();
+        t.check(Some(-4));
+        assert!(!t.again.load(Ordering::Acquire), "TONE3000 plays its own shifts: hands off");
+        t.owned.store(true, Ordering::Release);
+        t.check(Some(0));
+        t.check(None);
+        assert!(!t.again.load(Ordering::Acquire));
+        t.check(Some(-4)); // a preset file carries the tuning: with rigd's own -4 that would sound -8
+        assert!(t.again.swap(false, Ordering::AcqRel));
+        t.want.store(3, Ordering::Release); // a shift up is TONE3000's: it must stay on
+        t.check(Some(3));
+        assert!(!t.again.load(Ordering::Acquire));
+    }
 
     /// The session's volume stage (qtractor_rig.VOLUME), driven by EXP B's 14-bit CC 7.
     fn volume() -> Option<Stage> {

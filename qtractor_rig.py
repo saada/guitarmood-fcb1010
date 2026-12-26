@@ -524,6 +524,8 @@ def tone3000_state(midi_map, scene):
         preset = t3k.load_t3kb(path.read_bytes())
         state.children = [preset.child("ChainSnapshot") if c.type == "ChainSnapshot" else c for c in state.children]
         values = {q.get("id"): q.get("value") for q in preset.child("Params").children}
+        tuned = t3k.preset_params(rig)  # the rig's TUNING, whole: a preset file carries only TONE3000's share (D124)
+        values.update({k: tuned.get(k, 0.0) for k in ("pitchEnabled", "pitchSemitones")})
         params = state.child("PARAMETERS")
         for q in params.children:
             if q.get("id") in values:

@@ -309,6 +309,62 @@ def test_the_tab_is_laid_on_the_record_bar_by_bar(gp_file):
     assert moved["bars"][0]["t0"] == round(al["bars"][0]["t0"] + 0.05, 4)
 
 
+def _track(name, bars, tuning=(60, 55, 51, 46, 41, 36), percussion=False):
+    return {"name": name, "tuning": list(tuning), "capo": 0, "percussion": percussion, "bars": bars}
+
+
+def _riff(*frets, tempo=None):
+    n = len(frets)
+    return [tabs._beat(4 * k / n, 4 / n, n, notes=[{"s": 6, "f": f, "tie": False, "techs": [], "bend": 0.0}], tempo=tempo if k == 0 else None)
+            for k, f in enumerate(frets)]
+
+
+def _score(tracks, n):
+    bar = {"ts": [4, 4], "open": False, "close": 0, "alt": [], "marker": ""}
+    return {"title": "Bench", "artist": "", "tempo": 98.0, "bars": [dict(bar) for _ in range(n)], "tracks": tracks}
+
+
+def test_the_tempo_is_the_band_s_and_a_solo_on_its_own_track_comes_in():
+    """As I Am's file (D124): 98 to 130 is written on the drums, the solo on Guitar II, and Keys play all along."""
+    solo = [[], [], _riff(5, 7, 9, 12), [], []]
+    score = _score([_track("Guitar I", [_riff(0, 1, 3, 1), _riff(0, 1, 3, 1), [], _riff(0, 0, 0, 0), []]),
+                    _track("Guitar II", solo),
+                    _track("Keys I", [_riff(1, 2, 3, 4)] * 5),
+                    _track("Drums", [[], _riff(1, 1, 1, 1, tempo=130.0), [], [], []], percussion=True)], 5)
+    tab = tabs.keep(score, 0)
+    assert [tb["tempo"] for tb in tabs.timeline(tab)] == [98.0, 130.0, 130.0, 130.0, 130.0]
+    assert [n["f"] for b in tab["bars"][2]["beats"] for n in b["notes"]] == [5, 7, 9, 12] and tab["filled"] == ["Guitar II"]
+    assert tab["bars"][4]["beats"] == []  # nobody but the keyboard plays: the guitar rests
+    assert tabs.fills(score, 2) == {}  # a keyboard's part is never filled from a guitar
+
+
+def test_a_record_on_a_click_gets_even_bars_and_a_breathing_one_is_followed():
+    rng = random.Random(4)
+    tab = tabs.keep(_score([_track("Guitar", [_riff(*[rng.choice((0, 1, 3, 5, 6, 8)) for _ in range(8)]) for _ in range(40)])], 40), 0)
+    tl = tabs.timeline(tab)
+    rec = [[5 + a["ts"] + rng.gauss(0, 0.02), 0.2, a["midi"], 0.6] for a in tabs.attacks(tab, tl) if rng.random() < 0.7]
+    rec += [[rng.uniform(5, 5 + tl[-1]["s1"]), 0.1, rng.randint(36, 70), 0.3] for _ in range(300)]  # wrong notes to chase
+    al = tabs.align(tab, sorted(rec))
+    assert al["method"] == "notes+clock"
+    assert max(abs(b["t0"] - 5 - t["s0"]) for b, t in zip(al["bars"], tl)) < 0.02
+    slow = [[5 + a["ts"] + 0.1 * math.sin(a["ts"] / 5), 0.2, a["midi"], 0.6] for a in tabs.attacks(tab, tl)]
+    al = tabs.align(tab, slow)
+    assert al["method"] == "notes"
+    assert max(abs(b["t0"] - 5 - t["s0"] - 0.1 * math.sin(t["s0"] / 5)) for b, t in zip(al["bars"], tl)) < 0.05
+
+
+def test_the_drums_say_how_late_the_bars_are():
+    np = pytest.importorskip("numpy")
+    sr, r = 16000, np.random.default_rng(1)
+    hits = [3 + 1.3 * k for k in range(40)]
+    x = 1e-4 * r.normal(0, 1, sr * 60)
+    for t in hits:
+        i = int(t * sr)
+        x[i:i + 800] += r.normal(0, 1, 800) * np.exp(-np.arange(800) / 150)
+    assert abs(tabs.drum_lag(x, sr, [t + 0.038 for t in hits]) + 0.038) < 0.005
+    assert tabs.drum_lag(x, sr, [t + r.uniform(-0.6, 0.6) for t in hits]) is None  # bar lines anywhere: no claim
+
+
 def test_without_the_record_s_notes_the_tab_keeps_its_own_tempo(gp_file):
     tab = tabs.keep(tabs.read(gp_file), 0, gp_file)
     al = tabs.align(tab, [], nudge=3.0)

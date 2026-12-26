@@ -758,13 +758,51 @@ def techniques(bars):
             t.append("\\" if after is not None and after["f"] < n["f"] else "/")
 
 
-def keep(score, track, path=None):
-    """The song's tab as kept: one track, with what the view needs, and the file's tracks listed."""
+OTHER = r"(?i)\b(keys?|keyboards?|piano|synth\w*|organ|strings|bass|voc\w*|voice|choir|drums?|continuum|lap ?steel)\b"
+
+
+def _plays(track, k):
+    return k < len(track["bars"]) and any(b["notes"] for b in track["bars"][k])
+
+
+def fills(score, track):
+    """{bar: track} where the kept guitar rests a whole bar and another guitar in the same tuning plays: a
+    solo is often a track of its own, and a player wants the part, not the gap (D124). Within a run of such
+    bars the guitar that plays most of it takes them all; keyboards and basses never do."""
     t = score["tracks"][track]
+    if t["percussion"] or re.search(OTHER, t["name"] or ""):
+        return {}
+    others = [i for i, o in enumerate(score["tracks"]) if i != track and not o["percussion"] and o["tuning"] == t["tuning"]
+              and o["capo"] == t["capo"] and not re.search(OTHER, o["name"] or "")]
+    out, k, n = {}, 0, len(score["bars"])
+    while k < n:
+        if _plays(t, k):
+            k += 1
+            continue
+        end = k
+        while end < n and not _plays(t, end):
+            end += 1
+        run = range(k, end)
+        best = max(others, key=lambda i: sum(_plays(score["tracks"][i], b) for b in run), default=None)
+        if best is not None:
+            out.update({b: best for b in run if _plays(score["tracks"][best], b)})
+        k = end
+    return out
+
+
+def keep(score, track, path=None):
+    """The song's tab as kept: one track (its silent bars from another guitar: fills), with what the view needs,
+    and the file's tracks listed."""
+    t = score["tracks"][track]
+    fill = fills(score, track)
     bars = []
     for k, mb in enumerate(score["bars"]):
-        beats = t["bars"][k] if k < len(t["bars"]) else []
-        bars.append({**mb, "beats": beats})
+        from_ = score["tracks"][fill.get(k, track)]
+        beats = from_["bars"][k] if k < len(from_["bars"]) else []
+        # the tempo is the band's, whichever track the file wrote it on (As I Am's is on the drums)
+        tempos = {round(b["q"], 6): b["tempo"] for x in score["tracks"] if k < len(x["bars"])
+                  for b in x["bars"][k] if b.get("tempo")}
+        bars.append({**mb, "beats": beats, "tempos": sorted(tempos.items())})
     techniques([b["beats"] for b in bars])
     tuning = [int(x) + int(t["capo"]) for x in t["tuning"]]
     for bar in bars:
@@ -773,7 +811,7 @@ def keep(score, track, path=None):
                 n["midi"] = tuning[n["s"] - 1] + n["f"] if 1 <= n["s"] <= len(tuning) else None
     return {"version": VERSION, "source": "file", "file": Path(path).name if path else "", "title": score["title"],
             "artist": score["artist"], "tempo": score["tempo"], "tracks": summary(score), "track": track,
-            "track_name": t["name"], "tuning": tuning, "capo": int(t["capo"]), "bars": bars}
+            "track_name": t["name"], "filled": sorted({score["tracks"][i]["name"] for i in fill.values()}), "tuning": tuning, "capo": int(t["capo"]), "bars": bars}
 
 
 # ---------------------------------------------------------------- repeats and the tab's own clock
@@ -818,7 +856,8 @@ def timeline(tab):
     s = 0.0
     for k in play_order(tab["bars"]):
         bar = tab["bars"][k]
-        ev = sorted({round(b["q"], 6): b["tempo"] for b in bar["beats"] if b.get("tempo")}.items())
+        ev = sorted({**{q: bpm for q, bpm in bar.get("tempos") or []},
+                     **{round(b["q"], 6): b["tempo"] for b in bar["beats"] if b.get("tempo")}}.items())
         start_tempo = ev[0][1] if ev and ev[0][0] <= 1e-6 else tempo
         length = bar_quarters(bar)
         pts, cur = [(0.0, start_tempo)], start_tempo
@@ -999,8 +1038,12 @@ def align(tab, rec_notes, beats=None, song_len=None, nudge=0.0, scales=None, dri
             if len(ds) >= REFINE[1]:
                 moved[p] = starts[p] + float(np.median(ds))
         starts = moved
+    even = _even_clock(tl, per_bar, at, starts, offset, scale, miss)
+    if even is not None:
+        starts, scale = even
+        offset = starts[0]
     starts = [x + nudge for x in starts]
-    if beats:
+    if beats and even is None:
         bt = np.asarray(sorted(beats))
         for p in range(nb):
             j = int(np.searchsorted(bt, starts[p]))
@@ -1034,7 +1077,113 @@ def align(tab, rec_notes, beats=None, song_len=None, nudge=0.0, scales=None, dri
                     "found": round(f / cnt, 3) if cnt else None, "n": cnt})
     return {"offset": round(offset + nudge, 4), "scale": round(scale, 4), "bars": out,
             "error_ms": round(float(np.median(errs)), 1) if errs else None,
-            "found": round(found_all / n_all, 3) if n_all else None, "method": "notes+grid" if beats else "notes"}
+            "found": round(found_all / n_all, 3) if n_all else None,
+            "method": "notes+clock" if even is not None else "notes+grid" if beats else "notes"}
+
+
+CLOSE = 0.04       # s: a note this near the record's is in time
+STEADY = 0.9       # an even clock is the record's own when it finds this share of what bending every bar finds (each bar free
+                   # to chase wrong notes finds some by luck: As I Am, 0.94 on a record that keeps a click)
+SLOW = 6           # bars either side: how slowly an even clock may lean
+
+
+def _even_clock(tl, per_bar, at, starts, offset, scale, miss):
+    """A record played to a click (D124): the tab's own tempo map, one offset, and a lean no faster than a
+    dozen bars. Bending bar by bar chases wrong notes there, and moved some of As I Am's bars 0.19 s.
+    -> (starts, scale), or None when the band breathes and the bars must follow it."""
+    import numpy as np
+    notes = [(p, tl[p]["s0"] + tab_seconds(tl[p], at[i]["q"]), at[i]["midi"] % 12, at[i]["q"])
+             for p in range(len(tl)) for i in per_bar[p]]
+    if len(notes) < 40:
+        return None
+
+    def share(times):
+        ds = [miss(t, n[2]) for t, n in zip(times, notes)]
+        return sum(d is not None and abs(d) <= CLOSE for d in ds) / len(ds)
+    lens = [tb["s1"] - tb["s0"] for tb in tl]
+    ends = starts[1:] + [starts[-1] + scale * lens[-1]]
+    bent = share([place(tl[p], starts[p], ends[p], q) for p, _, _, q in notes])
+    some = notes[::max(1, len(notes) // 400)]
+    best = (-1, offset, scale)
+    for k in np.arange(scale - 0.004, scale + 0.0041, 0.0005):
+        for o in np.arange(offset - 0.1, offset + 0.101, 0.01):
+            ds = [miss(o + k * t, pc) for _, t, pc, _ in some]
+            v = sum(max(0.0, 1 - abs(d) / 0.06) for d in ds if d is not None)
+            if v > best[0]:
+                best = (v, float(o), float(k))
+    _, o, k = best
+    lean = np.zeros(len(tl))
+    by_bar = [[] for _ in tl]
+    for p, t, pc, _ in notes:
+        d = miss(o + k * t, pc)
+        if d is not None and abs(d) <= 0.08:
+            by_bar[p].append(d)
+    for p in range(len(tl)):
+        ds = [d for b in by_bar[max(0, p - SLOW):p + SLOW + 1] for d in b]
+        lean[p] = float(np.median(ds)) if len(ds) >= 12 else 0.0
+    w = 2 * SLOW + 1
+    lean = np.convolve(np.pad(lean, SLOW, mode="edge"), np.ones(w) / w, mode="valid")
+    even = share([o + k * t + lean[p] for p, t, _, _ in notes])
+    if even < STEADY * bent:
+        return None
+    return [float(o + k * tb["s0"] + lean[p]) for p, tb in enumerate(tl)], k
+
+
+PEAK = 2.2  # an average attack this much over its surroundings is a place: As I Am 2.8, bar lines put at random under 1.4
+AGREE = 0.4  # and this share of the bars has a hit there (As I Am 0.69, bar lines put at random 0.28)
+
+
+def drum_lag(x, sr, bars, reach=0.08):
+    """How far the drums hit from the bar lines, in s (negative: before them): the attacks of a mono drum stem
+    averaged over every bar line. -> None unless they agree on one place (a clear peak)."""
+    import numpy as np
+    hop = max(1, sr // 1000)
+    x = np.diff(np.asarray(x, dtype=np.float64), prepend=0.0)
+    e = np.sqrt((x[:len(x) // hop * hop].reshape(-1, hop) ** 2).mean(axis=1))
+    e = np.log(1e-4 * (e.max() or 1.0) + np.convolve(e, np.ones(3) / 3, "same"))
+    rise = np.maximum(0.0, e[4:] - e[:-4])  # over 4 ms: rise[i] is centred on i + 2 ms
+    w, rows = int(reach * 1000), []
+    for t in bars:
+        c = int(round(t * sr / hop)) - 2
+        if c - w >= 0 and c + w + 1 <= len(rise):
+            rows.append(np.minimum(rise[c - w:c + w + 1], 2.0))
+    if len(rows) < 16:
+        return None
+    rows = np.array(rows)
+    prof = np.convolve(rows.sum(axis=0), np.ones(9) / 9, "same")
+    k = int(np.argmax(prof))
+    agree = (rows[:, max(0, k - 12):k + 13].max(axis=1) > 0.5).mean()  # bars with a hit within 12 ms of there
+    clear = prof[k] >= PEAK * max(np.median(prof), 1e-9) and agree >= AGREE
+    return (k - w) * hop / sr if clear else None
+
+
+def _onto_drums(song_id, al):
+    """Lay an even-clock alignment on the record's drums (D124). basic-pitch hears a distorted attack late
+    (As I Am: every bar 38 ms), and the judge would call a player in time with the band early."""
+    f = _stems(song_id) / "drums.flac"
+    if al.get("method") != "notes+clock" or not f.is_file():
+        return al
+    import subprocess
+
+    import numpy as np
+    import studio
+    sr = 16000
+    p = subprocess.run(["ffmpeg", "-threads", "1", "-v", "error", "-i", str(f), "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+                       capture_output=True)
+    if p.returncode or not p.stdout:
+        return al
+    lag = float(studio.stem_lag(song_id))
+    d = drum_lag(np.frombuffer(p.stdout, "f4"), sr, [b["t0"] + lag for b in al["bars"] if b["n"]])
+    if d is None:
+        return al
+    return {**shift_alignment(al, d), "method": "notes+clock+drums", "drums_ms": round(d * 1000, 1)}
+
+
+def _lay(song_id, tab):
+    """The tab on this song's record, the owner's nudge last (their ear wins)."""
+    al = _onto_drums(song_id, align(tab, rec_notes(song_id), rec_beats(song_id)))
+    by_ear = settings(song_id)["nudge"]
+    return shift_alignment(al, by_ear) if by_ear else al
 
 
 def _bisect(a, x):
@@ -1146,7 +1295,7 @@ def import_file(song_id, path, track=None):
     if path.resolve() != src.resolve():
         shutil.copyfile(path, src)
     tab["source_path"] = src.name
-    tab["align"] = align(tab, rec_notes(song_id), rec_beats(song_id), nudge=st["nudge"])
+    tab["align"] = _lay(song_id, tab)
     _write(tab_path(song_id), tab)
     save_settings(song_id, track_name=tab["track_name"])
     return tab
@@ -1156,7 +1305,7 @@ def realign(song_id):
     tab = load(song_id)
     if tab is None:
         raise TabError(f"{song_id} has no tab imported")
-    tab["align"] = align(tab, rec_notes(song_id), rec_beats(song_id), nudge=settings(song_id)["nudge"])
+    tab["align"] = _lay(song_id, tab)
     _write(tab_path(song_id), tab)
     return tab
 

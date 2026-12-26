@@ -1,0 +1,133 @@
+run,rigd,second,semitones
+retuned,old,1,-4.0
+retuned,old,2,-4.0
+retuned,old,3,-4.0
+retuned,old,4,-4.0
+retuned,old,5,-4.0
+retuned,old,6,-4.0
+retuned,old,7,-8.0
+retuned,old,8,-8.0
+retuned,old,9,-8.0
+retuned,old,10,-8.0
+retuned,old,11,-8.0
+retuned,old,12,-8.1
+retuned,old,13,-7.9
+retuned,old,14,-8.0
+retuned,old,15,-8.0
+retuned,old,16,-8.1
+retuned,old,17,-8.0
+retuned,old,18,-8.0
+retuned,old,19,-8.0
+retuned,old,20,-8.1
+retuned,old,21,-8.1
+retuned,old,22,-8.0
+retuned,new,1,-4.0
+retuned,new,2,-4.0
+retuned,new,3,-4.0
+retuned,new,4,-4.1
+retuned,new,5,-4.0
+retuned,new,6,-4.0
+retuned,new,7,-4.0
+retuned,new,8,-3.9
+retuned,new,9,-4.0
+retuned,new,10,-4.0
+retuned,new,11,-4.0
+retuned,new,12,-3.8
+retuned,new,13,-4.0
+retuned,new,14,-4.0
+retuned,new,15,-4.0
+retuned,new,16,-4.0
+retuned,new,17,-4.0
+retuned,new,18,-4.0
+retuned,new,19,-4.0
+retuned,new,20,-4.2
+retuned,new,21,-4.0
+retuned,new,22,-3.9
+started,old,1,-4.0
+started,old,2,-4.0
+started,old,3,-4.0
+started,old,4,-3.7
+started,old,5,-3.4
+started,old,6,-8.0
+started,old,7,-8.0
+started,old,8,-8.1
+started,old,9,-8.0
+started,old,10,-8.0
+started,old,11,-8.0
+started,old,12,-8.1
+started,old,13,-8.0
+started,old,14,-8.0
+started,old,15,-8.0
+started,old,16,-8.3
+started,old,17,-8.0
+started,old,18,-8.0
+started,old,19,-8.0
+started,old,20,-7.0
+started,old,21,-8.0
+started,old,22,-8.0
+started,new,1,-4.0
+started,new,2,-4.0
+started,new,3,-4.0
+started,new,4,-3.7
+started,new,5,-4.0
+started,new,6,-4.0
+started,new,7,-4.0
+started,new,8,-3.8
+started,new,9,-4.0
+started,new,10,-4.0
+started,new,11,-4.0
+started,new,12,-4.0
+started,new,13,-4.0
+started,new,14,-4.0
+started,new,15,-4.0
+started,new,16,-4.0
+started,new,17,-4.0
+started,new,18,-4.0
+started,new,19,-4.0
+started,new,20,-4.2
+started,new,21,-4.0
+started,new,22,-3.9
+rig at -4: no pitch in the files,final,1,-4.0
+rig at -4: no pitch in the files,final,2,-4.0
+rig at -4: no pitch in the files,final,3,-4.0
+rig at -4: no pitch in the files,final,4,-4.2
+rig at -4: no pitch in the files,final,5,
+rig at -4: no pitch in the files,final,6,
+rig at -4: no pitch in the files,final,7,-4.0
+rig at -4: no pitch in the files,final,8,-3.8
+rig at -4: no pitch in the files,final,9,
+rig at -4: no pitch in the files,final,10,-4.0
+rig at -4: no pitch in the files,final,11,-4.0
+rig at -4: no pitch in the files,final,12,-3.7
+rig at -4: no pitch in the files,final,13,
+rig at -4: no pitch in the files,final,14,-3.7
+rig at -4: no pitch in the files,final,15,-4.0
+rig at -4: no pitch in the files,final,16,-3.8
+rig at -4: no pitch in the files,final,17,-4.0
+rig at -4: no pitch in the files,final,18,-4.0
+rig at -4: no pitch in the files,final,19,-4.0
+rig at -4: no pitch in the files,final,20,-3.8
+rig at -4: no pitch in the files,final,21,
+rig at -4: no pitch in the files,final,22,
+rig at +2: files carry +2,final,1,2.0
+rig at +2: files carry +2,final,2,2.0
+rig at +2: files carry +2,final,3,2.0
+rig at +2: files carry +2,final,4,1.8
+rig at +2: files carry +2,final,5,
+rig at +2: files carry +2,final,6,
+rig at +2: files carry +2,final,7,2.0
+rig at +2: files carry +2,final,8,1.9
+rig at +2: files carry +2,final,9,2.0
+rig at +2: files carry +2,final,10,2.0
+rig at +2: files carry +2,final,11,2.0
+rig at +2: files carry +2,final,12,2.0
+rig at +2: files carry +2,final,13,
+rig at +2: files carry +2,final,14,2.0
+rig at +2: files carry +2,final,15,2.0
+rig at +2: files carry +2,final,16,2.0
+rig at +2: files carry +2,final,17,2.0
+rig at +2: files carry +2,final,18,2.0
+rig at +2: files carry +2,final,19,2.0
+rig at +2: files carry +2,final,20,1.9
+rig at +2: files carry +2,final,21,
+rig at +2: files carry +2,final,22,2.0
