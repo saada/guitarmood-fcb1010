@@ -267,7 +267,7 @@ priv fn Notes.tools(s: Notes, t: drawing.Theme, w: f64, real: bool, mut v: ui.Vi
     if s.playing().is_some() { facts.push("${drawing.round(100.0 * x.speed).to_i64()} % speed") }
     kit.row(mut v, "facts", t.ui.gap_s) { mut v =>
         kit.mark(mut v, t, "mark", if real { .Good } else { .Warn }, t.ui.body)
-        kit.say(mut v, t, "words", std.text.join(facts, " · "), .Body, t.c.light)
+        kit.say(mut v, t, "words", "${std.text.join(facts, ", ")}.", .Body, t.c.light)
     }
     let all: Vec<kit.Choice<NotesMsg>> = []
     if s.at_bar() is .Some(k) {

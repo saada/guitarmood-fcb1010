@@ -102,3 +102,172 @@ test "a made-up page plays a made-up song to its end, scored, and writes nothing
     assert o.wrote.is_empty() && o.router.is_empty()
     for a in o.all { assert !(a is .Run { .. }) && !(a is .Keep { .. }) }
 }
+
+priv fn says(r: GigRoom) -> str { if r.page is .Some(g) { g.s.status.clone() } else { "" } }
+
+priv fn playing_song() -> (GigRoom, Out, Here) {
+    let (r, o, h) = started(true)
+    o.add(r.on(.Do(.Start), h))
+    counted(mut r, mut o, h)
+    (move r, move o, move h)
+}
+
+test "a finished song's score goes to the file in the moment the song ends" {
+    let (r, o, h) = playing_song()
+    o.wrote = []
+    let last = r.on(.Do(.SongEnded), h)
+    let writes: u64 = 0
+    let marks: u64 = 0
+    for a in last {
+        if a is .Write { key, text, .. } && key == "records" { if text.contains("\"score\"") { writes += 1 } }
+        // the note that the song was on goes only after its score is safe
+        if a is .Remove { key: "marker", .. } {
+            assert writes == 1
+            marks += 1
+        }
+    }
+    assert writes == 1 && marks == 1
+}
+
+test "the rig stopping in a song pauses it and says so, and it goes on once the rig is back" {
+    let (r, o, h) = playing_song()
+    o.add(r.hear(.Ended { key: "ears${r.hears}", code: 1, err: "" }, h))
+    assert r.page is .Some(g) && g.s.phase is .Paused
+    assert says(r) == "The rig stopped, so the song waits. Resume once the rig is back, or quit."
+    o.all = []
+    o.add(r.on(.Do(.Resume), h))
+    let asks = false
+    for a in o.all { if a is .Read { key: "state", .. } { asks = true } }
+    assert asks
+    o.add(r.hear(.Text { key: "state", text: "{\"ears\": \"/run/x/other.sock\", \"pitch\": 2}", error: "" }, h))
+    for _ in 0..4u64 { o.add(r.hear(.Fired { key: "count" }, h)) }
+    assert r.page is .Some(g) && g.s.phase is .Playing && says(r) == ""
+    assert o.retunes == 0
+}
+
+test "a song that was on when the app closed is named once, when Gig opens again" {
+    let (r, o, h) = playing_song()
+    let marked = false
+    for a in o.all { if a is .Write { key: "marker", text, .. } && text == "A" { marked = true } }
+    assert marked
+    let again = GigRoom {}
+    let p = Out {}
+    p.add(again.hear(.Shown(true), h))
+    p.add(again.hear(.Text { key: "records", text: "{}", error: "" }, h))
+    p.all = []
+    p.add(again.hear(.Text { key: "marker", text: "A", error: "" }, h))
+    assert says(again) == "GuitarMood closed in the middle of A, so that run has no score. Your other scores are safe. Pick it and press Play the song to start again."
+    assert p.all[p.all.len() - 1] is .Remove { key: "marker", .. }
+    // and a run that ends takes it away
+    o.all = []
+    o.add(r.on(.Do(.Quit), h))
+    let gone = false
+    for a in o.all { if a is .Remove { key: "marker", .. } { gone = true } }
+    assert gone
+}
+
+test "a song with no tab, and one whose record is gone, say so in plain words and start nothing" {
+    let (r, o, h) = started(true)
+    o.add(r.on(.Do(.Start), h))
+    let p = playing.Packet { loaded: applogic.gig_screen.Loaded { song: "a", title: "A", tab: false, end: 0.0 }, view: applogic.gig.SongView { to: 0.0, first_note: 0.0, bars: [], beats: [], tab: [], status: "" }, notes: [], file: "/a.flac" }
+    o.all = []
+    o.add(r.hear(.Line { key: r.load_key(), text: std.json.encode(p) }, h))
+    // Notes writes one down first
+    assert r.page is .Some(g) && g.s.phase is .Loading
+    assert says(r) == "No tab yet, so one is being written down from the guitar. That takes a few minutes."
+    assert o.all[o.all.len() - 1] is .Run { key: "notes-hear a", .. }
+    o.add(r.hear(.Line { key: "notes-hear a", text: "{\"do\": \"notes-hear\", \"song\": \"a\", \"error\": \"a has no guitar stem yet\"}" }, h))
+    o.add(r.hear(.Ended { key: "notes-hear a", code: 0, err: "" }, h))
+    o.add(r.hear(.Line { key: r.load_key(), text: std.json.encode(p) }, h))
+    assert r.page is .Some(g) && g.s.phase is .List
+    assert says(r) == "This song has no tab, and none could be written down: a has no guitar stem yet. Add a real tab here."
+    o.add(r.on(.Do(.Start), h))
+    o.add(r.hear(.Ended { key: r.load_key(), code: 1, err: "its record isn't in your songs folder any more\n" }, h))
+    assert r.page is .Some(g) && g.s.phase is .List
+    assert says(r) == "Couldn't start: its record isn't in your songs folder any more"
+    for a in o.all { assert !(a is .Keep { .. }) }
+}
+
+test "a tab is read and laid by Notes' own jobs, and its history is kept" {
+    let (r, o, h) = started(true)
+    o.add(r.on(.AddTab, h))
+    o.add(r.on(.Path { s: "/tabs/a b.gp5\n" }, h))
+    o.all = []
+    o.add(r.on(.TakeTab, h))
+    assert o.all.len() == 1 && o.all[0] is .Run { key: "tab-tracks a", argv, .. } && argv[4] == "songs" && argv[argv.len() - 1].contains("/tabs/a b.gp5")
+    o.all = []
+    o.add(r.hear(.Line { key: "tab-tracks a", text: "{\"do\": \"tab-tracks\", \"song\": \"a\", \"title\": \"T\", \"tracks\": [{\"index\": 0, \"name\": \"Drums\", \"notes\": 0}, {\"index\": 2, \"name\": \"Lead\", \"notes\": 9}], \"pick\": 2}" }, h))
+    assert o.all.len() == 1 && o.all[0] is .Run { key: "tab-import a", argv, .. } && argv[argv.len() - 1].contains("\"track\":2")
+    o.all = []
+    o.add(r.hear(.Line { key: "tab-import a", text: "{\"do\": \"tab-import\", \"song\": \"a\", \"track_name\": \"Lead\", \"track\": 2, \"tuning\": \"E standard\", \"played\": 9}" }, h))
+    let kept = false
+    for a in o.all { if a is .Run { key: "notes-history a", .. } { kept = true } }
+    assert kept
+    o.add(r.on(.AddTab, h))
+    o.add(r.on(.Path { s: "/tabs/b.gp5" }, h))
+    o.add(r.on(.TakeTab, h))
+    o.add(r.hear(.Ended { key: "tab-tracks a", code: 1, err: "boom\n" }, h))
+    assert r.page is .Some(g) && !g.s.tab_busy && says(r).contains("boom")
+}
+
+test "a player that was killed in the middle leaves no score, and an app that closes then keeps the note of it" {
+    let (r, o, h) = playing_song()
+    o.all = []
+    o.wrote = []
+    o.add(r.hear(.Ended { key: "player${r.plays}", code: 4, err: "" }, h))
+    for a in o.all { assert !(a is .Remove { key: "marker", .. }) }
+    assert o.wrote.is_empty()
+    // the app is still here
+    o.add(r.hear(.Fired { key: "cut off" }, h))
+    assert r.page is .Some(g) && g.s.phase is .List && o.wrote.is_empty()
+    assert says(r) == "The record's player stopped in the middle, so this run has no score. Press Play the song to start again."
+}
+
+test "a record that stops while notes are still to come says so, and one that ends after them says nothing" {
+    for left in [true, false] {
+        let (r, o, h) = playing_song()
+        // the one note is at 0.5 s
+        o.add(r.hear(.Line { key: r.wire(), text: "{\"data\": null, \"error\": \"success\"}" }, h))
+        h.now += if left { 0.1 } else { 1.0 }
+        o.add(r.hear(.Ended { key: "player${r.plays}", code: 0, err: "" }, h))
+        assert r.page is .Some(g) && g.s.phase is .Done
+        assert says(r) == if left { "The record stopped early, so the rest of the notes count as missed." } else { "" }
+    }
+}
+
+test "a player killed after the last note that was asked for keeps the score" {
+    let (r, o, h) = started(true)
+    o.add(r.on(.Do(.Start), h))
+    // a note this level doesn't ask for comes after the last one that it does
+    let p = std.json.decode<playing.Packet>(pitched_song()) catch { _ => { assert false; return } }
+    p.notes.push(playing.Note { id: "m", t: 1.6, d: 0.2, midi: 69, di: .Some(69), string: 1, fret: 5 })
+    o.add(r.hear(.Line { key: r.load_key(), text: std.json.encode(p) }, h))
+    o.add(r.hear(.Fired { key: "connect" }, h))
+    o.add(r.hear(.Line { key: r.wire(), text: "{\"data\": 0.0, \"error\": \"success\"}" }, h))
+    for _ in 0..4u64 { o.add(r.hear(.Fired { key: "count" }, h)) }
+    h.now += 0.8
+    o.wrote = []
+    o.add(r.hear(.Ended { key: "player${r.plays}", code: -1, err: "" }, h))
+    assert r.page is .Some(g) && g.s.phase is .Done
+    assert o.wrote.any({ x => x.starts_with("records ") && x.contains("\"score\"") })
+}
+
+test "the end is shown only once its score is in the file, and a score that can't be written says so" {
+    for error in ["", "/h/c: NoSpace"] {
+        let (r, o, h) = playing_song()
+        o.add(r.on(.Do(.SongEnded), h))
+        assert r.page is .Some(g) && g.s.phase is .Done && !g.shows_end()
+        o.add(r.hear(.Saved { key: "records", error: error.clone() }, h))
+        o.add(r.hear(.Saved { key: "marker", error: "" }, h))
+        assert r.page is .Some(g) && g.shows_end()
+        assert says(r) == if error == "" { "" } else { "This score couldn't be saved. It's kept until you close GuitarMood, and saved with your next one." }
+    }
+}
+
+test "a song started again right after its player died isn't stopped by the one before" {
+    let (r, o, h) = playing_song()
+    o.add(r.hear(.Ended { key: "player${r.plays}", code: -1, err: "" }, h))
+    o.all = []
+    o.add(r.on(.Do(.Restart), h))
+    assert o.all.any({ a => a is .Forget { key: "cut off" } })
+}

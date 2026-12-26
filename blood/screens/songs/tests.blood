@@ -294,7 +294,14 @@ priv fn inks(s: Notes, t: drawing.Theme, wide: f64, line: u64) -> Vec<Ink> {
         out.push(Ink { what: words.clone(), x, y: mid - px * 0.39, w: long, h: px * 0.76 })
     }
     let l = s.lines(t, kit.inner(t))[line].clone()
-    for j in 0..l.bars.len() { for beat in l.bars[j].beats { for n in beat.notes { if n.bend > 0.0 {
+    for j in 0..l.bars.len() { for beat in l.bars[j].beats { 
+        let m = s.mark_on(beat)
+        if m.chord && m.look.is_some() {
+            let z = l.size
+            let y = z.string(m.top - l.first) - z.fret * 0.45
+            out.push(Ink { what: "a chord's mark", x: l.at.x[j] + l.places[j].at(beat.x) - m.half(z) - CHORD_BAR + 2.0, y, w: 3.0, h: z.string(m.foot - l.first) + z.fret * 0.45 - y })
+        }
+        for n in beat.notes { if n.bend > 0.0 {
         let top = l.size.row_y(0) + l.size.lane
         out.push(Ink { what: "a bend's line", x: l.at.x[j] + l.places[j].at(beat.x) + s.bend_at(l.size, beat, n) - 1.0, y: top, w: 2.0, h: l.size.string(n.s - l.first) - top })
     } } } }
@@ -304,6 +311,7 @@ priv fn inks(s: Notes, t: drawing.Theme, wide: f64, line: u64) -> Vec<Ink> {
 test "nothing on a crowded tab touches anything else, at 700, 1000 and 1200, in both looks and at any zoom" {
     let bad: Vec<str> = []
     let seen: u64 = 0
+    let strokes: u64 = 0
     for skin in [drawing.Skin.Plain, .Forge] { for wide in [700.0f64, 1000.0, 1200.0] { for zoom in [0.5f64, 1.0, 2.0] { for real in [true, false] {
         let s = made_from(crowd(), real)
         s.zoom = zoom
@@ -314,6 +322,20 @@ test "nothing on a crowded tab touches anything else, at 700, 1000 and 1200, in 
             let all = inks(s, t, wide, i)
             assert all.len() > 3
             seen += all.len()
+            // slurs and slides, a point every hundredth of the way
+            for j in 0..lines[i].bars.len() { for q in s.strokes(t, lines[i], j) {
+                strokes += 1
+                for x in all {
+                    for k in 0..=100u64 {
+                        let (dx, y) = q.at(k.to_f64() / 100.0)
+                        let at = lines[i].at.x[j] + dx
+                        if at > x.x + 0.5 && at < x.x + x.w - 0.5 && y > x.y + 0.5 && y < x.y + x.h - 0.5 {
+                            bad.push("$wide $zoom line $i: a ${if q.slur { "slur" } else { "slide" }} on “${x.what}” at ${at.to_i64()}, ${y.to_i64()}")
+                            break
+                        }
+                    }
+                }
+            } }
             for a in 0..all.len() {
                 let x = all[a]
                 if x.x < -0.5 || x.x + x.w > room + 0.5 { bad.push("$wide $zoom: “${x.what}” leaves the page") }
@@ -326,7 +348,7 @@ test "nothing on a crowded tab touches anything else, at 700, 1000 and 1200, in 
     } } } }
     if bad.len() > 12 { bad = bad.slice(0, 12) }
     assert std.text.join(bad, "; ") == ""
-    assert seen > 3000
+    assert seen > 3000 && strokes > 200
 }
 
 test "a crowded bar is cut in two, and all its notes are drawn once, in order" {

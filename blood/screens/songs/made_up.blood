@@ -19,7 +19,7 @@ priv fn beat(words: str, q: f64) -> tabs.Beat {
             while k < p.len() && p.byte(k) >= '0' && p.byte(k) <= '9' { k += 1 }
             let tech = p[k..p.len()].clone()
             let f = std.num.parse_i64(p[2..k]) catch { _ => 0 }
-            out.notes.push(tabs.Note { s, f, tie: false, techs: if tech == "" || tech == "b" { [] } else { [tech.clone()] }, bend: if tech == "b" { 2.0 } else { 0.0 }, midi: .Some(tabs.owner()[(s - 1).to_u64()] + f) })
+            out.notes.push(tabs.Note { s, f, tie: false, techs: if tech.replace("b", "") == "" { [] } else { [tech.replace("b", "")] }, bend: if tech.contains("b") { 2.0 } else { 0.0 }, midi: .Some(tabs.owner()[(s - 1).to_u64()] + f) })
         }
     }
     out
@@ -40,8 +40,8 @@ priv const RIFF: [str; 8] = [
 /// Everything a tab can have, close together: signatures after repeats, bends beside harmonics, words over words, a bar of 32nds.
 priv const CROWD: [(i64, str); 6] = [
     (5, "16 3/22 [pm]|16 5/11/ [AH]|16 3/19h [TH]|16 5/12 [~]|8 6/17 [tp]|8 2/15b [~]|8 2/12b [AH]|8 2/15b [~]|4 6/0 3/12 2/13 [lr]|4 1/8 [pm]|4 1/15b [acc]"),
-    (4, "4 2/15b 4/12 6/0 [~]|4 2/15b [SH]|8 1/12 2/13 3/14 [PH]|8 1/12 2/13 3/14 [~]|4 2/20b [acc]"),
-    (3, "8 1/24b [SH]|8 1/22b [tp]|8t 2/19 [lr]|8t 2/20 [lr]|8t 2/22b [AH]|16 5/11 [pm]|16 5/19 [pm]|16 3/19 [~]|16 4/22 [T]"),
+    (4, "4 2/15b 4/12h 6/0/ [~]|4 2/15bh [SH]|8 1/12 2/13 3/14 [PH]|8 1/12 2/13h 3/14/ [~]|4 2/20b 4/9h 5/7/ [acc]"),
+    (3, "8 1/24b [SH]|8 1/22b [tp]|8t 2/19h [lr]|8t 2/20/ [lr]|8t 2/22b [AH]|16 5/11 [pm]|16 5/19 [pm]|16 3/19 [~]|16 4/22 [T]"),
     (4, "32 1/12|32 1/15|32 1/17|32 1/12|32 1/15|32 1/17|32 1/12|32 1/15|32 1/17|32 1/12|32 1/15|32 1/17|32 1/12|32 1/15|32 1/17|32 1/12|32 2/12|32 2/15|32 2/17|32 2/12b|32 2/15b|32 2/17b|32 2/12b|32 2/15b|32 3/17 [AH]|32 3/12 [TH]|32 3/15 [SH]|32 3/17 [~]|32 3/12 [tp]|32 3/15 [acc]|32 3/17 [AH]|32 3/12 [~]"),
     (12, "4 6/0|4 6/0|4 6/0|4 6/0|2 1/22b|2 1/22b|4 6/0|4 6/0|4 6/0|4 6/0"),
     (4, "1 1/12 2/13 3/14 4/14 5/12 6/0 [~]"),

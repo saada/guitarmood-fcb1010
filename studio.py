@@ -622,7 +622,7 @@ def save_section(song_id, name, first_note, end, cue=None, remove="guitar", sect
                  sound=KEEP, pitch_st=KEEP):
     """Save a Section of a song into the library (a new one, or section_id's). -> the Section.
     sound ({bank, switch, pc, name}, None for none) and pitch_st (semitones, None for none): the preset
-    and pitch shift practice and filming start it on (D100); KEEP keeps the Section's, and a new
+    practice and filming start it on, and its record's pitch, which is only said (D100, D138); KEEP keeps the Section's, and a new
     Section gets the song's suggested preset (suggest_sound) and no pitch shift."""
     name = " ".join(str(name).split())
     if not name:
@@ -660,7 +660,7 @@ def save_section(song_id, name, first_note, end, cue=None, remove="guitar", sect
     if snd := section_sound(sound):
         s["sound"] = snd
     pitch_st = old.get("pitch_st") if pitch_st is KEEP else pitch_st
-    if pitch_st not in (None, ""):  # 0 too: this Section plays unshifted, whatever TUNING was
+    if pitch_st not in (None, ""):  # 0 too: its record needs no shift
         s["pitch_st"] = max(-12, min(12, int(pitch_st)))
     path = lib_dir / f"{section_id}.json"
     import history  # undo (D69): the Section as it was, kept before it changes
@@ -672,7 +672,7 @@ def save_section(song_id, name, first_note, end, cue=None, remove="guitar", sect
 
 
 def set_section_sound(section_id, sound=KEEP, pitch_st=KEEP):
-    """Change only a saved Section's sound and/or pitch shift (D100: STUDIO's SOUND row). -> the Section."""
+    """Change only a saved Section's sound and/or its record's pitch (D100: STUDIO's SOUND row). -> the Section."""
     path = practice.library_dir() / f"{section_id}.json"
     try:
         s = json.loads(path.read_text())
@@ -689,7 +689,7 @@ def set_section_sound(section_id, sound=KEEP, pitch_st=KEEP):
     import history  # undo (D69)
     what = (s.get("sound") or {}).get("name") or "no preset"
     history.record("section", f"Section “{s.get('name', section_id)}” plays on {what}"
-                   + (f", pitch {s['pitch_st']:+d}" if "pitch_st" in s else ""), [path], section=section_id)
+                   + (f", record at {s['pitch_st']:+d} st" if "pitch_st" in s else ""), [path], section=section_id)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(s, indent=1) + "\n")
     tmp.replace(path)

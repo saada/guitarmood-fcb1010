@@ -38,8 +38,8 @@ pub fn flyer(n: u64, i: u64, age: f64, reach: f64) -> Spark {
     Spark { x: vx * age, y: vy * age + fall * age * age / 2.0, dx: vx * 0.028, dy: (vy + fall * age) * 0.028, alpha: 1.0 - age / long }
 }
 
-/// A new record: three bursts, a third of the sparks each. -> where (part of the width and height), and its age.
-pub fn rocket(k: u64, age: f64) -> (Point, f64) { (Point { x: [0.24f64, 0.72, 0.48][k], y: [0.34f64, 0.26, 0.42][k] }, age - COUNT_UP - 0.22 * k.to_f64()) }
+/// A new record: three bursts, a third of the sparks each, the last one out two seconds after the end came. -> where (part of the width and height), and its age.
+pub fn rocket(k: u64, age: f64) -> (Point, f64) { (Point { x: [0.24f64, 0.72, 0.48][k], y: [0.34f64, 0.26, 0.42][k] }, age - 0.6 - 0.2 * k.to_f64()) }
 
 /// A click's ring: from small and strong to wide and gone.
 pub fn ring(age: f64, long: f64, on: bool) -> (f64, f64) { if !on || age < 0.0 || age >= long { (0.0, 0.0) } else { (out_quad(age / long), 1.0 - age / long) } }

@@ -62,7 +62,7 @@ def plan(packet):
         if i % 6 == 5:
             continue
         pitch = max(at[t], key=lambda x: x["midi"])["di"]
-        out.append((t + (0.062 if i % 11 == 10 else 0.004), pitch + (1 if i % 13 == 12 else 0)))
+        out.append((t + (0.066 if i % 11 == 10 else 0.014), pitch + (1 if i % 13 == 12 else 0)))
     return out
 
 

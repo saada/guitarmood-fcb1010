@@ -51,7 +51,7 @@ priv fn Place.sections(p: Place, record: str) -> filming.py.Val needs { std.sys.
 struct Record { artist: str = "", album: str = "" }
 
 /// The preset the song's Sections start on, or nothing when the repo's files don't say.
-priv fn Place.suggested(mut p: Place, id: str, record: str) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } {
+pub fn Place.suggested(mut p: Place, id: str, record: str) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } {
     let t = p.tags_of(record)
     try {
         let songs: Vec<pedal.Song> = []

@@ -482,7 +482,7 @@ class Studio(QObject):
 
     @Slot(str, int)
     def setSectionPitch(self, section_id, st):
-        """STUDIO's PITCH − / +: the Section's pitch shift in semitones (D100)."""
+        """STUDIO's RECORD − / +: how far the record is from the guitar's tuning, in semitones. A number that is only kept (D138)."""
         self._set_sound(section_id, pitch_st=max(-12, min(12, int(st))))
 
     @Slot(str)
@@ -499,7 +499,7 @@ class Studio(QObject):
         self.after_save()
         snd = (out.get("sound") or {}).get("name")
         self._say(f"\"{out.get('name', section_id)}\" starts on {snd or 'whatever is playing'}"
-                  + (f", pitch {out['pitch_st']:+d}" if "pitch_st" in out else "") + ".")
+                  + (f"; its record is at {out['pitch_st']:+d} semitones" if "pitch_st" in out else "") + ".")
 
     @Slot(str)
     def deleteSection(self, section_id):

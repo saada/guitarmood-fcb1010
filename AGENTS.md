@@ -42,7 +42,8 @@ humbuckers, a 3-way switch with no coil split, tuned B E A D G B E. The DI WAVs 
   it helps. At equal input the gain presets don't boom on B1/C#2, and the owner's low notes come
   out louder mainly because they are picked harder.
 - A record tuned off standard (`eb` tag) gets its retune from TUNING only, never from its preset, because the
-  owner plays in standard. TUNING is one setting for the whole rig: no preset change may move it (D124).
+  owner plays in standard. TUNING is one setting for the whole rig, and only the owner's own pitch
+  controls move it: no preset change (D124), and no Section or GIG song with a saved `pitch_st`, which is only said (D138).
 - The owner also plays a Strandberg Boden Original N2.7: a seven-string with active Fishman
   POWR:D pickups, Voice 1 and Voice 2, and a 5-way switch. Other guitars never get their own
   presets. Each one is a profile (`guitars.py`, `rigs/guitars/`) whose match, a level trim plus

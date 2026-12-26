@@ -236,7 +236,7 @@ fn Rooms.hear(mut r: Rooms, room: Room, h: Heard, here: Here) -> Vec<Act> {
         .Pitch => r.pitch.hear(h, here),
         .Setlist => r.setlist.hear(h, here),
         .Dropouts => r.dropouts.hear(h, here),
-        .Phone => r.phone.hear(h, here),
+        .Phone => r.phone.hear(h, r.learn, here),
         .Keys => r.keys.hear(h, here),
         .Band => r.band.hear(h, here),
         .Banner => r.banner.hear(h, here),

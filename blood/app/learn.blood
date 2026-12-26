@@ -100,7 +100,11 @@ pub fn LearnRoom.practice(mut r: LearnRoom, section: str, bars: Option<(i64, i64
 pub fn LearnRoom.stop(mut r: LearnRoom, here: Here) -> Vec<Act> { if r.on { r.send("stop", here) } else { [] } }
 
 /// The shell's own words for Practice (`shell.nav.Do.Shorts`).
-pub fn LearnRoom.shorts(mut r: LearnRoom, action: str, arg: str, here: Here) -> Vec<Act> { r.send(if arg == "" { action.clone() } else { "$action $arg" }, here) }
+pub fn LearnRoom.shorts(mut r: LearnRoom, action: str, arg: str, here: Here) -> Vec<Act> {
+    // the phone's: read what the screens show, without a page
+    if action == "look" { return r.fresh(here) }
+    r.send(if arg == "" { action.clone() } else { "$action $arg" }, here)
+}
 
 // ---------------------------------------------------------------- what Practice says
 
@@ -114,7 +118,7 @@ priv fn LearnRoom.told(mut r: LearnRoom, text: str, here: Here) -> Vec<Act> {
     }
     if t.planning is .Some(x) { r.planning = x }
     if t.sound is .Some(line) && here.rig { out.push(.Router("sound ${preset_only(line)}")) }
-    if t.cues is .Some(names) && here.rig && r.cues { for n in names { out.push(sound_file("${here.repo}/sounds/cues/$n.flac")) } }
+    if t.cues is .Some(names) && here.rig && r.cues { for n in names { out.push(one_sound("${here.repo}/sounds/cues/$n.flac")) } }
     if t.film.is_some() { out.push(.Go(.Go { mode: "film", page: "" })) }
     if t.on is .Some(x) {
         r.on = x

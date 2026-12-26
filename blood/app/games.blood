@@ -1,16 +1,14 @@
 /// The mini-games. `applogic.games_screen` has the rules, `screens.play.Games` draws, and this file joins them to the world: rigd's
 /// ears hear the guitar, mpv plays Pocket's click, and minigames.json keeps the scores.
 ///
-/// The ears give each onset with the pitch read at once. GuitarMood's second and third looks at a note need the sound itself, which
-/// the ears don't send: a note they can't read counts for nothing in Note Hunt and Shape Shifter.
+/// Pocket judges time only, so it hears rigd's ears. Note Hunt and Shape Shifter hear `guitarmood ear`, a recorder that looks at a note
+/// again when its pitch isn't clear at once: rigd's ears send no sound to look at.
 namespace app
 
 const GAMES_LISTENS_S: f64 = 5.0
 /// Before the guitar's first round has taught Pocket how late the owner hears it: the way there and back, and the attack's bias.
 const GAMES_HEARD_S: f64 = 0.035
 const GAMES_BIAS_S: f64 = 0.0126
-/// An onset on the pitch still ringing is a new pick only when it's this much louder than the last.
-const GAMES_RING_DB: f64 = 2.0
 const GAMES_ROUNDS_KEPT: u64 = 100
 const GAMES_PEDAL: str = "games 1=game-go 2=game-prev 3=game-next 4=game-stop 5=game-quit"
 
@@ -27,8 +25,6 @@ pub struct GamesRoom {
     /// Asked to listen, and waiting for the ears' first line.
     waits: bool = false, listens: bool = false
     samples: learning.live_judge.SampleClock = learning.live_judge.SampleClock.new(48000.0, 10.0)
-    /// The last onset, kept or not: the ringing rule follows the string's decay.
-    last: Option<learning.ears.Onset> = .None
     click: Click = .None, opened: f64 = 0.0
     song: learning.live_judge.SongClock = learning.live_judge.SongClock.new(1.0, 25)
     asked: Option<f64> = .None
@@ -137,7 +133,7 @@ priv fn GamesRoom.does(mut r: GamesRoom, d: applogic.games_screen.Effect, here: 
         .TickIn(ms) => [.Forget { key: "due" }, .After { key: "due", ms: ms.to_u64() }],
         .StopTick => [.Forget { key: "due" }],
         .Flash(_) => [],
-        .Cue(name) => if here.rig && r.cues { [sound_file("${here.repo}/sounds/cues/$name.flac")] } else { [] },
+        .Cue(name) => if here.rig && r.cues { [one_sound("${here.repo}/sounds/cues/$name.flac")] } else { [] },
         .SaveOption { key, value } => {
             r.put("options", key, if key == "hunt_string" { .Bool(value == "true") } else { learning.json.str_of(value) })
             r.save(here)
@@ -170,8 +166,12 @@ priv fn GamesRoom.listen(mut r: GamesRoom, pitch: applogic.games_screen.Pitch, h
     if !here.rig { return r.say_to(.ListenFailed("the rig isn't running"), here) }
     r.pitch = pitch
     r.waits = true
-    r.last = .None
     r.samples = learning.live_judge.SampleClock.new(48000.0, 10.0)
+    if !(pitch is .Off) {
+        r.hears += 1
+        r.listens = true
+        return [.Keep { key: r.ear(), argv: [here.me.clone(), "ear", if pitch is .New { "new" } else { "sure" }, "${here.quantum}"], how: runner.How {} }, .After { key: "deaf", ms: (GAMES_LISTENS_S * 1000.0).to_u64() }]
+    }
     // the rig may have started again since the last round
     [.Read { key: "state", path: here.state.clone() }, .After { key: "deaf", ms: (GAMES_LISTENS_S * 1000.0).to_u64() }]
 }
@@ -181,7 +181,7 @@ priv fn GamesRoom.unlisten(mut r: GamesRoom) -> Vec<Act> {
     let out: Vec<Act> = [.Forget { key: "deaf" }]
     if r.listens {
         r.listens = false
-        out.push(.Tell { key: r.ear(), text: learning.ears.QUIT.clone() })
+        if r.pitch is .Off { out.push(.Tell { key: r.ear(), text: learning.ears.QUIT.clone() }) }
         out.push(.End { key: r.ear() })
     }
     out
@@ -196,16 +196,6 @@ priv fn GamesRoom.deaf(mut r: GamesRoom, why: str, here: Here) -> Vec<Act> {
     out
 }
 
-/// The note before still rings: the same pitch class, no louder than it was. A decaying string makes weak onsets of its own.
-fn ringing(was: Option<learning.ears.Onset>, o: learning.ears.Onset) -> bool {
-    let .Some(p) = was else { return false }
-    let .Some(a) = p.midi else { return false }
-    let .Some(b) = o.midi else { return false }
-    let .Some(before) = p.level_db else { return false }
-    let .Some(now) = o.level_db else { return false }
-    (std.f64.round_ties_even(a).to_i64() - std.f64.round_ties_even(b).to_i64()) % 12 == 0 && now <= before + GAMES_RING_DB
-}
-
 priv fn GamesRoom.heard(mut r: GamesRoom, text: str, here: Here) -> Vec<Act> {
     let .Some(x) = learning.ears.heard(text) else { return [] }
     let out: Vec<Act> = []
@@ -215,15 +205,13 @@ priv fn GamesRoom.heard(mut r: GamesRoom, text: str, here: Here) -> Vec<Act> {
         for a in r.say_to(.Listening, here) { out.push(a.clone()) }
     }
     if x.clock is .Some(c) { r.samples.add(c.arrived, c.sample) }
-    let way = 1.5 * here.quantum.to_f64() / 48000.0
+    // a recorder gives a sample one cycle later than rigd's ears
+    let way = (if r.pitch is .Off { 1.5 } else { 2.5 }) * here.quantum.to_f64() / 48000.0
     for o in x.onsets {
         let .Some(at) = r.samples.time_of(o.sample) else { continue }
-        let rings = !(r.pitch is .Off) && ringing(r.last, o)
-        r.last = .Some(o)
-        if rings { continue }
         // where the click was when this note was picked, as the owner heard it
         let t: Option<f64> = if r.song.position(at) is .Some(p) { .Some(p - (2.0 * way - GAMES_HEARD_S) - GAMES_BIAS_S) } else { .None }
-        let note = applogic.arcade.Heard { midi: o.midi, pluck_at: .Some(at - way - GAMES_BIAS_S), t, db: o.level_db }
+        let note = applogic.arcade.Heard { midi: o.midi, pluck_at: .Some(at - way - GAMES_BIAS_S), t, db: o.level_db, guess: o.guess }
         for a in r.say_to(.Heard { note, now: r.time(here) }, here) { out.push(a.clone()) }
     }
     out
@@ -315,7 +303,7 @@ pub fn GamesRoom.hear(mut r: GamesRoom, h: Heard, here: Here) -> Vec<Act> {
             []
         }
         .Text { key: "state", text, .. } => {
-            if !r.waits { return [] }
+            if !r.waits || r.listens { return [] }
             let socket = as_dict(text).text_at("ears") ?? ""
             if socket == "" { return r.deaf("this rig has no ears", here) }
             r.hears += 1
@@ -337,7 +325,7 @@ pub fn GamesRoom.hear(mut r: GamesRoom, h: Heard, here: Here) -> Vec<Act> {
         .Ended { key, code, err } if key == r.track() && code != 0 => if r.click is .Opening { r.say_to(.ClickFailed(last_line(err)), here) } else { [] },
         .Ended { key, .. } if key == r.wire() && r.click is .Opening => [.After { key: "connect", ms: 20 }],
         .Ended { key, err, .. } if key == r.player() && r.click is .Opening => r.say_to(.ClickFailed(last_line(err)), here),
-        .Ended { key, .. } if key == r.ear() => if r.listens { r.deaf("the rig stopped", here) } else { [] },
+        .Ended { key, err, .. } if key == r.ear() => if r.listens { r.deaf(if r.pitch is .Off { "the rig stopped" } else { last_line(err) }, here) } else { [] },
         .Router(line) if line.starts_with("event ") => r.pressed(line, here),
         _ => [],
     }

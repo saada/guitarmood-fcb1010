@@ -566,8 +566,8 @@ class Router:
 
     def _sound(self, sound, pitch=None, name=""):
         """A Section's sound (D100): its preset's switch goes out exactly as the pedal's press would
-        (unless that preset plays already: a reload would reset its LEAD and DELAY), then its pitch
-        shift, which only GuitarMood can set, as ("sound", st, name) for on_events."""
+        (unless that preset plays already: a reload would reset its LEAD and DELAY), then the pitch its
+        record is at, as ("sound", st, name) for on_events: GuitarMood says it, and nothing moves (D138)."""
         if sound:
             addr = self.translator.sound_address(sound)
             if addr is None:

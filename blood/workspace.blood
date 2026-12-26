@@ -2,6 +2,7 @@ Workspace {
     members: [
         "rigfx",
         "dsp",
+        "ear",
         "live_levels",
         "live_levels/golden",
         "host",
@@ -63,8 +64,8 @@ Workspace {
         "screens/kit",
         "screens/highway",
         "screens/pages",
-        "screens/learn",
         "screens/songs",
+        "screens/learn",
         "screens/drawing/golden",
         "presets/bench",
         "presets/sim",

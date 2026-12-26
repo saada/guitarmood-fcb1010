@@ -85,8 +85,7 @@ class FilmIt(QObject):
         self._read_at = -1e9      # the last look at the session files
         self._done.connect(self._on_done)
         self._tuned.connect(self.tuner_reading)
-        self._settled.connect(lambda gone: self._set(message=f"{len(gone)} other Take{'s' if len(gone) != 1 else ''} "
-                                                           "deleted: the keeper's Short is rendered") if gone else None)
+        self._settled.connect(self._on_settled)
         self._recheck = QTimer(self, interval=int(recheck_s * 1000), timeout=self._tick_check)
         self._poll = QTimer(self, interval=500, timeout=self._tick)
         self._poll.start()
@@ -459,11 +458,23 @@ class FilmIt(QObject):
 
     @Slot()
     def settle(self):
-        """Delete the other Takes of sessions whose keeper has rendered (filming.settle), off the Qt thread."""
+        """The other Takes go to the trash once the keeper's Short passed its check (filming.settle), off the Qt thread."""
         if self._closed:
             return
         path = practice.SECTION  # read here, on the Qt thread
-        threading.Thread(target=lambda: self._settled.emit(filming.settle(path)), daemon=True, name="film-settle").start()
+
+        def run():
+            said = []
+            gone = filming.settle(path, said.append)
+            self._settled.emit((len(gone), next((t for t in said if "stay" in t), "")))
+        threading.Thread(target=run, daemon=True, name="film-settle").start()
+
+    def _on_settled(self, result):
+        n, stay = result
+        if stay:
+            self._set(message=stay)
+        elif n:
+            self._set(message=f"The Short passed its check: {n} other Take{'s are' if n != 1 else ' is'} in the trash")
 
     # ---------------------------------------------------------------- the phone (remote.py)
     def brief(self):

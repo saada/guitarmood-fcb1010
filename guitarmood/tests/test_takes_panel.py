@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -88,7 +89,8 @@ def test_keep_makes_the_keeper_and_delete_asks_first(qapp, shorts, monkeypatch):
     tk.cancelConfirm()
     tk.remove(two)
     tk.remove(two)
-    assert [t["take"] for t in tk.state["takes"]] == [1] and tk.state["message"] == "Deleted"
+    assert [t["take"] for t in tk.state["takes"]] == [1] and tk.state["message"] == "In the trash: your file manager can put it back"
+    assert [p.name for p in (Path(os.environ["GUITARMOOD_TRASH"]) / "Trash/files").iterdir()] == [Path(two).name]
     tk.close()
 
 
