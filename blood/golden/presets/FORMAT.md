@@ -24,3 +24,6 @@ their words, exit codes and files, builds at three TUNINGs with rigd playing a d
 
 `web.py SCRATCH PROGRAM` does the same for the catalog, the downloads and the sign-in, against a server on this machine with
 made-up tokens, and looks for those tokens in every process's command line and environment while curl runs.
+
+`bench.py SCRATCH GOLDEN MATCH [WAV ...]` compares the measuring code (`presets.bench`) with rigsim.py, guitar_match.py and quiet.py
+on made-up audio and the DI WAVs. Rounded results must be equal; samples and unrounded dB may differ by 1e-9.

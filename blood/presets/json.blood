@@ -37,6 +37,12 @@ pub fn round_to(x: f64, places: u64) -> f64 {
     std.num.parse_f64(std.text.fmt_f64_fixed_ties_even(x, places)) catch { std.Malformed { .. } => x }
 }
 
+/// Python's `json.dumps` of a float.
+priv fn json_float(x: f64) -> str {
+    if x.is_finite() { return repr(x) }
+    if x.is_nan() { "NaN" } else if x > 0.0 { "Infinity" } else { "-Infinity" }
+}
+
 /// Python's `repr` of a float. The shortest digits are the same; only the exponent is written differently.
 pub fn repr(x: f64) -> str {
     if x.is_nan() { return "nan" }
@@ -252,7 +258,7 @@ priv fn Json.write(j: Json, mut s: str, v: u64, style: Style, depth: u64) {
         .Null => s.push("null"),
         .Bool => s.push(if j.cells[v].i != 0 { "true" } else { "false" }),
         .Int => s.push("${j.cells[v].i}"),
-        .Num => s.push(repr(j.cells[v].f)),
+        .Num => s.push(json_float(j.cells[v].f)),
         .Str => push_quoted(mut s, j.cells[v].s),
         .List | .Obj => {
             let is_obj = j.is_obj(v)

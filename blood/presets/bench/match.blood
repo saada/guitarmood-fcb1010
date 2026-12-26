@@ -43,7 +43,7 @@ priv fn order(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .
 /// numpy's `percentile`, between the two nearest values.
 pub fn percentile(x: Vec<f64>, p: f64) -> f64 {
     let s = x.clone()
-    s.sort_by { a, b => order(a, b) }
+    std.slice.sort_f64(mut s)
     let at = p / 100.0 * (s.len() - 1).to_f64()
     let i = std.f64.floor(at).to_u64()
     let t = at - i.to_f64()
@@ -54,7 +54,7 @@ pub fn percentile(x: Vec<f64>, p: f64) -> f64 {
 
 pub fn median(x: Vec<f64>) -> f64 {
     let s = x.clone()
-    s.sort_by { a, b => order(a, b) }
+    std.slice.sort_f64(mut s)
     let m = s.len() / 2
     if s.len() % 2 == 1 { s[m] } else { (s[m - 1] + s[m]) / 2.0 }
 }
@@ -64,12 +64,22 @@ pub fn yin(frame: [f64], t: Turns) -> f64 {
     let w = frame.len() / 2
     let most = std.num.min((RATE / F0_MIN).to_u64() + 2, w)
     let least = (RATE / F0_MAX).to_u64()
-    let a = spectrum(t, frame)
-    let b = spectrum(t, frame[0..w])
+    // the frame and its first half in one transform, as its real and imaginary parts: X and Y come apart by symmetry
+    let both = Wave { re: zeros(t.n), im: zeros(t.n) }
+    for i in 0..frame.len() {
+        both.re[i] = frame[i]
+        if i < w { both.im[i] = frame[i] }
+    }
+    transform(t, mut both, false)
+    let a = Wave { re: zeros(t.n), im: zeros(t.n) }
     for k in 0..t.n {
-        let r = a.re[k] * b.re[k] + a.im[k] * b.im[k]
-        a.im[k] = a.im[k] * b.re[k] - a.re[k] * b.im[k]
-        a.re[k] = r
+        let m = (t.n - k) & (t.n - 1)
+        let xr = 0.5 * (both.re[k] + both.re[m])
+        let xi = 0.5 * (both.im[k] - both.im[m])
+        let yr = 0.5 * (both.im[k] + both.im[m])
+        let yi = 0.5 * (both.re[m] - both.re[k])
+        a.re[k] = xr * yr + xi * yi
+        a.im[k] = xi * yr - xr * yi
     }
     let r = signal(t, move a, most)
     let sq = zeros(1)
@@ -136,7 +146,10 @@ priv fn harmonics(mag: Vec<f64>, f0: f64, df: f64) -> Vec<f64> {
     for k in 1..count + 1 {
         let guess = prev + step
         if guess > HARMONIC_MAX_HZ { break }
-        let c = std.f64.round_ties_even(guess / df).to_u64()
+        let at = std.f64.round_ties_even(guess / df)
+        // a flat top puts a peak's frequency anywhere, even under 0, and the old code ends the frame's harmonics there
+        if at + half.to_f64() < 1.0 { break }
+        let c = at.to_u64()
         let a = std.num.max(if c > half { c - half } else { 0 }, 1)
         let b = std.num.min(c + half + 1, mag.len())
         if a >= b { break }
