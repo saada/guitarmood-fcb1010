@@ -50,7 +50,7 @@ state, hands `draw` the theme, and does what comes back:
 
 | Screen (`screens.pages`) | State | Draw | Messages |
 |---|---|---|---|
-| Board | `Board { snap: applogic.rig.Snapshot, since, unset, covers, record, turned }` | `b.draw(t, mut v)` | `Ask` |
+| Board | `Board { snap: applogic.rig.Snapshot, since, unset, covers, record, turned }` | `b.draw(t, mut v)`; under other pages `b.draw_strip(strip, t, mut v)`, `drawing.strip_for` says which | `Ask` |
 | History | `history.Panel` (`history.on` in `blood/window` fills it) | `draw_history(p, t, mut v)` | `Ask` |
 | Doctor | `Doctor { verdict: applogic.doctor.diagnose(facts), drops, now, latency_ms, busy, said }` | `d.draw(t, mut v)` | `Ask` |
 | Setup | `Start { data: onboarding.look(phones) }` | `s.draw(t, mut v)` | `StartMsg`; `s.on(msg)` gives the `Ask`s |
@@ -71,6 +71,7 @@ The panels around the rig (`screens.rig`; pictures `rig-…`, drawn by `blood bu
 | Learn's home | `Home { plan: learning.today.Status, now, sections, current, songs, week_minutes, phone }` | `HomeMsg` |
 | Section editor | `Section { s: filming.desk.State, playing }` | `SectionMsg`; `s.on(msg)` gives `SectionDo`s |
 | Pitch, setlist, dropouts, phone, keys, the band | `Pitch`, `draw_setlist`, `Dropouts`, `Phone`, `draw_keys`, `Band` | `SheetMsg` |
+| The bar's doctor and guitar | `Light { level, headline, open }`, `InHand { name, voice, matched, listening, look }` | the app's own; give `draw` the width that `width(t, room)` said |
 | Banner over any page | `draw_banner(finding, busy, t, mut v)`, while the doctor says "stop" | `BannerMsg` |
 
 `Band.faders` also fits inside Practice. The phone's address has a token in it: don't log it. In the editor the wheel doesn't zoom and Shift doesn't place
@@ -85,6 +86,12 @@ LEARN's screens (`screens.learn`; pictures `learn-…`, drawn by `blood build sc
 | Today's plan | `Plan { st: learning.today.status(..), now }` | `PlanMsg`; `p.on(msg)` |
 | Done for today | `Day { s: learning.session_screen.State, tomorrow }` | `Ask`; `day_msg(ask)` for the session |
 | Doctor, Progress | `doctor_page(state, ..)`, `progress_page(state, current)` make the pages above | `doctor_msg(ask)` |
+
+After each `learning.live_screen` effect give `l.waits(state.wait, state.paused_at.is_some())`: "Wait for me" and the note it stands at. The recap's `ready` are
+the kept Takes with a Short that isn't up; its `Ask.Short` goes to Takes as `TakesMsg.See`, which opens Takes' own question. Nothing in `screens.learn` uploads.
+
+**The pitch shift is one setting for the whole rig, and only the owner moves it.** A song's or a Section's saved `pitch_st` is shown as a note
+(`drawing.record_words`) beside a button that opens Pitch shift. Send no pitch when a song, a Section or a preset starts.
 
 While a pass plays, `-` and `=` are slower and faster, `l` loops the weak bars or goes back to the whole Section, `p` stops.
 
@@ -185,25 +192,14 @@ The playhead is `notes_screen.State.position`, in the song's seconds, between `b
 
 ## Today's 72 QML files, and what replaces them
 Read from each file's signals, buttons and calls to the rig on December 26, 2026. Then 14 had no home and 8 left an action behind; `screens.rig` now draws
-15 of those 22. Today: 43 are replaced, 5 are replaced but still leave an action behind, 20 are parts of the kit, 2 can go, and 2 have no home.
+15 of those 22, and six more pieces came after. Today: 49 are replaced, 1 are replaced but still leave an action behind, 20 are parts of the kit, 2 can go, and 0 have no home.
 "Replaced" means drawn and tested on made-up data; the app still has to connect it. "play", "songs", "film", "learn" and "rig" are `screens.play` and so on.
-
-**No home yet**
-
-| QML | What is lost without it |
-|---|---|
-| DoctorLight | the doctor's level as a shape, which opens it |
-| GuitarChip | the guitar and voice in use, or "not matched"; opens Guitars |
 
 **Replaced, with something missing**
 
 | QML | Blood | No home yet |
 |---|---|---|
-| FootStrip | pages Board, its bottom rows | the pedal's strip under Learn, Film, Tone and Gig |
-| HighwayView | `screens.highway`, learn `live`, pages Metronome | "Wait for me" (the judge has it: `learning.live_judge` `wait`) |
-| ModeBar | the bar in `blood/app/window.blood` and `screen.blood` | Search, the pitch and the guitar in the bar; the doctor's level (it shows the engine's) |
-| Pedalboard | pages Board, play `gear` | "Add pedal", which opens Vibe |
-| SessionRecap | learn `day` | uploading the Shorts that are ready |
+| ModeBar | the bar in `blood/app/window.blood` and `screen.blood` | Search and the pitch shift in the bar: / and [ ] open them |
 
 **Had no home until `screens.rig`**
 
@@ -222,7 +218,7 @@ Read from each file's signals, buttons and calls to the rig on December 26, 2026
 | SettingsPage | rig `draw_keys`, pages Start | every key, and the way to Pitch shift, History and Doctor |
 | ShortsPanel | learn `practice`, pages Metronome, rig `Band` | how loud the record's guitar is (`Band` with only its Guitar part) |
 | StemMixer | rig `Band` | the band's parts at their own levels, Reset |
-| StudioView | songs `studio`, play `ask`, rig `Section` | the Section editor: Set here, Cue, First note, End, its sound, its pitch, Save, Save and practice, Delete |
+| StudioView | songs `studio`, play `ask`, rig `Section` | the Section editor: Set here, Cue, First note, End, its sound, the record's pitch as a note, Save, Save and practice, Delete |
 | VibePanel | rig `Vibe` | ask for a sound, watch it build, hear before and after, install, stop, discard, connect TONE3000 |
 
 **Replaced**
@@ -230,9 +226,11 @@ Read from each file's signals, buttons and calls to the rig on December 26, 2026
 | QML | Blood |
 |---|---|
 | CamerasPanel | film `cameras` |
+| DoctorLight | rig `Light`, in the bar |
 | DoctorSheet | pages Doctor, which the app shows over any page |
 | DoctorView | pages Doctor |
 | FilmItPanel | film `filming` |
+| FootStrip | pages Board, `draw_strip` under every other mode |
 | GetStartedPanel | pages Start |
 | GigArt | play `gig` |
 | GigButton | play `gig` |
@@ -240,6 +238,8 @@ Read from each file's signals, buttons and calls to the rig on December 26, 2026
 | GigSongRow | play `gig` |
 | GigStars | `kit.stars` |
 | GigView | play `gig` |
+| GuitarChip | rig `InHand`, in the bar |
+| HighwayView | `screens.highway`, learn `live` ("Wait for me" too), pages Metronome |
 | HistoryPanel | pages History |
 | LearnQuest | rig `Home`, learn `plan` |
 | LearnStage | learn `practice` |
@@ -247,11 +247,13 @@ Read from each file's signals, buttons and calls to the rig on December 26, 2026
 | MiniGameCard | play `games` |
 | MiniGamesView | play `games` |
 | NotesPanel | songs `notes` |
+| Pedalboard | pages Board, with "Add pedal" at the chain's end; play `gear` |
 | PipelinePanel | film `songs` |
 | PlanCard | learn `plan` |
 | ProgressChart | `kit.chart` |
 | ProgressPanel | pages Progress |
 | ResultsCard | learn `result` |
+| SessionRecap | learn `day`; its upload button asks with film `short`'s question |
 | SetupView | pages Start |
 | ShortPreview | film `short` |
 | TakesPanel | film `takes` |
@@ -289,4 +291,3 @@ Read from each file's signals, buttons and calls to the rig on December 26, 2026
 |---|---|
 | Scroller | nothing uses it today |
 | UiKeyHints | nothing uses it today; the Keys sheet has every key |
-

@@ -105,13 +105,29 @@ pub fn Live.update(mut s: Live, move m: LiveMsg) -> Vec<Ask> {
     }
 }
 
-priv fn Live.tools(s: Live) -> Vec<kit.Choice<LiveMsg>> {
+/// Wait mode as `learning.live_screen` has it: on, and whether the record stands still now, at the next note.
+pub fn Live.waits(mut s: Live, on: bool, still: bool) {
+    s.road.wait = on
+    s.road.waiting = if on && still { s.next_note() } else { "" }
+}
+/// The first note that's asked for and not judged, "5 on B" (HighwayView.qml's `nextWanted`).
+priv fn Live.next_note(s: Live) -> str {
+    let r = s.road
+    for i in 0..r.view.gems.len() {
+        let g = r.view.gems[i]
+        if g.req && g.t >= r.now - 0.05 && r.marks[i] == .Open { return "${g.f} on ${r.view.names[(g.s - 1).to_u64()]}" }
+    }
+    "the next note"
+}
+
+fn Live.tools(s: Live) -> Vec<kit.Choice<LiveMsg>> {
     let looping = s.view.loop_bars.is_some()
     [
         kit.Choice { label: "Stop (P)", look: kit.Btn { primary: true }, msg: go(.Stop) }
         kit.Choice { label: if looping { "Whole Section (L)" } else { "Loop the weak bars (L)" }, look: kit.Btn { on: looping }, msg: go(if looping { .Whole } else { .Drill }) }
         kit.Choice { label: "Fewer notes", look: kit.Btn { off: s.level <= 1 }, msg: go(.Level { n: s.level - 1 }) }
         kit.Choice { label: "More notes", look: kit.Btn { off: s.level >= live_levels.LEVELS.to_i64() }, msg: go(.Level { n: s.level + 1 }) }
+        kit.Choice { label: if s.road.wait { "Don't wait" } else { "Wait for me" }, look: kit.Btn { on: s.road.wait, tone: .Info }, msg: go(.Wait { on: !s.road.wait }) }
         kit.Choice { label: "Close", look: kit.Btn {}, msg: go(.Close) }
     ]
 }
@@ -123,6 +139,14 @@ pub fn Live.top(s: Live, t: drawing.Theme) -> f64 {
     let u = t.ui
     let words = if s.problem == "" { 0.0 } else { drawing.round(u.body * kit.LINE * 2.0) + u.gap_xs }
     drawing.flow(widths, u.touch, u.gap_s, u.gap_s, u.w - 2.0 * u.gap_s).high + 2.0 * u.gap_s + words
+}
+
+/// The band the notes ride through, in the whole window, for `kit.faults`.
+pub fn Live.band(s: Live, t: drawing.Theme) -> drawing.Rect {
+    let now = s.clone()
+    now.fit(t)
+    let r = now.road.road()
+    drawing.Rect { y: r.y + now.top(t), ..r }
 }
 
 /// Fits the highway into the window: when it opens, when the window changes, and before the first picture.

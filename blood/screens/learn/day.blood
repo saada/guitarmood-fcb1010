@@ -1,9 +1,45 @@
 /// "Done for today" (SessionRecap.qml): the countdown, the rig closing, the queue finishing, and the day. It draws
-/// `learning.session_screen.State`. Not here: uploading the Shorts that are ready.
+/// `learning.session_screen.State`, and the Shorts that are ready to go up. Their button opens Takes' own question; nothing here uploads.
 namespace screens.learn
 
-/// `tomorrow` is the plan that waits.
-pub struct Day { s: learning.session_screen.State, tomorrow: Option<learning.plan.Plan> = .None }
+/// `tomorrow` is the plan that waits, `ready` the kept Takes whose Short is rendered and not up yet (session.py's `shorts_ready`).
+pub struct Day { s: learning.session_screen.State, tomorrow: Option<learning.plan.Plan> = .None, ready: Vec<Ready> = [] }
+
+@derive(Eq, Copy)
+pub enum Checked { Fine, Warned(u64), Failed, Stale, Never }
+/// `busy` is what's being done with it now, "" when nothing is.
+pub struct Ready { dir: str, name: str, take: i64, checked: Checked, busy: str = "" }
+
+/// What the check said, and how it's marked.
+pub fn checked_words(q: Checked) -> (str, drawing.Tone) {
+    match q {
+        .Fine => ("Checked, no problems", .Good), .Warned(n) => ("Checked, with ${screens.pages.count(n, "warning", "warnings")}", .Warn),
+        .Failed => ("The check found problems", .Bad), .Stale => ("Checked before its last render", .Warn), .Never => ("Not checked yet", .Warn),
+    }
+}
+
+priv fn shorts(all: Vec<Ready>, t: drawing.Theme, mut v: ui.View<Ask>) {
+    let u = t.ui
+    let c = t.c
+    kit.heading(mut v, t, "ready", "Shorts ready to upload")
+    for i in 0..all.len() {
+        let x = all[i]
+        let (words, tone) = checked_words(x.checked)
+        kit.item(mut v, t, "short", i, false) { mut v =>
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+                kit.say(mut v, t, "name", "${screens.pages.plain_name(x.name)}, take ${x.take}", .Body, c.bright, true)
+                kit.row(mut v, "line", u.gap_xs) { mut v =>
+                    kit.mark(mut v, t, "mark", if x.busy != "" { .Info } else { tone }, u.label)
+                    kit.say(mut v, t, "says", if x.busy != "" { x.busy.clone() } else { words }, .Label, if x.busy == "" && tone == .Bad { c.red } else { c.light })
+                }
+                kit.buttons(mut v, t, "do", [
+                    kit.Choice { label: "Watch it", look: kit.Btn {}, msg: Ask.Short { dir: x.dir.clone(), ask: false } },
+                    kit.Choice { label: "Upload (private)...", look: kit.Btn { off: x.busy != "" }, msg: Ask.Short { dir: x.dir.clone(), ask: true } },
+                ], kit.inner(t) - 2.0 * u.gap_m)
+            }
+        }
+    }
+}
 
 priv fn job_words(j: applogic.session.JobRow) -> (str, drawing.Tone) {
     match j.state {
@@ -51,6 +87,7 @@ pub fn Day.draw(s: Day, t: drawing.Theme, mut v: ui.View<Ask>) {
                 }
             }
         }
+        if d.phase == .Recap && !s.ready.is_empty() { shorts(s.ready, t, mut v) }
         if s.tomorrow is .Some(p) && !p.steps.is_empty() {
             kit.heading(mut v, t, "tomorrow", "Tomorrow, ${screens.pages.minutes(p.minutes)} on ${if p.main_name == "" { "your Section" } else { p.main_name }}")
             steps<Ask>(p.steps, [], .None, t, mut v, false) { _i => Ask.Close }

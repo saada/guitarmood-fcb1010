@@ -109,7 +109,8 @@ pub fn made_day(phase: str) -> Day fails { std.Malformed, std.Overflow } {
     for i in 0..14u64 { rows.push(day_pass("2026-12-26", if i % 3 == 2 { "glass-river-intro" } else { "night-study-solo" }, if i > 8 { 0.85 } else { 0.8 }, i > 5 && i % 3 != 2, 70.0 + i.to_f64())) }
     let r = applogic.session.practice_recap(rows, "2026-12-26")
     let _ = learning.session_screen.on(mut s, .Recapped(.Today { head: learning.session_screen.head(r, 0.0), practice: r }), at)
-    Day { s: s, tomorrow: .Some(made_status("ready")?.plan) }
+    let ready: Vec<Ready> = if phase == "recap" { [Ready { dir: "/t/night-3", name: "Night study solo", take: 3, checked: .Fine }, Ready { dir: "/t/glass-1", name: "Glass River intro", take: 1, checked: .Failed }, Ready { dir: "/t/night-2", name: "Night study solo", take: 2, checked: .Warned(2), busy: "Uploading, 40 %" }] } else { [] }
+    Day { s: s, tomorrow: .Some(made_status("ready")?.plan), ready: ready }
 }
 
 priv fn made_jobs(finished: bool) -> Vec<applogic.session.Job> {

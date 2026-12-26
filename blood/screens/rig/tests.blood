@@ -54,7 +54,7 @@ test "nothing is cut, and every Tab stop has the bright edge: the pedal and Find
 }
 test "nothing is cut, and every Tab stop has the bright edge: the sheets" {
     let none: Vec<str> = []
-    for k in ["pitch", "pitch-down", "setlist", "dropouts", "phone", "phone-off", "keys", "band"] { assert faults<str, SheetMsg>(k, k.clone()) { x, mut v => made_sheet(x.s, x.art, x.t, mut v) } == none }
+    for k in ["bar", "pitch", "pitch-down", "setlist", "dropouts", "phone", "phone-off", "keys", "band"] { assert faults<str, SheetMsg>(k, k.clone()) { x, mut v => made_sheet(x.s, x.art, x.t, mut v) } == none }
 }
 
 test "Build waits until it can, then asks once and clears the words" {
@@ -192,4 +192,15 @@ test "a Section's saved pitch is a note: the page opens the rig's own shift, and
         if m is .Do(d) { if d is .SetPitch { .. } { assert false } }
     }
     assert saw
+}
+
+test "the bar's doctor and guitar: the headline when something's wrong, cut to the room, and the guitar goes before it's cut" {
+    let t = look()
+    let ok = Light { level: "ok", headline: "Everything works" }
+    let bad = Light { level: "stop", headline: "The guitar's sound card is gone, so nothing reaches the rig" }
+    assert ok.words() == "Doctor" && bad.words() == bad.headline
+    assert ok.width(t, 500.0) == ok.width(t, 5000.0) && bad.width(t, 240.0) == 240.0 && bad.width(t, 30.0) == Light {}.width(t, 0.0)
+    let g = InHand { name: "Strandberg Boden N2.7", voice: "Voice 2" }
+    assert g.words() == "Boden N2.7, Voice 2" && InHand { matched: false, ..g.clone() }.words() == "Boden N2.7, not matched" && InHand { listening: true, matched: false, ..g.clone() }.words() == "Boden N2.7, listening"
+    assert g.width(t, 900.0) > g.width(t, g.width(t, 900.0) - 1.0) && g.width(t, 40.0) == 0.0 && InHand { name: "" }.width(t, 900.0) == 0.0
 }

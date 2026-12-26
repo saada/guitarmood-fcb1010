@@ -137,7 +137,7 @@ test "Doctor and Progress draw the learning side's own state" {
 
 // ---- every screen, in both looks, small and large: nothing cut, and the keyboard's place always shows
 
-priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
+priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> (), live: Option<Live> = Option.None) -> Vec<str> {
     let out: Vec<str> = []
     let sizes: Vec<(f64, f64)> = [(600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
     if !name.starts_with("live") { sizes.push((420.0, 800.0)) }  // the shared highway's own steppers don't fit there
@@ -150,7 +150,7 @@ priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Li
         let sh = ui.FakeShell {}
         let _ = w.step_with(one, mut sh, ui.OutlineText {}, draw)
         for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { out.push("$at: ${f.rule.slug()} ${f.detail}") }
-        for c in kit.cuts(w, z.0, z.1) { out.push("$at: ${c.words} ${c.why}") }
+        for c in kit.cuts(w, z.0, z.1, if live is .Some(l) { Option.Some(l.band(one.t)) } else { Option.None }) { out.push("$at: ${c.words} ${c.why}") }
         let bright = kit.color(one.t.c.bright)
         for n in 0..12u64 {
             w.input_with(mut one, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c })
@@ -178,8 +178,11 @@ priv fn refitted(s: Live, t: drawing.Theme) -> Live {
 
 test "live scoring cuts nothing either" {
     let none: Vec<str> = []
-    assert faults<Live, LiveMsg>("live", made_live(look(), 25, false)?) { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) } == none
-    assert faults<Live, LiveMsg>("live result", made_live(look(), 64, true)?) { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) } == none
+    let now = made_live(look(), 25, false)?
+    now.waits(true, true)
+    assert faults<Live, LiveMsg>("live", now.clone(), { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) }, .Some(now)) == none
+    let done = made_live(look(), 64, true)?
+    assert faults<Live, LiveMsg>("live result", done.clone(), { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) }, .Some(done)) == none
 }
 
 test "during a pass the speed is the biggest thing on the screen" {
@@ -211,4 +214,35 @@ test "the keys still work with a result showing" {
     let keys: [u32; 3] = [45, 61, 112]
     for k in keys { w.input_with(mut asked, .Key { key: .Char { ch: k } }, { _a, mut v => s.draw(look(), mut v) }, { mut a, move m, move c => { if move m is .Do(x) { a.push(move x) }; move c } }) }
     assert asked == [Ask.Speed { pct: 70 }, Ask.Speed { pct: 80 }, Ask.Stop]
+}
+
+test "Wait for me asks for it, says the record waits, and names the note it stands still at" {
+    let s = made_live(look(), 0, false)?
+    s.road.now = 0.0
+    assert s.tools().any { b => b.label == "Wait for me" && b.msg is .Do(.Wait { on: true }) }
+    s.waits(true, false)
+    assert s.road.wait && s.road.waiting == ""
+    s.waits(true, true)
+    let first = s.road.view.gems[0]
+    assert s.road.waiting == "${first.f} on ${s.road.view.names[(first.s - 1).to_u64()]}"
+    s.road.marks[0] = .Hit
+    s.waits(true, true)
+    let next = s.road.view.gems[1]
+    assert s.road.waiting == "${next.f} on ${s.road.view.names[(next.s - 1).to_u64()]}"
+    assert s.tools().any { b => b.label == "Don't wait" && b.msg is .Do(.Wait { on: false }) }
+    s.waits(false, true)
+    assert !s.road.wait && s.road.waiting == ""
+}
+
+test "the recap's Shorts: watch one, or ask about it; one that's going up can't be asked about" {
+    let d = made_day("recap")?
+    assert checked_words(.Warned(1)) == ("Checked, with 1 warning", .Warn) && checked_words(.Failed).1 == .Bad
+    let t = drawing.Theme.new(.Plain, 1200.0, 3000.0)
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 3000.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => d.draw(t, mut v) }
+    for _ in 0..24u64 { for key in [ui.KeyIn.Tab, ui.KeyIn.Enter] { w.input_with(mut asked, .Key { key: key }, { _a, mut v => d.draw(t, mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) } }
+    assert asked.contains(Ask.Short { dir: "/t/night-3", ask: true }) && asked.contains(Ask.Short { dir: "/t/night-3", ask: false })
+    assert asked.contains(Ask.Short { dir: "/t/night-2", ask: false }) && !asked.contains(Ask.Short { dir: "/t/night-2", ask: true })
 }

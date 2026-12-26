@@ -304,3 +304,22 @@ test "words in a small place are whole words: what comes after a dot goes first"
     assert short("reference", 6, 1) == ["refer…"]
     assert short("", 6, 1) == [""]
 }
+
+test "the pedal's strip: both rows where there's room, one while playing, none on the board" {
+    assert strip_for("play", true, false, false, 1200.0, 700.0) == .No
+    assert strip_for("learn", true, true, true, 1200.0, 700.0) == .Row && strip_for("gig", true, false, false, 900.0, 500.0) == .Row
+    assert strip_for("tone", true, false, false, 1200.0, 700.0) == .Both && strip_for("tone", true, false, false, 900.0, 560.0) == .No
+    assert strip_for("film", true, false, false, 900.0, 600.0) == .Both && strip_for("film", true, false, false, 900.0, 500.0) == .No
+    let sizes: [(f64, f64); 4] = [(600.0, 760.0), (900.0, 500.0), (1200.0, 660.0), (2560.0, 1400.0)]
+    for z in sizes { for s in [Strip.Row, Strip.Both] {
+        let u = Tokens.new(z.0, z.1)
+        let r = BoardRoom.strip(u, s, 1.36)
+        let h = s.high(u)
+        assert h <= z.1 * 0.45
+        for sw in (if s == .Row { 1u64 } else { 6u64 })..(if s == .Row { 6u64 } else { 11u64 }) {
+            let c = r.cell(sw)
+            assert c.y >= 0.0 && c.y + c.h <= h && c.h >= u.touch && c.x + c.w <= z.0
+        }
+        for sw in 1..6u64 { assert r.cell(sw).y >= 0.0 && r.cell(sw).y + r.cell(sw).h <= h }
+    } }
+}

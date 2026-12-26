@@ -204,7 +204,7 @@ priv fn hex(s: str, or_: u32) -> drawing.Rgba {
 }
 priv fn spot(k: f64, mid: f64, x: f64, y: f64, a: f64, b: f64) -> drawing.Rect { kit.at(x * k, mid + y * k, a * k, b * k) }
 /// A guitar on its side in its own finish, body left: a double cut with a headstock, or a headless one. In the open group.
-fn guitar_art(t: drawing.Theme, mut v: ui.View<GuitarsMsg>, look: pyjson.Json, w: f64, h: f64) {
+fn guitar_art<Msg>(t: drawing.Theme, mut v: ui.View<Msg>, look: pyjson.Json, w: f64, h: f64) {
     let colors = look.at("colors").items()
     let finish = if colors.len() == 3 { hex(colors[1].as_text(), 0x4a4a55) } else { drawing.rgb(0x4a4a55) }
     let light = if colors.len() == 3 { hex(colors[0].as_text(), 0x7a7a86) } else { drawing.rgb(0x7a7a86) }

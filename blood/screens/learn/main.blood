@@ -2,7 +2,7 @@
 ///
 ///     learn SCREEN SKIN W H OUT.png [TABS] [SCROLL]
 ///
-/// SCREEN is practice, practice-play, practice-first, practice-loop, practice-plan, practice-none, live, live-result, live-deaf,
+/// SCREEN is practice, practice-play, practice-first, practice-loop, practice-plan, practice-none, live, live-wait, live-result, live-deaf,
 /// plan-ready, plan-running, plan-paused, plan-done, day-arming, day-stopping, day-finishing, day-broken or day-recap; SKIN is plain or
 /// forge. TABS and SCROLL as in screens/pages. It fails when `ui`'s layout checks or `kit.cuts` find something.
 namespace screens.learn
@@ -64,6 +64,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
 
 fn named_live(t: drawing.Theme, part: str) -> Live fails { std.Malformed, std.Overflow } {
     let s = made_live(t, if part == "result" { 64 } else { 25 }, part == "result")?
+    if part == "wait" { s.waits(true, true) }
     if part == "deaf" {
         s.problem = learning.live_screen.NEEDS_RIGD
         s.fit(t)

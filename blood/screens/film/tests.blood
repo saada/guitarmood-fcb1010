@@ -344,3 +344,21 @@ test "Cameras and Songs cut nothing" {
         assert faults<Songs, SongsMsg>("songs $name", made_songs(name)) { x, mut v => x.s.draw(x.t, mut v) } == ""
     }
 }
+
+test "from the recap a Short opens Takes' own question once it's read, and still nothing is sent" {
+    let ready = made_short("")
+    let .Some(x) = ready.desk.short.clone() else { assert false; return }
+    let s = made_short("")
+    let _ = s.on(.Do(.CloseShort))
+    let out = s.on(.See { dir: "/t/13", ask: true })
+    assert out.any { d => d is .Desk(.ReadShort { dir }) && dir == "/t/13" } && !s.questioned()
+    let read = s.on(.Do(.ShortRead { view: x.view.clone(), error: "" }))
+    assert s.questioned() && !read.any { d => d is .Desk(.Publish { .. }) } && !read.any { d => d is .Desk(.ReadUpload { .. }) }
+    // told no, it doesn't ask again when the Short is read again
+    let _ = s.on(.CancelPublish)
+    let _ = s.on(.Do(.ShortRead { view: x.view.clone(), error: "" }))
+    assert !s.questioned()
+    let _ = s.on(.See { dir: "/t/13", ask: false })
+    let _ = s.on(.Do(.ShortRead { view: x.view, error: "" }))
+    assert !s.questioned()
+}
