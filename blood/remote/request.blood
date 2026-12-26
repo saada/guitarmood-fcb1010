@@ -9,6 +9,10 @@ pub struct Request {
     pub path: str
     pub query: str
     pub token: str = ""
+    /// The phone's cookie (pairing.blood).
+    pub cookie: str = ""
+    /// The browser looks ahead: nobody has opened the page yet.
+    pub ahead: bool = false
     pub range: Option<str> = .None
     pub length: str = ""
     pub chunked: bool = false
@@ -100,6 +104,8 @@ pub fn parse_head(head: str) -> Request fails { Refused } {
         let value = line[from..line.len()].clone()
         match name {
             "x-token" => { r.token = value }
+            "cookie" => { r.cookie = cookie_named(value, COOKIE) }
+            "sec-purpose" | "purpose" | "x-moz" => { r.ahead = std.text.ascii_lower_str(value).contains("prefetch") }
             "range" => { r.range = .Some(value) }
             "content-length" => { r.length = value }
             "transfer-encoding" => { r.chunked = true }
@@ -117,20 +123,36 @@ pub fn parse_head(head: str) -> Request fails { Refused } {
     r
 }
 
+pub const COOKIE: str = "guitarmood"
+
+priv fn cookie_named(header: str, name: str) -> str {
+    for part in header.split(";") {
+        let c = part.trim()
+        if c.starts_with("$name=") { return c[name.len() + 1..c.len()].clone() }
+    }
+    ""
+}
+
 /// The token a request brings: the address's first `t` that isn't empty, or else its X-Token header.
 pub fn given_token(r: Request) -> str {
+    let t = in_query(r, "t")
+    if t.is_empty() { r.token.clone() } else { t }
+}
+
+/// The address's first `wanted` that isn't empty.
+pub fn in_query(r: Request, wanted: str) -> str {
     for field in r.query.split("&") {
         let eq = std.text.find(field, "=") ?? field.len()
         if eq + 1 >= field.len() { continue }
         let name = ""
         std.enc.push_percent_decode_form_lossy(mut name, field[0..eq])
-        if name == "t" {
+        if name == wanted {
             let value = ""
             std.enc.push_percent_decode_form_lossy(mut value, field[eq + 1..field.len()])
             return value
         }
     }
-    r.token.clone()
+    ""
 }
 
 /// Whether `given` is the token. An empty one never is. Takes as long for a near miss as for a far one.

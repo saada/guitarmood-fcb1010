@@ -7,7 +7,6 @@ pub shareable extern service System {
     fn send_signal(pid: i32, sig: i32) -> i32 fails { std.os.Errno } = "kill";
 }
 
-const GRACE_NS: u64 = 1_500_000_000
 /// What is kept of stderr, from its end.
 const ERR_KEPT: u64 = 4000
 
@@ -21,19 +20,25 @@ struct Program {
     /// Waits for the program to read.
     inbox: std.bytes.Bytes
     closing: bool = false
+    how: How
+    /// The program itself has run: before that it's only the one that launches it.
+    started: bool = false
     /// 0: no limit.
     kill_at: u64 = 0
     /// Lines are taken together at the end, for a short command.
     whole: bool = false
 }
 
-struct Over { id: str, ours: bool, code: i64, out: str, err: str }
+struct Over { id: str, ours: bool, started: bool, code: i64, out: str, err: str }
 
 /// `lives_on`: the guard, which has work to do when this program is gone. Any other dies with it.
-fn start(id: str, ours: bool, argv: Vec<str>, lives_on: bool) -> Program needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
-    let cmd = std.sys.command(if lives_on { argv[0].clone() } else { "setpriv" })
-    cmd.args = if lives_on { argv[1..argv.len()].to_vec() } else { ["--pdeathsig", "TERM", "--"] }
-    if !lives_on { for a in argv { cmd.args.push(a.clone()) } }
+fn start(id: str, ours: bool, argv: Vec<str>, lives_on: bool, how: How) -> Program needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let all: Vec<str> = if how.quiet { ["nice", "-n", "19"] } else { [] }
+    if !lives_on { for a in ["setpriv", "--pdeathsig", if how.stop == .Interrupt { "INT" } else { "TERM" }, "--"] { all.push(a.clone()) } }
+    for a in argv { all.push(a.clone()) }
+    let cmd = std.sys.argv_command(all)
+    cmd.cwd = how.cwd.clone()
+    // a group of its own: when it's killed, what it started goes too
     let options = std.sys.SpawnOptions.piped()
     options.detached = lives_on
     Program {
@@ -43,15 +48,40 @@ fn start(id: str, ours: bool, argv: Vec<str>, lives_on: bool) -> Program needs {
         out: std.bytes.Bytes.new()
         err: std.bytes.Bytes.new()
         inbox: std.bytes.Bytes.new()
+        how: how.clone()
     }
 }
 
 fn Program.ask_to_end(mut p: Program, now: u64) needs { std.sys.Process, System } {
     if p.closing { return }
     p.closing = true
-    p.kill_at = now + GRACE_NS
+    p.kill_at = now + p.how.grace_ms * 1_000_000
     p.child.close_stdin()
-    let _ = send_signal(p.child.pid().to_i32(), 15)
+    let _ = send_signal(p.child.pid().to_i32(), if p.how.stop == .Interrupt { 2 } else { 15 })
+    // one that is paused hears it only when it goes on
+    let _ = send_signal(p.child.pid().to_i32(), SIGCONT)
+}
+
+fn Program.pause(p: Program, on: bool) needs { std.sys.Process, System } {
+    let _ = send_signal(p.child.pid().to_i32(), if on { SIGSTOP } else { SIGCONT })
+}
+
+const LAST_WORDS_NS: u64 = 20_000_000
+const SIGCONT: i32 = 18
+const SIGSTOP: i32 = 19
+
+/// True once, when the program itself runs, or has run. `code`: it has ended.
+fn Program.came_up(mut p: Program, code: Option<i64>) -> bool needs { std.sys.Fs } {
+    if p.started { return false }
+    if code is .Some(c) {
+        let last = last_line(std.text.from_utf8_lossy(p.err.view_of()))
+        p.started = !((c == 126 || c == 127) && last.starts_with("setpriv: "))
+    } else {
+        // /proc names a copy of this program first, then the launcher, until the program itself has taken its place
+        let line = read("/proc/${p.child.pid()}/cmdline").replace("\0", " ")
+        p.started = !line.is_empty() && line != read("/proc/self/cmdline").replace("\0", " ") && !line.starts_with("setpriv --pdeathsig ") && !line.starts_with("nice -n 19 setpriv ")
+    }
+    p.started
 }
 
 /// Whether the signal could be sent.
@@ -70,28 +100,33 @@ fn Program.look(mut p: Program, now: u64) -> (Vec<str>, Option<i64>) needs { std
         p.inbox.consume(n)
     }
     let ended = p.child.try_wait() ?? .None
-    for _ in 0..64u64 {
-        let n = p.child.read_stdout_within(mut p.out, 0) ?? 0
-        if n == 0 { break }
-    }
-    for _ in 0..16u64 {
-        let n = p.child.read_stderr_within(mut p.err, 0) ?? 0
-        if n == 0 { break }
-    }
+    // once it has ended, its last words are waited for: up to 20 ms, when something it started still holds the pipe
+    let wait: u64 = if ended.is_some() { LAST_WORDS_NS } else { 0 }
+    let most: u64 = if ended.is_some() { 65536 } else { 64 }
+    for _ in 0..most { if (p.child.read_stdout_within(mut p.out, wait) ?? 0) == 0 { break } }
+    for _ in 0..most { if (p.child.read_stderr_within(mut p.err, wait) ?? 0) == 0 { break } }
     if p.err.len() > 2 * ERR_KEPT { p.err.consume(p.err.len() - ERR_KEPT) }
-    let lines: Vec<str> = if p.whole { [] } else { take_lines(mut p.out) }
+    let lines: Vec<str> = if p.whole || p.how.raw { [] } else { take_lines(mut p.out) }
     if ended is .Some(e) {
-        if !p.whole && p.out.len() > 0 { lines.push(std.text.from_utf8_lossy(p.out.view_of())) }
+        if !p.whole && !p.how.raw && p.out.len() > 0 { lines.push(std.text.from_utf8_lossy(p.out.view_of())) }
         return (lines, .Some(if e is .Code { code } { code.to_i64() } else { -1 }))
     }
     (lines, .None)
 }
 
+/// The bytes that came, when it's kept `raw`.
+fn Program.take_bytes(mut p: Program) -> Vec<u8> {
+    if !p.how.raw || p.out.len() == 0 { return [] }
+    let got = p.out.view_of().to_vec()
+    p.out.consume(got.len())
+    got
+}
+
 /// It has ended, or it's killed now.
 fn Program.finish(move p: Program, code: i64) -> Over needs { std.sys.Process } {
-    let Program { id, ours, child, out, err, .. } = p
+    let Program { id, ours, started, child, out, err, .. } = p
     child.abort()
-    Over { id, ours, code, out: std.text.from_utf8_lossy(out.view_of()), err: std.text.from_utf8_lossy(err.view_of()) }
+    Over { id, ours, started, code, out: std.text.from_utf8_lossy(out.view_of()), err: std.text.from_utf8_lossy(err.view_of()) }
 }
 
 /// Takes the whole lines out of `held`.

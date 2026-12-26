@@ -41,7 +41,7 @@ tone3000.py|presets/build.blood presets/sheet.blood presets/t3kb.blood presets/t
 weak_spots.py|learning/weak_spots.blood|golden/learning/make.py||
 whammy.py|router/whammy.blood pedal/whammy.blood|pedal/golden/make.py|blood_router.py:class BloodRouter|
 youtube.py|filming/youtube.blood|golden/filming/youtube_fake.py||the requests themselves, and the sign-in
-guitarmood/src/guitarmood/app.py|app/main.blood app/work.blood app/screen.blood app/shot.blood shell/nav.blood shell/rig.blood|golden/shell/make_nav.py||opening the window; most screens; the rig's side of the shell
+guitarmood/src/guitarmood/app.py|app/main.blood app/work.blood app/screen.blood app/shot.blood shell/nav.blood shell/rig.blood shell/listen.blood shell/vibes.blood runner/service.blood|golden/shell/make_nav.py||opening the window; most screens; the rig's side of the shell
 guitarmood/src/guitarmood/board.py|applogic/state.blood applogic/snapshot.blood rigapp/board.blood rigapp/peek.blood|golden/rigapp/make.py||
 guitarmood/src/guitarmood/calibrate.py|rigapp/calibrate.blood rigapp/match.blood|golden/rigapp/make.py||the recorder
 guitarmood/src/guitarmood/cameras_bridge.py|filming/cameras.blood|golden/filming/make.py||its drawing, and doing what it asks
@@ -69,7 +69,7 @@ guitarmood/src/guitarmood/onboarding.py|applogic/onboarding.blood|golden/applogi
 guitarmood/src/guitarmood/onboarding_bridge.py|window/onboarding.blood|golden/window/make_onboarding.py||
 guitarmood/src/guitarmood/pipeline_bridge.py|filming/songboard.blood|golden/filming/make.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/progress_bridge.py|learning/progress_screen.blood|golden/learning/make_screens.py||its drawing, and doing what it asks
-guitarmood/src/guitarmood/remote.py|remote/request.blood remote/app/main.blood|remote/side/compare.py||the endpoints and the phone's copies of Takes, which use GuitarMood's objects
+guitarmood/src/guitarmood/remote.py|remote/request.blood remote/pairing.blood remote/app/main.blood|remote/side/compare.py||the endpoints and the phone's copies of Takes, which use GuitarMood's objects
 guitarmood/src/guitarmood/retune.py|applogic/retune.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/session.py|applogic/session.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/session_bridge.py|learning/session_screen.blood|golden/learning/make_bridges.py||its drawing, and doing what it asks
