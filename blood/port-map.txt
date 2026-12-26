@@ -9,7 +9,7 @@ fcb_router.py|router/translator.blood router/volume.blood router/alsa/client.blo
 blood_router.py||||goes when GuitarMood is Blood
 filming.py|filming/session.blood filming/preflight.blood|golden/filming/make.py||running ffmpeg, the cameras and the player
 fx.py|presets/fx.blood router/fx.blood|golden/presets/make.py||
-guitar_match.py|rigapp/match.blood rigapp/spectrum.blood|golden/rigapp/make_match.py||reading WAV files and its command line
+guitar_match.py|rigapp/match.blood rigapp/spectrum.blood presets/bench/match.blood presets/bench/main.blood|golden/rigapp/make_match.py||reading WAV files and its command line
 guitars.py|pedal/guitar.blood pedal/store.blood|pedal/golden/make_files.py||
 history.py|pedal/undo.blood pedal/store.blood window/history.blood|pedal/golden/make_files.py||
 knobs.py|presets/knobs.blood presets/cli/knobs.blood|golden/presets/cli.py||
@@ -32,12 +32,12 @@ rig.py|pedal/board.blood pedal/tables.blood pedal/titles.blood pedal/cli.blood a
 rig_ears.py|learning/ears.blood|golden/learning/make_screens.py||the socket
 rig_host.py|pedal/host.blood|pedal/golden/make.py||
 rig-host/export.py|pedal/export.blood app/session.blood|golden/app/end_to_end.py||
-rigsim.py||||all of it
-rigsim_validate.py||||all of it
+rigsim.py|presets/sim/main.blood presets/sim/render.blood presets/sim/choose.blood presets/sim/riff.blood presets/bench/loud.blood|golden/presets/sim.py||a host that runs TONE3000
+rigsim_validate.py||||all of it, until there is a host that runs TONE3000
 studio.py|filming/studio.blood filming/files.blood filming/songs.blood listen/jobs.blood listen/separate.blood listen/studio/main.blood listen/waveform.blood|golden/listen/check_studio.py||Demucs stays an outside program
 studio_analysis.py|listen/song.blood listen/beat.blood listen/spectral.blood listen/cqt.blood listen/cli/main.blood|golden/listen/check_listen.py||
 tabs.py|tabs/model.blood tabs/align.blood tabs/gp5.blood tabs/gpif.blood tabs/musicxml.blood tabs/song.blood tabs/cli/main.blood|golden/tabs/make.py||
-tone3000.py|presets/build.blood presets/sheet.blood presets/t3kb.blood presets/tails.blood presets/tune.blood presets/cli/main.blood|golden/presets/real.py||configure
+tone3000.py|presets/build.blood presets/sheet.blood presets/t3kb.blood presets/tails.blood presets/tune.blood presets/cli/main.blood presets/cli/configure.blood|golden/presets/real.py||
 weak_spots.py|learning/weak_spots.blood|golden/learning/make.py||
 whammy.py|router/whammy.blood pedal/whammy.blood|pedal/golden/make.py|blood_router.py:class BloodRouter|
 youtube.py|filming/youtube.blood|golden/filming/youtube_fake.py||the requests themselves, and the sign-in

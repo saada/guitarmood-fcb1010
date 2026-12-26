@@ -231,8 +231,8 @@ the retired `biasfx2.py` aren't listed.
 | `rig_ears.py` | 132 | partly proven | learning/ears.blood | the socket |
 | `rig_host.py` | 130 | proven | pedal/host.blood |  |
 | `rig-host/export.py` | 174 | proven | pedal/export.blood, app/session.blood |  |
-| `rigsim.py` | 723 | not started |  | all of it |
-| `rigsim_validate.py` | 146 | not started |  | all of it |
+| `rigsim.py` | 723 | partly proven | presets/sim/main.blood, presets/sim/render.blood, presets/sim/choose.blood, presets/sim/riff.blood, presets/bench/loud.blood | a host that runs TONE3000 |
+| `rigsim_validate.py` | 146 | not started |  | all of it, until there is a host that runs TONE3000 |
 | `studio.py` | 752 | partly proven | filming/studio.blood, filming/files.blood, filming/songs.blood, listen/jobs.blood, listen/separate.blood, listen/studio/main.blood | the waveform; Demucs stays an outside program |
 | `studio_analysis.py` | 382 | proven | listen/song.blood, listen/beat.blood, listen/spectral.blood, listen/cqt.blood, listen/cli/main.blood |  |
 | `tabs.py` | 1891 | proven | tabs/model.blood, tabs/align.blood, tabs/gp5.blood, tabs/gpif.blood, tabs/musicxml.blood, tabs/song.blood, tabs/cli/main.blood |  |
@@ -329,6 +329,11 @@ Whammy and the pedal's addresses are the router's now, and `presets` owns TONE30
 - FFTs: `rigfx/fft` (f32), `dsp/math`, `tabs/fft`.
 - The board in `presets/tails` (`layout_board`) repeats part of `pedal/tables`.
 - `pedal.cli layout REPO FACTS` is the stand-in; `guitarmood rig layout` makes the same from rigs/.
+
+### Waiting: TONE3000 inside rigsim
+
+- `rigsim_validate.py` stays unported for now: it compares real renders with the live bench, and Blood can't run TONE3000 offline yet.
+- The small route is a command around the CLAP host that plays a state file. It waits until `rigd run` works in Blood. rigsim's port already calls such a program (`presets/sim/render.blood`).
 
 ## The order
 

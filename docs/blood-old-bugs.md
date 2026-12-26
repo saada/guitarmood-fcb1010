@@ -138,3 +138,19 @@ The port copies the old behavior unless a line here says otherwise. The old code
 | `tone_bridge.py`, A whose rebuild or MIDI send fails | The screen goes back to B while the live file can be A's until the next word, B or start | B's files back at once | Fixed in Blood |
 | `tone_bridge.py` `write` | A cell someone else changes between the plan and the write is overwritten, and undo brings back the value before theirs | Their value stays, and the tap says so | Fixed in Blood. An edit of any other cell is kept by both |
 | `calibrate.py` `_listen` | A take whose last read is 1 to 3 bytes is lost (`ValueError: zero-size array`) | The take without them | Fixed in Blood (`rigapp/record.blood`) |
+
+## `rigsim.py`
+
+- **Every render has the gate at -60 dB, whatever tone.csv's `gate_db` says.** `state_for` loads the preset, then writes
+  `GLOBAL_PARAMS` over it, and that holds `gateThreshold`. The result's name in the cache does include `gate_db`, so a changed
+  value renders again and sounds the same. `gate_hold`, `gate_release` and `gate_range` aren't touched and render as set. The port
+  (`presets/sim`) matches it.
+  - **Presets with another value: none.** Only the `*` row sets `gate_db`, to -60. Master of Puppets has its own hold and
+    release (10 and 15 ms), which rigsim does render.
+  - **It never was another value.** All 40 commits of `rigs/tone.csv`, on every branch, have -60 there and nowhere else. No
+    `rigs/*.json` in git ever set `gateThreshold`. The builder's own number has been -60 since before rigsim's first commit; the
+    -35 dB of the first days is older than rigsim.
+  - **So no committed level or tone was measured with a wrong gate threshold.** That covers every notebook entry that levels or
+    voices with rigsim. The one thing git can't show is a what-if sheet (`--sheet`) that tried another `gate_db` and wasn't
+    committed. The notebook names none: D52's gate work was on the guitar gate before TONE3000, which rigsim doesn't render.
+  - It matters from the first preset that gets its own `gate_db`: rigsim would say "no change".
