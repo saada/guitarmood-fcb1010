@@ -458,7 +458,7 @@ cd blood && $BLOOD build dsp --release --emit cdylib -o /tmp/libdsp.so
 [`blood/rigd/`](../blood/rigd/main.blood) will replace the Rust rigd, with the same commands. So far it has `rigd run CONFIG`
 (D135), `rigd ears stdin SOCKET` and `rigd metronome OUT_L OUT_R` (D133). The other commands print the usage and end with 2.
 It's off. `uv run qtractor_rig.py host blood` makes `up` and GuitarMood start it, `host rigd` goes back (rig-host/README.md). It hasn't
-played on a sound card yet.
+played on a sound card yet. Its timing is measured without one, at the rig's 512 frames (D135).
 
 An audio thread can't be handed Blood values, because only flat records cross to C. There are two ways round it:
 

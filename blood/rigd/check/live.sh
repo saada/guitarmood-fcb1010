@@ -34,6 +34,7 @@ if [ -n "${PROFILE-}" ]; then # after a warm-up: every client's times in PROFILE
     timeout "${PROFILE_LIMIT:-60}" pw-profiler -J -n "$PROFILE" >"$out/profile" 2>"$out/profiler" || true
     cat /proc/$rig/stat >"$out/stat-to"; date +%s.%N >>"$out/span"
 fi
+[ -z "${INSTR-}" ] || { sleep "${WARM:-5}"; /t/instr $rig "$INSTR" >"$out/instr" || true; } # what it does in that many seconds, in instructions (instr.c)
 until grep -q done "$out/guitar"; do kill -0 $hands; sleep 0.05; done
 date +%T.%N >>"$out/when"; sleep 0.5
 cp "$out/rigd/state.json" "$out/state.json" || true

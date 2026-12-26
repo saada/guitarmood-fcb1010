@@ -43,6 +43,8 @@ pub struct Plugin {
     inputs: Vec<u32> = []
     outputs: Vec<u32> = []
     active: bool = false
+    /// Its two pitch parameters, looked for once: 0 not yet, 1 there, 2 it has none; then their ids.
+    pitch: u64
     /// What has to be freed with it.
     owned: Vec<u64>
 }
@@ -121,7 +123,9 @@ pub fn Plugin.load(path: str, name: str, verbose: bool) -> Plugin needs { std.Un
         Call.p(get64(plugin + F_DESTROY), plugin)
         fail NoPlugin { why: "plugin init failed" }
     }
-    let p = Plugin { plugin, entry, lib, host: h, shared: get64(h + 16), owned }
+    let pitch = C.calloc(3, 4)
+    owned.push(pitch)
+    let p = Plugin { plugin, entry, lib, host: h, shared: get64(h + 16), pitch, owned }
     p.inputs = p.port_channels(true)
     p.outputs = p.port_channels(false)
     p
@@ -175,6 +179,19 @@ pub fn Plugin.param_value(p: Plugin, id: u32) -> Option<f64> needs { std.Unsafe,
 }
 
 priv fn Plugin.pitch_ids(p: Plugin) -> Option<PitchIds> needs { std.Unsafe, C, Call } {
+    if get32(p.pitch) == 0 {
+        put32(p.pitch, 2)
+        if p.find_pitch() is .Some(ids) {
+            put32(p.pitch + 4, ids.on)
+            put32(p.pitch + 8, ids.st)
+            put32(p.pitch, 1)
+        }
+    }
+    if get32(p.pitch) == 1 { .Some(PitchIds { on: get32(p.pitch + 4), st: get32(p.pitch + 8) }) } else { .None }
+}
+
+/// Every parameter's name read: too much for every 10 ms.
+priv fn Plugin.find_pitch(p: Plugin) -> Option<PitchIds> needs { std.Unsafe, C, Call } {
     let on: Option<u32> = .None
     let st: Option<u32> = .None
     for q in p.params() {
@@ -435,13 +452,13 @@ pub fn Processor.midi(mut a: Processor, time: u32, bytes: [u8]) needs { std.Unsa
 
 /// One block: the pair goes to the main input's first two channels (any more get the left), and the main output's first
 /// two come back.
-pub fn Processor.process(mut a: Processor, in_l: [f32], in_r: [f32], mut out_l: [f32], mut out_r: [f32]) needs { std.Unsafe, Call } {
+pub fn Processor.process(mut a: Processor, in_l: [f32], in_r: [f32], mut out_l: [f32], mut out_r: [f32]) needs { std.Unsafe, C, Call } {
     let n = in_l.len()
     if !a.started { a.started = Call.p_b(get64(a.plugin + F_START), a.plugin) }
     for i in 0..a.n_in {
         for c in 0..a.channels[i].len() {
             let at = a.channels[i][c]
-            if i > 0 { for k in 0..n { putf(at + 4 * k, 0.0) } }
+            if i > 0 { let _ = C.memset(at, 0, n * 4) }
             else if c == 1 { put_samples(at, in_r, n) }
             else { put_samples(at, in_l, n) }
         }
