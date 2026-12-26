@@ -1,0 +1,68 @@
+/// rigd, the rig's audio host (rig-host/src/main.rs), in Blood. Here so far: `rigd ears stdin SOCKET` and `rigd metronome OUT_L OUT_R`.
+namespace rigd
+
+/// Why rigd ends with 1.
+struct Stopped { why: str }
+
+const USAGE: str = "usage: rigd run CONFIG [-v] [--silent] | rigd render CONFIG INSTANCE DI.wav OUT.wav [MIDI...] | rigd params CONFIG INSTANCE | rigd fx params|check|midi|bench|render ... | rigd ears onsets DI.wav [SPEED] [BLOCK] | rigd ears tuner DI.wav | rigd ears stdin SOCKET | rigd metronome OUT_L OUT_R"
+
+/// A ring of `bytes` bytes, kept in memory. -> its address.
+priv fn ring(bytes: u64) -> u64 needs { audio.Rings } fails { Stopped } {
+    let .Some(r) = audio.Rings.create(bytes) else { fail Stopped { why: "no memory for a ring" } }
+    let _ = audio.Rings.mlock(r)
+    r.raw()
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.Unsafe } { provide { audio.Rings, audio.Jack, Live, Sys, Dsp, Seq, End, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks,
+        host.plugin.C, host.plugin.At, host.plugin.Call, host.plugin.Lilv, host.plugin.Run, host.plugin.AtLv2, host.plugin.Down, host.plugin.Fx, host.plugin.Pow } { command_line() } }
+}
+
+priv fn command_line() -> u8 needs { audio.Rings, audio.Jack, Live, Sys, Dsp, Seq, End, Plugins, std.Unsafe, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks, std.sys.Host } {
+    let args: Vec<str> = []
+    let verbose = false
+    let silent = false
+    for a in std.os.args() {
+        if a == "-v" { verbose = true } else if a == "--silent" { silent = true } else { args.push(a.clone()) }
+    }
+    try {
+        if args.len() == 2 && args[0] == "run" {
+            run(args[1], verbose, silent)?
+            return 0
+        }
+        if args.len() == 3 && args[0] == "ears" && args[1] == "stdin" { ears_stdin(args[2])? } else if args.len() == 3 && args[0] == "metronome" { metronome(args[1], args[2])? } else {
+            std.sys.Stdio.eprintln(USAGE)
+            return 2
+        }
+        0
+    } catch {
+        host.Unusable { why } => {
+            std.sys.Stdio.eprintln("Error: $why")
+            1
+        },
+        host.plugin.NoPlugin { why } => {
+            std.sys.Stdio.eprintln("Error: $why")
+            1
+        },
+        std.os.Errno { code } => {
+            std.sys.Stdio.eprintln("Error: starting the Rust rigd: $code")
+            1
+        },
+        Stopped { why } => {
+            std.sys.Stdio.eprintln("Error: $why")
+            1
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("Error: stream did not contain valid UTF-8")
+            1
+        },
+        std.io.TooLong { .. } => {
+            std.sys.Stdio.eprintln("Error: a line too long")
+            1
+        },
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("Error: $path: $kind")
+            1
+        },
+    }
+}

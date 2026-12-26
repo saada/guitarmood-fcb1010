@@ -1,0 +1,39 @@
+/// rigd's audio clients (rig-host/src/main.rs `client`, `link`). What an audio callback owns is one flat record in
+/// memory of its own, because nothing else of Blood's can be reached from C: ports, rings and buffers in it are addresses.
+namespace rigd
+
+extern service Live {
+    fn own_name(c: std.ffi.MutPtr<audio.Client>) -> std.ffi.CStr = "jack_get_client_name"
+    fn on_click(c: std.ffi.MutPtr<audio.Client>, f: std.ffi.CFn<fn(u32, mut Metronome) -> i32>, m: std.ffi.MutPtr<Metronome>) -> i32 = "jack_set_process_callback"
+    fn on_thread(c: std.ffi.MutPtr<audio.Client>, f: std.ffi.CFn<fn(std.ffi.MutPtr<Seat>) -> ()>, s: std.ffi.MutPtr<Seat>) -> i32 = "jack_set_process_thread"
+    @c_symbol("rigd_play")
+    fn play() -> std.ffi.CFn<fn(std.ffi.MutPtr<Seat>) -> ()>
+    @c_symbol("rigd_click")
+    fn click() -> std.ffi.CFn<fn(u32, mut Metronome) -> i32>
+}
+
+priv fn client(name: std.ffi.CStr) -> std.ffi.MutPtr<audio.Client> needs { audio.Jack } fails { Stopped } {
+    let .Some(c) = audio.Jack.open(name, audio.NO_START_SERVER, .None) else { fail Stopped { why: "no audio server (PipeWire's JACK)" } }
+    let rate = audio.Jack.rate(c)
+    if rate != 48000 { fail Stopped { why: "the graph runs at $rate Hz; the rig's tails are 48 kHz" } }
+    c
+}
+
+priv fn port(c: std.ffi.MutPtr<audio.Client>, name: std.ffi.CStr, way: u64) -> u64 needs { audio.Jack } fails { Stopped } {
+    let .Some(p) = audio.Jack.port(c, name, c"32 bit float mono audio", way, 0) else { fail Stopped { why: "registering a port" } }
+    p.raw()
+}
+
+/// -> 0, or why not. 17 (EEXIST) is a link that's there already.
+priv fn try_link(c: std.ffi.MutPtr<audio.Client>, from: str, to: str) -> i32 needs { audio.Jack } {
+    provide { std.mem.Arena } {
+        let a = (try std.ffi.CStr.from_str(from)).ok()
+        let b = (try std.ffi.CStr.from_str(to)).ok()
+        if a is .Some(f) { if b is .Some(t) { audio.Jack.link(c, f, t) } else { -1 } } else { -1 }
+    }
+}
+
+priv fn link(c: std.ffi.MutPtr<audio.Client>, from: str, to: str) needs { audio.Jack, std.sys.Stdio } {
+    let code = try_link(c, from, to)
+    if code != 0 { std.sys.Stdio.eprintln("rigd: can't link $from -> $to: error (code=$code) connecting port $from to port $to, perhaps the source or destination port is not part of an active client") }
+}

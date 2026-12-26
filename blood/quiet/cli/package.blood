@@ -1,0 +1,5 @@
+Package {
+    name: "quiet.cli"
+    entry: "quiet.cli.main"
+    deps: [Dep { name: "quiet" }]
+}

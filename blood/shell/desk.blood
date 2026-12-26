@@ -1,0 +1,170 @@
+/// The board's own rules around `applogic.rig`: a bank looked at but not played, what is pressed again after a restart,
+/// when TUNING may go to the rig, and how often the board is drawn (`app.py`'s Bridge, experiments D47, D98, D100).
+namespace shell.desk
+
+/// A press lands with all its messages before the board is drawn, and a pedal's stream draws it 30 times a second at most.
+const LAND_MS: u64 = 2
+const FLUSH_MS: u64 = 33
+/// After a restart the rig settles before its first press.
+const SETTLE_MS: u64 = 1500
+
+@derive(std.Eq, std.Show, Copy)
+pub struct Place { pub bank: u64, pub sw: u64 }
+
+/// "bank,switch", as a restart leaves it for the next start.
+pub fn Place.parse(s: str) -> Option<Place> {
+    let at = std.text.find(s, ",") ?? s.len()
+    if at == s.len() { return .None }
+    let bank = try { std.text.parse_u64(s[0..at].clone())? } catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    let sw = try { std.text.parse_u64(s[at + 1..s.len()].clone())? } catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    .Some(Place { bank, sw })
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Shift { Live, Applying, Error }
+
+pub struct Desk {
+    pub banks: Vec<u64>
+    /// The pedal's bank, from `applogic.rig`.
+    pub bank: u64 = 0
+    pub peek: Option<u64> = .None
+    pub press: str = ""
+    pub back: Option<Place> = .None
+    pub pitch: i64 = 0
+    pub shift: Shift = .Live
+    pub lowest: i64
+    pub highest: i64
+    pub closing: bool = false
+    pub drawn_at: u64 = 0
+    /// The whole board changed, or only a pedal's readout.
+    pub board: bool = false
+    pub pedals: bool = false
+    pub waits: bool = false
+}
+
+@derive(std.Eq, std.Show)
+pub enum Msg {
+    /// Something the board shows changed.
+    Changed { pedal_only: bool, now: u64 }
+    DrawNow { now: u64 }
+    /// A click or a key: in the bank on screen, which may only be looked at.
+    Press { sw: u64, now: u64 }
+    /// Search, the phone, or coming back after a restart.
+    PressAt { place: Place, now: u64 }
+    Look { bank: u64 }
+    /// The pedal: `bank` is where it is now.
+    PedalPressed { bank: u64, now: u64 }
+    Engine { state: str }
+    /// `at` is what plays now.
+    SetTuning { st: i64, at: Option<Place> }
+    /// rigd moved its shifter: nothing restarted.
+    RetunedLive { st: i64 }
+    TuningFailed
+    /// A fresh session: a fresh board, then back to where we were.
+    Restarted { now: u64 }
+    Closing
+}
+
+@derive(std.Eq, std.Show)
+pub enum Do {
+    /// Starts the one timer that ends in `DrawNow`.
+    DrawIn { ms: u64 }
+    /// `applogic.rig`'s snapshot, or `peek`'s bank over it.
+    DrawBoard { peek: Option<u64> }
+    DrawPedals
+    /// The board's messages for that switch go to the rig. `play`: a sound was picked, so the screen shows PLAY.
+    Send { place: Place, play: bool }
+    PressLater { place: Place, ms: u64 }
+    Retune { st: i64 }
+    NewBoard
+}
+
+priv fn Desk.touch(mut d: Desk, now: u64) -> Vec<Do> {
+    if d.waits { return [] }
+    d.waits = true
+    let since = now - d.drawn_at
+    [.DrawIn { ms: if since + LAND_MS >= FLUSH_MS { LAND_MS } else { FLUSH_MS - since } }]
+}
+
+priv fn Desk.draw(mut d: Desk, now: u64) -> Vec<Do> {
+    d.waits = false
+    d.drawn_at = now
+    let board = d.board
+    let pedals = d.pedals
+    d.board = false
+    d.pedals = false
+    if board { [.DrawBoard { peek: d.peek }] } else if pedals { [.DrawPedals] } else { [] }
+}
+
+priv fn Desk.play(mut d: Desk, place: Place, now: u64) -> Vec<Do> {
+    if d.closing || !d.banks.contains(place.bank) { return [] }
+    d.peek = .None
+    d.board = true
+    let out: Vec<Do> = [.Send { place, play: place.sw <= 5 }]
+    for x in d.draw(now) { out.push(x.clone()) }
+    out
+}
+
+pub fn on(mut d: Desk, m: Msg) -> Vec<Do> {
+    match m {
+        .Changed { pedal_only, now } => {
+            if pedal_only { d.pedals = true } else { d.board = true }
+            d.touch(now)
+        }
+        .DrawNow { now } => d.draw(now),
+        .Press { sw, now } => {
+            let bank = d.peek ?? d.bank
+            d.play(Place { bank, sw }, now)
+        }
+        .PressAt { place, now } => d.play(place, now),
+        .Look { bank } => {
+            if d.closing || !d.banks.contains(bank) { return [] }
+            d.peek = if bank == d.bank { .None } else { .Some(bank) }
+            [.DrawBoard { peek: d.peek }]
+        }
+        .PedalPressed { bank, now } => {
+            d.bank = bank
+            d.peek = .None
+            d.board = true
+            d.touch(now)
+        }
+        .Engine { state } => {
+            if d.press.is_empty() || !(state == "live" || state == "demo") { return [] }
+            let place = Place.parse(d.press)
+            d.press = ""
+            if place is .Some(p) { [.PressLater { place: p, ms: SETTLE_MS }] } else { [] }
+        }
+        .SetTuning { st, at } => {
+            if d.closing || d.shift == .Applying || st < d.lowest || st > d.highest || (st == d.pitch && d.shift == .Live) { return [] }
+            d.back = at
+            d.pitch = st
+            d.shift = .Applying
+            [.Retune { st }]
+        }
+        .RetunedLive { st } => {
+            d.pitch = st
+            d.shift = .Live
+            d.back = .None
+            []
+        }
+        .TuningFailed => {
+            d.shift = .Error
+            []
+        }
+        .Restarted { now } => {
+            d.board = true
+            d.peek = .None
+            let back = d.back
+            d.back = .None
+            let out: Vec<Do> = [.NewBoard]
+            if d.shift == .Applying { d.shift = .Live }
+            let next = if back is .Some(p) { d.play(p, now) } else { d.touch(now) }
+            for x in next { out.push(x.clone()) }
+            out
+        }
+        .Closing => {
+            d.closing = true
+            []
+        }
+    }
+}

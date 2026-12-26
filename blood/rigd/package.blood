@@ -1,0 +1,16 @@
+Package {
+    name: "rigd"
+    entry: "rigd.main"
+    deps: [
+        Dep { name: "audio", allow_ffi: true }
+        Dep { name: "dsp", allow_ffi: true }
+        Dep { name: "rigfx", allow_ffi: true }
+        Dep { name: "host", caps: [.Fs] }
+        Dep { name: "host.plugin", allow_ffi: true, caps: [.Env, .Fs, .Stdio] }
+    ]
+    ffi: Ffi {
+        symbols: ["@indirect", "jack_*", "dsp_*", "rigd_*", "snd_seq_*", "snd_midi_event_*", "calloc", "free", "poll", "recv", "send", "close", "accept",
+            "sched_setscheduler", "clock_gettime", "memcpy", "prctl", "abort", "execv"]
+        linux: Link { libs: ["jack", "asound"] }
+    }
+}

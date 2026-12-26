@@ -10,6 +10,10 @@ pub enum Work {
     /// The old file stands until the new one is whole on the disk.
     Write { id: u64, path: str, text: str }
     Remove { id: u64, path: str }
+    /// The history's newest edits (history.blood). -> Edits
+    Edits { id: u64, folder: str }
+    /// Undoes one of them, or redoes it when it's an undo. -> Saved
+    Undo { id: u64, folder: str, entry: str }
     /// Each line it prints comes back as `Line`, then `Ended`. A `limit_ms` of 0 is no limit.
     Run { id: u64, program: str, args: Vec<str>, folder: str, limit_ms: u64 }
     /// Sends a text to a local socket and reads until the other side closes.
@@ -27,6 +31,7 @@ pub enum Answer {
     Start
     Text { id: u64, text: str, error: str }
     Saved { id: u64, error: str }
+    Edits { id: u64, edits: Vec<Edit> }
     Line { id: u64, text: str }
     /// `code` is -1 when it was killed or never started. `err` is what it said on stderr.
     Ended { id: u64, code: i64, err: str, error: str }
@@ -124,7 +129,7 @@ priv fn ask_socket(id: u64, socket: str, text: str, limit_ms: u64, stop: std.syn
     .Text { id, text: std.text.from_utf8_lossy(got.view_of()), error: "" }
 }
 
-priv fn do_file(w: Work) -> Option<Answer> needs { std.sys.Fs } {
+priv fn do_file(w: Work) -> Option<Answer> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     match w {
         .Read { id, path } => .Some(try { Answer.Text { id, text: std.sys.Fs.read_text(path)?, error: "" } } catch {
             std.sys.IoError { path: at, kind } => .Text { id, text: "", error: "$at: $kind" },
@@ -138,6 +143,8 @@ priv fn do_file(w: Work) -> Option<Answer> needs { std.sys.Fs } {
             std.sys.Fs.remove(path)?
             Answer.Saved { id, error: "" }
         } catch { std.sys.IoError { path: at, kind } => .Saved { id, error: "$at: $kind" } }),
+        .Edits { id, folder } => .Some(.Edits { id, edits: read_edits(folder) }),
+        .Undo { id, folder, entry } => .Some(.Saved { id, error: undo_edit(folder, entry) }),
         _ => .None,
     }
 }
@@ -157,7 +164,7 @@ priv fn do_beside(w: Work, answers: std.sync.Channel<Answer>, stop: std.sync.Wai
     }
 }
 
-priv fn files(jobs: std.sync.Channel<Work>, answers: std.sync.Channel<Answer>) needs { std.sys.Fs } {
+priv fn files(jobs: std.sync.Channel<Work>, answers: std.sync.Channel<Answer>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     loop {
         let w = jobs.recv() catch { std.sync.ChannelClosed {} => return }
         if do_file(w) is .Some(a) { let _ = answers.send(a.clone()) }
@@ -174,8 +181,10 @@ priv fn beside(jobs: std.sync.Channel<Work>, answers: std.sync.Channel<Answer>, 
 }
 
 /// Runs a screen until it asks to quit: `on` first gets `Start`, then every answer. -> the code it quit with.
+/// Inlined so that `on` may draw: only then does the compiler see that it never runs on another thread.
+@inline
 pub fn run<S>(mut state: S, on: (mut S, move Answer) -> Vec<Work>) -> u8
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.tasks.Tasks } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.tasks.Tasks } {
     let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
     defer answers.release()
     let to_files: std.sync.Channel<Work> = std.sync.Channel.unbounded()
@@ -210,7 +219,7 @@ pub fn run<S>(mut state: S, on: (mut S, move Answer) -> Vec<Work>) -> u8
         loop {
             for w in on(mut state, move next) {
                 match w {
-                    .Read { .. } | .Write { .. } | .Remove { .. } => { let _ = to_files.send(w.clone()) }
+                    .Read { .. } | .Write { .. } | .Remove { .. } | .Edits { .. } | .Undo { .. } => { let _ = to_files.send(w.clone()) }
                     .Run { .. } | .Ask { .. } => { let _ = to_lanes.send(w.clone()) }
                     .After { id, ms } => timers.push(Timer { id, at: std.sys.Clock.now() + ms * 1_000_000 }),
                     .Forget { id } => timers.retain { t => t.id != id },

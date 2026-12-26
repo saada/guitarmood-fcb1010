@@ -261,6 +261,9 @@ priv fn named(col: str) -> Named {
     Named { name: name.clone(), short: short.clone(), unit: unit.clone() }
 }
 
+pub fn col_name(col: str) -> str { named(col).name }
+pub fn col_short(col: str) -> str { named(col).short }
+
 priv fn g(x: f64) -> str { applogic.num.general(x) }
 priv fn signed(x: f64) -> str { if std.f64.copysign(1.0, x) < 0.0 { g(x) } else { "+${g(x)}" } }
 

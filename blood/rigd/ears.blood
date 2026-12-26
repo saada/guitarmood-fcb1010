@@ -1,0 +1,259 @@
+/// rigd's ears (rig-host/src/ears.rs, experiments D112): GuitarMood's live judge and tuner hear the guitar from the samples
+/// rigd-front already has. The tap puts each cycle into a ring while anyone listens; one idle-class thread runs a detector
+/// or a tuner per listener and answers in JSON lines on `ears.sock`. What they say and understand is host's `Listener`.
+namespace rigd
+
+/// The ring holds two seconds while the ears catch up.
+priv const HELD: u64 = 96000
+priv const STAMPS: u64 = 4096
+priv const LONGEST: u64 = 8192
+priv const LISTEN: u64 = 1
+priv const DEAF: u64 = 2
+
+/// The audio thread's end, for the block's callback: addresses and counters only.
+@repr(C) @derive(Copy)
+pub struct Tap {
+    samples: u64
+    /// Four words a cycle: where its last sample is in the stream, its length, when it came (ns), and all that was dropped.
+    stamps: u64
+    orders: u64
+    on: u64
+    next: u64
+    dropped: u64
+}
+
+/// blood/dsp's own entries. The states are its records, in zeroed memory.
+shareable extern service Dsp {
+    fn memory(count: u64, bytes: u64) -> u64 = "calloc"
+    fn forget(at: u64) = "free"
+    fn tuner_size() -> u64 = "dsp_tuner_size"
+    fn tuner_init(at: u64, sr: f64) -> u32 = "dsp_tuner_init"
+    fn tuner_feed(at: u64, @ptr x: [f32], n: u64, @ptr mut out: [f64], room: u64) -> u64 = "dsp_tuner_feed"
+    fn detect_size() -> u64 = "dsp_detect_size"
+    fn detect_init(at: u64, sr: f64, speed: f64) -> u32 = "dsp_detect_init"
+    fn detect_speed(at: u64, speed: f64) -> u32 = "dsp_detect_speed"
+    fn detect_feed(at: u64, start: i64, @ptr x: [f32], n: u64, @ptr mut out: [Heard], room: u64) -> u64 = "dsp_detect_feed"
+}
+
+/// blood/dsp's `Onset`.
+@repr(C) @derive(Copy)
+struct Heard { i: i64, read: u64, midi: f64, db: f64, env: f64 }
+
+/// One cycle of the guitar. For the audio thread: no memory, no locks, no waiting.
+priv fn tap_write(mut t: Tap, x: [f32]) needs { audio.Rings, Sys, std.Unsafe } {
+    let n = x.len()
+    t.next += n
+    while audio.hear(audio.ring_at(t.orders)) is .Some(o) { t.on = o }
+    if t.on != LISTEN { return }
+    let samples = audio.ring_at(t.samples)
+    let stamps = audio.ring_at(t.stamps)
+    if audio.Rings.space(samples) < n * 4 || audio.Rings.space(stamps) < 32 {
+        t.dropped += n
+        return
+    }
+    let now = ns(MONOTONIC)
+    let _ = audio.Rings.put_samples(samples, x, n * 4)
+    let words: [u64; 4] = [t.next, n, now, t.dropped]
+    let _ = audio.Rings.put_words(stamps, words, 32)
+}
+
+/// One who listens. `state` is the detector's or the tuner's address.
+struct Client { fd: i32, ears: host.Listener, state: u64, dead: bool = false }
+
+/// A connection that hasn't said what it wants yet, and until when it may (ns).
+struct Caller { fd: i32, said: Vec<u8>, until: u64 }
+
+priv fn send(mut c: Client, line: str) needs { Sys } {
+    let b = std.bytes.of_str(line)
+    let at: u64 = 0
+    let waited = false
+    while at < b.len() {
+        let n = Sys.send(c.fd, b[at..b.len()], b.len() - at, NO_WAIT_NO_SIGNAL)
+        if n > 0 {
+            at += n.to_u64()
+            waited = false
+        } else if waited || !ready(c.fd, POLLOUT, 1000) {
+            c.dead = true // gone, or not reading: it can connect again
+            return
+        } else { waited = true }
+    }
+}
+
+/// What the listener sent since the last look.
+priv fn commands(mut c: Client) needs { Sys, Dsp } {
+    let buf = [0u8; 256]
+    let speed = c.ears.speed
+    while ready(c.fd, POLLIN, 0) {
+        let n = Sys.recv(c.fd, mut buf, 256, NO_WAIT)
+        if n <= 0 {
+            c.dead = true
+            return
+        }
+        c.ears.hear(buf[0..n.to_u64()])
+    }
+    if c.ears.dead { c.dead = true }
+    if c.ears.judge && c.ears.speed != speed { let _ = Dsp.detect_speed(c.state, c.ears.speed) }
+}
+
+/// A listener from its first line, or none.
+priv fn welcome(fd: i32, first: str) -> Option<Client> needs { Dsp } {
+    let .Some(ears) = host.Listener.new(first) else { return .None }
+    let state = Dsp.memory(1, if ears.judge { Dsp.detect_size() } else { Dsp.tuner_size() })
+    if state == 0 { return .None }
+    let ok = if ears.judge { Dsp.detect_init(state, 48000.0, ears.speed) } else { Dsp.tuner_init(state, 48000.0) }
+    if ok == 1 { .Some(Client { fd, ears, state }) } else { .None }
+}
+
+priv fn feed(mut c: Client, at: host.Stamp, x: [f32], dropped: u64, mut heard: [Heard], mut readings: [f64]) needs { Sys, Dsp } {
+    if !c.ears.judge {
+        let n = Dsp.tuner_feed(c.state, x, x.len(), mut readings, readings.len() / 2)
+        if n == 0 { c.dead = true }
+        for k in 1..n { send(mut c, host.tuner_line(readings[2 * k - 2], readings[2 * k - 1], at)) }
+        return
+    }
+    let n = Dsp.detect_feed(c.state, at.end.to_i64() - x.len().to_i64(), x, x.len(), mut heard, heard.len())
+    if n == 0 {
+        c.dead = true
+        return
+    }
+    if !c.ears.due(x.len(), n - 1) { return }
+    let onsets: Vec<host.Onset> = []
+    for k in 1..n {
+        let o = heard[k - 1]
+        onsets.push(host.Onset { i: o.i, midi: if o.read == 1 { .Some(o.midi) } else { .None }, db: o.db, env: o.env })
+    }
+    send(mut c, host.judge_line(at.end.to_i64(), seconds(THREAD_CPU), ns(MONOTONIC).to_f64() * 1e-9, at, dropped, onsets))
+}
+
+/// New connections, and the first line of those that have said it. As rigd, whatever came in the same breath as the line is lost.
+priv fn greet(listener: i32, mut callers: Vec<Caller>, mut clients: Vec<Client>, wait_ms: i32) needs { Sys, Dsp } {
+    if ready(listener, POLLIN, wait_ms) {
+        let fd = Sys.accept(listener, .None, .None)
+        if fd >= 0 { callers.push(Caller { fd, said: [], until: ns(MONOTONIC) + 2_000_000_000 }) }
+    }
+    let i: u64 = 0
+    while i < callers.len() {
+        let done = false
+        let buf = [0u8; 256]
+        while !done && ready(callers[i].fd, POLLIN, 0) {
+            let n = Sys.recv(callers[i].fd, mut buf, 256, NO_WAIT)
+            if n <= 0 { done = true }
+            for k in 0..std.num.max(n, 0).to_u64() {
+                if buf[k] == '\n' { done = true }
+                if !done { callers[i].said.push(buf[k]) }
+            }
+        }
+        if !done && ns(MONOTONIC) < callers[i].until {
+            i += 1
+            continue
+        }
+        let .Some(c) = (try callers.remove(i)).ok() else { return }
+        let new: Option<Client> = if done { welcome(c.fd, std.text.from_utf8_lossy(c.said)) } else { .None }
+        match move new {
+            .Some(new) => clients.push(new),
+            .None => { let _ = Sys.close(c.fd) },
+        }
+    }
+}
+
+/// The ears' thread, until `stop`.
+priv fn listen(listener: i32, t: Tap, stop: std.sync.WaitFlag) needs { audio.Rings, Sys, Dsp, std.Unsafe, std.sys.Clock } {
+    idle_class()
+    let clients: Vec<Client> = []
+    let callers: Vec<Caller> = []
+    let x: Vec<f32> = Vec.filled(LONGEST, 0.0)
+    let heard: Vec<Heard> = Vec.filled(256, Heard { i: 0, read: 0, midi: 0.0, db: 0.0, env: 0.0 })
+    let readings: Vec<f64> = Vec.filled(64, 0.0)
+    let samples = audio.ring_at(t.samples)
+    let stamps = audio.ring_at(t.stamps)
+    let on = false
+    while !stop.wait_timeout(0) {
+        greet(listener, mut callers, mut clients, if clients.is_empty() && callers.is_empty() { 100 } else { 0 })
+        for c in mut clients { commands(mut c) }
+        let got = false
+        while audio.Rings.waiting(stamps) >= 32 {
+            let w: [u64; 4] = [0; 4]
+            let _ = audio.Rings.take_words(stamps, mut w, 32)
+            let _ = audio.Rings.take_samples(samples, mut x, w[1] * 4)
+            got = true
+            // before anyone listened again, this is what the last one left
+            if !on { continue }
+            for c in mut clients { if !c.dead { feed(mut c, host.Stamp { end: w[0], t_ns: w[2] }, x[0..w[1]], w[3], mut heard, mut readings) } }
+        }
+        let i: u64 = 0
+        while i < clients.len() {
+            if clients[i].dead {
+                let .Some(c) = (try clients.remove(i)).ok() else { break }
+                let _ = Sys.close(c.fd)
+                Dsp.forget(c.state)
+            } else { i += 1 }
+        }
+        if on == clients.is_empty() {
+            on = !on
+            audio.say(audio.ring_at(t.orders), if on { LISTEN } else { DEAF })
+        }
+        if !got && !(clients.is_empty() && callers.is_empty()) { std.sys.Clock.sleep(std.time.millis(2)) }
+    }
+    for c in clients { let _ = Sys.close(c.fd) }
+    for c in callers { let _ = Sys.close(c.fd) }
+    let _ = Sys.close(listener)
+}
+
+priv fn tap_new() -> Tap needs { audio.Rings } fails { Stopped } {
+    Tap { samples: ring(HELD * 4 + 4)?, stamps: ring(STAMPS * 32)?, orders: ring(64)?, on: DEAF, next: 0, dropped: 0 }
+}
+
+/// `rigd ears stdin SOCKET`: the guitar comes from stdin in live_judge's frames (`A`, i64 start, u32 n, n floats), a cycle each.
+priv fn ears_stdin(socket: str) needs { audio.Rings, Sys, Dsp, std.Unsafe, std.os.Libc, std.sys.Host, std.tasks.Tasks } fails { Stopped, std.sys.IoError } {
+    let t = tap_new()?
+    let own = t // the audio side's copy: the thread only takes the rings' addresses
+    let listener = listen_on(socket)?
+    let stop = std.sync.WaitFlag.new()
+    defer stop.close()
+    std.sys.Stdio.write_out("ears on $socket\n")?
+    scope {
+        let ears = fork { listen(listener, t, stop) }
+        let read = try frames(mut own)
+        stop.notify_all()
+        ears.join_ok()
+        read?
+    }
+    std.sys.Fs.remove(socket)?
+}
+
+priv fn frames(mut t: Tap) needs { audio.Rings, Sys, std.Unsafe, std.sys.Stdio } fails { std.sys.IoError } {
+    let held = std.bytes.Bytes.new()
+    let at: u64 = 0
+    loop {
+        // a whole head, then a whole frame
+        let left = held.len() - at
+        let need: u64 = if left >= 13 { 13 + 4 * word(held.view_of(), at + 9).to_u64() } else { 13 }
+        if left >= 1 && held.view_of()[at] != 'A' { return }
+        if left >= need && left >= 13 {
+            let x: Vec<f32> = Vec.with_capacity((need - 13) / 4)
+            for i in 0..(need - 13) / 4 { x.push(std.f32.from_bits(word(held.view_of(), at + 13 + 4 * i))) }
+            tap_write(mut t, x)
+            at += need
+            continue
+        }
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(held.view_of()[at..held.len()])
+        held = rest
+        at = 0
+        if std.sys.Stdio.read_in(mut held)? == 0 {
+            if left > 0 { std.sys.Stdio.eprintln("rigd: stdin ended inside a frame") }
+            return
+        }
+    }
+}
+
+priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24 }
+
+/// The socket, in place of an old one.
+priv fn listen_on(socket: str) -> i32 needs { std.sys.Fs, std.os.Libc } fails { Stopped } {
+    std.sys.Fs.remove(socket) ?? ()
+    match move try std.os.unix_listen(socket, 128) {
+        .Ok(fd) => std.os.into_raw(move fd),
+        .Err(e) => { fail Stopped { why: "listening on $socket: $e" } },
+    }
+}

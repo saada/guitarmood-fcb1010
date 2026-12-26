@@ -1,0 +1,188 @@
+/// Runs golden/rigapp/work.json (its make_work.py) through work.blood: the same answers must give the same calls and words
+/// in the same order. Looks for a port, a pitch or a log line, and the waits between them, are not compared.
+///
+///     cd blood && blood run rigapp.golden_work.main -- golden/rigapp/work.json
+namespace rigapp.golden_work
+
+@derive(Copy)
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+fn check(mut t: Tally, got: Vec<Vec<str>>, want: Vec<Vec<str>>, ok: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if ok && got == want { return }
+    t.wrong += 1
+    if t.wrong <= 8 { std.sys.Stdio.write_out("MISMATCH $what\n  got  ${lines(got)}\n  want ${lines(want)}\n")? }
+}
+
+fn lines(log: Vec<Vec<str>>) -> str { std.text.join([std.text.join(x, " | ") for x in log], " // ") }
+
+@derive(std.Json)
+struct Answers { skip: Option<str>, build: Option<str>, up: Option<str>, down: Option<str>, write: Option<str> }
+
+@derive(std.Json)
+struct StartCase { rigd: bool, runs: bool, tuning: bool, ports: Option<u64>, answers: Answers, first: Option<u64>, log: Vec<Vec<str>>, why: str, port: str }
+
+@derive(std.Json)
+struct StopCase { rigd: bool, tuning: bool, display_only: bool, down: str, left: bool, log: Vec<Vec<str>> }
+
+@derive(std.Json)
+struct RetuneCase { rigd: bool, pitch: bool, tuning: bool, st: i64, takes: Option<u64>, answers: Answers, bad: Option<Vec<str>>, log: Vec<Vec<str>>, why: str }
+
+@derive(std.Json)
+struct TurnCase {
+    rigd: bool, names: Vec<str>, mode: str, pc: Option<u64>, channel: u64, flipped: Vec<u64>, effects: bool, inside: bool, moved: u64, silent: u64
+    after: Option<u64>, log: Vec<Vec<str>>
+}
+
+@derive(std.Json)
+struct TitleCase { names: Vec<str>, reset: bool, was: Vec<Option<f64>>, to: Vec<Option<f64>>, title: Option<str> }
+
+@derive(std.Json)
+struct Cases { titles: Vec<TitleCase>, starts: Vec<StartCase>, stops: Vec<StopCase>, retunes: Vec<RetuneCase>, turns: Vec<TurnCase> }
+
+fn hex(bytes: Vec<u8>) -> str { std.enc.hex_str(bytes).upper() }
+
+/// The step as the Python's log has it, none for one that isn't compared.
+fn logged(d: rigapp.work.Do) -> Option<Vec<str>> {
+    match d {
+        .Say { state, detail } => .Some(["say", state.clone(), detail.clone()]),
+        .Warn(text) => .Some(["warn", text.clone()]),
+        .PitchSays { st, phase, detail } => .Some(["pitch", "$st", phase.clone(), detail.clone()]),
+        .KnobSays { phase, detail } => .Some(["knob", phase.clone(), detail.clone()]),
+        .Restarted => .Some(["rigRestarted"]),
+        .RetunedLive => .Some(["retunedLive"]),
+        .ShowKnobRig => .Some(["knobRig"]),
+        .StopHelper => .Some(["helper stops"]),
+        .StopListening => .Some(["listening stops"]),
+        .StopRouter => .Some(["router stops"]),
+        .ReadToggles => .Some(["toggles"]),
+        .BuildPresets => .Some(["presets"]),
+        .StartHost => .Some(["host starts"]),
+        .SendSong(pc) => .Some(["song", "$pc"]),
+        .TunerOff => .Some(["tuner off"]),
+        .StopHost => .Some(["host stops"]),
+        .KillHost => .Some(["host killed"]),
+        .WriteTuning(st) => .Some(["tuning", "$st"]),
+        .Midi(bytes) => .Some(["midi", hex(bytes)]),
+        .WriteKnobs => .Some(["write"]),
+        .LoadPreset { ch, pc } => .Some(["midi", hex([(0xC0 | ch).to_u8(), pc.to_u8()])]),
+        .PressAgain(cc) => .Some(["midi", hex([0xB0, cc.to_u8(), 127])]),
+        .RestoreEffects => .Some(["midi", "BB0303"]),
+        .SendKnobCcs => .Some(["midi", "B00101"]),
+        .SendTails => .Some(["midi", "B90202"]),
+        .Played(_) | .FindPort | .ReadPitch | .CheckSession | .MarkLog | .AskLoaded | .Wait(_) => .None,
+    }
+}
+
+fn failed(why: Option<str>) -> rigapp.work.Answer { if why is .Some(w) { .Failed(w.clone()) } else { .Ok } }
+
+fn port_at(looks: u64, ports: Option<u64>) -> rigapp.work.Answer { .Text(if ports is .Some(n) { if looks > n { "9:0" } else { "" } } else { "" }) }
+
+fn host(rigd: bool) -> pedal.Host { if rigd { .Rigd } else { .Qtractor } }
+
+fn run_starts(c: Cases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..c.starts.len() {
+        let x = c.starts[i].clone()
+        let s = rigapp.work.Start.new(rigapp.work.Now { host: host(x.rigd), runs: x.runs, tuning: x.tuning, quantum: 512, skip_build: x.answers.skip.is_some() }, x.first)
+        let log: Vec<Vec<str>> = []
+        let answer: rigapp.work.Answer = .Ok
+        let looks = 0u64
+        let played: Option<u64> = .None
+        while s.next(answer) is .Some(d) {
+            if logged(d) is .Some(l) { log.push(l.clone()) }
+            if d is .Played(pc) { played = .Some(pc) }
+            if d is .FindPort { looks += 1 }
+            answer = match d {
+                .BuildPresets => failed(x.answers.build),
+                .StartHost => failed(x.answers.up),
+                .FindPort => port_at(looks, x.ports),
+                .ReadToggles => .Yes(x.tuning),
+                _ => .Ok,
+            }
+        }
+        let first_played = x.runs || s.outcome == .Failed || played == x.first
+        check(mut t, log, x.log, s.why == x.why && s.port == x.port && first_played, "start $i: '${s.why}' ${s.port}")?
+    }
+}
+
+fn run_stops(c: Cases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..c.stops.len() {
+        let x = c.stops[i].clone()
+        let log: Vec<Vec<str>> = []
+        for d in rigapp.work.stop(rigapp.work.Now { host: host(x.rigd), runs: true, tuning: x.tuning, quantum: 512 }, x.display_only) {
+            if logged(d) is .Some(l) { log.push(l.clone()) }
+            if d != .StopHost || x.down.is_empty() { continue }
+            for more in rigapp.work.after_stop(x.down, x.left) { if logged(more) is .Some(l) { log.push(l.clone()) } }
+        }
+        // The Python stops listening only where it listens: these cases have a router and no listener process.
+        check(mut t, log, x.log, true, "stop $i")?
+    }
+}
+
+fn run_retunes(c: Cases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..c.retunes.len() {
+        let x = c.retunes[i].clone()
+        let now = rigapp.work.Now { host: host(x.rigd), runs: true, tuning: x.tuning, quantum: 512 }
+        let r = rigapp.work.Retune.new(x.st, now, x.pitch, .Some(0))
+        let log: Vec<Vec<str>> = []
+        let answer: rigapp.work.Answer = .Ok
+        let looks = 0u64
+        while r.next(answer) is .Some(d) {
+            if logged(d) is .Some(l) { log.push(l.clone()) }
+            if d is .ReadPitch { looks += 1 }
+            answer = match d {
+                .WriteTuning(_) => failed(x.answers.write),
+                .StopHost => failed(x.answers.down),
+                .StartHost => failed(x.answers.up),
+                .FindPort => .Text("9:0"),
+                .ReadPitch => .Number(.Some(if x.takes is .Some(n) { if looks > n { x.st } else { 5 } } else { 5 })),
+                .CheckSession => .Mismatches(x.bad.clone()),
+                _ => .Ok,
+            }
+        }
+        check(mut t, log, x.log, r.why == x.why, "retune $i to ${x.st}: '${r.why}' not '${x.why}'")?
+    }
+}
+
+fn run_turns(c: Cases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..c.turns.len() {
+        let x = c.turns[i].clone()
+        let mode: rigapp.work.Mode = match x.mode { "turn" => .Turn, "reset" => .Reset, _ => .Undo }
+        let k = rigapp.work.Knobs { names: x.names.clone(), mode, channel: x.channel, pc: x.pc, flipped: x.flipped.clone(), effects_known: x.effects }
+        let job = rigapp.work.Turning.new(k, host(x.rigd))
+        let sends = x.names.any({ n => applogic.turns.how(n) == .Some("cc") && (!applogic.turns.is_fx(n) || (x.effects && x.rigd)) })
+        let log: Vec<Vec<str>> = []
+        let answer: rigapp.work.Answer = .Ok
+        let looks = 0u64
+        while job.next(answer) is .Some(d) {
+            // A burst with nothing in it isn't sent.
+            let empty = (d == .SendKnobCcs && !sends) || (d == .SendTails && x.silent == x.moved)
+            if !empty { if logged(d) is .Some(l) { log.push(l.clone()) } }
+            if d is .AskLoaded { looks += 1 }
+            answer = match d {
+                .WriteKnobs => .Wrote { inside: x.inside, moved: x.moved > 0 },
+                .AskLoaded => .Yes(if x.after is .Some(n) { looks > n } else { false }),
+                .SendTails => .Count(x.silent),
+                _ => .Ok,
+            }
+        }
+        check(mut t, log, x.log, job.outcome == .Done, "knob $i: ${std.text.join(x.names, ", ")} (${x.mode})")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let c = std.json.decode<Cases>(std.sys.Fs.read_text(std.os.args()[0])?)?
+    let t = Tally {}
+    for i in 0..c.titles.len() {
+        let x = c.titles[i].clone()
+        let differs: Vec<bool> = [x.was[k] != x.to[k] for k in 0..x.names.len()]
+        let got = rigapp.work.history_title("A Song", x.names, if x.reset { .Reset } else { .Turn }, x.was, x.to, differs)
+        check(mut t, [], [], got == x.title, "history $i: ${got ?? "none"} not ${x.title ?? "none"}")?
+    }
+    run_starts(c, mut t)?
+    run_stops(c, mut t)?
+    run_retunes(c, mut t)?
+    run_turns(c, mut t)?
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}

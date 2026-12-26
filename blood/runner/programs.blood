@@ -1,0 +1,117 @@
+/// Programs that run beside this one: a line at a time from their stdout, anything to their stdin, and an end that is certain.
+/// One thread looks after all of them and never waits for one.
+namespace runner
+
+/// What the standard library has no call for.
+pub shareable extern service System {
+    fn send_signal(pid: i32, sig: i32) -> i32 fails { std.os.Errno } = "kill";
+}
+
+const GRACE_NS: u64 = 1_500_000_000
+/// What is kept of stderr, from its end.
+const ERR_KEPT: u64 = 4000
+
+struct Program {
+    id: str
+    /// One of this side's own, not the window's.
+    ours: bool
+    child: std.sys.IoChild
+    out: std.bytes.Bytes
+    err: std.bytes.Bytes
+    /// Waits for the program to read.
+    inbox: std.bytes.Bytes
+    closing: bool = false
+    /// 0: no limit.
+    kill_at: u64 = 0
+    /// Lines are taken together at the end, for a short command.
+    whole: bool = false
+}
+
+struct Over { id: str, ours: bool, code: i64, out: str, err: str }
+
+/// `lives_on`: the guard, which has work to do when this program is gone. Any other dies with it.
+fn start(id: str, ours: bool, argv: Vec<str>, lives_on: bool) -> Program needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let cmd = std.sys.command(if lives_on { argv[0].clone() } else { "setpriv" })
+    cmd.args = if lives_on { argv[1..argv.len()].to_vec() } else { ["--pdeathsig", "TERM", "--"] }
+    if !lives_on { for a in argv { cmd.args.push(a.clone()) } }
+    let options = std.sys.SpawnOptions.piped()
+    options.detached = lives_on
+    Program {
+        id: id.clone()
+        ours
+        child: std.sys.spawn_io(cmd, options)?
+        out: std.bytes.Bytes.new()
+        err: std.bytes.Bytes.new()
+        inbox: std.bytes.Bytes.new()
+    }
+}
+
+fn Program.ask_to_end(mut p: Program, now: u64) needs { std.sys.Process, System } {
+    if p.closing { return }
+    p.closing = true
+    p.kill_at = now + GRACE_NS
+    p.child.close_stdin()
+    let _ = send_signal(p.child.pid().to_i32(), 15)
+}
+
+/// Whether the signal could be sent.
+fn send_signal(pid: i32, sig: i32) -> bool needs { System } {
+    if pid <= 1 { return false }
+    try {
+        let _ = System.send_signal(pid, sig)?
+        true
+    } catch { std.os.Errno { .. } => false }
+}
+
+/// Moves what can move. The lines that came, and how it ended once it has.
+fn Program.look(mut p: Program, now: u64) -> (Vec<str>, Option<i64>) needs { std.sys.Process } {
+    if !p.closing && p.inbox.len() > 0 {
+        let n = p.child.write_some(p.inbox.view_of()) ?? 0
+        p.inbox.consume(n)
+    }
+    let ended = p.child.try_wait() ?? .None
+    for _ in 0..64u64 {
+        let n = p.child.read_stdout_within(mut p.out, 0) ?? 0
+        if n == 0 { break }
+    }
+    for _ in 0..16u64 {
+        let n = p.child.read_stderr_within(mut p.err, 0) ?? 0
+        if n == 0 { break }
+    }
+    if p.err.len() > 2 * ERR_KEPT { p.err.consume(p.err.len() - ERR_KEPT) }
+    let lines: Vec<str> = if p.whole { [] } else { take_lines(mut p.out) }
+    if ended is .Some(e) {
+        if !p.whole && p.out.len() > 0 { lines.push(std.text.from_utf8_lossy(p.out.view_of())) }
+        return (lines, .Some(if e is .Code { code } { code.to_i64() } else { -1 }))
+    }
+    (lines, .None)
+}
+
+/// It has ended, or it's killed now.
+fn Program.finish(move p: Program, code: i64) -> Over needs { std.sys.Process } {
+    let Program { id, ours, child, out, err, .. } = p
+    child.abort()
+    Over { id, ours, code, out: std.text.from_utf8_lossy(out.view_of()), err: std.text.from_utf8_lossy(err.view_of()) }
+}
+
+/// Takes the whole lines out of `held`.
+fn take_lines(mut held: std.bytes.Bytes) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let n = held.len()
+    loop {
+        let nl = std.bytes.find_byte(held.view_of(), from, n, '\n')
+        if nl >= n { break }
+        out.push(std.text.from_utf8_lossy(held.view_of()[from..nl]))
+        from = nl + 1
+    }
+    held.consume(from)
+    out
+}
+
+/// The last line of a text that says anything.
+fn last_line(s: str) -> str {
+    let last = ""
+    for l in s.split("\n") { if !l.trim().is_empty() { last = l.trim().clone() } }
+    last
+}

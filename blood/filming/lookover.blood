@@ -1,0 +1,116 @@
+/// The checks of a rendered Short that look at the files (`qc.check`'s format, length, loudness and picture): read with
+/// ffprobe and ffmpeg, judged by `filming.qc`.
+namespace filming.lookover
+
+pub struct Looked { items: Vec<filming.qc.Item>, shots: Vec<filming.py.Val> }
+
+priv struct Piece { start: f64, end: f64, angle: str, src: f64 }
+
+/// The Section's own length: its first note to its end, or the hook cut's plan.
+priv fn section_seconds(info: filming.py.Val, report: filming.py.Val) -> f64 {
+    let planned = report.num_at("duration") ?? 0.0
+    if report.at("cut") is .Some(c) && c.text_at("kind") == "hook" { return planned }
+    let .Some(s) = info.at("section") else { return planned }
+    let .Some(end) = s.num_at("end") else { return planned }
+    let first = s.num_at("first_note")
+    if first is .None { first = s.num_at("cue") }
+    match first { .Some(f) => filming.py.round_to(end - f, 3), .None => planned }
+}
+
+/// Looks at a Take's Short. A tool that can't read it is a finding, never a crash.
+pub fn look(dir: str) -> Looked needs { filming.child.Machine } fails { filming.files.Broken, filming.media.Unreadable, filming.child.Cancelled, std.sys.IoError } {
+    let short = "$dir/short.mp4"
+    let report = filming.files.read_object("$dir/short.json")?
+    let info = filming.files.read_object("$dir/take.json")?
+    let cuts: Vec<Piece> = []
+    if report.at("cuts") is .Some(.List(xs)) {
+        for c in xs {
+            let from = c.num_at("start") ?? 0.0
+            cuts.push(Piece { start: from, end: c.num_at("end") ?? 0.0, angle: c.text_at("angle"), src: c.num_at("src") ?? from })
+        }
+    }
+    let shown: Vec<filming.qc.Shown> = []
+    for c in cuts { shown.push(filming.qc.Shown { a: c.start, b: c.end, angle: c.angle.clone() }) }
+    let angles = filming.py.fields(report.at("angles") ?? .Null)
+    let out = Looked { items: [], shots: [] }
+
+    let p = filming.media.probe(short)?
+    out.items.push(filming.qc.check_format(match p.video { .Some(v) => .Some(v.0.clone()), .None => .None }, match p.audio { .Some(a) => .Some(a.codec.clone()), .None => .None }))
+    let length = filming.qc.check_duration(if p.duration > 0.0 { .Some(p.duration) } else { .None }, section_seconds(info, report))
+    let hooked = report.at("cut") is .Some(c) && c.text_at("kind") == "hook"
+    if hooked && length.level == "ok" { length.detail = "${filming.py.fx(p.duration, 1)} s: the hook, then the Section to a downbeat" }
+    out.items.push(length)
+    let deaf = ""
+    let l = filming.make.loudness_of(short) catch { filming.make.Failed { why } => {
+        deaf = why
+        filming.measure.Loudness { lufs: 0.0, peak: 0.0 }
+    }, _ => ? }
+    if deaf.is_empty() {
+        out.items.push(filming.qc.check_loudness(.Some(l.lufs)))
+        out.items.push(filming.qc.check_true_peak(.Some(l.peak)))
+    } else { out.items.push(unmeasured("loudness", "Loudness", deaf)) }
+
+    let start = if report.at("timeline") is .Some(t) { t.num_at("take_start") ?? 0.0 } else { 0.0 }
+    let usable: u64 = 0
+    for a in angles { if a.val.truth_at("used") { usable += 1 } }
+    let cams: Vec<filming.qc.Camera> = []
+    for a in angles {
+        let on = 0.0
+        for c in cuts { if c.angle == a.key { on += c.end - c.start } }
+        if on > 0.0 { cams.push(filming.qc.Camera { name: a.key.clone(), shown: on, others: usable - (if a.val.truth_at("used") { 1 } else { 0 }) }) }
+    }
+    for cam in cams {
+        let offset = 0.0
+        for a in angles { if a.key == cam.name { offset = a.val.num_at("offset") ?? 0.0 } }
+        let file = if info.at("angles") is .Some(v) { v.text_at(cam.name) } else { "" }
+        let times: Option<Vec<f64>> = .None
+        if !file.is_empty() && std.sys.Fs.exists("$dir/$file")? { times = filming.media.frame_times("$dir/$file")? }
+        match times {
+            .None => out.items.push(filming.qc.check_dropped(cam, .None, 0)),
+            .Some(t) => {
+                let windows: Vec<filming.qc.Window> = []
+                for c in cuts { if c.angle == cam.name { windows.push(filming.qc.Window { from: start + c.src - offset, to: start + c.src + (c.end - c.start) - offset, at: c.start }) } }
+                let g = filming.qc.frame_gaps(t, windows)
+                out.items.push(filming.qc.check_dropped(cam, .Some(g.holes.clone()), g.shown))
+            },
+        }
+    }
+
+    let blind = ""
+    let s = filming.media.scan(short, shown, "$dir/qc", 270, 480) catch { filming.media.Unreadable { why } => {
+        blind = why
+        filming.media.Scan { black: [], diff: [], shots: [] }
+    }, _ => ? }
+    if blind.is_empty() {
+        let black = filming.qc.per_angle_spans(s.black, shown, filming.render.FPS, 1)
+        let frozen = filming.qc.frozen_spans(s.diff, s.black, shown, filming.render.FPS, 0.5)
+        for cam in cams {
+            out.items.push(filming.qc.check_frozen(cam, spans_of(frozen, cam.name)))
+            out.items.push(filming.qc.check_black(cam, spans_of(black, cam.name)))
+        }
+    } else {
+        let bad = unmeasured("picture", "Picture unreadable", "")
+        bad.level = "fail"
+        bad.detail = filming.py.last_chars(blind, 200)
+        bad.fix = "Render it again"
+        bad.fix_kind = "render"
+        out.items.push(bad)
+    }
+    for i in 0..cuts.len() {
+        let frame = "qc/shot-${filming.py.two((i + 1).to_i64())}.jpg"
+        let c = cuts[i].clone()
+        out.shots.push(.Obj([
+            filming.py.pair("start", .Num(c.start)), filming.py.pair("end", .Num(c.end)), filming.py.pair("angle", filming.py.text(c.angle)), filming.py.pair("frame", filming.py.text(if std.sys.Fs.exists("$dir/$frame")? { frame } else { "" })),
+        ]))
+    }
+    out
+}
+
+priv fn spans_of(parts: Vec<filming.qc.Part>, name: str) -> Vec<filming.qc.Stretch> {
+    for p in parts { if p.name == name { return p.spans.clone() } }
+    []
+}
+
+priv fn unmeasured(id: str, label: str, why: str) -> filming.qc.Item {
+    filming.qc.Item { id: id.clone(), label: label.clone(), level: "warn", value: .Null, limit: .Null, detail: "couldn't measure: ${filming.py.last_chars(why, 160)}" }
+}

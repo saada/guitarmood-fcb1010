@@ -1,0 +1,84 @@
+/// GuitarMood in the Omarchy launcher (`install.py`): a desktop entry, an icon, and Hyprland's rules for Qtractor's window.
+/// These make the texts; whoever runs them reads and writes the files.
+namespace shell.install
+
+/// Under the home folder.
+pub const ENTRY: str = ".local/share/applications/guitarmood.desktop"
+pub const ICON: str = ".local/share/icons/hicolor/scalable/apps/guitarmood.svg"
+pub const HYPR: str = ".config/hypr/hyprland.lua"
+/// Run after a change, with the applications folder.
+pub const REFRESH: str = "update-desktop-database"
+
+const BEGIN: str = "-- GuitarMood (begin): managed by `uv run guitarmood install`"
+const END: str = "-- GuitarMood (end)"
+const RULES: str = r#"
+-- The rig's Qtractor runs out of sight; GuitarMood is its face. SUPER+CTRL+G peeks at it.
+o.window("^(org\\.rncbc\\.qtractor|qtractor)$", { workspace = "special:rig silent" })
+o.bind("SUPER + CTRL + G", "Show the rig's Qtractor", hl.dsp.workspace.toggle_special("rig"))
+"#
+
+/// Today's program: uv runs the checkout's Python. This one's own path takes its place when it replaces it.
+pub fn python_launch(uv: str, project: str) -> str { "$uv run --project $project guitarmood" }
+
+/// `launch` is a command line. An open window is brought forward, so a second launch never starts a second rig.
+pub fn entry(launch: str) -> str {
+    """
+        [Desktop Entry]
+        Type=Application
+        Name=GuitarMood
+        GenericName=Guitar rig
+        Comment=Start the FCB1010 guitar rig and see every pedal live; close it to shut the rig down
+        Exec=omarchy-launch-or-focus "^guitarmood$" "${launch}"
+        Icon=guitarmood
+        Terminal=false
+        Categories=AudioVideo;Audio;Music;
+        Keywords=guitar;fcb1010;tone3000;qtractor;pedal;maiden;rig;
+        StartupWMClass=guitarmood
+
+        """
+}
+
+/// The first of our blocks from `from` on: where it starts, and where the line after it does.
+priv fn block(text: str, from: u64) -> Option<(u64, u64)> {
+    let a = std.text.find_from(text, BEGIN, from) ?? text.len()
+    if a == text.len() { return .None }
+    let b = std.text.find_from(text, END, a + BEGIN.len()) ?? text.len()
+    if b == text.len() { return .None }
+    let after = b + END.len()
+    .Some((a, if after < text.len() && text.byte(after) == '\n' { after + 1 } else { after }))
+}
+
+/// hyprland.lua with our rules in it, once.
+pub fn with_rules(text: str) -> str {
+    let ours = "$BEGIN$RULES$END\n"
+    if !(text.contains(BEGIN) && text.contains(END)) {
+        let end = std.text.rskip_bytes(text, text.len(), |b| b == '\n')
+        return "${text[0..end]}\n\n$ours"
+    }
+    let out = ""
+    let at: u64 = 0
+    while block(text, at) is .Some(found) {
+        let (a, b) = found
+        out.push(text[at..a].clone())
+        out.push(ours)
+        at = b
+    }
+    out.push(text[at..text.len()].clone())
+    out
+}
+
+/// hyprland.lua without them.
+pub fn without_rules(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while block(text, at) is .Some(found) {
+        let (a, b) = found
+        let from = a
+        while from > at && text.byte(from - 1) == '\n' { from -= 1 }
+        out.push(text[at..from].clone())
+        out.push("\n")
+        at = b
+    }
+    out.push(text[at..text.len()].clone())
+    out
+}

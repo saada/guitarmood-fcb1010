@@ -127,7 +127,7 @@ pub fn heard_notes(song: str) -> Vec<Heard> needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// The song's own audio file.
-priv fn record_path(song: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Error } {
+pub fn record_path(song: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Error } {
     let dir = records()
     let names: Vec<str> = []
     for e in (try std.sys.Fs.list(dir)).ok() ?? [] {
@@ -210,20 +210,33 @@ priv fn lag_between(a: Vec<f32>, b: Vec<f32>, sr: u64) -> f64 {
     round_to((best.to_f64() - reach.to_f64()) / sr.to_f64(), 5)
 }
 
-/// How late (s) the song's stems run against the song, measured once and kept in timeline.json.
-priv fn stem_lag(song: str) -> f64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+/// A file made from the song that says how late its stems run: the drums, the guitar, or a Backing.
+priv fn beside(song: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for name in ["drums", "guitar"] {
+        let path = "${stems_dir(song)}/$name.flac"
+        if (try std.sys.Fs.stat(path)).is_ok() { return .Some(path) }
+    }
+    let dir = "${records()}/backing"
+    let names: Vec<str> = []
+    for e in (try std.sys.Fs.list(dir)).ok() ?? [] { if e.name.starts_with("$song.") && e.name.ends_with(".flac") { names.push(e.name.clone()) } }
+    names.sort()
+    if names.is_empty() { .None } else { .Some("$dir/${names[0]}") }
+}
+
+/// How late (s) the song's stems run against the song, measured once and kept in timeline.json. 0 with no stems.
+pub fn stem_lag(song: str) -> f64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let record = record_path(song)?
-    let drums = "${stems_dir(song)}/drums.flac"
+    let .Some(other) = beside(song) else { return 0.0 }
     let st = std.sys.Fs.stat(record)?
-    let stamp: Vec<i64> = [st.len.to_i64(), st.modified.ns, std.sys.Fs.stat(drums)?.modified.ns]
+    let stamp: Vec<i64> = [st.len.to_i64(), st.modified.ns, std.sys.Fs.stat(other)?.modified.ns]
     if text_at("${stems_dir(song)}/timeline.json") is .Some(text) {
         if (try std.json.decode<LagFile>(text)).ok() is .Some(c) && c.stamp == stamp { return c.lag_s }
     }
     let probe = command_of(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", record.clone()])
     let long = float_or(trimmed(std.text.from_utf8(std.sys.run_bytes(probe, 4096)?.stdout) ?? ""), 0.0)?
     let from = std.f64.max(0.0, long / 2.0 - 15.0)
-    let lag = lag_between(decode(record, 44_100, .Some(from))?, decode(drums, 44_100, .Some(from))?, 44_100)
-    let _ = try write_file(song, "timeline.json", std.json.encode(LagFile { lag_s: lag, stamp, against: "drums.flac" }))
+    let lag = lag_between(decode(record, 44_100, .Some(from))?, decode(other, 44_100, .Some(from))?, 44_100)
+    let _ = try write_file(song, "timeline.json", std.json.encode(LagFile { lag_s: lag, stamp, against: file_name(other) }))
     lag
 }
 
@@ -307,4 +320,16 @@ pub fn remove(song: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoErr
     if !std.sys.Fs.exists(dir)? { return }
     if std.sys.Fs.exists("$dir/tab.json")? { std.sys.Fs.remove("$dir/tab.json")? }
     drop_sources(dir, "")?
+}
+
+/// What the owner changed on the song's tab, or nothing yet. A file that can't be read is an error, not "nothing": the
+/// next save would lose the owner's work.
+pub fn corrections(song: str) -> Corrections needs { std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let path = "${stems_dir(song)}/notes.corrections.json"
+    if !std.sys.Fs.exists(path)? { return Corrections {} }
+    std.json.decode<Corrections>(std.sys.Fs.read_text(path)?) catch { _ => fail Error.NotATab("can't read the corrections in $path") }
+}
+
+pub fn save_corrections(song: str, c: Corrections) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    write_file(song, "notes.corrections.json", std.json.encode(c))?
 }

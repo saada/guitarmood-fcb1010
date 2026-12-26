@@ -1,5 +1,5 @@
 /// A pedalboard knob turned live: turns.py's numbers and words, and the messages that make a turn heard. The knobs
-/// themselves are presets.knob_list. Writing tone.csv, HISTORY and the live preset file is the caller's.
+/// themselves are presets.knob_list. A turn comes back as the bytes to write: the files and HISTORY are the caller's.
 namespace applogic.turns
 
 const HOW_RELOAD: str = "reload"
@@ -108,17 +108,281 @@ pub fn fx_messages(mut j: presets.Json, rig: u64, state: presets.Lamps) -> Vec<p
     out
 }
 
-/// What makes `v` heard while an effects knob or the High Cut still turns, with nothing kept. Empty for a mix inside
-/// TONE3000, which is heard at the release.
-pub fn preview_messages(mut j: presets.Json, rig: u64, knob: str, v: f64, channel: u64, state: presets.Lamps) -> Vec<presets.Midi> {
+/// What makes `v` heard while a knob still turns, with nothing kept. Empty for a mix inside TONE3000, which is heard at the
+/// release. `tails` is rigd's, and empty under Qtractor.
+pub fn preview_messages(mut j: presets.Json, rig: u64, knob: str, v: f64, channel: u64, state: presets.Lamps, tails: Vec<Tails>) -> Vec<presets.Midi> {
     let .Some(c) = column(knob) else { return [] }
-    let to = presets.clamp_knob(knob, v)
+    let to = presets.clamp_knob(knob, v).f()
     if c.role == "fx" {
         let .Some(fx) = section(j, rig) else { return [] }
-        return presets.preview_messages(mut j, fx, c.field, .F(to.f()), state)
+        return presets.preview_messages(mut j, fx, c.field, .F(to), state)
     }
-    if knob == "hicut.freq" { hicut(channel, to.f()) } else { [] }
+    if knob == "hicut.freq" { return hicut(channel, to) }
+    let .Some(t) = tails_of(tails, channel) else { return [] }
+    let mine = t.used_by(presets.pc_of(j, rig))
+    let out: Vec<presets.Midi> = []
+    for b in targets(j, rig, knob) {
+        let hit: Option<u64> = .None
+        for n in mine { if hit.is_none() && n < TAIL_MIX_CC && t.labels[n].contains(tail_name(j, b.block)) { hit = .Some(n) } }
+        let .Some(n) = hit else { return [] } // it plays inside TONE3000
+        add_once(mut out, tail_cc(channel, n, to))
+    }
+    out
 }
+
+// The long echoes and reverbs that rigd plays after a TONE3000
+
+/// One instance's tails: each one's block names, and the ones each preset uses.
+pub struct Tails { channel: u64, labels: Vec<Vec<str>>, uses: Vec<TailUse> }
+
+pub struct TailUse { pc: i64, at: Vec<u64> }
+
+/// On a tail channel, CC 64 + n sets tail n's mix.
+const TAIL_MIX_CC: u64 = 64
+
+/// The build's tails.json. None before the first build.
+pub fn read_tails(text: str) -> Vec<Tails> {
+    let j = presets.Json.new()
+    let .Some(root) = (try j.parse(text)).ok() else { return [] }
+    let out: Vec<Tails> = []
+    let kids = j.kids(root)
+    let keys = j.keys(root)
+    for i in 0..keys.len() {
+        let .Some(channel) = (try std.num.parse_u64(keys[i])).ok() else { return [] }
+        let t = Tails { channel, labels: [], uses: [] }
+        for c in presets.chain_of(j, kids[i], "convolvers") { t.labels.push([j.cells[l].s.clone() for l in presets.chain_of(j, c, "labels")]) }
+        if j.get(kids[i], "pcs") is .Some(pcs) {
+            let lists = j.kids(pcs)
+            let names = j.keys(pcs)
+            for k in 0..names.len() {
+                let pc = (try std.num.parse_i64(names[k])).ok() ?? -1
+                t.uses.push(TailUse { pc, at: [j.n(n).f().to_u64() for n in j.kids(lists[k])] })
+            }
+        }
+        out.push(move t)
+    }
+    out
+}
+
+priv fn Tails.used_by(t: Tails, pc: i64) -> Vec<u64> {
+    for u in t.uses { if u.pc == pc { return u.at.clone() } }
+    []
+}
+
+priv fn tails_of(tails: Vec<Tails>, channel: u64) -> Option<Tails> {
+    if channel > 2 { return .None }
+    for t in tails { if t.channel == channel { return .Some(t.clone()) } }
+    .None
+}
+
+/// What a tail calls the block it plays.
+priv fn tail_name(j: presets.Json, block: u64) -> str { if j.has(block, "label") { j.text(block, "label") } else { j.text(block, "role") } }
+
+priv fn tail_cc(channel: u64, n: u64, mix: f64) -> presets.Midi {
+    .Cc { ch: (8 + channel).to_i64(), a: (TAIL_MIX_CC + n).to_i64(), b: std.num.max(0, std.num.min(127, applogic.num.whole(mix * 127.0))) }
+}
+
+priv fn add_once(mut out: Vec<presets.Midi>, m: presets.Midi) { if !out.contains(m) { out.push(m) } }
+
+/// A MIX knob's value for its blocks that run as tails of the instance on `channel`. A block is found by its name, or by being the
+/// preset's only tail.
+pub fn tail_messages(j: presets.Json, rig: u64, knob: str, channel: u64, tails: Vec<Tails>) -> Vec<presets.Midi> {
+    let .Some(t) = tails_of(tails, channel) else { return [] }
+    let mine = t.used_by(presets.pc_of(j, rig))
+    let out: Vec<presets.Midi> = []
+    for b in targets(j, rig, knob) {
+        let hit: Option<u64> = if mine.len() == 1 { .Some(mine[0]) } else { .None }
+        let named = false
+        for n in mine {
+            if !named && t.labels[n].contains(tail_name(j, b.block)) {
+                hit = .Some(n)
+                named = true
+            }
+        }
+        if hit is .Some(n) && n < TAIL_MIX_CC { add_once(mut out, tail_cc(channel, n, j.number(b.block, "mix", .I(0)).f())) }
+    }
+    out
+}
+
+// The preset file TONE3000 plays
+
+/// A block that a knob sets: its chain, its place there, and its node in the preset's JSON.
+@derive(Copy, Eq)
+pub struct Target { right: bool, at: u64, block: u64 }
+
+/// The preset's blocks that a MIX knob sets, in both chains.
+pub fn targets(j: presets.Json, rig: u64, knob: str) -> Vec<Target> {
+    let .Some(c) = column(knob) else { return [] }
+    let hits = presets.tone_targets(j, rig, c)
+    let out: Vec<Target> = []
+    for right in [false, true] {
+        let chain = presets.chain_of(j, rig, if right { "right" } else { "left" })
+        for i in 0..chain.len() { if hits.contains(chain[i]) && adjustable(j, chain[i]) { out.push(Target { right, at: i, block: chain[i] }) } }
+    }
+    out
+}
+
+/// A preset file that isn't the one its JSON describes.
+pub struct NotThatBlock { says: str }
+
+/// Sets a knob's blocks in a preset file to what the resolved preset plays, and nothing else. Returns the blocks that the session
+/// plays as tails, which are empty slots in the file.
+pub fn patch_preset(j: presets.Json, rig: u64, knob: str, mut file: presets.Node) -> Vec<Target> fails { NotThatBlock } {
+    let moved: Vec<Target> = []
+    let snap: Option<u64> = .None
+    for i in 0..file.children.len() { if snap.is_none() && file.children[i].kind == "ChainSnapshot" { snap = .Some(i) } }
+    let .Some(s) = snap else { fail NotThatBlock { says: "the preset file has no chains" } }
+    for b in targets(j, rig, knob) {
+        let name = if b.right { "RightChainBlocks" } else { "ChainBlocks" }
+        let side: Option<u64> = .None
+        for i in 0..file.children[s].children.len() { if file.children[s].children[i].kind == name { side = .Some(i) } }
+        let kind = "insert"
+        if side is .Some(c) && b.at < file.children[s].children[c].children.len() { kind = file.children[s].children[c].children[b.at].text("type") }
+        if kind == "insert" {
+            moved.push(b)
+            continue
+        }
+        if kind != "ir" { fail NotThatBlock { says: "block ${b.at} of the ${if b.right { "right" } else { "left" }} chain is a $kind, not the $knob" } }
+        file.children[s].children[side ?? 0].children[b.at].set("mix", .Double(j.number(b.block, "mix", .F(1.0)).f()))
+    }
+    moved
+}
+
+// A turn, kept
+
+/// The files a turn reads: tone.csv, the presets' JSON, and the live preset file of the one turned.
+pub struct Files { csv: str, rigs: Vec<presets.RigFile>, live: Vec<u8> }
+
+/// A knob's blocks that play as tails.
+pub struct Moved { knob: str, blocks: Vec<Target> }
+
+/// What a turn leaves: write `csv` and, when there is one, `live`. `rig` is the preset now, in the caller's JSON.
+pub struct Turned { csv: str, live: Option<Vec<u8>>, rig: u64, moved: Vec<Moved> }
+
+/// Why a turn can't be made. Nothing is written then.
+pub struct CantTurn { says: str }
+
+/// Applies knobs whose cells `f.csv` already has, as after an undo.
+pub fn apply_knobs(mut j: presets.Json, stem: str, names: Vec<str>, f: Files, echo_scale: (presets.Json, u64, f64) -> Option<f64>) -> Turned fails { CantTurn } {
+    let rig = resolved(mut j, stem, f, echo_scale)?
+    let moved: Vec<Moved> = []
+    let live: Option<Vec<u8>> = .None
+    let reloads = false
+    for k in names { if how(k) == .Some(HOW_RELOAD) { reloads = true } }
+    let file = presets.Node.new("")
+    if reloads { file = presets.load_t3kb(f.live) catch { presets.BadPreset { why, .. } => fail CantTurn { says: why.clone() } } }
+    for k in names {
+        let blocks: Vec<Target> = []
+        if how(k) == .Some(HOW_RELOAD) { blocks = patch_preset(j, rig, k, mut file) catch { NotThatBlock { says } => fail CantTurn { says: says.clone() } } }
+        moved.push(Moved { knob: k.clone(), blocks })
+    }
+    if reloads {
+        let new = presets.dump_preset(file)
+        if new != presets.dump_preset(presets.load_t3kb(f.live) catch { presets.BadPreset { why, .. } => fail CantTurn { says: why.clone() } }) { live = .Some(new) }
+    }
+    Turned { csv: f.csv.clone(), live, rig, moved }
+}
+
+priv fn stems_of(rigs: Vec<presets.RigFile>) -> Vec<str> { [presets.stem_of(r.name) for r in rigs] }
+
+priv fn resolved(mut j: presets.Json, stem: str, f: Files, echo_scale: (presets.Json, u64, f64) -> Option<f64>) -> u64 fails { CantTurn } {
+    let sheet = presets.tone_sheet(f.csv, stems_of(f.rigs), "tone.csv")
+    let rigs = presets.load_rigs(mut j, f.rigs, sheet, echo_scale) catch {
+        presets.ToneError { errors } => fail CantTurn { says: std.text.join(errors, "\n") },
+        std.json.Bad { .. } => fail CantTurn { says: "a preset's JSON doesn't read" },
+    }
+    for r in rigs { if presets.rig_stem(j, r) == .Some(stem.clone()) { return r } }
+    fail CantTurn { says: "no preset $stem" }
+}
+
+priv fn with_cells(csv: str, stem: str, edits: Vec<presets.CellEdit>) -> str fails { CantTurn } {
+    presets.cells_text(csv, stem, edits) catch { presets.NoColumn { name } => fail CantTurn { says: "tone.csv has no column $name" } }
+}
+
+/// One knob turned to `v`.
+pub fn set_knob(mut j: presets.Json, stem: str, knob: str, v: f64, f: Files, echo_scale: (presets.Json, u64, f64) -> Option<f64>) -> Turned fails { CantTurn } {
+    let .Some(c) = column(knob) else { fail CantTurn { says: "$knob doesn't turn live" } }
+    let sheet = presets.tone_sheet(f.csv, stems_of(f.rigs), "tone.csv")
+    if !sheet.errors.is_empty() { fail CantTurn { says: std.text.join(sheet.errors, "\n") } }
+    let file: Option<presets.RigFile> = .None
+    for r in f.rigs { if presets.stem_of(r.name) == stem { file = .Some(r.clone()) } }
+    let .Some(own) = file else { fail CantTurn { says: "no preset $stem" } }
+    let cell = presets.cell_for(mut j, own, knob, v, sheet, echo_scale) catch {
+        presets.ToneError { errors } => fail CantTurn { says: std.text.join(errors, "\n") },
+        std.json.Bad { .. } => fail CantTurn { says: "a preset's JSON doesn't read" },
+    }
+    let .Some(n) = cell else { fail CantTurn { says: "$stem has no $knob" } }
+    let csv = with_cells(f.csv, stem, [presets.CellEdit { col: c.name.clone(), text: presets.knob_text(n) }])?
+    apply_knobs(mut j, stem, [knob.clone()], Files { csv, rigs: f.rigs.clone(), live: f.live.clone() }, echo_scale)?
+}
+
+/// Knobs put back as `head` has their cells: tone.csv as committed.
+pub fn reset_knobs(mut j: presets.Json, stem: str, names: Vec<str>, head: str, f: Files, echo_scale: (presets.Json, u64, f64) -> Option<f64>) -> Turned fails { CantTurn } {
+    let rig = resolved(mut j, stem, f, echo_scale)?
+    let missing: Vec<str> = []
+    let edits: Vec<presets.CellEdit> = []
+    for k in names {
+        if presets.knob_value(mut j, rig, k).is_none() { missing.push(k.clone()) }
+        if column(k) is .Some(c) { edits.push(presets.CellEdit { col: c.name.clone(), text: presets.cell_text(head, stem, c.name) }) }
+    }
+    if !missing.is_empty() { fail CantTurn { says: "$stem has no ${std.text.join(missing, ", ")}" } }
+    let csv = with_cells(f.csv, stem, edits)?
+    apply_knobs(mut j, stem, names, Files { csv, rigs: f.rigs.clone(), live: f.live.clone() }, echo_scale)?
+}
+
+/// A tone.csv cell as it is before a change, for HISTORY. None is an empty one.
+@derive(Eq, std.Json)
+pub struct KeptCell { col: str, text: Option<str> = .None }
+
+pub fn cells_before(csv: str, stem: str, names: Vec<str>) -> Vec<KeptCell> {
+    let out: Vec<KeptCell> = []
+    for k in names { if column(k) is .Some(c) { out.push(kept_cell(csv, stem, c.name)) } }
+    out
+}
+
+pub fn kept_cell(csv: str, stem: str, col: str) -> KeptCell {
+    let text = presets.cell_text(csv, stem, col)
+    KeptCell { col: col.clone(), text: if text == "" { .None } else { .Some(text) } }
+}
+
+/// Every live knob's value as shipped, for the dials' marks. Empty when something doesn't read: no marks, never a broken board.
+pub fn defaults(stem: str, csv: str, head: str, rigs: Vec<presets.RigFile>, echo_scale: (presets.Json, u64, f64) -> Option<f64>) -> Vec<Shipped> {
+    let sheet = presets.tone_sheet(csv, stems_of(rigs), "tone.csv")
+    let out: Vec<Shipped> = []
+    for r in rigs {
+        if presets.stem_of(r.name) != stem { continue }
+        for k in presets.knob_list() {
+            let j = presets.Json.new()
+            let .Some(v) = (try presets.knob_default(mut j, r, k.name, sheet, head, echo_scale)).ok() else { return [] }
+            if v is .Some(x) { out.push(Shipped { knob: k.name.clone(), v: x }) }
+        }
+    }
+    out
+}
+
+/// The defaults already worked out. A board asks at every refresh, so HEAD is read at most every 2 s, and a preset is worked out
+/// again only when tone.csv or HEAD changed.
+pub struct Shelf { head: Option<str> = .None, read_at: Option<f64> = .None, kept: Vec<Kept> = [] }
+
+pub struct Kept { stem: str, stamp: str, shipped: Vec<Shipped> }
+
+pub fn Shelf.wants_head(s: Shelf, now: f64) -> bool { if s.read_at is .Some(t) { now - t > 2.0 } else { true } }
+
+/// HEAD's tone.csv as just read, or none outside a checkout.
+pub fn Shelf.take_head(mut s: Shelf, move head: Option<str>, now: f64) {
+    if head != s.head { s.kept = [] }
+    s.head = head
+    s.read_at = .Some(now)
+}
+
+/// `stamp` changes when tone.csv does. None has to be worked out and given to `keep`.
+pub fn Shelf.get(s: Shelf, stem: str, stamp: str) -> Option<Vec<Shipped>> {
+    if s.head.is_none() { return .Some([]) }
+    for k in s.kept { if k.stem == stem && k.stamp == stamp { return .Some(k.shipped.clone()) } }
+    .None
+}
+
+pub fn Shelf.keep(mut s: Shelf, stem: str, stamp: str, shipped: Vec<Shipped>) { s.kept.push(Kept { stem: stem.clone(), stamp: stamp.clone(), shipped: shipped.clone() }) }
 
 priv fn section(j: presets.Json, rig: u64) -> Option<u64> {
     let fx = j.get(rig, "fx")?

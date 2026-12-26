@@ -1,0 +1,51 @@
+namespace shell.desk
+
+priv fn desk() -> Desk { Desk { banks: [0, 1, 2, 9], lowest: -4, highest: 4 } }
+
+test "looking plays nothing, a switch plays from there, and the pedal ends the look" {
+    let d = desk()
+    assert on(mut d, .Look { bank: 2 }) == [Do.DrawBoard { peek: .Some(2) }]
+    assert on(mut d, .Look { bank: 7 }) == []
+    assert on(mut d, .Press { sw: 3, now: 100 }) == [Do.Send { place: Place { bank: 2, sw: 3 }, play: true }, .DrawBoard { peek: .None }]
+    let _ = on(mut d, .Look { bank: 1 })
+    let _ = on(mut d, .PedalPressed { bank: 9, now: 200 })
+    assert d.peek == .None && d.bank == 9
+    let _ = on(mut d, .Look { bank: 9 })
+    assert d.peek == .None
+}
+
+test "one timer: a press after a quiet spell lands in 2 ms, a stream draws every 33 ms" {
+    let d = desk()
+    assert on(mut d, .Changed { pedal_only: true, now: 1000 }) == [Do.DrawIn { ms: 2 }]
+    assert on(mut d, .Changed { pedal_only: true, now: 1001 }) == []
+    assert on(mut d, .DrawNow { now: 1002 }) == [Do.DrawPedals]
+    assert on(mut d, .Changed { pedal_only: true, now: 1006 }) == [Do.DrawIn { ms: 29 }]
+    let _ = on(mut d, .Changed { pedal_only: false, now: 1007 })
+    assert on(mut d, .DrawNow { now: 1035 }) == [Do.DrawBoard { peek: .None }]
+    assert on(mut d, .DrawNow { now: 1070 }) == []
+}
+
+test "a retune that restarts the rig comes back to the same sound, a live one doesn't press" {
+    let d = desk()
+    let here = Place { bank: 1, sw: 4 }
+    assert on(mut d, .SetTuning { st: -2, at: .Some(here) }) == [Do.Retune { st: -2 }]
+    assert on(mut d, .SetTuning { st: -3, at: .Some(here) }) == []
+    assert on(mut d, .Restarted { now: 5000 }) == [Do.NewBoard, .Send { place: here, play: true }, .DrawBoard { peek: .None }]
+    assert on(mut d, .SetTuning { st: -2, at: .None }) == []
+    assert on(mut d, .SetTuning { st: 5, at: .None }) == []
+    let _ = on(mut d, .SetTuning { st: -1, at: .Some(here) })
+    let _ = on(mut d, .RetunedLive { st: -1 })
+    assert on(mut d, .Restarted { now: 6000 }) == [Do.NewBoard, .DrawIn { ms: 2 }]
+}
+
+test "after an install the new sound is pressed once, and never while closing" {
+    let d = desk()
+    d.press = "2,3"
+    assert on(mut d, .Engine { state: "starting" }) == []
+    assert on(mut d, .Engine { state: "live" }) == [Do.PressLater { place: Place { bank: 2, sw: 3 }, ms: 1500 }]
+    assert on(mut d, .Engine { state: "live" }) == []
+    let _ = on(mut d, .Closing)
+    assert on(mut d, .PressAt { place: Place { bank: 2, sw: 3 }, now: 1 }) == []
+    assert on(mut d, .Look { bank: 1 }) == []
+    for bad in ["", "3", "a,b", "1,"] { assert Place.parse(bad) == .None }
+}

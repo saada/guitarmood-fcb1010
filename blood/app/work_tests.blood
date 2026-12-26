@@ -3,7 +3,7 @@ namespace app
 /// What a made-up screen saw, in order.
 struct Seen { folder: str, said: Vec<str> = [], done: u64 = 0 }
 
-priv fn on(mut s: Seen, move a: Answer) -> Vec<Work> {
+priv fn seen_on(mut s: Seen, move a: Answer) -> Vec<Work> {
     match a {
         .Start => {
             return [
@@ -24,6 +24,7 @@ priv fn on(mut s: Seen, move a: Answer) -> Vec<Work> {
         }
         .Ended { id, code, err, error } => s.said.push("$id ended $code ${err.trim()} ${if error.is_empty() { "" } else { "error" }}"),
         .Fired { id } => s.said.push("$id fired"),
+        .Edits { .. } => {},
     }
     s.done += 1
     if s.done < 10 { return [] }
@@ -37,7 +38,7 @@ test "every kind of work comes back, files in order, and quitting is quick" {
         defer dir.close_quiet()
         let s = Seen { folder: dir.path() }
         let t0 = std.sys.Clock.now()
-        assert run(mut s, on) == 7
+        assert run(mut s, seen_on) == 7
         assert std.sys.Clock.now() - t0 < 5_000_000_000
         for want in ["3 text two ", "4 text  error", "5 line x", "5 line y", "5 line z", "5 ended 3 bad ", "6 ended -1  error", "7 ended -1  error", "8 text  error", "9 fired", "10 fired"] {
             assert s.said.contains(want)

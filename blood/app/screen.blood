@@ -1,0 +1,175 @@
+/// The window: what it knows, what can happen to it, and what it draws. `shell.nav` says which screen that is. `on` touches nothing:
+/// it returns `Work`, the loop does it off this thread, and the `Answer` comes back as `Msg.Came`.
+namespace app
+
+pub enum Msg {
+    Nav { msg: shell.nav.Msg }
+    Highway { msg: screens.highway.Msg }
+    Came { answer: Answer }
+    /// The song is at `t` seconds.
+    SongAt { t: f64 }
+    Undo { id: str }
+    UndoLast
+    RedoLast
+}
+
+pub struct Screen {
+    /// The look. This is the one place that says it: every color, and which highway is drawn, follow from it.
+    pub skin: drawing.Skin = .Plain
+    pub w: f64
+    pub h: f64
+    /// The look's lights as pictures, once there is a renderer to hold them.
+    pub lights: kit.Lights = kit.Lights {}
+    /// Reduced motion.
+    pub still: bool = false
+    pub nav: shell.nav.Nav
+    pub history: History
+    /// Where the song and how it's played come from, until the rig's own parts are on this loop.
+    pub song: str = ""
+    pub highway: Option<screens.highway.State> = .None
+    pub song_error: str = ""
+    /// What the shell asked for that nothing here does yet.
+    pub missed: Vec<str> = []
+    /// Work that hasn't answered, by id.
+    pub waits: Vec<u64> = []
+    next: u64 = 1
+}
+
+pub fn Screen.new(skin: drawing.Skin, w: f64, h: f64, history: str, song: str, facts: shell.nav.Facts) -> Screen {
+    Screen { skin, w, h, nav: shell.nav.Nav.new(facts), history: History { folder: history.clone() }, song: song.clone() }
+}
+
+fn Screen.theme(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h, s.still) }
+
+priv fn Screen.id(mut s: Screen) -> u64 {
+    let id = s.next
+    s.next += 1
+    s.waits.push(id)
+    id
+}
+
+/// What the screen does first.
+pub fn Screen.start(mut s: Screen) -> Vec<Work> {
+    let out: Vec<Work> = [.Edits { id: s.id(), folder: s.history.folder.clone() }]
+    if s.song != "" { out.push(.Read { id: s.id(), path: s.song.clone() }) }
+    out
+}
+
+priv fn Screen.undo(mut s: Screen, id: Option<str>, none: str) -> Vec<Work> {
+    if s.history.busy { return [] }
+    let .Some(entry) = id else {
+        s.history.message = none.clone()
+        s.history.failed = false
+        return []
+    }
+    s.history.busy = true
+    let title = ""
+    let verb = "Undone"
+    for e in s.history.edits {
+        if e.id == entry {
+            title = if e.title.starts_with("Undo: ") { e.title[6..].clone() } else { e.title.clone() }
+            if e.is_undo { verb = "Redone" }
+        }
+    }
+    s.history.message = "$verb: $title"
+    [.Undo { id: s.id(), folder: s.history.folder.clone(), entry: entry.clone() }, .Edits { id: s.id(), folder: s.history.folder.clone() }]
+}
+
+priv fn read_song(text: str, w: f64, h: f64) -> screens.highway.State fails { std.json.Bad } {
+    let v = std.json.Value.parse(text)?
+    let view = drawing.View.read((v.get_view("view") ?? std.json.Value.Null).to_owned())
+    let played = view.played((v.get_view("played") ?? std.json.Value.Null).to_owned())
+    screens.highway.State.new(view, played, w, h)
+}
+
+priv fn Screen.came(mut s: Screen, a: Answer) {
+    let of: u64 = match a {
+        .Text { id, .. } | .Saved { id, .. } | .Edits { id, .. } | .Ended { id, .. } => id,
+        _ => return,
+    }
+    s.waits.retain { w => w != of }
+    match a {
+        .Edits { edits, .. } => {
+            s.history.came(edits)
+            s.history.busy = false
+        }
+        .Saved { error, .. } => {
+            s.history.failed = error != ""
+            if error != "" { s.history.message = error.clone() }
+        }
+        .Text { text, error, .. } => {
+            s.song_error = error.clone()
+            if error == "" {
+                try {
+                    let h = read_song(text, s.w, s.h)?
+                    h.still = s.still
+                    h.skin = s.skin
+                    h.lights = s.lights
+                    s.highway = .Some(h)
+                } catch { std.json.Bad { .. } => { s.song_error = "${s.song} isn't a song's view" } }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn Screen.play(mut s: Screen, m: screens.highway.Msg) {
+    let held = std.mem.replace(mut s.highway, .None)
+    if move held is .Some(h) {
+        h.update(m)
+        s.highway = .Some(move h)
+    }
+}
+
+pub fn on(mut s: Screen, move m: Msg) -> Vec<Work> {
+    match m {
+        .Nav { msg } => {
+            let shown = s.nav.shows(.History)
+            let out: Vec<Work> = []
+            for d in shell.nav.on(mut s.nav, msg) {
+                match d {
+                    .Undo => { for w in s.undo(s.history.undo.clone(), "Nothing to undo.") { out.push(w.clone()) } }
+                    .Redo => { for w in s.undo(s.history.redo.clone(), "Nothing to redo.") { out.push(w.clone()) } }
+                    _ => s.missed.push("$d"),
+                }
+            }
+            if !shown && s.nav.shows(.History) { out.push(.Edits { id: s.id(), folder: s.history.folder.clone() }) }
+            return out
+        }
+        .Highway { msg } => s.play(msg),
+        .SongAt { t } => s.play(.SongAt { t }),
+        .Came { answer } => s.came(answer),
+        .Undo { id } => return s.undo(.Some(id.clone()), ""),
+        .UndoLast => return s.undo(s.history.undo.clone(), "Nothing to undo."),
+        .RedoLast => return s.undo(s.history.redo.clone(), "Nothing to redo."),
+    }
+    []
+}
+
+pub fn draw(s: Screen, mut v: ui.View<Msg>) {
+    let t = s.theme()
+    let back = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
+    v.stack("app", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        if s.nav.shows(.History) {
+            draw_history(s.history, t, mut v)
+        } else if s.nav.highway_wide() && s.highway is .Some(h) {
+            v.scope("highway", |move m: screens.highway.Msg| -> Msg { .Highway { msg: m } }) { mut v =>
+                match s.skin {
+                    .Forge => screens.highway.draw_forge(h, mut v, true),
+                    .Plain => screens.highway.draw_today(h, mut v),
+                }
+            }
+        } else {
+            let place = if s.nav.page() == "" { s.nav.mode.clone() } else { s.nav.page() }
+            v.col("nothing", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                kit.word(mut v, t, "words", if s.nav.highway_wide() && s.song_error != "" { "The song can't be shown: ${s.song_error}" } else { "“$place” isn't drawn in Blood yet" }, .Large, t.c.foreground)
+            }
+        }
+        for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") }, .Nav { msg: .Key { key: k.1.clone() } }) }
+    }
+}
+
+/// The keys the screens drawn so far answer, as `ui` and as the shell name them.
+const KEYS: [(ui.KeyIn, str); 4] = [
+    (.Escape, "Escape"), (.Char { ch: 104 }, "H"), (.Char { ch: 122 }, "Ctrl+Z"), (.Char { ch: 122 }, "Ctrl+Shift+Z"),
+]

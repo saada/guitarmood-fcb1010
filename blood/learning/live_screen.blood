@@ -42,7 +42,12 @@ pub struct Loop { key: str, bars: Option<learning.progress.LoopBars> = .None, fr
 /// Practice's player at a poll. `hearing` is a turn the owner listens to, `fixed_level` is GIG's.
 pub struct Playing { over: Loop, position: Option<f64>, speed: f64, hearing: bool = false, fixed_level: bool = false }
 
+/// What live mode says when Qtractor hosts the rig: only rigd has the ears it hears with.
+pub const NEEDS_RIGD: str = "live scoring needs rigd"
+
 pub enum Msg {
+    /// Which program hosts the rig, at the start and when it changes. It's rigd until this says otherwise.
+    Host { rigd: bool }
     Start
     Stop
     Wait(bool)
@@ -101,6 +106,8 @@ pub struct State {
     listening: bool = false
     /// It's judging a playing pass.
     running: bool = false
+    /// Rigd hosts the rig. Without it nothing can be heard, and `problem` says so.
+    rigd: bool = true
     level: u64 = live_levels.LEVELS
     wait: bool = false
     auto: bool = false
@@ -146,6 +153,9 @@ pub fn State.new(saved: learning.json.Value, quantum: u64, round_trip_ms: Option
 
 // ---- what the highway shows
 
+/// Why live mode is on and can't judge, to show in its place.
+pub fn State.problem(s: State) -> Option<str> { if s.listening && !s.rigd { .Some(NEEDS_RIGD) } else { .None } }
+
 /// Milliseconds from pluck to judgement, the middle of the last 20.
 pub fn State.latency_ms(s: State) -> f64 {
     if s.decided.is_empty() { return 0.0 }
@@ -178,6 +188,11 @@ priv fn default_latency(s: State, speed: f64) -> f64 {
 pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
     let out: Vec<Effect> = []
     match m {
+        .Host { rigd } => {
+            if !rigd { detach(mut s, at, mut out) }
+            s.rigd = rigd
+            s.again_at = .None
+        },
         .Start => { s.listening = true },
         .Stop => {
             s.listening = false
@@ -197,7 +212,7 @@ pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
         .Hold(held) => hold(mut s, held, at),
         .FinishPass => finish_pass(mut s, at, mut out),
         .Tick(playing) => {
-            if s.listening { if playing is .Some(p) { tick(mut s, p, at, mut out) } else { detach(mut s, at, mut out) } }
+            if s.listening && s.rigd { if playing is .Some(p) { tick(mut s, p, at, mut out) } else { detach(mut s, at, mut out) } }
         },
         .Tab { over, tab } => { s.read = .Some((over.clone(), tab.clone())) },
         .Ears(heard) => hear(mut s, heard, at, mut out),

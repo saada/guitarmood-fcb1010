@@ -25,7 +25,7 @@ priv const VOLUME_DRY: u64 = 15
 priv const VOLUME_OUT: u64 = 21
 
 /// blood/dsp's downshifter, by its entries.
-extern service Down {
+pub shareable extern service Down {
     fn size() -> u64 = "dsp_shift_size";
     fn init(s: u64) -> u32 = "dsp_shift_init";
     fn set(s: u64, st: i32) -> u32 = "dsp_shift_set";
@@ -35,7 +35,7 @@ extern service Down {
 /// The plugins of one place in the chain, in order.
 pub struct Stage { slots: Vec<Slot> }
 
-priv fn stage(w: World, cfgs: Vec<host.SlotCfg>) -> Stage needs { std.Unsafe, C, Call, Lilv, Run, AtLv2 } fails { NoPlugin } {
+pub fn stage(w: World, cfgs: Vec<host.SlotCfg>) -> Stage needs { std.Unsafe, C, Call, Lilv, Run, AtLv2 } fails { NoPlugin } {
     let out: Vec<Slot> = []
     for c in cfgs { out.push(w.slot(c, 48000.0)?) }
     Stage { slots: out }
@@ -45,7 +45,7 @@ pub fn Stage.midi(mut s: Stage, msg: [u8]) needs { std.Unsafe } { for x in mut s
 
 pub fn Stage.process(mut s: Stage, mut l: [f32], mut r: [f32]) needs { std.Unsafe, C, Run } { for x in mut s.slots { x.process(mut l, mut r) } }
 
-priv fn Stage.close(move s: Stage) needs { std.Unsafe, C, Lilv, Run } { for x in move s.slots { x.close() } }
+pub fn Stage.close(move s: Stage) needs { std.Unsafe, C, Lilv, Run } { for x in move s.slots { x.close() } }
 
 /// What the main thread and an instance's audio thread say to each other about TONE3000's shifter: whether a tuning was
 /// given, where it must be, and "say so again". A preset that loads moves the shifter to what its file says, and a stale one
@@ -77,7 +77,7 @@ pub struct Chain {
 }
 
 /// `state`: the plugin's file, loaded. `own`: rigd plays the downshifts.
-priv fn Chain.new(w: World, cfg: host.Config, i: u64, plugin: Plugin, guard: u64, most: u64) -> Chain
+pub fn Chain.new(w: World, cfg: host.Config, i: u64, plugin: Voice, guard: u64, most: u64) -> Chain
     needs { std.Unsafe, C, At, Call, Lilv, Run, AtLv2, Down, std.sys.Fs } fails { NoPlugin, host.NoWav, std.sys.IoError } {
     let inst = cfg.instances[i]
     let tails: Vec<host.Tail> = []
@@ -92,7 +92,7 @@ priv fn Chain.new(w: World, cfg: host.Config, i: u64, plugin: Plugin, guard: u64
         pre: stage(w, inst.pre)?, tails, post: stage(w, inst.post)?, controls, gate: host.Ramp { value: if controls.input_open(inst.role) { 1.0 } else { 0.0 } },
         guard, down: 0, wire_l: C.calloc(most, 4), wire_r: C.calloc(most, 4), most, in_l: Vec.filled(most, 0.0), in_r: Vec.filled(most, 0.0),
     }
-    let now = plugin.pitch_st()
+    let now: Option<i32> = if plugin.pitched == 1 { .Some(plugin.now.to_i32()) } else { .None }
     if cfg.downshift == .Rigd {
         c.down = C.calloc(Down.size() / 8 + 1, 8)
         let _ = Down.init(c.down)
@@ -123,6 +123,19 @@ pub fn Chain.midi(mut c: Chain, msg: [u8]) needs { std.Unsafe, Down } {
     if fx.tail_mix is .Some(t) { if t.index < c.tails.len() { c.tails[t.index].gains.set_mix(t.mix) } }
     c.pre.midi(msg)
     c.post.midi(msg)
+}
+
+/// On the audio thread: no more blocks.
+pub fn Chain.stop(mut c: Chain) needs { std.Unsafe, Call } { c.proc.stop() }
+
+/// After `stop`, or on the audio thread's stand-in.
+pub fn Chain.close(move c: Chain) needs { std.Unsafe, C, Call, Lilv, Run } {
+    c.proc.stop()
+    let Chain { pre, post, proc, down, wire_l, wire_r, .. } = move c
+    for at in [down, wire_l, wire_r] { C.free(at) }
+    pre.close()
+    post.close()
+    proc.close()
 }
 
 pub fn Chain.process(mut c: Chain, in_l: [f32], in_r: [f32], mut l: [f32], mut r: [f32], open: Option<bool>) needs { std.Unsafe, C, Call, Run, Down } {
@@ -164,6 +177,20 @@ pub struct Bus {
     ramp: Option<host.Ramp> = .None
 }
 
+/// A mistake in the config's `fx` fails here: `rigd run` then plays without the section (`fx` false).
+pub fn Bus.new(w: World, cfg: host.Config, most: u64, fx: bool = true) -> Bus
+    needs { std.Unsafe, C, Call, Lilv, Run, AtLv2, Fx, std.sys.Fs } fails { NoPlugin, host.NoWav, std.sys.IoError } {
+    let bus = Bus { stage: stage(w, cfg.bus)?, fx: if fx { Effects.new(cfg, most)? } else { [] }, volume: std.u64.MAX }
+    for i in 0..cfg.bus.len() { if cfg.bus[i].label == "Volume" && bus.volume == std.u64.MAX { bus.volume = i } }
+    bus
+}
+
+pub fn Bus.close(move bus: Bus) needs { std.Unsafe, C, Lilv, Run } {
+    let Bus { stage, fx, .. } = move bus
+    stage.close()
+    for x in move fx { x.close() }
+}
+
 pub fn Bus.midi(mut b: Bus, msg: [u8]) needs { std.Unsafe, Fx, Pow } {
     b.stage.midi(msg)
     for x in mut b.fx { x.midi(msg) }
@@ -189,6 +216,14 @@ pub fn Bus.process(mut b: Bus, mut l: [f32], mut r: [f32], key: [f32]) needs { s
     for i in (if at < n { at + 1 } else { 0 })..n { b.stage.slots[i].process(mut l, mut r) }
 }
 
+/// A new guard for a `Chain.new`, and the main thread's look at it: a shifter that isn't where the rig wants it is told again.
+pub fn guard() -> u64 needs { C } { C.calloc(4, 4) }
+
+pub fn check(guard: u64, p: Plugin) needs { std.Unsafe, C, Call } {
+    if get32(guard + G_OWNED) == 0 { return }
+    if p.pitch_st() is .Some(have) { if have != get_int(guard + G_WANT) { put32(guard + G_AGAIN, 1) } }
+}
+
 /// The main thread's: the plugins themselves, and where their workers' queues are.
 pub struct Keeper { plugins: Vec<Plugin>, guards: Vec<u64>, workers: Vec<Work>, pub world: World }
 
@@ -196,9 +231,7 @@ pub struct Keeper { plugins: Vec<Plugin>, guards: Vec<u64>, workers: Vec<Work>, 
 pub fn Keeper.idle(k: Keeper) needs { std.Unsafe, C, Call, Run, AtLv2 } {
     for i in 0..k.plugins.len() {
         k.plugins[i].idle()
-        let g = k.guards[i]
-        if get32(g + G_OWNED) == 0 { continue }
-        if k.plugins[i].pitch_st() is .Some(have) { if have != get_int(g + G_WANT) { put32(g + G_AGAIN, 1) } }
+        check(k.guards[i], k.plugins[i])
     }
     for w in k.workers { w.run() }
 }
@@ -218,12 +251,11 @@ pub fn Rig.open(cfg: host.Config, most: u64) -> Rig
         plugin.load_state(std.sys.Fs.read(cfg.instances[i].state)?)?
         plugin.activate(48000.0, most.to_u32())?
         let guard = C.calloc(4, 4)
-        chains.push(Chain.new(w, cfg, i, plugin, guard, most)?)
+        chains.push(Chain.new(w, cfg, i, plugin.voice(), guard, most)?)
         guards.push(guard)
         plugins.push(move plugin)
     }
-    let bus = Bus { stage: stage(w, cfg.bus)?, fx: Effects.new(cfg, most)?, volume: std.u64.MAX }
-    for i in 0..cfg.bus.len() { if cfg.bus[i].label == "Volume" && bus.volume == std.u64.MAX { bus.volume = i } }
+    let bus = Bus.new(w, cfg, most)?
     let workers: Vec<Work> = []
     front.work(mut workers)
     for c in chains {
@@ -234,25 +266,16 @@ pub fn Rig.open(cfg: host.Config, most: u64) -> Rig
     Rig { front, chains, bus, keeper: Keeper { plugins, guards, workers, world: w } }
 }
 
-priv fn Stage.work(s: Stage, mut to: Vec<Work>) { for x in s.slots { x.work(mut to) } }
+pub fn Stage.work(s: Stage, mut to: Vec<Work>) { for x in s.slots { x.work(mut to) } }
 
 pub fn Rig.close(move rig: Rig) needs { std.Unsafe, C, Call, Lilv, Run } {
     let Rig { front, chains, bus, keeper } = move rig
     let Keeper { plugins, guards, world, .. } = move keeper
     for p in plugins { p.play_audio_thread(true) }
-    for c in move chains {
-        c.proc.stop()
-        let Chain { pre, post, proc, down, wire_l, wire_r, .. } = move c
-        for at in [down, wire_l, wire_r] { C.free(at) }
-        pre.close()
-        post.close()
-        proc.close()
-    }
+    for c in move chains { c.close() }
     for p in plugins { p.play_audio_thread(false) }
     for p in move plugins { p.close() }
-    let Bus { stage, fx, .. } = move bus
-    stage.close()
-    for x in move fx { x.close() }
+    bus.close()
     front.close()
     world.close()
     for g in guards { C.free(g) }
@@ -300,7 +323,7 @@ pub fn section(cfg: host.Config, di: [f32], events: Vec<Event>, how: How) -> std
     wait(rig.keeper)
     let input: Vec<f32> = Vec.filled(LEAD_IN, 0.0)
     for x in di { input.push(x) }
-    let out = std.bytes.Bytes.with_capacity(8 * input.len())
+    let out: Vec<f32> = Vec.filled(2 * input.len(), 1.0) // not zeros: its pages are there from the start
     let fl: Vec<f32> = Vec.filled(BLOCK, 0.0)
     let fr: Vec<f32> = Vec.filled(BLOCK, 0.0)
     let l: Vec<f32> = Vec.filled(BLOCK, 0.0)
@@ -340,8 +363,8 @@ pub fn section(cfg: host.Config, di: [f32], events: Vec<Event>, how: How) -> std
         for p in rig.keeper.plugins { p.play_audio_thread(false) }
         mode.main()
         for k in 0..n {
-            out.push_u32_le(std.f32.to_bits(sl[k]))
-            out.push_u32_le(std.f32.to_bits(sr[k]))
+            out[2 * (at + k)] = sl[k]
+            out[2 * (at + k) + 1] = sr[k]
         }
         rig.keeper.idle()
         if loads && how.settle { wait(rig.keeper) }
@@ -349,7 +372,9 @@ pub fn section(cfg: host.Config, di: [f32], events: Vec<Event>, how: How) -> std
     }
     rig.close()
     mode.close()
-    out
+    let bytes = std.bytes.Bytes.with_capacity(4 * out.len())
+    for x in out { bytes.push_u32_le(std.f32.to_bits(x)) }
+    bytes
 }
 
 /// 1.5 s for the plugins to finish loading.

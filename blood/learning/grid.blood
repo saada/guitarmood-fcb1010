@@ -3,10 +3,24 @@
 namespace learning.grid
 
 /// Beats and downbeats in seconds, and the first note they were found for.
-pub struct Grid { beats: Vec<f64>, downbeats: Vec<f64>, first_note: Option<f64> }
+pub struct Grid {
+    beats: Vec<f64>
+    downbeats: Vec<f64>
+    first_note: Option<f64>
+    /// Even enough for a click. A song's own grid (GIG's) doesn't say.
+    steady: Option<bool> = .None
+    /// GIG's: it counts in by itself, before the record starts.
+    gig: bool = false
+    /// How much later a Backing plays than its song, in seconds.
+    stem_lag: f64 = 0.0
+}
 
 pub fn of_json(v: learning.json.Value) -> Grid {
-    Grid { beats: learning.pass_log.numbers_at(v, "beats"), downbeats: learning.pass_log.numbers_at(v, "downbeats"), first_note: v.number_at("first_note") }
+    Grid {
+        beats: learning.pass_log.numbers_at(v, "beats"), downbeats: learning.pass_log.numbers_at(v, "downbeats"), first_note: v.number_at("first_note")
+        steady: if v.get("steady") is .Some(x) { .Some(x.truthy()) } else { .None }, gig: v.truthy_at("gig")
+        stem_lag: v.number_at("stem_lag") ?? 0.0
+    }
 }
 
 /// The kept grid, or none when it hasn't been found yet.

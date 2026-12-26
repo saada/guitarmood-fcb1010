@@ -105,7 +105,7 @@ priv fn write_session(p: presets.cli.Places, to: Paths) needs { std.sys.Env, std
     std.sys.Fs.make_dir_all("${to.out}/Presets")?
     std.sys.Fs.make_dir_all("${to.out}/rigd")?
     for r in rigs {
-        let b = presets.cli.assembled(mut j, r, p, w)?
+        let b = presets.cli.made(mut j, r, p, w)?
         std.sys.Fs.write_atomic("${to.out}/Presets/${presets.preset_id(j.text(r, "name"))}.t3kpreset", presets.dump_preset(b.root))?
         let stages: Vec<pedal.Stage> = []
         for s in b.stages { stages.push(pedal.Stage { mix: s.mix, irs: [s.left.clone(), s.right.clone()], labels: s.labels.clone() }) }
