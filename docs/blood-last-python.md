@@ -11,7 +11,7 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 
 | Runs today | What it does | In Blood | Missing | Who |
 |---|---|---|---|---|
-| `guitarmood.desktop`: `uv run … guitarmood` | Opens the app, or brings its window forward | `guitarmood window`; the entry's text is `shell/install.blood` (golden/shell/make_shell.py) | Writing the entry, the icon and Hyprland's rules: `guitarmood install` and `uninstall` | here |
+| `guitarmood.desktop`: `uv run … guitarmood` | Opens the app, or brings its window forward | `guitarmood window`; the entry's text is `shell/install.blood` (golden/shell/make_shell.py) ; `guitarmood install` and `uninstall` write it, the icon and Hyprland's rules (golden/app/installed.py, in made-up homes) | The window it starts has no board of its own yet (`board=`), so nobody runs `install` before the switch | here |
 | `app.py`, QML, bridges | The window | `app/`, `screens/`, one room a screen | What each room still says isn't connected | the screens' branches |
 | `engine.py` | Starts or joins the rig, the router, warnings, the way down | `shell/rig.blood`, `runner/`; its commands are `guitarmood`'s own, and the unit is the chosen host's (golden/app/window.py own: every Python on the PATH a trap); a song's echo and harmony at each preset change, and SW10's mute, from the router itself (golden/app/effects.py); a click on the board is the router's `press`, as the pedal's own (golden/app/window.py clicks, effects.py), and a crashed rig is told what played (effects.py) | The real rig hasn't been tried | here |
 | `qtractor_rig.py build` | Session and rigd's config | `guitarmood rig build`, the live one (golden/app/rig_commands.py) | No preset has a tail today, so the live build's WAVs are only covered by pedal/golden | done |
@@ -42,12 +42,12 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `rig.py show`, `layout`, checks | `guitarmood rig show`, `verify`, `layout` (pedal/golden/make.py) | |
 | `rig.py syx`, `ports`, `send`, `monitor`, `pull` | `guitarmood rig` and the same words (golden/app/pedal_midi.py). `send` needs `--port`, else it's a dry run; there's no `--legacy` | A real pedal |
 | `qtractor_rig.py` up, down, host, router, build | `guitarmood rig` and the same words, and `status` (golden/app/rig_commands.py) | A real systemd. `up` starts Python's `helper` while the router is Python's |
-| `qtractor_rig.py helper` | `guitarmood rig helper` (golden/app/effects.py) | The tuner's windows and Practice in it, never tried; FILM's switches need the window |
+| `qtractor_rig.py helper` | `guitarmood rig helper` (golden/app/effects.py) | Fretwise and Chromatic themselves: golden/app/helper.py has stand-ins, beside Python's calls. FILM's switches need the window |
 | `qtractor_rig.py` record, stop, map | `map` as text, `pedal/session.blood` | All three as commands |
 | `fcb_router.py` table, volume, bench | `guitarmood router table`, `volume` | `bench` |
-| `coach.py`, `studio_analysis.py`, `studio.py`, `guitar_match.py`, `rigsim.py` | Programs of their own: `listen.cli`, `listen.studio`, `presets.bench`, `presets.sim` | They aren't in `guitarmood`, so there's no one command to type |
+| `coach.py`, `studio_analysis.py`, `studio.py`, `guitar_match.py`, `rigsim.py` | `guitarmood coach`, `studio`, `guitar_match`, `rigsim`; the old names work with `.py` too, and `qtractor_rig` is `rig`, `fcb_router` is `router` (golden/app/installed.py) | `studio_analysis` is `guitarmood listen` with other words; `rigsim` needs `RIGSIM_HOST` for a new sound |
 | `notes.py show`, `cues.py`, `practice.py`, `filming.py`, `render.py`, `qc.py` from a terminal | The same work through the app's programs | Their old words |
-| `guitarmood covers`, `install`, `uninstall` | | All three |
+| `guitarmood covers`, `install`, `uninstall` | The same words (golden/app/installed.py) | `covers` says what's missing and downloads nothing |
 | `bootstrap.sh` | Stays a script | It calls `python3 tone3000.py`, `biasfx2.py`, `qtractor_rig.py` and cargo |
 
 ## Can go

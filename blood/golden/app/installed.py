@@ -1,0 +1,120 @@
+"""`guitarmood install`, `uninstall` and `covers`, and the old scripts' names, beside today's Python, in made-up homes.
+
+    python blood/golden/app/installed.py APP SCRATCH     APP: the built `guitarmood`; SCRATCH: an empty folder
+
+The owner's own launcher, icon and hyprland.lua are never read or written: HOME is inside SCRATCH for both sides.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[3]
+APP, SCRATCH = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+BIN = SCRATCH / "bin"
+BIN.mkdir(parents=True)
+(BIN / "update-desktop-database").write_text('#!/bin/sh\necho "refresh ${1#$HOME}" >> "$HOME/asked"\n')
+(BIN / "update-desktop-database").chmod(0o755)
+# the program with its guard beside it, as build-app leaves them
+OWN = SCRATCH / "made/guitarmood"
+OWN.parent.mkdir()
+shutil.copy(APP, OWN)
+Path(f"{OWN}-guard").write_text("")
+checks = wrong = 0
+HYPR = ".config/hypr/hyprland.lua"
+ENTRY = ".local/share/applications/guitarmood.desktop"
+
+
+def ok(what, good, more=""):
+    global checks, wrong
+    checks += 1
+    wrong += not good
+    if not good:
+        print("WRONG", what, str(more)[:900], flush=True)
+
+
+def env(home):
+    return {"HOME": str(home), "PATH": f"{BIN}:/usr/bin", "LANG": "C.UTF-8", "RIG_REPO": str(REPO), "PYTHONPATH": os.environ.get("PYTHONPATH", ""), "PYTHONDONTWRITEBYTECODE": "1"}
+
+
+def blood(home, *a, app=OWN):
+    r = subprocess.run([app, *a], env=env(home), cwd=SCRATCH, capture_output=True, text=True)
+    return r.returncode, r.stdout, r.stderr
+
+
+def python(home, what):
+    code = f"import sys; sys.path[:0] = [{str(REPO)!r}, {str(REPO / 'guitarmood/src')!r}]; from guitarmood import covers, install; {what}"
+    r = subprocess.run([sys.executable, "-c", code], env=env(home), cwd=SCRATCH, capture_output=True, text=True)
+    return r.returncode, r.stdout, r.stderr
+
+
+def files(home):
+    out = {}
+    for f in sorted(home.rglob("*")):
+        if f.is_file():
+            t = f.read_text()
+            if f.name == "guitarmood.desktop":
+                line = next(x for x in t.splitlines() if x.startswith("Exec="))
+                t = t.replace(line, "Exec=")
+            out[str(f.relative_to(home))] = t
+    return out
+
+
+OURS = "-- GuitarMood (begin): managed by `uv run guitarmood install`\nold rules\n-- GuitarMood (end)\n"
+for name, text in {"no Hyprland": None, "rules of their own": "-- mine\no.bind(1)\n\n\n", "our old rules in the middle": f"a = 1\n\n{OURS}b = 2\n", "a half block": OURS.split("old")[0], "empty": "", "é ▸": "-- é ▸"}.items():
+    homes = [SCRATCH / f"{side}-{name.replace(' ', '-')}" for side in ("python", "blood")]
+    for h in homes:
+        h.mkdir()
+        if text is not None:
+            (h / HYPR).parent.mkdir(parents=True)
+            (h / HYPR).write_text(text)
+    for step in ("install", "install", "uninstall", "uninstall"):
+        p, b = python(homes[0], f"install.{step}()"), blood(homes[1], step)
+        ok(f"{name}: {step} ends the same", p[0] == b[0] == 0 and p[1].replace(str(homes[0]), "~") == b[1].replace(str(homes[1]), "~"), (p, b))
+        ok(f"{name}: {step} leaves the same files", files(homes[0]) == files(homes[1]), (files(homes[0]), files(homes[1])))
+        if step == "install":
+            line = next(x for x in (homes[1] / ENTRY).read_text().splitlines() if x.startswith("Exec="))
+            ok(f"{name}: the launcher starts this program", line == f'Exec=omarchy-launch-or-focus "^guitarmood$" "{OWN} window rig=1 repo={REPO} guard={OWN}-guard"', line)
+
+home = SCRATCH / "refused"
+home.mkdir()
+Path(f"{OWN}-guard").unlink()
+r = blood(home, "install")
+ok("without its guard it installs nothing", r[0] == 1 and "guard" in r[2] and not files(home), r)
+r = blood(home, "install", "now")
+ok("nor with a word it doesn't know", r[0] == 2 and not files(home), r)
+
+# covers: which are missing, by what's in the folder
+folder = home / ".config/guitarmood/covers"
+folder.mkdir(parents=True)
+left = "import json; print(json.dumps([len(covers.albums()), [f\"  {r['artist']} – {r['album']}\" for r in covers.missing()], [covers.slug(r) for r in covers.missing()]]))"
+for have in (0, 5):
+    n, names, slugs = json.loads(python(home, left)[1])
+    r = blood(home, "covers")
+    ok(f"covers: the same are missing with {have} there", r[0] == 1 and r[1].splitlines() == [f"{n} presets, {len(names)} covers missing in {folder}", *names], (r[1][:300], names[:3]))
+    for i, s in enumerate(slugs[:5]):
+        (folder / f"{s}{'.png' if i % 2 else '.jpg'}").write_text("a picture")
+for s in json.loads(python(home, left)[1])[2]:
+    (folder / f"{s}.jpg").write_text("a picture")
+r = blood(home, "covers")
+ok("and none with all there", r[0] == 0 and " 0 covers missing" in r[1], r)
+
+# the old names
+same = [(["tone3000", "check"], ["tone3000.py", "check"]), (["rig", "show"], ["rig.py", "show"]), (["rig", "host"], ["qtractor_rig.py", "host"]), (["rig", "host"], ["qtractor_rig", "host"]),
+        (["router", "table", "--repo", str(REPO), "--program", str(OWN)], ["fcb_router.py", "table", "--repo", str(REPO), "--program", str(OWN)]), (["listen"], ["coach.py"]), (["tabs"], ["tabs.py"])]
+for new, old in same:
+    a, b = blood(home, *new), blood(home, *old)
+    ok(f"{' '.join(old[:2])} is {' '.join(new[:2])}", a == b and (a[1] or a[2]) and "guitarmood shot OUT" not in a[2], (a, b))
+stem = next(p.stem for p in sorted((REPO / "rigs").glob("*.json")))
+py = subprocess.run([sys.executable, str(REPO / "knobs.py"), stem], env=env(home), capture_output=True, text=True)
+for w in ("knobs", "knobs.py"):
+    r = blood(home, w, stem)
+    ok(f"{w} answers as knobs.py", r[:2] == (py.returncode, py.stdout) and r[1], (r, py.stdout[:200], py.stderr[-300:]))
+for w in ("guitar_match", "guitar_match.py", "studio", "rigsim.py"):
+    r = blood(home, w, *(["--nothing"] if w == "rigsim.py" else []))
+    ok(f"{w} is in it", "guitarmood shot OUT" not in r[2] and (r[1] or r[2] or w == "studio"), r)
+print(f"{checks} checks, {wrong} wrong")
+sys.exit(1 if wrong else 0)

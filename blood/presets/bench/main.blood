@@ -89,9 +89,11 @@ priv fn run(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.C
     true
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } { command(std.os.args()) }
+
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     try {
-        if run(std.os.args())? { return 0 }
+        if run(args)? { return 0 }
         std.sys.Stdio.eprintln(USAGE)
         1
     } catch {
