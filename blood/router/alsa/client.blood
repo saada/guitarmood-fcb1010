@@ -10,9 +10,10 @@ pub struct Links { pedal: bool = false, rig: bool = false }
 /// a rig started again is found at the next `connect`.
 pub linear struct Client { seq: Seq, input: Port, output: Port, names: Names, translator: router.Translator, links: Links, rest_at: Option<f64>, back: Option<Back> = .None, met: bool = false }
 
-/// A rig that was here before is here again since `since`: it has heard nothing yet.
+/// A rig that started since `since`: it has heard nothing yet, and gets nothing until it's up. A press goes into the list meanwhile, so
+/// a switch that turns something over isn't sent twice.
 @derive(Copy)
-pub struct Back { since: f64 }
+pub struct Back { since: f64, up: bool = false }
 
 pub struct AlreadyRunning { name: str }
 
@@ -60,28 +61,51 @@ pub fn Client.connect(mut c: Client) -> Links needs { Alsa, std.sys.Clock } fail
         // a new port, also when the old one went between two looks
         if !c.seq.listeners(c.output)?.contains(r) {
             c.seq.link(c.output, r, true)?
-            c.rest_at = .Some(seconds() + SETTLE)
-            if c.met { c.back = .Some(Back { since: seconds() }) }
+            if c.met { c.back = .Some(Back { since: seconds() }) } else { c.rest_at = .Some(seconds() + SETTLE) }
             c.met = true
         }
         links.rig = true
+    } else {
+        // the next one has only just started
+        c.met = true
     }
     c.links = links
     links
+}
+
+/// Sends to a rig that's up.
+priv fn Client.pass(c: Client, events: Vec<router.Event>) needs { Alsa } fails { AlsaError } {
+    if c.back.is_none() { c.seq.send(c.output, events)? }
+}
+
+/// The rig that's there, or the next one, has just started. `up`: whoever says so waited until it was.
+priv fn Client.start(mut c: Client) needs { std.sys.Clock } {
+    c.rest_at = .None
+    if c.links.rig && c.back.is_none() { c.back = .Some(Back { since: seconds(), up: true }) }
+    c.met = true
 }
 
 /// Sends a press's burst and what its song needs after it, in one write.
 priv fn Client.give(mut c: Client, events: Vec<router.Event>) needs { Alsa } fails { AlsaError } {
     let all = events.clone()
     for e in c.translator.after(events) { all.push(e.clone()) }
-    c.seq.send(c.output, all)?
+    c.pass(all)?
 }
 
-/// Tells a rig that's back everything it knew before (`router.Translator.again`), once it's up.
-pub fn Client.again(mut c: Client) needs { Alsa } fails { AlsaError } {
+/// Tells a rig that has just started everything it has to know (`router.Translator.again`), once it's up. -> for whoever shows it
+pub fn Client.again(mut c: Client) -> router.Burst needs { Alsa } fails { AlsaError } {
     c.back = .None
     let all = c.translator.again()
     c.seq.send(c.output, all)?
+    router.Burst { events: [c.translator.whammy.status()] }
+}
+
+/// A new layout, and what of the guitar in the hand changed with it.
+pub fn Client.reload(mut c: Client, move layout: router.Layout) needs { Alsa } fails { AlsaError } {
+    let new = layout.guitar.clone()
+    let same = new == c.translator.layout.guitar
+    c.translator.reload(layout)
+    if !same { c.pass(new)? }
 }
 
 /// Handles one message, waiting up to 250 ms, or 4 ms while something glides, then moves the glides on.
@@ -104,12 +128,13 @@ pub fn Client.step(mut c: Client, stdin: bool = false) -> Vec<router.Burst> need
     if c.rest_at is .Some(at) && now >= at {
         c.rest_at = .None
         let rest = c.translator.rest()
-        c.seq.send(c.output, rest)?
+        c.pass(rest)?
+        c.pass(c.translator.layout.guitar.clone())?
         out.push(router.Burst { events: rest })
     }
     let glide = c.translator.tick(now)
     if !glide.is_empty() {
-        c.seq.send(c.output, glide)?
+        c.pass(glide)?
         out.push(router.Burst { events: glide })
     }
     out
@@ -119,9 +144,10 @@ pub fn Client.step(mut c: Client, stdin: bool = false) -> Vec<router.Burst> need
 pub fn Client.apply(mut c: Client, command: router.Command) -> router.Reply needs { Alsa, std.sys.Clock } fails { AlsaError } {
     // `played` is what the rig got from someone else, or before this router: nothing goes after it
     let presses = command is .Sound { .. } | .Press(_)
-    if command is .Send(events) { c.seq.send(c.output, events)? }
+    if command is .Start { c.start() }
+    if command is .Send(events) { c.pass(events)? }
     let r = c.translator.apply(command, seconds())
-    if presses { c.give(r.burst.events)? } else { c.seq.send(c.output, r.burst.events)? }
+    if presses { c.give(r.burst.events)? } else { c.pass(r.burst.events)? }
     r
 }
 

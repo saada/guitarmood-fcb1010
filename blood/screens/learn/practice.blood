@@ -263,7 +263,8 @@ priv fn Practice.setup(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg
 /// A level for each part of the Backing, or what the mixer still needs.
 priv fn mix(m: learning.panel.Mixer, t: drawing.Theme, mut v: ui.View<PracticeMsg>, w: f64) {
     if !m.on {
-        kit.say(mut v, t, "mix-why", plain(m.why).replace("(STUDIO makes them)", "(the Studio makes them)"), .Body, t.c.light)
+        kit.say(mut v, t, "mix-why", if m.why.contains("(STUDIO makes them)") { "Each instrument gets its own level once this song has a Backing." } else { plain(m.why) }, .Body, t.c.light)
+        kit.button(mut v, t, "mix-next", "Make a Backing", kit.Btn {}, do_(.Open { panel: "studio" }))
         return
     }
     let cols: u64 = if w >= t.ui.dp(560.0) { 2 } else { 1 }

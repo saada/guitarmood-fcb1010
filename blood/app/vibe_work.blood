@@ -4,6 +4,7 @@
 ///     vibe log ID                        what its agent said and ran last
 ///     vibe start REPO KIND PROMPT CURRENT AT     a worktree off origin/main and an agent in it, which outlives the window
 ///     vibe cancel ID | discard ID REPO | merge ID REPO
+///     vibe revert ENTRY REPO     takes back an install of the HISTORY: a PR that reverts it, merged
 ///
 /// The folder is $GUITARMOOD_VIBE_DIR or ~/.cache/guitarmood/vibe, as Python has it. Each answer is one JSON line with an "error".
 namespace app
@@ -16,7 +17,7 @@ struct VibeRender { which: str, file: str, lufs: Option<f64> = .None, seconds: f
 @derive(std.Json)
 struct VibeJob { id: str, state: str, renders: Vec<VibeRender> }
 @derive(std.Json)
-struct VibeAnswer { error: str = "", id: str = "", press: str = "", jobs: Vec<VibeJob> = [], log: Vec<rigapp.vibe.Line> = [], shown: Vec<str> = [] }
+struct VibeAnswer { yes: bool = false, error: str = "", id: str = "", press: str = "", jobs: Vec<VibeJob> = [], log: Vec<rigapp.vibe.Line> = [], shown: Vec<str> = [] }
 
 priv fn vibes_dir() -> str needs { std.sys.Env } {
     let given = std.sys.Env.var("GUITARMOOD_VIBE_DIR") ?? ""
@@ -173,19 +174,81 @@ priv fn vibe_merge(dir: str, id: str, repo: str, now: f64) -> VibeAnswer needs {
     let pr = res.at("pr_number").to_text(0)
     let (_, sha, _) = ran_in(["gh", "pr", "view", pr.clone(), "--json", "mergeCommit", "--jq", ".mergeCommit.oid"], repo)
     if sha != "" {
-        let title = std.text.join([w.clone() for w in st.at("prompt").as_text().split_whitespace()], " ")
-        let short = ""
-        let n: u64 = 0
-        for c in title.chars() {
-            if n < 120 { std.text.push_scalar(mut short, c) }
-            n += 1
-        }
+        let short = letters(std.text.join([w.clone() for w in st.at("prompt").as_text().split_whitespace()], " "), 120)
         if songwork.moment() is .Some(m) { let _ = pedal.record_install(pedal.Folders { shipped: "", saved: "", history: songwork.history() }, m, "Installed: $short", std.text.parse_u64(pr) ?? 0, sha, id) }
     }
     VibeAnswer { press: if res.at("bank").is_null() || res.at("switch").is_null() { "" } else { "${res.at("bank").to_text(0)},${res.at("switch").to_text(0)}" } }
 }
 
+/// The first `most` letters.
+priv fn letters(s: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n < most { std.text.push_scalar(mut out, c) }
+        n += 1
+    }
+    out
+}
+
+priv fn must(argv: Vec<str>, folder: str, what: str) -> str needs { std.sys.Process } fails { rigapp.vibe.Refused } {
+    let (good, said, why) = ran_in(argv, folder)
+    if !good { fail rigapp.vibe.Refused { why: "$what: ${ending(why, 300)}" } }
+    said
+}
+
+/// Undoes an install (vibe.py `revert_install`): in a fresh worktree off origin/main its squash commit is reverted, and that goes in as a
+/// PR of its own. A later change of the same lines stops it, with nothing changed. The window then starts again, as after an install.
+priv fn take_back(entry: str, repo: str) needs { std.sys.Host } fails { rigapp.vibe.Refused } {
+    let f = pedal.Folders { shipped: "", saved: "", history: songwork.history() }
+    let m = pedal.get_entry(f, entry) ?? pyjson.Json.of_null()
+    let sha = m.at("sha").as_text()
+    if !m.at("kind").is_text("tone") || sha == "" { fail rigapp.vibe.Refused { why: "not an install" } }
+    if m.at("undone_by").is_set() { fail rigapp.vibe.Refused { why: "already undone" } }
+    let main = main_repo(repo)
+    let _ = must(["git", "fetch", "-q", "origin", "main"], main, "git fetch")?
+    let wall = std.sys.Clock.wall().ns
+    let branch = "undo/${letters(sha, 8)}-${wall / 1_000_000_000}"
+    let folder = "${std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"}/guitarmood-undo-$wall"
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { path, .. } => fail rigapp.vibe.Refused { why: "$path can't be made" } }
+    let tree = "$folder/wt"
+    defer {
+        let _ = ran_in(["git", "worktree", "remove", "--force", tree.clone()], main)
+        let _ = ran_in(["git", "branch", "-D", branch.clone()], main)
+        std.sys.Fs.remove_tree(folder) ?? ()
+    }
+    let _ = must(["git", "worktree", "add", "-q", "-b", branch.clone(), tree.clone(), "origin/main"], main, "git worktree")?
+    let (good, _, why) = ran_in(["git", "revert", "--no-edit", sha.clone()], tree)
+    if !good {
+        let _ = ran_in(["git", "revert", "--abort"], tree)
+        fail rigapp.vibe.Refused { why: "a later change touched the same lines: undo that one first (${ending(why, 200)})" }
+    }
+    let _ = must(["git", "push", "-q", "-u", "origin", "HEAD"], tree, "git push")?
+    let title = m.at("title").as_text()
+    if title.starts_with("Installed: ") { title = title[11..].clone() }
+    let body = "Undoes #${m.at("pr").to_text(0)} (${letters(sha, 8)}) from GuitarMood's HISTORY.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+    let said = must(["gh", "pr", "create", "--base", "main", "--head", branch.clone(), "--title", letters("Undo: $title", 200), "--body", body], tree, "gh pr create")?
+    let lines = said.trim().split("\n")
+    let url = lines[lines.len() - 1].trim().clone()
+    let _ = must(["gh", "pr", "merge", url.clone(), "--squash", "--delete-branch"], tree, "gh pr merge")?
+    let parts = std.text.rskip_bytes(url, url.len(), |b| b == '/')
+    let bare = url[..parts].clone()
+    let words = bare.split("/")
+    let number = words[words.len() - 1].clone()
+    let (_, landed, _) = ran_in(["gh", "pr", "view", number.clone(), "--json", "mergeCommit", "--jq", ".mergeCommit.oid"], repo)
+    let new = "?"
+    if landed != "" { if songwork.moment() is .Some(at) {
+        if pedal.record_install(f, at, letters("Undo: $title", 140), std.text.parse_u64(number) ?? 0, landed, "") is .Some(id) {
+            new = id.clone()
+            pedal.mark(f, id, "pr", pyjson.Json.of_text(number)) ?? ()  // Python has it as text here
+            pedal.mark(f, id, "undoes", pyjson.Json.of_text(entry)) ?? ()
+        }
+    } }
+    pedal.mark(f, entry, "undone_by", pyjson.Json.of_text(new)) ?? ()
+}
+
 fn vibe_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if args.len() == 1 && args[0] == "connect" { return connect_work() }
     let dir = vibes_dir()
     let now = std.sys.Clock.wall().ns.to_f64() / 1.0e9
     let answer = match if args.is_empty() { "" } else { args[0].clone() } {
@@ -210,9 +273,16 @@ fn vibe_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
             vibe_discard(dir, args[1], args[2], now)
             VibeAnswer {}
         }
+        // "no" also when TONE3000 can't be reached to renew it: the captures already here still work
+        "signed-in" => VibeAnswer { yes: try { presets.cli.signed_in(presets.cli.Places { rigs: "", home: std.sys.Env.var("HOME") ?? "" })? } catch { _ => false } },
         "merge" if args.len() == 3 => vibe_merge(dir, args[1], args[2], now),
+        "revert" if args.len() == 3 => {
+            let why = ""
+            take_back(args[1], args[2]) catch { rigapp.vibe.Refused { why: w } => { why = w.clone() } }
+            VibeAnswer { error: why }
+        }
         _ => {
-            std.sys.Stdio.eprintln("vibe jobs | log ID | start REPO KIND PROMPT CURRENT AT | cancel ID | discard ID REPO | merge ID REPO")
+            std.sys.Stdio.eprintln("vibe jobs | log ID | start REPO KIND PROMPT CURRENT AT | cancel ID | discard ID REPO | merge ID REPO | revert ENTRY REPO | signed-in | connect")
             return 2
         }
     }

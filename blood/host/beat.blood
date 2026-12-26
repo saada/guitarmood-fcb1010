@@ -1,0 +1,98 @@
+/// The metronome on its own, without a record: beats counted in the samples that go to the interface, so nothing but the interface's own
+/// clock paces them. Flat, because rigd's audio callback owns one. No old code has it (experiments D143).
+namespace host
+
+pub const BPM_LEAST: f64 = 30.0
+pub const BPM_MOST: f64 = 300.0
+pub const BAR_MOST: u64 = 12
+pub const PARTS_MOST: u64 = 4
+/// What's between the beats is this much quieter than they are (-8 dB).
+const BETWEEN: f64 = 0.4
+const RATE: f64 = 48000.0
+
+/// What the app asks for. `parts` a beat is struck in: 1, 2 eighths, 3 triplets, 4 sixteenths. Every `every` bars it goes `raise` BPM up.
+@repr(C) @derive(Copy, Eq)
+pub struct Tempo { bpm: f64, bar: u64, parts: u64, raise: f64, every: u64, gain: f64 }
+
+@repr(C) @derive(Copy)
+pub struct Beat {
+    on: u64 = 0
+    want: Tempo = Tempo { bpm: 120.0, bar: 4, parts: 1, raise: 0.0, every: 4, gain: 1.0 }
+    /// As it is now: the trainer raises it.
+    bpm: f64 = 120.0
+    /// Samples from the block's start to the next strike, and which part of its beat that is, 0 for the beat itself.
+    next: f64 = 0.0
+    part: u64 = 0
+    /// The next beat in its bar, from 0, and the whole bars since the tempo last went up.
+    in_bar: u64 = 0
+    bars: u64 = 0
+}
+
+/// `at` is in samples from the block's start. `kind` is 1 on a bar's first beat.
+@derive(Copy)
+pub struct Strike { at: u64, kind: u64, gain: f64, beat: bool, in_bar: u64 }
+
+priv fn within(x: f64, lo: f64, hi: f64) -> f64 { if !(x > lo) { lo } else if x > hi { hi } else { x } }
+
+/// Within what can be played. A `bpm` of 0 is left: it means the one that is.
+pub fn Tempo.sane(t: Tempo) -> Tempo {
+    Tempo {
+        bpm: if t.bpm == 0.0 { 0.0 } else { within(t.bpm, BPM_LEAST, BPM_MOST) }, bar: std.num.clamp(t.bar, 1, BAR_MOST), parts: std.num.clamp(t.parts, 1, PARTS_MOST)
+        raise: within(t.raise, 0.0, 50.0), every: std.num.clamp(t.every, 1, 99), gain: within(t.gain, 0.0, 2.8)
+    }
+}
+
+/// From the next sample on. While it runs a new tempo keeps its place between two beats, so none is struck twice and none is left out.
+pub fn Beat.play(mut b: Beat, asked: Tempo) {
+    let t = asked.sane()
+    if b.on == 0 {
+        b = Beat { on: 1, want: t, bpm: if t.bpm == 0.0 { b.want.bpm } else { t.bpm } }
+        b.want.bpm = b.bpm
+        return
+    }
+    let was = b.want
+    b.want = t
+    if t.bpm == 0.0 { b.want.bpm = was.bpm } else {
+        b.next *= b.bpm / t.bpm
+        b.bpm = t.bpm
+        b.bars = 0
+    }
+    if t.raise != was.raise || t.every != was.every { b.bars = 0 }
+    if t.parts != was.parts {
+        // how much of the beat is still to come, and the first of the new parts in it that isn't here yet
+        let (old, new) = (was.parts.to_f64(), t.parts.to_f64())
+        let left = b.next / b.length() + (if b.part == 0 { 0.0 } else { (was.parts - b.part).to_f64() / old })
+        let j = within(std.f64.floor(left * new - 1e-6), 0.0, new - 1.0)
+        b.next = (left - j / new) * b.length()
+        b.part = (t.parts - j.to_u64()) % t.parts
+    }
+}
+
+/// A beat, in samples.
+priv fn Beat.length(b: Beat) -> f64 { 60.0 * RATE / b.bpm }
+
+/// The next strike in a block of `frames`, or none: then `pass` the block.
+pub fn Beat.strike(mut b: Beat, frames: u64) -> Option<Strike> {
+    if b.on == 0 { return .None }
+    let at = std.f64.max(0.0, std.f64.round(b.next))
+    if at >= frames.to_f64() { return .None }
+    let beat = b.part == 0
+    if beat && b.in_bar >= b.want.bar {
+        b.in_bar = 0
+        b.bars += 1
+        if b.want.raise > 0.0 && b.bars >= b.want.every {
+            b.bars = 0
+            b.bpm = std.f64.min(BPM_MOST, b.bpm + b.want.raise)
+        }
+    }
+    let s = Strike { at: at.to_u64(), kind: if beat && b.in_bar == 0 { 1 } else { 0 }, gain: b.want.gain * (if beat { 1.0 } else { BETWEEN }), beat, in_bar: b.in_bar }
+    b.next += b.length() / b.want.parts.to_f64()
+    b.part = (b.part + 1) % b.want.parts
+    if beat { b.in_bar += 1 }
+    .Some(s)
+}
+
+pub fn Beat.pass(mut b: Beat, frames: u64) { if b.on != 0 { b.next -= frames.to_f64() } }
+
+/// Silent, but for what still rings.
+pub fn Beat.stop(mut b: Beat) { b.on = 0 }

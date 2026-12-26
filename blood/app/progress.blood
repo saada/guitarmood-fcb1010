@@ -1,0 +1,122 @@
+/// PROGRESS: is practice paying off? `guitarmood practice REPO progress` works it out of the pass log, and older passes are scored again
+/// beside the window while the rig is up and nobody plays.
+namespace app
+
+const READ_MS: u64 = 2000
+
+pub struct ProgressRoom {
+    pub page: Option<screens.pages.Progress> = .None
+    /// The page is the owner's passes, not made-up ones.
+    live: bool = false
+    shown: bool = false
+    /// The last answer: the same one again changes nothing.
+    text: str = ""
+    error: str = ""
+    /// What the page says while older passes are scored again.
+    rescoring: str = ""
+    playing: bool = false
+    /// The scoring's timer runs, and a scoring is on its way. Each has a number.
+    armed: bool = false
+    scoring: bool = false
+    turn: u64 = 0
+}
+
+priv fn ProgressRoom.key(r: ProgressRoom) -> str { "rescore${r.turn}" }
+
+priv fn progress_run(here: Here) -> Act { .Run { key: "read", argv: [here.me.clone(), "practice", here.repo.clone(), "progress"], folder: "", limit_ms: 20000 } }
+
+/// What the page is made of moved. Its own picks stay.
+priv fn ProgressRoom.lay(mut r: ProgressRoom) {
+    let told = std.json.decode<practice.Bettering>(r.text) catch { _ => {
+        if r.page.is_none() { r.error = "The practice log can't be read" }
+        return
+    } }
+    let data = learning.progress_screen.State.new()
+    data.open = r.shown
+    data.summary = .Some(told.summary.clone())
+    data.guards = told.guards.clone()
+    data.waiting = told.waiting
+    data.rescoring = r.rescoring.clone()
+    let held = std.mem.replace(mut r.page, .None)
+    let p = if move held is .Some(x) { move x } else { screens.pages.Progress { data: learning.progress_screen.State.new() } }
+    p.data = move data
+    p.current = told.current.clone()
+    r.page = .Some(move p)
+    r.live = true
+    r.error = ""
+}
+
+/// Told whenever anything moves, whatever page is up. `playing`: the owner plays through Practice or a Gig, or records a Take.
+pub fn ProgressRoom.beside(mut r: ProgressRoom, playing: bool, here: Here) -> Vec<Act> {
+    r.playing = playing
+    if !here.rig { return [] }
+    if !r.armed {
+        r.armed = true
+        return [.After { key: "score", ms: learning.progress_screen.RESCORE_FIRST_MS }]
+    }
+    if playing && r.scoring { [.End { key: r.key() }] } else { [] }
+}
+
+pub fn ProgressRoom.hear(mut r: ProgressRoom, h: Heard, here: Here) -> Vec<Act> {
+    match h {
+        .Shown(yes) => {
+            r.shown = yes
+            if !yes { return [.Forget { key: "again" }] }
+            if r.page.is_some() && !r.live { return [] }
+            [progress_run(here)]
+        }
+        .Fired { key: "again" } => if r.shown { [progress_run(here)] } else { [] },
+        .Line { key: "read", text } => {
+            if text != r.text {
+                r.text = text.clone()
+                r.lay()
+            }
+            []
+        }
+        .Ended { key: "read", code, err } => {
+            if code != 0 && r.page.is_none() { r.error = if err.trim() == "" { "The practice log can't be read" } else { err.trim().clone() } }
+            if r.shown { [.Forget { key: "again" }, .After { key: "again", ms: READ_MS }] } else { [] }
+        }
+        // this program looks on while the pedal's router isn't its own
+        .Fired { key: "score" } => {
+            let out: Vec<Act> = [.After { key: "score", ms: learning.progress_screen.RESCORE_MS }]
+            if r.scoring || r.playing || here.engine != "live" || !here.router_up { return out }
+            r.turn += 1
+            r.scoring = true
+            out.push(.Keep { key: r.key(), argv: [here.me.clone(), "practice", here.repo.clone(), "rescore"], how: runner.How { quiet: true } })
+            out
+        }
+        .Line { key, text } if key == r.key() => {
+            let n = (std.json.decode<practice.Rescoring>(text) ?? practice.Rescoring { todo: 0 }).todo
+            r.says(if n == 0 { "" } else { "Scoring $n older ${if n == 1 { "pass" } else { "passes" }} again under today's rule…" })
+            []
+        }
+        .Ended { key, .. } if key == r.key() => {
+            r.scoring = false
+            r.says("")
+            []
+        }
+        _ => [],
+    }
+}
+
+priv fn ProgressRoom.says(mut r: ProgressRoom, words: str) {
+    r.rescoring = words.clone()
+    if r.live { r.lay() }
+}
+
+pub fn ProgressRoom.on(mut r: ProgressRoom, move m: screens.pages.ProgressMsg, _here: Here) -> Vec<Act> {
+    let held = std.mem.replace(mut r.page, .None)
+    let asks: Vec<screens.pages.Ask> = []
+    if move held is .Some(p) {
+        asks = p.on(move m)
+        r.page = .Some(move p)
+    }
+    let out: Vec<Act> = []
+    for a in asks { if a is .Close { out.push(.Go(.Back)) } }
+    out
+}
+
+pub fn ProgressRoom.draw(r: ProgressRoom, t: drawing.Theme, mut v: ui.View<screens.pages.ProgressMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+
+pub fn ProgressRoom.missing(r: ProgressRoom) -> str { if r.page.is_some() { "" } else if r.error != "" { r.error.clone() } else { "Reading your passes" } }

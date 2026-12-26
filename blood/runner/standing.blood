@@ -20,6 +20,8 @@ struct Standing {
     tuning: bool = false
     /// The rig was started for this window, so it plays the first song until something else is pressed.
     begins: bool = false
+    /// The rig that's there, or the next one, has heard nothing yet: the router tells it everything (`Translator.again`).
+    untold: bool = false
 }
 
 /// What the screen asked the router.
@@ -54,10 +56,23 @@ fn Standing.fresh(mut s: Standing) {
     s.raw = "0"
     s.value = "0"
     s.begins = true
+    s.untold = true
 }
+
+/// The lines for a router that joins a rig that was told already, from the rig's state file.
+pub fn joined(state: str) -> str {
+    let s = Standing { tuning: tuner_in(state) }
+    s.adopted(state)
+    s.lines()
+}
+
+/// Is the rig in SW10's tuner?
+fn tuner_in(state: str) -> bool { state.contains("\"Tuner Mute\": true") || state.contains("\"Tuner Mute\":true") }
 
 /// What the router said it sent. `practice`: the banks whose presses pick no preset.
 fn Standing.heard(mut s: Standing, line: str, practice: Vec<str>) {
+    if line == "status told" { s.untold = false }
+    if line.starts_with("status links ") && line.ends_with(" 0") { s.untold = true }
     if !line.starts_with("event ") { return }
     let bar = std.text.find(line, "|") ?? line.len()
     if bar == line.len() { return }
@@ -114,5 +129,6 @@ fn Standing.lines(s: Standing) -> str {
     if s.raw != "0" || s.value != "0" { out.push("volume ${s.raw} ${s.value}\n") }
     if s.tuning { out.push("tuner on\n") }
     if s.whammy && !s.armed { out.push("arm\n") }
+    if s.untold { out.push("start\n") }
     out
 }

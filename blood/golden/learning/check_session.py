@@ -34,7 +34,7 @@ the last bar until it's done. Said before it ran:
 (Those places count from the first note that's due, and the player links itself to the ear: `late` and `edges` found that the
 test's own late link and the 50 ms poll put a sound at a recording's start on either side.)
 
-    python check_session.py song|old|new|again|compare|spread|controls|edge|late|edges|speeds|drill|mixing|beat|switching|seam   (see check_session.sh)
+    python check_session.py song|old|new|again|compare|spread|controls|edge|late|edges|speeds|drill|mixing|beat|switching|seam|alone   (see check_session.sh)
 """
 import json
 import os
@@ -751,6 +751,57 @@ def switching():
     return 1 if bad else 0
 
 
+def alone():
+    """The metronome without a record, as `rigd metronome` (CLICK) plays it on a real audio server, recorded beside its clock.
+    Said before it ran, ALONE_S seconds: every gap within one sample of the ideal, none lost or twice, at 97 and then, live, at 211 in triplets;
+    the first strike within 0.3 s of the start; what it says of its last beat is within 1 ms of the recording's grid."""
+    import metronome
+    seconds = float(os.environ.get("ALONE_S", 60))
+    home = DIR / "alone"
+    home.mkdir(parents=True)
+    for k in (0, 1):  # one sample long, so its place is exact
+        x = np.zeros(8, "<i2")
+        x[0] = 12000 * (1 + k)
+        with wave.open(str(home / f"{k}.wav"), "wb") as w:
+            w.setparams((1, 2, SR, 0, "NONE", ""))
+            w.writeframes(x.tobytes())
+    raw = home / "both.raw"
+    env = {**os.environ, "PIPEWIRE_QUANTUM": "512/48000"}
+    both = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "jack", "-channels", "2", "-i", "Both", "-f", "f32le", str(raw)], env=env)
+    time.sleep(1)
+    click = subprocess.Popen([os.environ["CLICK"], "metronome", "Both:input_1", "Both:input_2"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    tell = lambda x: (click.stdin.write(x + "\n"), click.stdin.flush())
+    click.stdout.readline()
+    tell(f"sound\t{home}/0.wav\t{home}/1.wav")
+    tell("beat\t97\t4\t1\t0\t4\t1")
+    time.sleep(seconds / 2)
+    tell("where"), time.sleep(.1), tell("where")
+    where = click.stdout.readline().split("\t")
+    late = time.monotonic() - float(where[1])
+    tell("beat\t211\t7\t3\t0\t4\t1")
+    time.sleep(seconds / 2)
+    tell("stop"), time.sleep(.3), tell("quit")
+    click.wait(5), both.terminate(), both.wait(5)
+    z = np.fromfile(raw, "<f4")
+    z = z[:len(z) // 2 * 2].reshape(-1, 2)[:, 0]
+    at = np.flatnonzero(z > .05)
+    level = z[at]
+    gap = np.diff(at)
+    slow, fast = 60 * SR / 97, 60 * SR / 211 / 3
+    turn = int(np.argmax(gap < slow - 2))  # the gap in which the tempo changed
+    a, b = gap[:turn], gap[turn + 1:]
+    print(f"alone: {len(at)} strikes, {len(a)} gaps at 97 at most {np.abs(a - slow).max():.2f} samples off, {len(b)} at 211 in triplets at most {np.abs(b - fast).max():.2f} off")
+    ok(len(a) > 20 and np.abs(a - slow).max() <= 1 and np.abs(b - fast).max() <= 1, "alone: a gap is more than a sample off")
+    ok(abs((at[turn] - at[0]) - turn * slow) <= 1 and abs((at[-1] - at[turn + 1]) - (len(b)) * fast) <= 1, "alone: it drifts")
+    ok(0 < gap[turn] < slow, f"alone: the gap at the change is {gap[turn]}")
+    beats = level > .3
+    ok(((level[:turn + 1] > .6) == (np.arange(turn + 1) % 4 == 0)).all(), "alone: the accents")
+    ok(len(set(np.flatnonzero(beats[turn + 1:]) % 3)) == 1, "alone: a beat is every third strike")
+    ok(where[0] == "beat" and 0 <= int(where[2]) < 4 and where[3].strip() == "97.0" and -.1 < late < .9, f"alone: it says {where}, {late:.3f} s ago")
+    print(f"{checked} checks, {bad} wrong")
+    return 1 if bad else 0
+
+
 def seam():
     """The metronome beside the real mpv, as the window has them: `practice serve`'s news into `learning.bench follow`, its lines into `rigd metronome`.
     The record's own ticks and the clicks go into two channels of one recording, so their distance doesn't depend on any clock.
@@ -758,8 +809,9 @@ def seam():
     each is less than 5 ms from its tick; the last minute's mean is less than 1 ms from the first's."""
     import metronome
     import practice_coach as pc
+    # SEAM_RULE=python follows as metronome_bridge.py does. SEAM_BEATS: a shorter loop has more seams.
     seconds, speed = float(os.environ.get("SEAM_S", 300)), float(os.environ.get("SEAM_SPEED", 1.0))
-    beat, first, end = .4137, 4, 100
+    beat, first, end = .4137, 4, int(os.environ.get("SEAM_BEATS", 100))
     beats = [round(beat * k, 4) for k in range(end + 9)]
     y = np.zeros((int((beats[-1] + 1) * SR), 2))
     t = np.arange(len(y)) / SR
@@ -787,8 +839,17 @@ def seam():
     time.sleep(1)
     serve = subprocess.Popen([os.environ["APP"], "practice", str(Path(__file__).resolve().parents[3]), "serve", "512", str(DIR / "seam.sock"), str(home / "audio.json")],
                              env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    follow = subprocess.Popen([os.environ["BENCH"], "follow", sounds[1], sounds[2]], stdin=serve.stdout, stdout=subprocess.PIPE)
-    click = subprocess.Popen([os.environ["RIGD"], "metronome", "Both:input_2", "Nowhere:playback_FR"], stdin=follow.stdout, stdout=subprocess.DEVNULL, env={**os.environ, "PIPEWIRE_QUANTUM": "512/48000"})
+    follow = subprocess.Popen([os.environ["BENCH"], "follow", sounds[1], sounds[2], *os.environ.get("SEAM_RULE", "").split()], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    click = subprocess.Popen([os.environ["RIGD"], "metronome", "Both:input_2", "Nowhere:playback_FR"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env={**os.environ, "PIPEWIRE_QUANTUM": "512/48000"})
+    def pass_on(a, b, name):
+        with (home / name).open("wb") as f:
+            for line in a:
+                f.write(b"%.6f " % time.monotonic() + line)
+                b.write(line), b.flush()
+        b.close()
+    import threading
+    for a, b, name in ((serve.stdout, follow.stdin, "news.txt"), (follow.stdout, click.stdin, "lines.txt")):
+        threading.Thread(target=pass_on, args=(a, b, name), daemon=True).start()
     serve.stdin.write(b"go\n"), serve.stdin.flush()
     load = []
     until = time.monotonic() + seconds + 4
@@ -823,13 +884,24 @@ def seam():
     lost, alone = int((np.abs(off[keep]) > 100).sum()), int((np.abs(c[:, None] - a[None, :]).min(1) > .1).sum())
     pairs = keep & (np.abs(off) <= 100)
     d, at = off[pairs], a[pairs] - a[pairs][0]
-    strong = lambda v: np.array(v) > (min(v) + max(v)) / 2
+    strong = lambda v: np.array(v) > (np.quantile(v, .1) + np.quantile(v, .95)) / 2  # not of the extremes: a dropout cuts a tick short
     accents = int((strong([x[1] for x in ticks])[pairs] != strong([x[1] for x in clicks])[near_[pairs]]).sum())
     drift = d[at > at[-1] - 60].mean() - d[at < 60].mean()
     gaps = np.flatnonzero(np.abs(np.diff(a) * speed - beat) > .003)
     print(f"seam: {len(d)} ticks over {at[-1]:.0f} s at {speed}, {len(gaps)} places where the record's own gap is over 3 ms off, load {min(load):.1f} to {max(load):.1f}")
     print(f"seam: off {d.mean():+.2f} ms on average, {np.abs(d).max():.2f} at most, 95 % within {np.quantile(np.abs(d), .95):.2f}; drift {drift:+.3f} ms; {lost} lost, {alone} alone, {accents} accents wrong")
+    print("seam: without a click, s:", [round(float(x - a[pairs][0]), 2) for x in a[keep & (np.abs(off) > 100)]][:12])
     print("seam: the farthest, s and ms:", [(round(float(at[i]), 1), round(float(d[i]), 2)) for i in np.argsort(-np.abs(d))[:8]])
+    # Whose fault a far click is. Asks even with the one before: the player's position didn't mislead. Then the sound moved: by whole cycles of 512
+    # samples (10.67 ms) when the server missed some, which holds up the record and not the click that was already asked for.
+    asked = [float(x.split()[2]) for x in (home / "lines.txt").read_text().splitlines() if x.split()[1] == "hit"]
+    if len(asked) == len(c):
+        asked = np.array(asked)
+        for i in np.flatnonzero(pairs & (np.abs(off) >= 5)):
+            k = near_[i]
+            if k:
+                even, heard = 1000 * (asked[k] - asked[k - 1] - beat / speed), 1000 * ((c[k] - c[k - 1]) - (asked[k] - asked[k - 1]))
+                print(f"seam: {a[i] - a[pairs][0]:.1f} s, {off[i]:+.2f} ms: asked for {even:+.2f} ms from even, heard {heard:+.2f} ms from that, {heard / 512 * 48:.2f} cycles")
     ok(at[-1] > seconds - 15, f"seam: only {at[-1]:.0f} s")
     ok(lost == alone == 0, "seam: a tick without its click, or a click without a tick")
     ok(accents == 0, "seam: the accents")

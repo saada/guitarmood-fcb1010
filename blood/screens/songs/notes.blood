@@ -21,6 +21,7 @@ pub enum Ask {
     Undo
     /// Open the rig's own pitch shift. Nothing here moves it (experiments D124).
     Pitch
+    Studio
 }
 
 pub struct Notes {
@@ -55,6 +56,8 @@ pub enum NotesMsg {
     Tech, Delete, Hear, Check
     /// The rig's pitch shift, elsewhere.
     Rig
+    /// Where a song gets its Section and its Backing.
+    Studio
 }
 
 priv const TECHS: [str; 11] = ["", "h", "p", "b", "b½", "b1½", "r", "/", "\\", "~", "pm"]
@@ -96,6 +99,7 @@ pub fn Notes.update(mut s: Notes, move m: NotesMsg) {
         }
         .Undo => s.asks.push(.Undo),
         .Rig => s.asks.push(.Pitch),
+        .Studio => s.asks.push(.Studio),
         .Pick { id } => {
             let again = s.picked == id
             s.unpick()
@@ -213,9 +217,12 @@ pub fn Notes.draw(s: Notes, t: drawing.Theme, mut v: ui.View<NotesMsg>) {
             s.tools(t, w, real, mut v)
             if !live { s.source(t, w, real, mut v) }
             if s.bars.is_empty() {
-                kit.panel(mut v, t, "none", "", .None) { mut v =>
+                if s.s.status.contains("STUDIO") {
+                    let lone = s.s.status.starts_with("No Section")
+                    kit.nothing(mut v, t, if lone { "No Section yet" } else { "No notes for this song yet" }, if lone { "Mark a part of a song in the Studio, and its tab is here." } else { "They come from the record's guitar alone, which a Backing makes. The Studio makes one." }, if lone { "Mark a Section" } else { "Make a Backing" }, .Studio)
+                } else { kit.panel(mut v, t, "none", "", .None) { mut v =>
                     kit.say(mut v, t, "words", if s.s.status != "" { s.s.status.clone() } else if s.s.importing { "Reading the tab…" } else { "No notes here" }, .Body, t.c.light)
-                }
+                } }
             } else {
                 s.tab(t, w, mut v)
                 s.pass(t, mut v)

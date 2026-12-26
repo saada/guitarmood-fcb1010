@@ -14,6 +14,10 @@ const SETTLE_POLLS: u64 = 3
 const HELD_POLLS: u64 = 4
 /// mpv says it's back at a loop's start up to this long before the loop's end is heard.
 const WRAP_S: f64 = 0.45
+const LATE_S: f64 = 0.005
+/// This far off the line, on the same side, for this many polls running: a dropout made the record late, and the line starts anew.
+const SLIP_S: f64 = 0.006
+const SLIP_POLLS: i64 = 6
 const POLLS_KEPT: u64 = 400
 const TRY_AGAIN_S: f64 = 2.0
 /// A choice made here stands this long before the kept one is read again.
@@ -73,6 +77,9 @@ pub struct Follower { priv clock: learning.live_judge.SongClock, priv moving: bo
     /// A hit sounds this long before its `t`, as `hit_line` is told. The Python's follower doesn't know, and 0 is its rule: a new speed can
     /// strike a beat twice, 13 ms apart, or 27 ms late, and a beat right on the loop's start isn't struck.
     priv behind: f64 = 0.0
+    /// Polls running that were late (below 0: early) by more than `SLIP_S`.
+    priv slipped: i64 = 0
+    priv mends: bool = true
 }
 
 pub fn Follower.new(speed: f64) -> Follower { Follower { clock: learning.live_judge.SongClock.new(speed, POLLS_KEPT) } }
@@ -82,6 +89,13 @@ pub fn Follower.moved(mut f: Follower, speed: f64, at: f64) {
     f.clock.set_speed(speed, at)
     f.moving = true
     forget(mut f, at)
+}
+
+/// The player's position moves again after it stood at a lap's start: only polls from here on say where it is. What was asked for stands.
+priv fn Follower.set_off(mut f: Follower, at: f64) {
+    f.clock.set_speed(f.clock.speed, at)
+    f.moving = true
+    f.polls = 0
 }
 
 /// The hits not struck yet are asked for again. The ones just struck aren't.
@@ -99,10 +113,24 @@ pub fn Follower.poll(mut f: Follower, at: f64, pos: Option<f64>, beats: Vec<f64>
     let was: Option<f64> = if f.moving { f.clock.position(at) } else { .None }
     let jumped = f.clock.poll(at, pos)
     if pos.is_some() { f.moving = true }
+    if f.mends && !jumped && was is .Some(w) && pos is .Some(p) {
+        let off = (w - p) / speed
+        f.slipped = if off > SLIP_S { std.num.max(f.slipped, 0) + 1 } else if off < -SLIP_S { std.num.min(f.slipped, 0) - 1 } else { 0 }
+        if f.slipped.abs() >= SLIP_POLLS {
+            f.slipped = 0
+            f.set_off(at)
+            let _ = f.clock.poll(at, pos)
+        }
+    } else { f.slipped = 0 }
     if jumped && loops is .Some(l) && was is .Some(w) && pos is .Some(p) && p < w && l.1 - w < WRAP_S * speed {
         // round the loop: its last beats are still to be heard, on the line it was on
         f.polls = 0
-        return (false, ask(mut f, at, w, speed, between(beats, w - 0.005, l.1 - 1e-6)))
+        let hits = ask(mut f, at, w, speed, between(beats, w - 0.005, l.1 - 1e-6))
+        if f.behind > 0.0 {
+            // and the next lap's first ones too: the player says nothing useful until that lap is heard
+            for h in ask(mut f, at, w - (l.1 - l.0), speed, between(beats, l.0 - 1e-6, l.0 + AHEAD_S * speed)) { hits.push(h) }
+        }
+        return (false, hits)
     }
     if jumped { forget(mut f, at) }
     if pos.is_none() || beats.is_empty() { return (jumped, []) }
@@ -172,6 +200,12 @@ pub enum Msg {
     Ready
     /// The answer to `Effect.ReadBeats`: the beat, and how late the played file runs against it.
     Beats { track: Track, grid: Option<learning.grid.Grid>, lag: f64 }
+    /// The owner sets its own beats.
+    Turn(Turn)
+    /// The page is up, and it's this moment.
+    Look
+    /// The process says where its own beats are.
+    Said(str)
     /// The process went away, or the beat couldn't be read.
     Broke(str)
 }
@@ -219,13 +253,22 @@ pub struct State {
     priv follower: Follower
     priv held: Option<f64> = .None
     priv still: u64 = 0
-    /// Follow the player as the Python does, for its golden cases.
+    /// Since when the player stands at a lap's start. mpv does, for the 0.2 s its buffer still plays the lap before, and as it starts: that's no pause.
+    priv resting: Option<f64> = .None
+    /// Without a record it has beats of its own.
+    alone: Alone = Alone {}
+    /// A record plays, as the last tick said.
+    record: bool = false
+    /// Without what only Blood does, for the Python's golden cases: a player that slipped is followed again (`SLIP_S`), and a hit that can only
+    /// come late isn't struck (`LATE_S`).
     as_python: bool = false
 }
 
 pub fn State.new(kept: learning.json.Value) -> State {
     let c = choices(kept)
-    State { mode: c.0, sound: c.1.clone(), level: c.2, follower: Follower.new(1.0) }
+    let s = State { mode: c.0, sound: c.1.clone(), level: c.2, follower: Follower.new(1.0) }
+    s.alone.read(kept.text_at("click_beat") ?? "")
+    s
 }
 
 /// The kept choices. One that can't be is the usual one.
@@ -240,19 +283,41 @@ priv fn choices(kept: learning.json.Value) -> (Mode, str, u64) {
 pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
     let out: Vec<Effect> = []
     match m {
-        .Toggle => choose_mode(mut s, if s.mode == .On { Mode.Off } else { Mode.On }, at, mut out),
+        .Toggle => {
+            if s.record || s.as_python { choose_mode(mut s, if s.mode == .On { Mode.Off } else { Mode.On }, at, mut out) } else {
+                // kept as on from another day, it's still silent until it's started
+                let yes = !s.alone.on
+                if yes { s.alone.now = s.alone.bpm.to_f64() }
+                s.alone.on = yes
+                s.alone.told = .None
+                choose_mode(mut s, if yes { Mode.On } else { Mode.Off }, at, mut out)
+                if yes {
+                    s.error = ""
+                    s.again_at = .None
+                    begin(mut s, mut out)
+                }
+            }
+        },
+        .Turn(x) => turn(mut s, x, at, mut out),
+        .Look => look(mut s, at, mut out),
+        .Said(line) => if s.alone_sounds() { s.alone.hear(line, at) },
         .SetOn(yes) => choose_mode(mut s, if yes { Mode.On } else { Mode.Off }, at, mut out),
         .SetSound(name) => {
             if listen.sounds().contains(name) {
                 s.sound = name.clone()
                 s.chosen_at = .Some(at)
                 out.push(.Keep { action: "click-sound", word: name.clone() })
+                if s.alone_sounds() {
+                    s.loaded = .Some(name.clone())
+                    out.push(.Load(name.clone()))
+                }
             }
         },
         .SetLevel(n) => {
             s.level = std.num.clamp(n, 1, LEVELS).to_u64()
             s.chosen_at = .Some(at)
             out.push(.Keep { action: "click-level", word: "${s.level}" })
+            if s.alone_sounds() { out.push(.Tell(beat_line(s.alone, 0.0, s.gain()))) }
         },
         .Kept(kept) => {
             if s.chosen_at is .Some(t) && at - t < CHOSEN_S { return out }
@@ -260,14 +325,20 @@ pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
             s.mode = c.0
             s.sound = c.1.clone()
             s.level = c.2
-            if s.mode == .Off { finish(mut s, mut out) }
+            s.alone.read(kept.text_at("click_beat") ?? "")
+            if s.mode == .Off && s.record { s.alone.on = false }
+            if s.mode == .Off && !s.alone.on { finish(mut s, mut out) }
         },
         .Tick(playing) => tick(mut s, playing, at, mut out),
-        .Ready => { if s.process == .Starting { s.process = .Ready } },
+        .Ready => {
+            if s.process == .Starting { s.process = .Ready }
+            if s.alone.on && !s.record { begin(mut s, mut out) }
+        },
         .Beats { track, grid, lag } => { s.read = .Some((track.clone(), grid.clone(), lag)) },
         .Broke(why) => {
             if s.process == .Starting { s.process = .None }
             finish(mut s, mut out)
+            s.alone.on = false
             s.error = "The metronome stopped: $why"
             s.again_at = .Some(at + TRY_AGAIN_S)
         },
@@ -279,15 +350,45 @@ priv fn choose_mode(mut s: State, mode: Mode, at: f64, mut out: Vec<Effect>) {
     s.mode = mode
     s.chosen_at = .Some(at)
     out.push(.Keep { action: "click", word: if mode == .On { "on" } else { "off" } })
-    if mode == .Off { finish(mut s, mut out) }
+    if mode == .Off {
+        s.alone.on = false
+        finish(mut s, mut out)
+    }
 }
 
 /// One record is over: nothing runs until the next.
 priv fn finish(mut s: State, mut out: Vec<Effect>) {
     if s.process != .None { out.push(.Close) }
     s.process = .None
-    s.playing = false
     s.loaded = .None
+    let_go(mut s)
+}
+
+/// Its own beats, from beat 1, once the process is there.
+priv fn begin(mut s: State, mut out: Vec<Effect>) {
+    if s.process == .None {
+        s.process = .Starting
+        out.push(.Start)
+    }
+    if s.process != .Ready { return }
+    if s.loaded != .Some(s.sound.clone()) {
+        s.loaded = .Some(s.sound.clone())
+        out.push(.Load(s.sound.clone()))
+    }
+    out.push(.Tell(beat_line(s.alone, s.alone.now, s.gain())))
+}
+
+/// Its own beats are what's heard.
+pub fn State.alone_sounds(s: State) -> bool { s.alone.on && !s.record && s.process == .Ready }
+
+/// It clicks now, or will as soon as it can: what a press stops.
+pub fn State.going(s: State) -> bool { if s.record { s.mode == .On } else { s.alone.on } }
+
+fn State.gain(s: State) -> f64 { std.f64.pow(10.0, listen.level_db(s.level.to_i64()) / 20.0) }
+
+/// Forgets the record it followed.
+priv fn let_go(mut s: State) {
+    s.playing = false
     s.following = .None
     s.read = .None
     s.speed = .None
@@ -298,9 +399,23 @@ priv fn finish(mut s: State, mut out: Vec<Effect>) {
 }
 
 priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effect>) {
+    let was = s.record
+    s.record = playing.is_some()
     let .Some(p) = playing else {
-        finish(mut s, mut out)
+        if !s.alone.on {
+            finish(mut s, mut out)
+        } else if was {
+            // the record is over: its last clicks are taken back, and its own beats begin again at beat 1
+            let_go(mut s)
+            if s.process == .Ready { out.push(.Tell("clear")) }
+            begin(mut s, mut out)
+        }
         return
+    }
+    if !was && s.alone.on {
+        // the record has the beat from here
+        s.alone.told = .None
+        if s.process == .Ready { out.push(.Tell("stop")) }
     }
     if s.mode == .Off { return }
     if s.again_at is .Some(t) && at < t { return }
@@ -325,10 +440,21 @@ priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effec
         if new { follow(mut s, p.track) }
         if s.speed.is_some() { out.push(.Tell("clear")) }
         s.follower.moved(p.speed, at)
-        if !s.as_python { s.follower.behind = position_lag(p.speed) }
+        s.follower.behind = position_lag(p.speed)
+        s.follower.mends = !s.as_python
         s.speed = .Some(p.speed)
         s.held = .None
         s.still = 0
+        if new { s.resting = .Some(at) }
+    }
+    if s.resting is .Some(since) && at - since < WRAP_S {
+        if p.position.is_none() { return }
+        if s.held.is_none() || s.held == p.position {
+            s.held = p.position
+            return
+        }
+        s.resting = .None
+        s.follower.set_off(at)
     }
     if p.position.is_some() && s.held == p.position {
         s.still += 1
@@ -339,14 +465,19 @@ priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effec
         }
         return
     }
+    if s.beats.loops is .Some(l) && s.held is .Some(was) && p.position is .Some(now) && now < was && l.1 - was < 2.0 * WRAP_S * p.speed { s.resting = .Some(at) }
     s.held = p.position
     s.still = 0
     let lag = s.lag
     let (jumped, hits) = s.follower.poll(at, p.position.map({ move x => x - lag }), s.beats.at, s.beats.loops)
     if jumped { out.push(.Tell("clear")) }
     let behind = position_lag(p.speed)
-    let gain = std.f64.pow(10.0, listen.level_db(s.level.to_i64()) / 20.0)
-    for h in hits { out.push(.Tell(hit_line(h.t - behind, s.beats.ones.contains(learning.num.round_to(h.beat, 3)), gain))) }
+    let gain = s.gain()
+    for h in hits {
+        // one that can only come late, as the very first beat of all, would sound beside the record's
+        if !s.as_python && h.t - behind < at - LATE_S { continue }
+        out.push(.Tell(hit_line(h.t - behind, s.beats.ones.contains(learning.num.round_to(h.beat, 3)), gain)))
+    }
 }
 
 priv fn follow(mut s: State, track: Track) {

@@ -14,7 +14,16 @@ pub struct TakesRoom {
     /// The change to a Take that's being read, and what to say once it's written.
     change: Option<filming.takes.Change> = .None
     then: str = ""
+    /// The last thing the sign-in said.
+    youtube: str = ""
+    /// How many Takes were kept, thrown away or put back: whoever lists them besides this page reads them again.
+    changes: u64 = 0
+    /// What came of the last upload asked for: "" when it's on its way, "confirm" when the page asks first, else why not.
+    upload_said: Option<str> = .None
 }
+
+/// `guitarmood youtube auth` or `status`: the tokens stay in that program.
+priv fn youtube(here: Here, word: str, limit_ms: u64) -> Act { .Run { key: "youtube $word", argv: [here.me.clone(), "youtube", word.clone()], folder: "", limit_ms } }
 
 priv fn TakesRoom.key(r: TakesRoom) -> str { "play${r.turn}" }
 
@@ -38,7 +47,7 @@ priv fn TakesRoom.play(mut r: TakesRoom, what: str, file: str, clear: bool, here
 
 priv fn TakesRoom.act(mut r: TakesRoom, d: screens.film.TakesDo, here: Here) -> Vec<Act> {
     match d {
-        .Open { .. } => [.NotYet("Opening YouTube")],
+        .Open { url } => browse(url),
         .FilmIt { .. } => [.Go(.Go { mode: "film", page: "" })],
         .DoneForToday => [hands(here, "renders", [])],
         .UndoRest => [hands(here, "unsettle", [])],
@@ -67,8 +76,12 @@ priv fn TakesRoom.act(mut r: TakesRoom, d: screens.film.TakesDo, here: Here) -> 
             .ForgetMeta { dir } => [hands(here, "forget", [dir.clone()])],
             .ReadUpload { dir, anyway } => [hands(here, if anyway { "upload-anyway" } else { "upload" }, [dir.clone()], dir)],
             .Check { dir } => [hands(here, "check", [dir.clone()], dir)],
-            .AskYoutube => [hands(here, "account", [])],
-            .OpenSignIn => r.turned(.Do(.SignedIn { ok: false, out: "", err: "Signing in to YouTube isn't connected in Blood yet" }), here),
+            .AskYoutube => [youtube(here, "status", 90000)],
+            .OpenSignIn => {
+                r.youtube = ""
+                // `auth` itself waits five minutes for the browser
+                [youtube(here, "auth", 400000)]
+            },
             .Publish { dir } => [hands(here, "publish", [dir.clone()], dir)],
         },
     }
@@ -84,6 +97,12 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
             let out: Vec<Act> = [.Forget { key: "poll" }, .Read { key: "note", path: note_path(here) }, hands(here, "sections", []), .After { key: "poll", ms: 2000 }]
             for a in r.turned(.Do(.Open { section: "" }), here) { out.push(a.clone()) }
             return out
+        }
+        // a phone keeps and throws away through this page, which then needn't be on the window
+        .Watched(true) => {
+            r.live = true
+            if r.page.is_none() { r.page = .Some(screens.film.Takes { desk: filming.takes.State {} }) }
+            return [hands(here, "account", [])]
         }
         .Shown(false) => {
             r.shown = false
@@ -108,6 +127,14 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
             let why = (filming.py.parse(text) ?? .Null).text_at("error")
             return if why == "" { [] } else { r.turned(.Do(.Playing { what: "", error: why, clear: false }), here) }
         }
+        .Line { key: "youtube status", text } => {
+            return r.turned(.Do(.YoutubeSaid { out: text.clone(), err: "", secret: !text.contains("setup-help") }), here)
+        }
+        .Line { key: "youtube auth", text } => {
+            r.youtube = text.clone()
+            return []
+        }
+        .Ended { key: "youtube auth", code, err } => return r.turned(.Do(.SignedIn { ok: code == 0, out: r.youtube.clone(), err: err.clone() }), here),
         .Ended { key, .. } if key == r.key() => {
             return if r.page is .Some(p) && p.desk.playing != "" { r.turned(.Do(.Stop), here) } else { [] }
         }
@@ -140,17 +167,25 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
             if r.page is .Some(p) && p.desk.short_dir != a.about { return [] }
             .ShortRead { view: a.v.at("view") ?? .Null, error }
         }
-        "upload" => .UploadRead { view: a.v.at("view") ?? .Null, anyway: false, error },
-        "upload-anyway" => .UploadRead { view: a.v.at("view") ?? .Null, anyway: true, error },
+        "upload" | "upload-anyway" => {
+            let out = r.turned(.Do(.UploadRead { view: a.v.at("view") ?? .Null, anyway: a.verb == "upload-anyway", error }), here)
+            if r.page is .Some(p) { r.upload_said = .Some(if p.desk.upload_confirm == dir { "confirm" } else if p.desk.busy.any({ b => b.key == dir }) { "" } else if p.desk.message == "" { "Couldn't upload it" } else { p.desk.message.clone() }) }
+            return out
+        }
         "mix" => .Mixed { dir, wav: a.v.text_at("wav"), error },
-        "keep" => .Kept { error },
+        "keep" => {
+            r.changes += 1
+            .Kept { error }
+        }
         "delete" => {
+            r.changes += 1
             if error == "" { r.gone = filming.py.dumps(a.v.at("gone") ?? .Null) }
             r.offer(error == "")
             .Removed { error }
         }
         "restore" | "unsettle" => {
             r.gone = ""
+            r.changes += 1
             let out = r.turned(.Do(.Say { text: if error == "" { if a.verb == "restore" { "It's back" } else { "They're back" } } else { "Undo: $error" } }), here)
             for b in r.turned(.Do(.Poll), here) { out.push(b.clone()) }
             return out
@@ -172,7 +207,6 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
             if a.v.truth_at("ok") { out.push(hands(here, "settle", [])) }
             return out
         }
-        "account" => .YoutubeSaid { out: a.v.text_at("said"), err: error, secret: false },
         "publish" => {
             let out = r.turned(.Do(.Uploaded { dir, ok: false, last: a.v.text_at("told"), err: error }), here)
             if a.error == "" { for b in r.turned(.Do(.Say { text: a.v.text_at("told") }), here) { out.push(b.clone()) } }

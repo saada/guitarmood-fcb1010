@@ -17,7 +17,19 @@ const MAX_CONNS: u64 = 64
 const CHUNK: u64 = 65536
 
 const EXPIRED: str = "This link is old or wrong: turn the phone remote on in GuitarMood (SHORTS → PHONE) and scan its new code.\n"
-const POLICY: str = "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'"
+const POLICY: str = "default-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+const FAST: str = "{\"ok\": false, \"error\": \"Too many presses at once: wait a moment\"}"
+/// A phone that takes nothing of what it asked for is let go after this long.
+const STUCK_MS: u64 = 60000
+/// Connections and requests: a burst, and then so many a second. More of them wait, so a crowd costs this laptop next to nothing.
+const WORK: f64 = 120.0
+const WORK_EACH_S: f64 = 60.0
+/// Actions for GuitarMood: what a fast thumb or a fader does.
+const PRESSES: f64 = 20.0
+const PRESSES_EACH_S: f64 = 10.0
+/// A phone's open pages, and the Takes that are looked up at a time.
+const PAGES: u64 = 4
+const TAKES: u64 = 4
 
 @derive(std.Eq, Copy)
 enum Phase { Reading, Body, Asking, Fetching, Streaming, Sending }
@@ -43,6 +55,9 @@ struct Conn {
     closing: bool = false
     range: Option<str> = .None
     seen: u64 = 0
+    /// Which open page this is, and when it last took something.
+    page: u64 = 0
+    took: u64 = 0
     file: i32 = -1
     at: u64 = 0
     left: u64 = 0
@@ -61,6 +76,12 @@ struct Hub {
     last_id: u64 = 0
     page: str
     open: bool = false
+    /// Where it listens: a request must name it.
+    host: str
+    port: u64
+    pages: u64 = 0
+    work: remote.Allowance
+    presses: remote.Allowance
 }
 
 priv fn ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
@@ -92,6 +113,7 @@ priv fn reason(code: u64) -> str {
         416 => "Range Not Satisfiable",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
+        503 => "Service Unavailable",
         501 => "Not Implemented",
         _ => "HTTP Version Not Supported",
     }
@@ -111,7 +133,7 @@ priv fn done(mut c: Conn) needs { std.sys.Clock } {
 
 priv fn answer(mut c: Conn, code: u64, ctype: str, extra: str, body: [u8]) needs { std.sys.Clock } {
     begin(mut c, code)
-    c.outbox.push_str("Content-Type: $ctype\r\nContent-Length: ${body.len}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n$extra\r\n")
+    c.outbox.push_str("Content-Type: $ctype\r\nContent-Length: ${body.len}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n$extra\r\n")
     if !c.head_only { c.outbox.push_bytes(body) }
     done(mut c)
 }
@@ -134,7 +156,7 @@ priv fn get(mut h: Hub, mut c: Conn, fd: i32, path: str) needs { std.sys.Clock, 
     if path == "/" || path == "/index.html" {
         let page: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(h.page)?) } catch { std.sys.IoError { .. } => .None }
         match page {
-            .Some(bytes) => answer(mut c, 200, "text/html; charset=utf-8", "Content-Security-Policy: $POLICY\r\n", bytes.view_of()),
+            .Some(bytes) => answer(mut c, 200, "text/html; charset=utf-8", "Content-Security-Policy: $POLICY; script-src ${remote.own_script(std.text.from_utf8_lossy(bytes.view_of()))}\r\n", bytes.view_of()),
             .None => { c.closing = true }
         }
     } else if path == "/api/state" {
@@ -146,10 +168,17 @@ priv fn get(mut h: Hub, mut c: Conn, fd: i32, path: str) needs { std.sys.Clock, 
         c.phase = .Streaming
         c.seen = h.version
         c.since = ms()
+        c.took = c.since
+        h.pages += 1
+        c.page = h.pages
         say("stream 1")
     } else if path.starts_with("/media/") {
         let id = path[(std.text.rfind(path, "/") ?? 0) + 1..path.len()].clone()
-        if remote.is_take_id(id) {
+        let busy: u64 = 0
+        for other in h.conns.keys() { if h.conns.get_view(other) is .Some(x) { if x.phase == .Fetching { busy += 1 } } }
+        if busy >= TAKES {
+            answer(mut c, 503, "text/plain", "Retry-After: 1\r\n", std.bytes.of_str("One moment\n").view_of())
+        } else if remote.is_take_id(id) {
             ask(mut h, mut c, fd, .Fetching, "media", id)
         } else {
             answer_text(mut c, 404, "text/plain", "no such Take\n")
@@ -220,6 +249,10 @@ priv fn request(mut h: Hub, mut c: Conn, fd: i32, head: str) needs { std.sys.Clo
         }
     }
     c.head_only = r.method == "HEAD"
+    if !remote.is_ours(r, h.host, h.port) {
+        answer_text(mut c, 403, "text/plain; charset=utf-8", "This page answers only to its own address\n")
+        return
+    }
     let length = remote.body_length(r.length)
     c.skip = length ?? 0
     c.keep = r.keep && !r.chunked && length.is_some() && c.skip <= MAX_SKIP
@@ -361,7 +394,10 @@ priv fn drive(mut h: Hub, mut c: Conn, fd: i32) -> bool needs { std.sys.Net, std
         let sent: u64 = 0
         while sent < c.outbox.len() {
             match send(fd, c.outbox, sent) {
-                .Moved(n) => { sent += n }
+                .Moved(n) => {
+                    sent += n
+                    c.took = ms()
+                }
                 .Blocked => break,
                 .Failed => return false,
             }
@@ -380,6 +416,8 @@ priv fn drive(mut h: Hub, mut c: Conn, fd: i32) -> bool needs { std.sys.Net, std
             }
             .Streaming => {
                 if c.ended { return false }
+                // an open page has nothing more to say
+                c.inbox.consume(c.inbox.len())
                 if c.seen == h.version { return true }
                 c.seen = h.version
                 c.since = ms()
@@ -392,7 +430,7 @@ priv fn drive(mut h: Hub, mut c: Conn, fd: i32) -> bool needs { std.sys.Net, std
                 let line = remote.action_line(c.inbox.view_of()[0..n])
                 c.inbox.consume(n)
                 match line {
-                    .Some(l) => ask(mut h, mut c, fd, .Asking, "ask", l),
+                    .Some(l) => if h.presses.take(ms()) { ask(mut h, mut c, fd, .Asking, "ask", l) } else { answer_text(mut c, 200, "application/json", FAST) },
                     .None => answer_text(mut c, 400, "application/json", "{\"ok\": false, \"error\": \"bad request\"}"),
                 }
             }
@@ -412,6 +450,7 @@ priv fn drive(mut h: Hub, mut c: Conn, fd: i32) -> bool needs { std.sys.Net, std
                         let (n, whole) = end
                         let head = std.text.from_utf8_lossy(c.inbox.view_of()[0..n])
                         c.inbox.consume(whole)
+                        let _ = h.work.take(ms())
                         request(mut h, mut c, fd, head)
                     }
                 }
@@ -489,13 +528,13 @@ priv fn make_room(mut h: Hub, mut p: std.sys.Poller) -> bool needs { std.sys.Pol
 
 priv fn accept_all(mut h: Hub, mut p: std.sys.Poller, listener: i32)
     needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
-    loop {
+    while h.work.take(ms()) {
         let l = std.os.from_raw(listener)
         let next: Option<i32> = try { .Some(std.os.into_raw(std.sys.Net.accept_nonblocking(l)?)) } catch { std.sys.IoError { .. } => .None }
         let _ = std.os.into_raw(move l)
         let .Some(fd) = next else { return }
         if make_room(mut h, mut p) && watch(mut p, fd, fd.to_u64() + 1, std.sys.Interest.of(.Readable)) {
-            h.conns.insert(fd, Conn { inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new(), since: ms() })
+            h.conns.insert(fd, Conn { inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new(), since: ms(), took: ms() })
         } else {
             close_socket(fd)
         }
@@ -598,6 +637,17 @@ priv fn tick(mut h: Hub, mut p: std.sys.Poller) needs { std.sys.Poll, std.sys.Ne
     for s in streams { if !phone(mut h, s.1) { out.push(s.0) } }
     // its time is over: the page asks again, and says to scan the new code
     for fd in out { if h.conns.remove(fd) is .Some(c) { hang_up(mut h, mut p, fd, move c) } }
+    // the pages a phone left open behind its newest ones, and whoever stopped taking what it asked for
+    let left: Vec<i32> = []
+    for fd in h.conns.keys() {
+        let .Some(c) = h.conns.get_view(fd) else { continue }
+        let newer: u64 = 0
+        if c.phase == .Streaming && !c.key.is_empty() {
+            for other in h.conns.keys() { if h.conns.get_view(other) is .Some(x) { if x.phase == .Streaming && x.key == c.key && x.page > c.page { newer += 1 } } }
+        }
+        if newer >= PAGES || (c.outbox.len() > 0 && now - std.num.min(now, c.took) >= STUCK_MS) { left.push(fd) }
+    }
+    for fd in left { if h.conns.remove(fd) is .Some(c) { hang_up(mut h, mut p, fd, move c) } }
     for fd in h.conns.keys() {
         let .Some(c) = h.conns.get_view(fd) else { continue }
         let limit = match c.phase {
@@ -647,11 +697,11 @@ priv fn whole_lines(mut pending: std.bytes.Bytes, looked: u64) -> Vec<str> {
     out
 }
 
-priv fn serve(listener: i32, page: str) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } fails { std.sys.IoError } {
+priv fn serve(listener: i32, page: str, host: str, port: u64) needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
     let p = poller
     if !watch(mut p, 0, SCREEN, std.sys.Interest.of(.Readable)) { fail std.sys.IoError { kind: .Invalid, path: "stdin" } }
-    let h = Hub { conns: Map.new(), asked: Map.new(), page: page.clone() }
+    let h = Hub { conns: Map.new(), asked: Map.new(), page: page.clone(), host: host.clone(), port, work: remote.Allowance.new(WORK, WORK_EACH_S), presses: remote.Allowance.new(PRESSES, PRESSES_EACH_S) }
     let pending = std.bytes.Bytes.new()
     let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
     let ticked = ms()
@@ -669,6 +719,8 @@ priv fn serve(listener: i32, page: str) needs { std.sys.Poll, std.sys.Net, std.s
                 on_phone(mut h, mut p, ev)
             }
         }
+        // more came than it may cost: the rest waits
+        if h.work.empty(ms()) { std.sys.Clock.sleep(std.time.millis(50)) }
         if ms() - ticked >= 250 {
             ticked = ms()
             tick(mut h, mut p)
@@ -686,7 +738,7 @@ priv fn run(host: str, port: u16, page: str) needs { std.sys.Poll, std.sys.Net, 
     let raw = std.os.into_raw(move l)
     let .Some(bound) = ready else { fail std.sys.IoError { kind: .Invalid, path: "listener" } }
     say("listening $bound")
-    serve(raw, page)?
+    serve(raw, page, host, bound.to_u64())?
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } { command(std.os.args()) }

@@ -57,19 +57,52 @@ test "SW10 mutes and opens the rig in turn, from where the last router left it" 
     assert t.after([tap.clone()]) == [Event.Cc { ch: 0, cc: 29, value: 0 }]
 }
 
-priv fn back(t: Translator) -> str { Burst { events: t.again() }.text() }
+/// EXP A is a wah: the whammy's stage is at rest.
+const AT_REST: str = "pb 0 8192;cc 0 118 0;cc 0 115 0"
+
+priv fn back(mut t: Translator) -> str { Burst { events: t.again() }.text() }
+
+test "a rig that starts is told the guitar in the hand, what EXP A does for it, the pitch and EXP B" {
+    let t = Translator.new(Layout.parse(r#"{"layout": [[0, 1, [["pc", 0, 5]]]], "exp_a": "whammy", "guitar": [["cc", 0, 60, 70], ["cc", 0, 61, 64]], "pitch": -2}"#)?)
+    assert back(mut t) == "-|cc 0 60 70;cc 0 61 64;pb 0 8192;cc 0 118 127;cc 0 115 127;pitch -2"
+    // the bar let go of, and the owner's own press: the rig may still say where it was before
+    t.apply(.Arm, 0.0)
+    t.apply(parse_command("pitch 3")?, 0.0)
+    t.saw_pitch(-2)
+    assert back(mut t).contains("cc 0 115 0;pitch 3")
+    // once it's there, what it says later is newer: someone else's tool may have moved it
+    t.saw_pitch(3)
+    t.saw_pitch(0)
+    assert back(mut t).contains("pitch 0")
+    assert (try parse_command("pitch 13")).ok().is_none()
+    // a guitar's newest values are the layout's, whoever sent the older ones
+    t.apply(parse_command("send cc 0 60 1;cc 0 99 9")?, 0.0)
+    assert back(mut t).contains("cc 0 60 70") && !back(mut t).contains("cc 0 60 1;") && back(mut t).contains("cc 0 99 9")
+}
+
+test "a switch pressed on a screen does what the pedal's own press does, and nonsense is no press" {
+    let one = Translator.new(Layout.parse(SONGS)?)
+    let two = Translator.new(Layout.parse(SONGS)?)
+    for now in [0.0f64, 0.2] {
+        let pedal = one.translate(Address { bank: 0, sw: 1 }.message(), now)
+        let screen = two.apply(parse_command("press 0 1")?, now)
+        assert !pedal.events.is_empty() && screen.burst.at == pedal.at && screen.burst.events == pedal.events
+        assert one.after(pedal.events) == two.after(screen.burst.events)
+    }
+    for bad in ["press", "press 0", "press 0 0", "press 0 11", "press 10 1", "press 0 1 2", "press x 1"] { assert (try parse_command(bad)).ok().is_none() }
+}
 
 test "a rig that's back hears its preset, scene, switches, knobs and song, and none of what was turned back" {
     let t = Translator.new(Layout.parse(r#"{"layout": [[0, 1, [["pc", 0, 5], ["cc", 0, 105, 0]]], [0, 6, [["cc", 0, 20, 127]]], [0, 7, [["fx", "delay"]]]],
         "fx": {"5": {"scenes": [{"delay": true, "mod": false}, {"delay": false, "mod": true}], "boost": true}}, "songs": [[5, 0, [["cc", 0, 85, 48]]]]}"#)?)
     // before any press, the song the session starts on
-    assert back(t) == "-|cc 0 85 48"
+    assert back(mut t) == "-|$AT_REST;cc 0 85 48"
     for sw in [1u64, 6, 7] { t.translate(Address { bank: 0, sw }.message(), 0.0) }
-    assert back(t) == "-|pc 0 5;cc 0 105 0;cc 0 20 127;cc 11 110 0;cc 11 40 0;cc 11 20 0;cc 0 85 48"
+    assert back(mut t) == "-|$AT_REST;pc 0 5;cc 0 105 0;cc 0 20 127;cc 11 110 0;cc 11 40 0;cc 11 20 0;cc 0 85 48"
     // twice is as before, and a knob that's kept comes back once, as it was turned last
     t.translate(Address { bank: 0, sw: 6 }.message(), 0.0)
     for v in [10u64, 99] { t.apply(parse_command("send cc 11 41 $v;cc 11 118 127")?, 0.0) }
-    assert back(t) == "-|pc 0 5;cc 0 105 0;cc 11 41 99;cc 11 118 127;cc 11 110 0;cc 11 40 0;cc 11 20 0;cc 0 85 48"
+    assert back(mut t) == "-|$AT_REST;pc 0 5;cc 0 105 0;cc 11 41 99;cc 11 118 127;cc 11 110 0;cc 11 40 0;cc 11 20 0;cc 0 85 48"
 }
 
 test "a switch clicked is a switch pressed" {
@@ -84,4 +117,23 @@ test "two decimals round from the exact value" {
     assert round2(1.005) == 1.0
     assert round2(2.675) == 2.67
     assert round2(-23.996) == -24.0
+}
+
+test "only while they're asked for, SW1 and SW4 are the metronome's, and no sound changes" {
+    let t = Translator.new(Layout.parse(TINY)?)
+    let one: Address = Address { bank: 0, sw: 1 }
+    let sound: Vec<Event> = [.Pc { ch: 0, program: 5 }]
+    assert t.translate(one.message(), 0.0).events == sound
+    t.apply(parse_command("taps on")?, 0.0)
+    for bank in [0u64, 4, 8, 9] {
+        assert t.translate(Address { bank, sw: 1 }.message(), 0.0).text() == "$bank,1|metronome press start"
+        assert t.translate(Address { bank, sw: 4 }.message(), 0.0).text() == "$bank,4|metronome press tap"
+    }
+    assert t.preset_bank == .Some(0) && t.heavy_pc == .Some(5)
+    // the other switches are as they were
+    assert t.translate(Address { bank: 9, sw: 2 }.message(), 0.0).events[0] is .Practice(_)
+    assert !t.translate(Address { bank: 0, sw: 7 }.message(), 0.0).events.is_empty()
+    t.apply(parse_command("taps off")?, 0.0)
+    assert t.translate(one.message(), 0.0).events == sound
+    assert t.translate(Address { bank: 9, sw: 4 }.message(), 0.0).events[0] is .Practice(_)
 }

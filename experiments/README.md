@@ -8357,7 +8357,50 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   wrong), the next one plays 0.2 and 0.4 s after the press. It found that Blood kept a learned latency without saying so: fixed.
 - **Conclusion.** Blood's follower is on purpose not the Python's here. `State.as_python` keeps the old rule for the golden cases (43,582 checks, 0
   wrong), and that rule fails this bench.
-- **Not measured.** The player is made up: the click beside real mpv, above all at a loop's seam, a sound card, and any of it by ear.
+- **Later (D142).** d141/clicks.csv is from a truer player: like mpv it stands at a loop's start for the last 0.2 s of a round, and one case has dropouts. The Python's
+  rule then loses 18 and 27 at the loops' starts; Blood's rule was repaired for it.
+- **Later (D144).** Today's Python has the loops and the speeds right too. The golden cases were made again from it, with six more in which the player stands still at a
+  loop's start: 64,508 checks, 0 wrong. `State.as_python` now leaves out only what Blood alone does: it follows a player that slipped anew, and skips a click that can only
+  come late. With those two on, 5 checks differ. On this bench the Python's rule now fails the dropouts alone: 183 clicks over 10 ms off, 8 in Blood.
+- **Not measured.** The player is made up: a sound card and any of it by ear.
+
+## D142 — Beside a real mpv the metronome lost a click each round, as today's app does; now none
+
+- **Question.** D141's player was made up. Does the click stay on the record beside the real mpv, round a loop, for five minutes?
+- **Said before it ran.** Every tick has its click and no click is alone, the accents agree, each click is under 5 ms from its tick, and the last minute's mean
+  is under 1 ms from the first's.
+- **Method.** `check_session.sh ... seam`: `practice serve` plays a record with a tick on each beat (every 0.4137 s, a loop of 41 s), `learning.bench follow` does the
+  window's part, and `rigd metronome` strikes. Both go into two channels of one recording, on an audio server of its own without devices, 512 samples a block.
+- **Result** (d142/seam.csv). D141's rule lost one click a round. For the last 0.2 s of a round mpv says it's back at the start and stands there; the follower took that
+  for a pause. The next long run met dropouts (load to 14.8): after one the clicks were 41 ms off and took seconds to come back, a median over 10 s of polls.
+  With both repaired, two runs of 304 s at a load of 1.3 to 17.7: 733 and 735 ticks, 0 lost, 0 alone, 0 wrong accents, +0.31 and +0.27 ms on average, 95 % within
+  0.69 and 0.56 ms, drift +0.25 and +0.13 ms. **The 5 ms limit was missed by one click in each**: in one the record itself skipped 32 ms there (-9.4 ms); in the other the record was
+  even and the click came 10.4 ms early, about one block of 512 (see "Later").
+- **The Python's rule** on the same bench loses 3 clicks in 4 rounds, strikes the fourth 23 ms late, and starts up to 10 ms early (docs/blood-old-bugs.md).
+- **Wait mode.** Against live_bridge.py on made-up playing: right and wrong notes, an octave, a chord, a pitch that isn't heard, 4 s of silence, leaving, a new speed, 41 stops
+  over 3 cases, 0 of 59,042 golden checks wrong. In the window with made-up ears the record goes on 0.04 to 0.09 s after the right note.
+- **Later: whose fault a far click is** (d142/far.csv). A third run, 304 s at a load of 3.6 to 15.6, had 6 clicks 5 ms or more off, 0 lost. Each was asked for within 0.82 ms of
+  even, so mpv's position didn't mislead the follower. Each was heard 1, 1, 2, 2, 3 and 3.76 cycles of 512 samples from its time: the busy laptop's audio server missed cycles. The follower
+  has no reading to ignore, and stays as it is. The 10.4 ms click above has the same shape, but its log is gone. The server's own count of missed cycles wasn't read.
+- **Not measured.** A sound card, the rig, a slower speed beside mpv (D116's stretch wobbles by 10 ms and more there), and any of it by ear.
+
+## D143 — A metronome without a record: every gap within one sample for ten minutes, and it hands over to a record and back
+
+- **Question.** The click only came with a record. Can it stand alone at 30 to 300 BPM, paced by the interface's own clock, change while it runs, and hand over?
+- **Said before it ran.** Ten minutes each: every strike within one sample of its place (so no drift), every gap within one sample of the ideal, none lost or twice, the
+  accent on beat 1 only; the same with a new tempo, bar and split every 1.7 s; the trainer goes up on a bar's first beat. On a real audio server: the same gaps, recorded.
+- **Method.** `host.Beat` counts samples inside the audio callback; the app only sends settings and asks which beat was the last. `learning.bench alone` strikes it in blocks of 128
+  and 512 and compares with places worked out in whole numbers. `check_session.sh ... alone` records `rigd metronome` for 40 s on an audio server without devices.
+- **Result** (d143/alone.csv). 28 settings, 92,600 strikes: at most 0.50 samples from their place, a gap at most 0.95 off. 1,632 beats through a new setting every 1.7 s: 0 lost, 0 twice.
+  The trainer: 0 wrong. Recorded: 242 gaps at 97 and then 211 in triplets, at most 0.76 samples off. Rounding each gap to whole samples drifts 2,480 samples, and starting
+  anew at a new tempo doubles 1,815 beats: both fail. The Blood clicker, which now plays the record's clicks too, equals the Rust one in 207,360 samples.
+- **In the window**, on its own display with a stand-in for the audio client: M starts it 0.1 s after the key; typing, arrows and tapping set it; the pedal's Play gives the beat to the record (its
+  own stops first), and stopping the record gives it back at beat 1, once.
+- **The pedal.** SW1 to SW4 choose the owner's sounds, so the open page alone takes nothing. Its button "Tap with the pedal", off each time the page opens, gives SW4 to tapping and SW1 to start
+  and stop, in every bank; the strip and the page say so. The router then sends the rig nothing for those two (`taps on`), and no address changes. In the window, by the pedal's own messages:
+  off, SW1 and SW4 change the sound and not the click; on, the other way round; the page closed, SW1 is a sound again, and the button is off when it opens anew. A build that
+  doesn't give them back fails.
+- **Not measured.** The owner's interface, any of it by ear, and a tap from the real pedal, whose own delay is unknown but the same each time.
 
 ## D144 — The metronome left out the first beat of most rounds of a loop, and struck some beats twice at a new speed
 

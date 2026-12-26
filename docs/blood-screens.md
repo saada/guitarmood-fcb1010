@@ -59,7 +59,7 @@ state, hands `draw` the theme, and does what comes back:
 | Setup | `Start { data: onboarding.look(phones) }` | `s.draw(t, mut v)` | `StartMsg`; `s.on(msg)` gives the `Ask`s |
 | Progress | `Progress { data: learning.progress_screen.State, current }` | `p.draw(t, mut v)` | `ProgressMsg`; `p.on(msg)` gives the `Ask`s |
 | Tuner | `Tuner`, fed by `heard(Reading.from(json))` and `tick(dt)` | `s.draw(t, mut v)` | `Ask` |
-| Metronome | `Metronome { m: learning.metronome.State, bpm }` | `s.draw(t, mut v)` | `Ask`; `metronome_msg(ask)` gives the state's message |
+| Metronome | `Metronome { m: learning.metronome.State, bpm, more, now }` | `s.draw(t, mut v)` | `Ask`; `metronome_msg(ask)` gives the state's message |
 | Tone | the ported Tone state | `draw_tone(s, t, mut v)` | `Ask`; `tone_msg(ask)` gives the state's message |
 | Highway (`screens.highway`) | `State.new(view, played, w, h)`, then `skin`, `still`, `lights` | `draw_today` or `draw_forge` | `Msg`; `s.update(msg)` |
 
@@ -118,7 +118,7 @@ While a pass plays, `-` and `=` are slower and faster, `l` loops the weak bars o
 
 | `Turn { knob, v, done }` | `applogic.turns`: heard while it turns, kept when `done`; keep `turned` until the snapshot has it |
 | `TunerOff`, `Shift { by }`, `SetA4 { hz }` | leave the tuner; the rig's pitch shift; the tuner's A4 |
-| `Click`, `ClickSound { name }`, `ClickLevel { n }` | through `metronome_msg` |
+| `Click`, `ClickSound { name }`, `ClickLevel { n }`, `ClickTurn { turn }` | through `metronome_msg`. `ClickMore` is the app's: it opens and closes the rest. Without a record it has beats of its own, struck by `rigd metronome` as built beside the app (OUT-click); while it sounds, send `.Look` a frame |
 | `Say { word }`, `Before`, `Now`, `Shipped`, `ToneUndo` | through `tone_msg` |
 
 Set `since` to the seconds since the last press while it's under half a second, so the switch answers.
@@ -161,7 +161,7 @@ does a word, Before, a knob and their undos with the mouse (25 s).
 Learn's stage and starts it: Studio's "Save and practice", Gig's "Practice these bars" (`bars` from 0, or none for the whole Section). It
 never moves the rig's pitch shift. `.StopPractice` stops it. The loop itself is `guitarmood practice REPO serve QUANTUM SOCKET` (`blood/practice`), which `app/learn.blood`
 starts and talks to in lines: a press in, what it says and where it is out, as JSON. The metronome is `.Open { name: "metronome" }`, and it follows Practice's
-player. Practice has no wait mode in the live window yet.
+player. "Wait for me" sends it `pause` and `resume`.
 
 **Another speed in the middle of a song.** mpv takes it while it plays, without a gap and without another pitch: send
 `learning.player.line(.Speed(0.85))` into its `--input-ipc-server` socket (a `Wire` that stays, then `Tell`), or call `learning.mpv.Mpv.set_speed(0.85)`
@@ -183,11 +183,18 @@ after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s 
   fixes something only on a press. Not looked at yet: heat and busy programs, the disk, TONE3000's log, and silence while playing.
 - **Practice** starts with one act: `.Practice { section, bars }`. The plan's buttons are `.Shorts { action: "plan", arg }`, because the plan
   runs in Practice's own program.
-- **Phone** (`app/phone.blood`, `guitarmood phone`, remote/README.md). `PHONE_HOST` is 127.0.0.1, so no phone reaches it yet. Opening it to
-  the Wi-Fi is a decision for the day GuitarMood moves over. The address holds a one-use code: it goes to the screen, never to a log. A phone
-  sees Practice, the plan and the board. It can't press switches, film, change the tone or see Takes yet, and it says so when asked.
-- **Vibe** (`app/vibe.blood`, `guitarmood vibe`). Builds are in vibe.py's folder and form, and outlive the window. Connecting TONE3000 stays in
-  Python: only tone3000.py may touch the sign-in, and it has no command for it.
+- **Phone** (`app/phone.blood`, `guitarmood phone`, remote/README.md). It does what `remote.py` does, and `golden/app/phone_acts.py` compares
+  the two on 225 requests. An action is another screen's own press: `.As(RoomMsg)` presses that room's button, `.Then` says it's done, and
+  `.Watch` keeps Takes, Film or Tone going for a phone while the window shows something else. Nothing listens before Turn on. Then it's this
+  laptop's Wi-Fi address, or `GUITARMOOD_REMOTE_HOST`; every check sets that to 127.0.0.1. The address holds a one-use code: it goes to the
+  screen, never to a log. Record and
+  Discard are Film's program with one Take (`guitarmood-film … one SECTION`). In Blood nothing plays a Section and records the rig by itself
+  yet, for Film either, so on the owner's laptop both say so. What may be tried against the page: `remote/side/attack.py`.
+- **Vibe** (`app/vibe.blood`, `guitarmood vibe`). Builds are in vibe.py's folder and form, and outlive the window. Connect is
+  `guitarmood vibe connect` (`app/connect.blood`): the key goes in on stdin, and the sign-in goes to its own file and nowhere else. It has only
+  been run against the stand-in in `golden/app/window.py`, never the real site.
+- **An empty screen** uses `kit.nothing`: what's missing, how it gets there, and one button that starts it.
+- **Film without its helper** (`app/repair.blood`) offers Repair, which is `blood/build-app OUT film`, and never while the rig plays.
 - **Section editor** (`app/section.blood`) is Studio's room with another page, so there is one way to read, play and save a Section.
 
 `golden/app/window.py APP GUARD SCRATCH only NAME...` runs single cases, and `only sheet` or `only sheet_forge` takes a picture of every live

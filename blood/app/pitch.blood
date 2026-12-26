@@ -19,7 +19,6 @@ pub struct PitchRoom {
     live: bool = false
     want: i64 = 0
     since: f64 = 0.0
-    port: str = ""
     /// Where rigd says it is, or none while it says nothing.
     at: Option<i64> = .None
     why: str = ""
@@ -80,15 +79,9 @@ pub fn PitchRoom.hear(mut r: PitchRoom, h: Heard, here: Here) -> Vec<Act> {
         .Text { key: "clients", text, .. } => {
             let port = runner.client_port(text, here.client)
             if port == "" { return r.no("the rig isn't running, so the pitch shift wasn't changed") }
-            r.port = port.clone()
-            let argv: Vec<str> = ["aseqsend", "-p", port]
-            for b in applogic.retune.sysex(applogic.retune.Semitones(r.want)) { argv.push(b.clone()) }
-            [.Run { key: "send", argv, folder: "", limit_ms: 3000 }]
-        }
-        .Ended { key: "send", code, err } => {
-            if code != 0 { return r.no("the rig couldn't be told: ${if err.trim() == "" { "aseqsend stopped" } else { err.trim().clone() }}") }
             r.since = here.now
-            [.Read { key: "state", path: here.state.clone() }]
+            // through the router: it tells a rig that starts again after a crash
+            [.Router("pitch ${r.want}"), .Read { key: "state", path: here.state.clone() }]
         }
         .Text { key: "state", text, .. } => {
             let j = pyjson.Json.read(text) ?? pyjson.Json.of_object()

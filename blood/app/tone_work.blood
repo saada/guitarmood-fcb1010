@@ -40,7 +40,12 @@ struct ToneSaid {
     kept: bool = false
     /// The newest word on this preset that History can take back, "" for none.
     entry: str = ""
+    changes: Vec<TonedBefore> = []
 }
+
+/// A word or an undo in History, as TONE lists it (`tone_bridge._changes`). `t`: when, in seconds.
+@derive(std.Json)
+struct TonedBefore { title: str, t: f64, undone: bool }
 
 struct Toner {
     p: presets.cli.Places
@@ -348,6 +353,19 @@ priv fn Toner.last_word(t: Toner, stem: str) -> str needs { std.sys.Fs } {
     ""
 }
 
+/// The words and undos on this preset among the last 60 changes, newest first.
+priv fn Toner.changes(t: Toner, stem: str) -> Vec<TonedBefore> needs { std.sys.Fs } {
+    let out: Vec<TonedBefore> = []
+    for m in pedal.entries(t.folders, 60) {
+        let e = pedal.edit_of(m)
+        if e.kind != "tone" || e.cells == 0 || m.at("stem").as_text() != stem { continue }
+        let title = m.at("title").as_text()
+        out.push(TonedBefore { title: if !title.contains(": ") { title } else { title[(std.text.find(title, ": ") ?? 0) + 2..title.len()].clone() }, t: m.at("t").as_f64(), undone: e.undone_by.is_some() })
+        if out.len() >= 8 { break }
+    }
+    out
+}
+
 priv fn Toner.marker(t: Toner) -> str { "${std.path.parent(t.folders.history) ?? "/tmp"}/tone-ab.json" }
 
 priv fn Toner.carry(mut t: Toner, a: ToneAsk, d: rigapp.tone.Do, w: presets.cli.Works, mut lines: std.sys.Poller) -> rigapp.tone.Answer needs { std.sys.Host } fails { Stopped } {
@@ -486,7 +504,7 @@ priv fn Toner.word(mut t: Toner, a: ToneAsk, w: presets.cli.Works, mut lines: st
         answer = t.carry(a, d, w, mut lines) catch { Stopped { why } => .Failed(why.clone()) }
     }
     match t.worker.outcome() {
-        .Say(.WordsDone { words, shipped, shape, .. }) => reply(ToneSaid { said: "words", stem: a.stem.clone(), words: words.clone(), as_shipped: shipped, shape: shape.clone(), entry: t.last_word(a.stem) })?,
+        .Say(.WordsDone { words, shipped, shape, .. }) => reply(ToneSaid { said: "words", stem: a.stem.clone(), words: words.clone(), as_shipped: shipped, shape: shape.clone(), entry: t.last_word(a.stem), changes: t.changes(a.stem) })?,
         .Say(.Done { heard, shape, based, kept, .. }) => reply(ToneSaid { said: "done", stem: a.stem.clone(), heard: .Some(heard.clone()), shape: shape.clone(), based, kept })?,
         .Say(.Failed { why, .. }) => reply(ToneSaid { said: "failed", stem: a.stem.clone(), detail: why.clone() })?,
         .Later(_) => reply(ToneSaid { said: "later", stem: a.stem.clone() })?,

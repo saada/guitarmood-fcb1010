@@ -35,6 +35,8 @@ pub struct Place {
     silent_ok: bool = false
 }
 
+const NO_RIG: str = "GuitarMood can't play a Section and record the rig by itself yet"
+
 pub fn Place.studio(p: Place) -> filming.files.Studio { filming.files.Studio { records: p.records.clone(), shorts: p.shorts.clone() } }
 
 /// The owner's own folders, with no camera, no rig and no YouTube.
@@ -73,8 +75,8 @@ priv fn stamp(form: str) -> str needs { std.sys.Process } fails { std.sys.IoErro
     std.sys.Process.run_status(cmd)?.stdout.trim().clone()
 }
 
-priv fn t(s: str) -> filming.py.Val { filming.py.text(s) }
-priv fn p(k: str, move v: filming.py.Val) -> filming.py.Pair { filming.py.pair(k, move v) }
+fn t(s: str) -> filming.py.Val { filming.py.text(s) }
+fn p(k: str, move v: filming.py.Val) -> filming.py.Pair { filming.py.pair(k, move v) }
 
 priv fn tell(ps: Vec<filming.py.Pair>) needs { std.sys.Stdio } {
     std.sys.Stdio.write_out("${filming.py.dumps(.Obj(ps.clone()))}\n") ?? ()
@@ -93,7 +95,7 @@ pub struct No { why: str }
 
 pub fn job_id(dir: str) -> str { "render--${std.path.file_name(std.path.parent(dir) ?? "") ?? ""}--${std.path.file_name(dir) ?? ""}" }
 
-priv fn is_take(dir: str) needs { std.sys.Fs } fails { No } { if !(std.sys.Fs.exists("$dir/take.json") ?? false) { fail No { why: "not a Take (no take.json): $dir" } } }
+fn is_take(dir: str) needs { std.sys.Fs } fails { No } { if !(std.sys.Fs.exists("$dir/take.json") ?? false) { fail No { why: "not a Take (no take.json): $dir" } } }
 
 /// The Take `keeper` points at in a Section's folder, or "".
 priv fn keeper_of(folder: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_link("$folder/keeper") catch { std.sys.IoError { .. } => "" } }
@@ -153,7 +155,7 @@ priv fn found(at: filming.files.Studio, dir: str, worker: bool) -> filming.py.Va
 }
 
 /// Every Take, newest first, or one Section's.
-priv fn all(at: filming.files.Studio, section: str, worker: bool) -> Vec<filming.py.Val> needs { std.sys.Fs } {
+fn all(at: filming.files.Studio, section: str, worker: bool) -> Vec<filming.py.Val> needs { std.sys.Fs } {
     let out: Vec<filming.py.Val> = []
     for f in filming.board.takes(filming.board.Paths { records: at.records.clone(), shorts: at.shorts.clone() }) {
         let v = found(at, f.take.dir, worker) catch { filming.files.Broken { .. } => continue }
@@ -287,7 +289,7 @@ priv fn work(at: Place, place: str) needs { std.sys.Fs, std.sys.Process, std.sys
 }
 
 /// Runs a program to its end. It ends with this one.
-priv fn wait(argv: Vec<str>) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+fn wait(argv: Vec<str>) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let c = filming.child.beside(argv)?
     while (c.try_wait() ?? .None) is .None { std.sys.Clock.sleep(std.time.millis(100)) }
     let _ = filming.child.end(move c)
@@ -923,6 +925,30 @@ priv fn session(at: Place, from: str, id: str) needs { std.sys.Fs, std.sys.Proce
     }
 }
 
+priv fn one_is(n: i64, state: str, name: str) needs { std.sys.Stdio } { tell([p("one", .Obj([p("n", .Int(n)), p("state", t(state)), p("name", t(name))]))]) }
+
+/// One Take, as Practice's Record starts it (`practice.py`'s `_record_press`): to the Section's end, or until a word ends it. One that
+/// ran to the end waits for its word: "stop" or "next" keeps it, and "redo" throws it away, into the trash.
+priv fn one(at: Place, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { No, filming.files.Broken, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${at.shorts}/film")?  // where the words come
+    let _ = heard(at)
+    if at.rig.is_empty() { fail No { why: NO_RIG } }
+    let section = match section_of(at, id) { .Ok(x) => x.clone(), .Err(_) => fail No { why: "Choose a Section first" } }
+    let s = filming.session.Session { section: id.clone(), name: section.text_at("name"), of: 1, state: "starting" }
+    let got = take(at, mut s, 1, section)?
+    if got.failed { fail No { why: "The rig stopped, so this Take wasn't kept" } }
+    let n = s.takes[0].take.to_i64()
+    let then = got.then.clone()
+    if then == "" { one_is(n, "pending", s.name) }
+    while then == "" {
+        std.sys.Clock.sleep(std.time.millis(100))
+        then = match heard(at) { "stop" | "next" => "keep", "redo" => "discard", _ => "" }
+        if then == "discard" { let _ = delete(at, got.dir, stamp("%Y-%m-%dT%H:%M:%S")?)? }
+    }
+    if then == "keep" { keep(got.dir)? }
+    one_is(n, if then == "keep" { "kept" } else { "discarded" }, s.name)
+}
+
 // ---------------------------------------------------------------- publishing, to a stand-in
 
 /// Writes down what would have gone to YouTube. It has no way to reach it: the order never says send.
@@ -952,7 +978,7 @@ priv fn publish(at: Place, dir: str) -> str needs { std.sys.Fs, std.sys.Process,
 
 // ---------------------------------------------------------------- the command
 
-priv fn made(at: Place, verb: str, a: Vec<str>) -> filming.py.Val needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+priv fn made(at: Place, verb: str, a: Vec<str>) -> filming.py.Val needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env }
     fails { No, filming.files.Broken, filming.angles.Bad, filming.py.NotWhole, filming.make.Failed, filming.media.Unreadable, filming.child.Cancelled, std.sys.IoError } {
     let x = if a.is_empty() { "" } else { a[0].clone() }
     let st = at.studio()
@@ -1012,6 +1038,12 @@ priv fn made(at: Place, verb: str, a: Vec<str>) -> filming.py.Val needs { std.sy
             .Obj([])
         },
         "job" => .Obj([p("job", job_brief(at, x))]),
+        "phone" => .Obj([p("takes", .List(phone_rows(st, working(at))))]),
+        "phone-copy" => {
+            let folder = std.sys.Env.var("GUITARMOOD_REMOTE_CACHE") ?? ""
+            let (path, kind) = phone_copy(x, if folder == "" { "${at.cache}/remote" } else { folder })?
+            .Obj([p("path", t(path)), p("type", t(kind))])
+        }
         "last" => .Obj([p("status", last(at))]),
         "angles" => .Obj([p("specs", .List(cameras_of(at)))]),
         "save-angles" => .Obj([p("specs", .List(filming.angles.save("${at.shorts}/angles.json", if filming.py.parse(x) is .Some(.List(xs)) { xs.clone() } else { [] })?))]),
@@ -1100,6 +1132,7 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sy
         let rest = args.slice(2, args.len()).clone()
         match args[1] {
             "session" => session(at, args[0], if rest.is_empty() { "" } else { rest[0].clone() })?,
+            "one" => one(at, if rest.is_empty() { "" } else { rest[0].clone() })?,
             "renders" => work(at, args[0])?,
             "renders-now" => renders(at)?,
             "preflight" => preflight(at, if rest.is_empty() { "" } else { rest[0].clone() }),

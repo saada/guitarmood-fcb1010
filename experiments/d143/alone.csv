@@ -1,0 +1,8 @@
+case,rule,strikes,wrong_cases,max_from_place_samples,max_gap_off_samples,lost,twice
+28 settings for ten minutes,counted in samples,92600,0,0.50,0.95,0,0
+a new setting every 1.7 s,counted in samples,1632,0,0.50,,0,0
+28 settings for ten minutes,each gap rounded,92610,16,2479.53,0.47,,
+a new setting every 1.7 s,each gap rounded,1632,1,,,1595,1595
+a new setting every 1.7 s,started anew,1632,1,,,1627,1815
+recorded at 97 for 20 s,counted in samples,33,0,,0.72,0,0
+recorded at 211 in triplets for 20 s,counted in samples,211,0,,0.76,0,0

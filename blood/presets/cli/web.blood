@@ -17,7 +17,7 @@ struct Answer { status: u64, kind: str, body: str }
 struct Ask { url: str, headers: Vec<str>, post: Option<str> = .None, into: str = "" , patience: u64 = 30 }
 
 /// A string as curl's config file quotes it.
-priv fn curl_quoted(s: str) -> str fails { Quit } {
+pub fn curl_quoted(s: str) -> str fails { Quit } {
     for c in std.bytes.of_str(s) { if c < 32 || c == 127 { fail Quit { text: "ValueError: a control character in a request to TONE3000" } } }
     "\"${s.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 }
@@ -62,7 +62,7 @@ priv fn send(a: Ask) -> Answer needs { std.sys.Env, std.sys.Process } fails { st
     Answer { status: std.num.parse_u64(w[0]) ?? 0, kind: if w.len() > 1 { w[1].split(";")[0].clone() } else { "" }, body }
 }
 
-priv fn curl_reason(code: str) -> str {
+pub fn curl_reason(code: str) -> str {
     match code {
         "1" => "a redirect to a site it may not follow",
         "5" | "6" => "the name isn't known",
@@ -305,7 +305,7 @@ priv fn store_tokens(p: Places, client: str, t: pyjson.Json, tokens: u64) needs 
 }
 
 /// Python's `urlencode`.
-priv fn form(fields: Vec<(str, str)>) -> str {
+pub fn form(fields: Vec<(str, str)>) -> str {
     let hex = "0123456789ABCDEF"
     let pairs: Vec<str> = []
     for f in fields {
@@ -349,29 +349,52 @@ priv fn access_token(p: Places) -> Option<str> needs { std.sys.Env, std.sys.Fs, 
     .Some(t.text(r.1, "access_token"))
 }
 
-/// connect: signs this machine in. The owner types the code shown on TONE3000's page.
-pub fn connect(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Quit } {
-    if args.len() != 1 { fail Quit { text: "usage: connect PUBLISHABLE_KEY (tone3000.com/settings, API Keys)" } }
+/// A sign-in on its way: what the owner types and where, and TONE3000's own name for it, which is a secret.
+pub struct Device { client: str, secret: str, pub code: str, pub uri: str, pub whole: str, pub interval: f64, pub expires: f64 }
+
+pub fn device_start(client: str) -> Device needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Quit } {
     let j = pyjson.Json.new()
-    let r = form_post(mut j, "/oauth/device_authorization", [("client_id", args[0].clone())])?
+    let r = form_post(mut j, "/oauth/device_authorization", [("client_id", client.clone())])?
     if r.0 != 200 || !j.has(r.1, "device_code") {
         let why = if j.truthy(r.1, "error_description") { j.text(r.1, "error_description") } else if j.truthy(r.1, "error") { j.text(r.1, "error") } else { "HTTP ${r.0}" }
         fail Quit { text: "ValueError: $why" }
     }
-    let code = j.text(r.1, "device_code")
-    let wait = j.number(r.1, "interval", .I(5)).f()
-    let ends = now(j.number(r.1, "expires_in", .I(900)).f())
-    say("Open ${j.text(r.1, "verification_uri")} and type ${j.text(r.1, "user_code")}")?
+    Device {
+        client: client.clone(), secret: j.text(r.1, "device_code"), code: j.text(r.1, "user_code"), uri: j.text(r.1, "verification_uri")
+        whole: if j.has(r.1, "verification_uri_complete") { j.text(r.1, "verification_uri_complete") } else { "" }
+        interval: j.number(r.1, "interval", .I(5)).f(), expires: j.number(r.1, "expires_in", .I(900)).f()
+    }
+}
+
+/// "ok" once the owner has typed the code, and the sign-in is kept; "pending", "slow_down", or why it's over.
+pub fn device_poll(p: Places, d: Device) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Quit } {
+    let t = pyjson.Json.new()
+    let a = form_post(mut t, "/oauth/token", [("grant_type", DEVICE_GRANT), ("device_code", d.secret.clone()), ("client_id", d.client.clone())])?
+    if a.0 == 200 && t.has(a.1, "access_token") {
+        store_tokens(p, d.client, t, a.1)?
+        return "ok"
+    }
+    let err = if t.has(a.1, "error") { t.text(a.1, "error") } else { "HTTP ${a.0}" }
+    if err == "authorization_pending" { "pending" } else { err }
+}
+
+pub fn signed_in(p: Places) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Quit } { access_token(p)?.is_some() }
+
+/// connect: signs this machine in. The owner types the code shown on TONE3000's page.
+pub fn connect(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Quit } {
+    if args.len() != 1 { fail Quit { text: "usage: connect PUBLISHABLE_KEY (tone3000.com/settings, API Keys)" } }
+    let d = device_start(args[0])?
+    let wait = d.interval
+    let ends = now(d.expires)
+    say("Open ${d.uri} and type ${d.code}")?
     while now(0.0) < ends {
         std.sys.Clock.sleep(std.time.Duration { ns: (wait * 1000000000.0).to_i64() })
-        let t = pyjson.Json.new()
-        let a = form_post(mut t, "/oauth/token", [("grant_type", DEVICE_GRANT), ("device_code", code.clone()), ("client_id", args[0].clone())])?
-        if a.0 == 200 && t.has(a.1, "access_token") {
-            store_tokens(p, args[0], t, a.1)?
-            return say("ok")?
+        match device_poll(p, d)? {
+            "ok" => return say("ok")?,
+            "pending" => {}
+            "slow_down" => { wait += 5.0 }
+            why => fail Quit { text: why.clone() },
         }
-        let err = if t.has(a.1, "error") { t.text(a.1, "error") } else { "HTTP ${a.0}" }
-        if err == "slow_down" { wait += 5.0 } else if err != "authorization_pending" { fail Quit { text: err } }
     }
     fail Quit { text: "expired_token" }
 }

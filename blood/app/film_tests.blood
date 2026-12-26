@@ -20,6 +20,7 @@ priv fn wants(acts: Vec<Act>) -> str {
             .Picture { key, rgba, .. } => "picture $key ${rgba[0]} ${rgba.len()}",
             .Say(x) => "say $x",
             .NotYet(x) => "not yet $x",
+            .Url(x) => "url $x",
             _ => "other",
         })
     }
@@ -67,14 +68,35 @@ test "takes: heard, kept, thrown away and put back" {
     assert wants(r.on(.Undo, h)) == "restore {\"dir\":\"/t/1\"}"
 }
 
+test "takes: the sign-in to YouTube is a program of its own, and its last word is said" {
+    let h = Here { home: "/h", me: "/bin/guitarmood" }
+    let r = TakesRoom {}
+    assert wants(r.hear(.Shown(true), h)).contains("status")
+    let _ = r.hear(.Line { key: "youtube status", text: "Not signed in: not signed in to YouTube: run `guitarmood youtube auth` (first `guitarmood youtube setup-help`)" }, h)
+    assert r.page is .Some(a) && a.desk.youtube is .Some(x) && !x.signed_in && !x.client_secret
+    let _ = r.hear(.Line { key: "youtube status", text: "Not signed in: 403 quotaExceeded" }, h)
+    assert r.page is .Some(b) && b.desk.youtube is .Some(y) && !y.signed_in && y.client_secret
+    assert wants(r.on(.Do(.SignIn), h)) == "auth"
+    let _ = r.hear(.Line { key: "youtube auth", text: "Sign in in the browser: https://accounts.google.com/x" }, h)
+    let _ = r.hear(.Line { key: "youtube auth", text: "Signed in to YouTube: Made up" }, h)
+    let out = wants(r.hear(.Ended { key: "youtube auth", code: 0, err: "" }, h))
+    assert out.contains("status")
+    assert r.page is .Some(e) && e.desk.message == "Signed in to YouTube: Made up"
+    let _ = r.hear(.Line { key: "youtube status", text: "Signed in: Made up" }, h)
+    assert r.page is .Some(d) && d.desk.youtube is .Some(z) && z.signed_in && z.channel == "Made up"
+    let _ = r.on(.Do(.SignIn), h)
+    let _ = r.hear(.Ended { key: "youtube auth", code: 1, err: "youtube: nobody signed in within 300 s\n" }, h)
+    assert r.page is .Some(f) && f.desk.message == "youtube: nobody signed in within 300 s"
+}
+
 test "songs: each next step opens its own screen" {
     let h = Here { home: "/h" }
     let note = "write /h/.cache/guitarmood/open-next.json"
     for x in [
         ("film", "$note {\"film\":\"lanterns\"}; go film/"), ("preview", "$note {\"short\":\"/t/1\"}; go film/takes"), ("render", "queue /t/1; $note {\"short\":\"/t/1\"}; go film/takes"),
-        ("practise", "go learn/"), ("plan", "go learn/"), ("studio", "go learn/studio"), ("backing", "go learn/studio"), ("url", "not yet Opening YouTube"),
+        ("practise", "go learn/"), ("plan", "go learn/"), ("studio", "go learn/studio"), ("backing", "go learn/studio"), ("url", "xdg-open https://youtu.be/made-up; say Opening it in your browser"),
     ] {
-        let next = filming.py.Val.Obj([filming.py.pair("kind", filming.py.text(x.0)), filming.py.pair("song", filming.py.text("lanterns")), filming.py.pair("take", filming.py.text("/t/1"))])
+        let next = filming.py.Val.Obj([filming.py.pair("kind", filming.py.text(x.0)), filming.py.pair("song", filming.py.text("lanterns")), filming.py.pair("take", filming.py.text("/t/1")), filming.py.pair("url", filming.py.text("https://youtu.be/made-up"))])
         assert wants(step_to(next, h)) == x.1
     }
 }
@@ -160,7 +182,7 @@ test "a row of pictures is cut up, the newest whole one wins, and a piece waits 
     assert s.held.len() == 5
 }
 
-test "opened on a place, its screen's first requests go out; and without the filming program the screen says so" {
+test "opened on a place, its screen's first requests go out" {
     let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
     s.here.home = "/h"
     s.here.me = "/bin/guitarmood"
@@ -169,7 +191,49 @@ test "opened on a place, its screen's first requests go out; and without the fil
     let read = ""
     for w in out { if w is .Read { path, .. } { read = path.clone() } }
     assert read == "/h/.cache/guitarmood/open-next.json"
+}
+
+test "without Film's helper the page says what doesn't work, and Repair builds it, never beside the rig" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.here.home = "/h"
+    s.here.me = "/bin/guitarmood"
+    s.here.repo = "/r"
     s.here.film = false
-    for w in out { if w is .Read { id, .. } { let _ = on(mut s, .Came { answer: .Text { id, text: "", error: "none" } }) } }
-    assert s.toast.contains("filming program isn't here")
+    for p in ["film", "takes", "pipeline", "cameras"] {
+        let _ = s.open_at(p)
+        assert s.broken() && s.empty() == "" && s.toast == ""
+    }
+    // the rig plays: nothing is built
+    s.here.rig = true
+    s.engine = "live"
+    let no = on(mut s, .Repair)
+    for w in no { assert !(w is .Run { .. }) }
+    assert s.toast.contains("Turn the rig off")
+    s.engine = "off"
+    let go = on(mut s, .Repair)
+    assert go.len() == 1 && s.fix.busy
+    let id: u64 = if go[0] is .Run { id, program, args, .. } { assert "$program ${std.text.join(args, " ")}" == "/r/blood/build-app /bin/guitarmood film"; id } else { 0 }
+    assert on(mut s, .Repair).is_empty()
+    let _ = on(mut s, .Came { answer: .Ended { id, code: 1, err: "error: x", error: "" } })
+    assert s.broken() && !s.fix.busy && s.fix.error.starts_with("The repair didn't work") && !s.fix.error.contains("error: x")
+    let again: u64 = if on(mut s, .Repair)[0] is .Run { id, .. } { id } else { 0 }
+    let after = on(mut s, .Came { answer: .Ended { id: again, code: 0, err: "", error: "" } })
+    // the screen that waited starts
+    assert !s.broken() && !after.is_empty()
+}
+
+test "an empty screen's one button goes where its words say" {
+    let all: [(str, RoomMsg, str); 7] = [
+        ("gig", .Gig { m: .Studio }, "learn/studio"), ("band", .Band { m: .Open { panel: "studio" } }, "learn/studio"), ("tone", .Tone { m: .Close }, "play"), ("gear", .Gear { m: .Close }, "play"),
+        ("notes", .Notes { m: .Studio }, "learn/studio"), ("film", .Filming { m: .OpenStudio }, "learn/studio"), ("options", .Practice { m: .Do(.Open { panel: "studio" }) }, "learn/studio"),
+    ]
+    for x in all {
+        let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+        s.rooms.made_up()
+        let _ = s.open_at("play")
+        let _ = s.open_at(x.0)
+        let _ = on(mut s, .Room { msg: x.1.clone() })
+        assert "${x.0} -> ${s.place()}" == "${x.0} -> ${x.2}"
+        assert s.toast == ""
+    }
 }

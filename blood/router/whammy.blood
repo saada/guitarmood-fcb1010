@@ -57,6 +57,9 @@ pub fn Whammy.rest(mut w: Whammy) -> Vec<Event> {
     [.PitchBend { ch: 0, value: w.bend }, on_off(CC_ACTIVE, w.mode), on_off(CC_ARMED, w.mode && w.armed)]
 }
 
+/// The stage as it stands now, the pedal where the foot has it.
+fn Whammy.stands(w: Whammy) -> Vec<Event> { [.PitchBend { ch: 0, value: w.bend }, on_off(CC_ACTIVE, w.mode), on_off(CC_ARMED, w.mode && w.armed)] }
+
 pub fn Whammy.set_mode(mut w: Whammy, on: bool) -> Vec<Event> {
     w.mode = on
     w.armed = true

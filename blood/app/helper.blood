@@ -102,31 +102,34 @@ priv fn events_of(line: str) -> Vec<str> {
     cut.after.split(";")
 }
 
+/// The process a state file is from, "" for none.
+priv fn rig_pid(state: str) -> str {
+    let j = pyjson.Json.read(state) ?? pyjson.Json.of_object()
+    if j.at("pid").is_set() { "${j.at("pid").as_f64().to_u64()}" } else { "" }
+}
+
 /// Until the router ends. `more`: the router's own options, for a try on ports of its own.
 fn Place.help(r: Place, me: str, more: Vec<str>) needs { std.sys.Host } fails { Broken } {
     let argv: Vec<str> = [me.clone(), "router", "run", "--hooks", "--repo", r.repo.clone(), "--program", me.clone(), "--rig", r.host.name()]
     if r.host == .Rigd { for x in ["--state", "${r.dir()}/rigd/state.json"] { argv.push(x.clone()) } }
     for x in more { argv.push(x.clone()) }
-    let rig = r.host.name()
-    for i in 1..more.len() { if more[i - 1] == "--rig" { rig = more[i].clone() } }
+    let file = "${r.dir()}/rigd/state.json"
+    for i in 1..more.len() { if more[i - 1] == "--state" { file = more[i].clone() } }
+    // which rig was told everything: this program may start again beside one that has played on
+    let mark = "${std.path.parent(file) ?? "."}/told"
+    let state = std.sys.Fs.read_text(file) ?? ""
+    let was = std.sys.Fs.read_text(mark) ?? ""
+    let on = was != "" && was == rig_pid(state)
+    let first = if on { runner.joined(state) } else { "begin\nstart\n" }
     let router = kept(argv, r.repo) catch { std.sys.IoError { path, kind } => fail Broken { what: "$path: $kind" } }
+    router.write_all(std.bytes.of_str(first)) ?? ()
     // Practice, from its first press on: one or none
     let desk: Vec<std.sys.IoChild> = []
     let said = Spoken { rest: std.bytes.Bytes.new() }
     let told = Spoken { rest: std.bytes.Bytes.new() }
-    let tuning = false
-    let greeted = false
-    let look: u64 = 0
+    let tuning = first.contains("tuner on")
     let why = "the router ended"
     loop {
-        // the session starts on the first scene bank, as soon as the rig is there
-        if !greeted && std.sys.Clock.now() >= look {
-            look = std.sys.Clock.now() + 1_000_000_000
-            if port_named(rig) is .Some(port) {
-                greeted = true
-                plainly(.Greet { place: r.clone(), what: "send-song", port }) catch { Broken { what } => say(what) }
-            }
-        }
         let open = true
         try {
             if router.read_stdout_within(mut said.rest, if desk.is_empty() { 250_000_000 } else { 20_000_000 })? == 0 { open = false }
@@ -139,6 +142,7 @@ fn Place.help(r: Place, me: str, more: Vec<str>) needs { std.sys.Host } fails { 
         for line in said.lines() {
             // a press, and the router's own news; a moving pedal says a line 250 times a second
             if !line.starts_with("event -") { say(line) }
+            if line == "status told" { std.sys.write_text(mark, rig_pid(std.sys.Fs.read_text(file) ?? "")) ?? () }
             for e in events_of(line) {
                 let w = e.split(" ")
                 if w.len() == 4 && w[0] == "cc" && w[1] == "0" && w[2] == "28" && (std.text.parse_u64(w[3]) ?? 0) > 63 {

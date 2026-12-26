@@ -23,6 +23,8 @@ pub struct State {
     /// The record waits for each note, and the one it stands still for now, "" while it plays.
     wait: bool = false
     waiting: str = ""
+    /// That note's time. The record stands a little past it, and it has the white edge all the same.
+    waits_at: Option<f64> = .None
     lights: kit.Lights = kit.Lights {}
     marks: Vec<drawing.Mark>
     /// How many of `played` were judged by now, and the one before.
@@ -79,7 +81,7 @@ pub fn State.update(mut s: State, m: Msg) {
             }
             s.now = t
             while s.seen < s.played.len() && s.played[s.seen].t <= t { s.update(.Judged { i: s.seen }) }
-            s.next = drawing.next_time(s.view.gems, s.marks, s.now, s.speed)
+            s.next = s.waits_at ?? drawing.next_time(s.view.gems, s.marks, s.now, s.speed)
         },
         .Judged { i } => {
             let mark = s.played[i].mark

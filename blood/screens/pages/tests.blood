@@ -112,7 +112,7 @@ test "no page cuts a word, and every Tab stop has the bright edge" {
     assert faults<Board, Ask>("board", made_board("")) { x, mut v => x.s.with(x.art).draw(x.t, mut v) } == none
     assert faults<Board, Ask>("board job", made_board("job")) { x, mut v => x.s.draw(x.t, mut v) } == none
     for which in ["tuner", "tuner-sharp", "tuner-held", "tuner-quiet"] { assert faults<Tuner, Ask>(which, made_tuner(which)) { x, mut v => x.s.draw(x.t, mut v) } == none }
-    for on in [true, false] { assert faults<Metronome, Ask>("metronome", made_metronome(on)) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for which in ["metronome", "metronome-off", "metronome-more", "metronome-pedal", "metronome-record"] { assert faults<Metronome, Ask>(which, made_metronome(which)) { x, mut v => x.s.draw(x.t, mut v) } == none }
     for which in ["tone", "tone-before"] { assert faults<applogic.tone_screen.State, Ask>(which, made_tone(which)) { x, mut v => draw_tone(x.s, x.t, mut v) } == none }
     assert faults<Controls, ControlsMsg>("controls", Controls {}) { x, mut v => x.s.draw(x.t, mut v) } == none
 }
@@ -356,9 +356,30 @@ test "the tuner's buttons" {
 }
 
 test "the metronome's asks move its state" {
-    let s = made_metronome(false)
-    for a in [Ask.Click, Ask.ClickSound { name: "bell" }, Ask.ClickLevel { n: 2 }, Ask.Close] { if metronome_msg(a) is .Some(m) { let _ = learning.metronome.on(mut s.m, m, 5.0) } }
-    assert s.m.mode == .On && s.m.sound == "bell" && s.m.level == 2
+    let s = made_metronome("metronome-off")
+    assert s.says() == "Beats per minute" && s.number() == "120"
+    for a in [Ask.Click, Ask.ClickSound { name: "bell" }, Ask.ClickLevel { n: 2 }, Ask.ClickTurn { turn: .By(-20) }, Ask.Close] { if metronome_msg(a) is .Some(m) { let _ = learning.metronome.on(mut s.m, m, 5.0) } }
+    assert s.m.mode == .On && s.m.sound == "bell" && s.m.level == 2 && s.number() == "100" && s.says() == "On its own"
+    assert made_metronome("metronome").says() == "On its own, 5 faster every 4 bars" && made_metronome("metronome-record").says() == "On the record's beats"
+    assert made_metronome("metronome-record").number() == "124"
+}
+
+test "the lit beat moves with the click, and nothing moves with less motion" {
+    let sizes: [f64; 2] = [420.0, 1200.0]
+    for w in sizes { for still in [false, true] {
+        let seen: Vec<u64> = []
+        for i in 0..8u64 {
+            let s = made_metronome("metronome")
+            s.now = 10.01 + 0.625 * i.to_f64()
+            let x = ui.Scene.open<Ask>(2048, w.to_f32(), 800.0)
+            let sh = ui.FakeShell {}
+            let _ = x.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(drawing.Theme.new(.Forge, w, 800.0, still), mut v) }
+            let sum: u64 = 0
+            for p in x.slab.v.decl.paints { sum = sum.wrapping_mul(31).wrapping_add(std.f32.to_bits(p.mark.fill.r + 3.0 * p.mark.fill.g + 7.0 * p.mark.fill.b).to_u64()) }
+            if !seen.contains(sum) { seen.push(sum) }
+        }
+        assert seen.len() == (if still { 1u64 } else { 4u64 })
+    } }
 }
 
 priv fn does(mut s: applogic.tone_screen.State, a: Ask) { if tone_msg(a) is .Some(m) { let _ = applogic.tone_screen.on(mut s, m) } }
@@ -451,4 +472,15 @@ test "the pedal's strip fits its room and its switches press, and the chain ends
     let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
     w.input_with(mut asked, .Activate { id: ui.key("board").child("add").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     assert asked == [Ask.AddPedal]
+}
+
+test "the strip says what SW1 and SW4 do while the metronome has them, and what they are again after" {
+    let b = made_board("")
+    let was = [b.at_foot(1).label, b.at_foot(4).label]
+    b.click = .Some(false)
+    assert b.at_foot(1).label == "Start click" && b.at_foot(4).label == "Tap tempo" && !b.at_foot(1).on && b.at_foot(2).label == b.snap.foot.cells[1].label
+    b.click = .Some(true)
+    assert b.at_foot(1).label == "Stop click" && b.at_foot(1).on
+    b.click = .None
+    assert [b.at_foot(1).label, b.at_foot(4).label] == was
 }

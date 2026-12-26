@@ -22,6 +22,16 @@ pub struct Layout {
     presets: Map<u64, Preset> = Map.new()
     dives: Map<u64, f64> = Map.new()
     whammy: bool = false
+    /// The match and the gate of the guitar in the hand.
+    guitar: Vec<Event> = []
+    /// The rig's pitch shift as it's saved.
+    pitch: Option<i64> = .None
+}
+
+/// Is this one of the guitar's own controllers? The layout has their newest values.
+fn Layout.is_guitars(l: Layout, e: Event) -> bool {
+    let .Cc { ch, cc, .. } = e else { return false }
+    l.guitar.any { g => if g is .Cc { ch: c, cc: n, .. } { c == ch && n == cc } else { false } }
 }
 
 priv fn find(rows: Vec<Row>, at: Address) -> Vec<Event> {
@@ -110,6 +120,11 @@ pub fn Layout.parse(json: str) -> Layout fails { std.json.Bad, std.Malformed, st
     let l = Layout { rows: read_rows(c.field("layout")?)?, whammy: c.str_or("exp_a", "wah")? == "whammy" }
     if c.get_field("song_toggles")? is .Some(s) { l.songs = read_rows(s)? }
     if c.get_field("songs")? is .Some(s) { l.needs_after = .Some(read_rows(s)?) }
+    if c.get_field("guitar")? is .Some(found) {
+        let list = found
+        while list.next_elem()? is .Some(e) { l.guitar.push(read_event(e)?) }
+    }
+    if c.get_field("pitch")? is .Some(st) { l.pitch = .Some(st.as_i64()?) }
     if c.get_field("fx")? is .Some(found) {
         let presets = found
         while presets.next_field()? is .Some(f) { l.presets.insert(key_number(f.key_raw)?, read_preset(f.value)?) }

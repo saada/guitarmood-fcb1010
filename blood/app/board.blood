@@ -1,0 +1,105 @@
+/// The owner's board and presets as the window shows them, from this checkout: rigs/, tone.csv, the layout's tables and the guitar in the
+/// hand (GuitarMood's `board.Board`). It only reads. A knob turned on the screen is the one thing that writes there.
+namespace app
+
+priv fn said_switches(all: Vec<rigapp.board.Switch>) -> Vec<applogic.rig.Switch> {
+    [applogic.rig.Switch { sw: x.sw, kind: x.kind.clone(), key: x.key.clone(), label: x.label.clone(), detail: x.detail.clone() } for x in all]
+}
+
+/// The records with a cover in rigs/albums/index.json: a preset's cover goes by its name.
+priv fn cover_of(repo: str, names: Vec<str>, name: str) -> str { if repo != "" && names.contains(name) { "cover:$name" } else { "" } }
+
+priv fn board_of(mut j: pyjson.Json, rigs: Vec<u64>, repo: str, made: rigapp.board.Board) -> applogic.rig.Board needs { std.sys.Fs } fails { std.json.Bad, Broken } {
+    let presets_: Vec<applogic.rig.Preset> = []
+    let boosts: Map<u64, bool> = Map.new()
+    let covers: Vec<str> = [x.0.clone() for x in albums_of(repo)]
+    let lamps = presets.pedal_presets(mut j, rigs, presets.layout_board(), 24)
+    let start: Option<u64> = .None
+    let vibe = pedal.Sweep { rate_hz: 1.5, depth: 1.0, mix: 1.0 }
+    let whole: Vec<pyjson.Json> = []
+    for i in 0..rigs.len() {
+        let r = rigs[i]
+        let pc = presets.pc_of(j, r).to_u64()
+        let scene = j.text(r, "scene")
+        whole.push(j.value(r))
+        if start.is_none() && scene == "heavy" { start = .Some(pc) }
+        let of: Vec<applogic.rig.Lamps> = []
+        for x in lamps[i].scenes { of.push(applogic.rig.Lamps { delay: x.delay, mod: x.modulation }) }
+        let (boost, boost_label) = made.block(pc, false)
+        let (drive, drive_label) = made.block(pc, true)
+        let p = applogic.rig.Preset {
+            pc, acoustic: scene == "acoustic", boost, drive, boost_label, drive_label, rhythm: of[0], lead: of[1], lead_pedal: lamps[i].boost
+            cover: cover_of(repo, covers, j.text(r, "name")), reference: j.text(r, "reference")
+        }
+        if lamps[i].legacy is .Some(l) { p.legacy = .Some(applogic.rig.Legacy { lead: l.lead.to_u64(), delay: l.delay.to_u64(), mod: l.modulation.to_u64() }) }
+        if (scene.is_empty() || scene == "heavy") && j.has(r, "vibe") {
+            let v = sweep(j, r, "vibe", "depth", vibe)
+            p.vibe = .Some(applogic.rig.Sweep { rate_hz: v.rate_hz, depth: v.depth, mix: v.mix })
+        }
+        boosts.insert(pc, p.lead_pedal)
+        presets_.push(move p)
+    }
+    let start_pc = start ?? fail Broken { what: "no preset in rigs/ is heavy" }
+    let settings: Vec<u64> = [s.pc for s in pedal.song_settings(whole)]
+    let out = applogic.rig.Board {
+        start_bank: 0, start_pc, banks: [], songs: [], presets: move presets_, cc_delay: 40, cc_mod: 20
+        volume_db: [router.volume_db(v) for v in 0..128u64], travel: [router.volume_travel(v) for v in 0..128u64]
+    }
+    for b in made.banks {
+        let song = pyjson.Json.of_null()
+        let bank = applogic.rig.Bank { number: b.number, title: b.title.clone(), name: b.name.clone(), tagline: b.tagline.clone(), switches: said_switches(b.switches) }
+        for s in made.layout.scenes {
+            if s.bank != b.number { continue }
+            bank.scenes = true
+            bank.heavy = .Some(s.heavy.pc.to_u64())
+            bank.clean = .Some(s.clean.pc.to_u64())
+            bank.harmony = .Some(s.harmony.pc.to_u64())
+            bank.acoustic = .Some(s.acoustic.pc.to_u64())
+            song = made.rig(s.heavy.pc.to_u64()).at("song")
+        }
+        let names: Vec<str> = []
+        for s in made.layout.songs {
+            if s.bank != b.number { continue }
+            names.push(s.name.clone())
+            if song.is_null() { song = made.rig(s.pc.to_u64()).at("song") }
+            if s.pc.to_u64() == start_pc { out.start_bank = b.number }
+        }
+        bank.subtitle = std.text.join(names, " · ")
+        let bpm = song.at("tempo_bpm")
+        bank.tempo = if bpm.is_set() { bpm.to_text(0) } else { "" }
+        bank.scale_note = song.at("harmony_scale_note").as_text()
+        bank.scale = song.at("harmony_scale").as_text()
+        out.banks.push(move bank)
+    }
+    for s in made.layout.songs {
+        let pc = s.pc.to_u64()
+        out.songs.push(applogic.rig.Song { pc, bank: s.bank, sw: s.switch, switches: said_switches(made.switches(s.bank, pc, boosts.lookup(pc) ?? false)?), settings: settings.contains(pc) })
+    }
+    out
+}
+
+fn own_desk(p: presets.cli.Places) -> Desk needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Broken } {
+    try {
+        let repo = std.path.parent(p.rigs) ?? "."
+        let j = pyjson.Json.new()
+        let rigs = presets.cli.resolved(mut j, p, presets.cli.rig_files(p)?, presets.cli.read_lines(p.csv())?)?
+        let songs: Vec<pedal.Song> = [s.clone() for s in pedal.SONGS]
+        let titles: Vec<str> = [t.clone() for t in rigwork.TITLES]
+        let whole: Vec<pyjson.Json> = [j.value(r) for r in rigs]
+        let names = pyjson.Json.read(std.sys.Fs.read_text("$repo/guitarmood/src/guitarmood/bank_names.json") ?? "") ?? pyjson.Json.of_object()
+        let made = rigapp.board.Board.new(pedal.Board.new(move songs, pedal.cli.read_rigs(repo)?, [])?, move whole, titles, names)
+        let folder = presets.cli.env("GUITARMOOD_GUITARS")
+        let guitar = active_guitar(p, if folder.is_empty() { "${p.home}/.config/guitarmood/guitars" } else { folder })?
+        let board = board_of(mut j, rigs, repo, made)?
+        let rig = applogic.rig.Rig.new(board, pedal.plays_whammy(guitar))
+        Desk { rig, board: move board, rigs: move j, roots: move rigs, guitar }
+    } catch {
+        std.sys.IoError { path, kind } => fail Broken { what: "$path: $kind" }
+        std.Malformed { at } => fail Broken { what: "a file that can't be read, at byte $at" }
+        std.json.Bad { .. } => fail Broken { what: "a file that isn't JSON" }
+        presets.cli.Quit { text, .. } => fail Broken { what: text.clone() }
+        pedal.BadBands { found } => fail Broken { what: "eq_db needs 6 bands, got $found" }
+        pedal.Wrong { what } => fail Broken { what: what.clone() }
+        Broken { what } => fail Broken { what: what.clone() }
+    }
+}

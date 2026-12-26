@@ -12,12 +12,15 @@ Pictures and what the window said stay in SCRATCH.
 import csv
 import hashlib
 import http.client
+import http.server
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -38,6 +41,8 @@ RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
 PHONE_ON = (90, 669)
 VIBE_FIELD, VIBE_INSTALL = (200, 192), (130, 632)
+KEY_FIELD, CONNECT = (290, 429), (108, 464)
+REPAIR = (100, 632)
 SECTION_LATER, SECTION_SAVE = (883, 442), (245, 669)
 checks, wrong = 0, []
 
@@ -57,7 +62,7 @@ def session():
 
 
 def clean(**more):
-    env = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": str(SCRATCH / "home"), "XDG_RUNTIME_DIR": str(RUN)}
+    env = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": str(SCRATCH / "home"), "XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_REMOTE_HOST": "127.0.0.1"}
     return env | {f"XDG_{x.upper()}_HOME": str(SCRATCH / f"xdg-{x}") for x in ("config", "data", "state", "cache")} | more
 
 
@@ -320,35 +325,42 @@ def real(desk):
     ok("looking writes nothing", [str(f.relative_to(home)) for f in home.rglob("*") if f.is_file() and "/.cache/" not in str(f) and "guitars" in str(f)] == [] and log.exists())
 
 
+def laptop(c):
+    """A made-up laptop in the case's folder: a copy of the repo's rigs/, a home of its own, and a trap for every Python. -> repo, home, tone3000"""
+    import base64
+    import shutil
+    repo, h = c.dir / "repo", c.dir
+    if not repo.exists():
+        shutil.copytree(BLOOD.parent / "rigs", repo / "rigs")
+    for d in ("rig-host/target/release", "blood"):
+        (repo / d).mkdir(parents=True, exist_ok=True)
+    (repo / "rig-host/target/release/rigd").write_text("never run: systemd-run is a stand-in")
+    for d in (".config/TONE3000/Presets", ".config/guitarmood/guitars", ".cache/tone3000-rig", "Music/fcb-rig/rigd"):
+        (h / d).mkdir(parents=True)
+    real_home = Path(os.environ.get("HOME_REAL") or Path.home())
+    for f in (real_home / ".cache/tone3000-rig").iterdir():
+        if f.is_file():
+            (h / ".cache/tone3000-rig" / f.name).symlink_to(f)
+    if (real_home / "Music/fcb-rig/packs").exists():
+        (h / "Music/fcb-rig/packs").symlink_to(real_home / "Music/fcb-rig/packs")
+    (h / "Music/fcb-rig/rigd/state.json").symlink_to(h / "state.json")
+    sys.path.insert(0, str(BLOOD.parent))
+    import tone3000
+    saved = next(x["saved"] for x in json.loads((BLOOD / "pedal/golden/rig.json").read_text())["states"])
+    (h / ".config/TONE3000/TONE3000.settings").write_text(f'<PROPERTIES><VALUE name="filterState" val="{tone3000.juce_b64encode(base64.b64decode(saved))}"/></PROPERTIES>')
+    for name in ("python", "python3", "uv", "cargo", "pw-dump"):
+        f = c.dir / "bin" / name
+        f.write_text(f'#!/bin/sh\necho "{name} $*" >> "{c.dir}/trap"\n{"echo []" if name == "pw-dump" else "exit 1"}\n')
+        f.chmod(0o755)
+    return repo, h, tone3000
+
+
 def own(desk):
     """The rig's life with what GuitarMood really runs, on a made-up laptop: a copy of the repo's rigs/ and a home of its own, where
     every Python on the PATH is a trap. Only systemd, the host and aseqsend are stand-ins."""
-    import base64
-    import shutil
     c = life.Case("own")
     try:
-        repo, h = c.dir / "repo", c.dir
-        shutil.copytree(BLOOD.parent / "rigs", repo / "rigs")
-        for d in ("rig-host/target/release", "blood"):
-            (repo / d).mkdir(parents=True)
-        (repo / "rig-host/target/release/rigd").write_text("never run: systemd-run is a stand-in")
-        for d in (".config/TONE3000/Presets", ".config/guitarmood/guitars", ".cache/tone3000-rig", "Music/fcb-rig/rigd"):
-            (h / d).mkdir(parents=True)
-        real_home = Path(os.environ.get("HOME_REAL") or Path.home())
-        for f in (real_home / ".cache/tone3000-rig").iterdir():
-            if f.is_file():
-                (h / ".cache/tone3000-rig" / f.name).symlink_to(f)
-        if (real_home / "Music/fcb-rig/packs").exists():
-            (h / "Music/fcb-rig/packs").symlink_to(real_home / "Music/fcb-rig/packs")
-        (h / "Music/fcb-rig/rigd/state.json").symlink_to(h / "state.json")
-        sys.path.insert(0, str(BLOOD.parent))
-        import tone3000
-        saved = next(x["saved"] for x in json.loads((BLOOD / "pedal/golden/rig.json").read_text())["states"])
-        (h / ".config/TONE3000/TONE3000.settings").write_text(f'<PROPERTIES><VALUE name="filterState" val="{tone3000.juce_b64encode(base64.b64decode(saved))}"/></PROPERTIES>')
-        for name in ("python", "python3", "uv", "cargo", "pw-dump"):
-            f = c.dir / "bin" / name
-            f.write_text(f'#!/bin/sh\necho "{name} $*" >> "{c.dir}/trap"\n{"echo []" if name == "pw-dump" else "exit 1"}\n')
-            f.chmod(0o755)
+        repo, h, tone3000 = laptop(c)
         m = Mood(desk, "own", f"repo={repo}", "python=python3", "stand-ins=", "layout=", case=c)
         ok("the rig is live", m.until("rig live", 20), m.at())
         ok("the pedal's router is up", m.until("pedal true", 8), m.at())
@@ -363,9 +375,10 @@ def own(desk):
                 f"--setenv=PIPEWIRE_QUANTUM=512/48000 {repo}/rig-host/target/release/rigd run {h}/Music/fcb-rig/rigd/config.json\n")
         ok("the unit is what `up` starts", want in log, log)
         time.sleep(1)
-        sent = re.findall(r"aseqsend (B0 .*)", c.log())
-        song = [x for x in sent if x.split()[1] in ("55", "56", "57", "58")]
-        ok("the first song and the guitar are sent", len(song) == 4 and len(sent) == 12, sent)
+        sent = [x.split() for x in (c.dir / "heard").read_text().splitlines()]
+        first = [x for x in sent if x[:2] == ["cc", "0"]]
+        ok("the first song and the guitar are sent, by the router alone", all(sum(x[2] == str(cc) for x in first) == 1 for cc in (*range(85, 89), *range(108, 115), 119)) and "aseqsend" not in c.log(), sent)
+        ok("and its pitch shift, as the sheet has it", re.findall(r" pitch (\S+)", c.log()) == [str(round(float(star(repo) or 0)))], c.log()[-300:])
         desk.picture("own-live")
         (repo / "rigs/tone.csv").touch()
         time.sleep(3)
@@ -375,6 +388,81 @@ def own(desk):
         ok("the close button ends it", m.ends(12) == 0)
         time.sleep(0.5)
         ok("nothing is left after close", not left(c), left(c))
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def installed(desk):
+    """`install` in a home of its own, over an old launcher, and then the desktop entry itself is run: the owner's board from the checkout
+    and a made-up preset, the rig, a walk, and nothing left. Only the launcher's own program, systemd and the host are stand-ins."""
+    import shlex
+    import shutil
+    c = life.Case("installed")
+    try:
+        repo, h, _ = laptop(c)
+        plug(c)
+        made = next(f for f in sorted((repo / "rigs").glob("*.json")) if json.loads(f.read_text())["pc"] == 9)
+        made.write_text(json.dumps(json.loads(made.read_text()) | {"reference": "The rhythm tone of Nowhere (The Made Up Band, 1999)"}))
+        (repo / "guitarmood/src/guitarmood").mkdir(parents=True)
+        for f in ("guitarmood.svg", "bank_names.json"):
+            shutil.copy(BLOOD.parent / "guitarmood/src/guitarmood" / f, repo / "guitarmood/src/guitarmood" / f)
+        (repo / "guitarmood/pyproject.toml").write_text("")
+        app = c.dir / "made/guitarmood"
+        app.parent.mkdir()
+        shutil.copy(APP, app)
+        shutil.copy(GUARD, f"{app}-guard")
+        # the names of our own ports: the real ones are the owner's pedal and rig
+        names = f"own='{c.own}' pedal='{c.pedal}' client='{c.rig}' log=1 history={c.dir}/history"
+        f = c.dir / "bin/omarchy-launch-or-focus"
+        f.write_text(f'#!/bin/bash\necho "launch $1" >> "{c.dir}/launched"\neval "exec $2 {names}"\n')
+        f.chmod(0o755)
+        (c.dir / "bin/update-desktop-database").write_text("#!/bin/sh\n")
+        (c.dir / "bin/update-desktop-database").chmod(0o755)
+        entry = h / ".local/share/applications/guitarmood.desktop"
+        entry.parent.mkdir(parents=True)
+        entry.write_text("[Desktop Entry]\nExec=something-old\n")
+        env = clean(WAYLAND_DISPLAY=str(DISPLAY)) | c.env | {"XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_SYS": f"{c.dir}/sys", "RIG_REPO": str(repo)}
+
+        def install(*more):
+            r = subprocess.run([app, "install", *more], env=env, capture_output=True, text=True)
+            return r.returncode == 0, next((x[5:] for x in entry.read_text().splitlines() if x.startswith("Exec=")), ""), r.stderr
+        good, line, said = install()
+        ok("install over an old launcher", good and str(app) in line, said)
+        ok("and again: the same", install()[:2] == (True, line))
+        before = {f: f.read_bytes() for f in repo.rglob("*") if f.is_file()}
+        del env["RIG_REPO"]  # a launcher has none
+        m = Mood.__new__(Mood)
+        m.desk, m.log, m.began = desk, SCRATCH / "installed.log", time.monotonic()
+        m.p = subprocess.Popen(shlex.split(line), env=env, cwd=h, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(m.log, "w"), start_new_session=True)
+        ok("the entry opens the board", m.until("at play | bank ", 8), m.log.read_text()[-600:])
+        ok("the rig is live", m.until("rig live", 25), m.at())
+        ok("the pedal's router is up", m.until("pedal true", 8), m.at())
+        walk = json.loads(subprocess.run([app, "rig", "board"], env=env | {"RIG_REPO": str(repo)}, capture_output=True, text=True).stdout)["songs"]
+        lost = []
+        for s in walk:
+            c.client.event_output(ProgramChangeEvent(channel=15, value=s["bank"] * 10 + s["sw"] - 1), port=c.port)
+            c.client.drain_output()
+            name = next(x["label"] for x in s["switches"] if x["sw"] == s["sw"])
+            if not m.until(f"bank {s['bank']} | plays {name} |", 2) or f"pc 0 {s['pc']}\n" not in (c.dir / "heard").read_text():
+                lost.append((s["bank"], s["sw"], name, m.at()[:80]))
+        ok(f"a walk of all {len(walk)} songs: the rig plays each and the board shows it", len(walk) > 30 and not lost, lost[:3])
+        made_up = next(s for s in walk if s["pc"] == 9)
+        c.client.event_output(ProgramChangeEvent(channel=15, value=made_up["bank"] * 10 + made_up["sw"] - 1), port=c.port)
+        c.client.drain_output()
+        time.sleep(0.6)
+        desk.picture("installed")
+        ok("the made-up preset is on it", "The Made Up Band · 1999" in json.dumps(made_up, ensure_ascii=False), made_up)
+        ok("no Python ran", "python" not in ((c.dir / "trap").read_text() if (c.dir / "trap").exists() else ""))
+        desk.tell("[app_id=guitarmood] kill")
+        ok("the close button ends it", m.ends(12) == 0)
+        time.sleep(0.5)
+        ok("nothing is left", not left(c), left(c))
+        ok("nothing in the checkout has changed", before == {f: f.read_bytes() for f in repo.rglob("*") if f.is_file()})
+        env["RIG_REPO"] = str(repo)
+        good, line, said = install("--python")
+        ok("back to the Python launcher with one command", good and line.endswith(f'/uv run --project {repo}/guitarmood guitarmood"'), (line, said))
         for w in c.wrong:
             ok(w, False)
     finally:
@@ -540,10 +628,32 @@ def ask_phone(port, path, cookie="", body=None):
     return r, r.read()
 
 
+def takes_of(c):
+    """Two made-up Takes in the case's home, each with the rig's sound. -> their folders"""
+    out = []
+    for i in (1, 2):
+        d = Path(c.env["HOME"]) / f"Music/fcb-rig/shorts/takes/riff/2026010{i}-100000"
+        d.mkdir(parents=True)
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=196:duration=2", "-ar", "48000", str(d / "Rig Print-1.wav")], check=True)
+        (d / "take.json").write_text(json.dumps({"take": i, "section": {"id": "riff", "name": "Riff", "record": "/nowhere/made-up.flac", "cue": 0, "end": 2}, "recorded": f"2026-01-0{i} 10:00",
+                                                 "angles": {}, "audio": ["Rig Print-1.wav"]}))
+        out.append(d)
+    return out
+
+
 def phone(desk):
-    """The phone page beside a stand-in rig: off until it's turned on, on this laptop alone, one code for one phone."""
+    """The phone page beside a stand-in rig: off until it's turned on, on this laptop alone, one code for one phone. And what a phone does."""
     c = life.Case("phone")
     plug(c)
+    takes = takes_of(c)
+    library(c)
+    # Film's own program, with a stand-in for what plays a Section and records the rig: it ends when the case says so
+    home, sh = Path(c.env["HOME"]), c.dir / "made-up-rig"
+    sh.write_text(f'#!/bin/sh\ncp "{takes[0]}/Rig Print-1.wav" "$1/" 2>/dev/null || cp "{takes[1]}/Rig Print-1.wav" "$1/"\necho "$1" >"{c.dir}/rolling"\nwhile [ ! -e "{c.dir}/section-over" ]; do sleep 0.05; done\n')
+    sh.chmod(0o755)
+    (home / ".config/guitarmood").mkdir(parents=True, exist_ok=True)
+    (home / ".config/guitarmood/film-place.json").write_text(json.dumps({"shorts": f"{home}/Music/fcb-rig/shorts", "records": f"{home}/Projects/shorts/records", "cache": f"{home}/.cache/guitarmood",
+                                                                         "trash": f"{home}/.local/share/Trash", "rig": [str(sh)]}))
     try:
         m = Mood(desk, "phone", "open=phone", case=c, made_up=False)
         ok("the phone page opens, off", m.until("rig live", 15) and m.until("at phone |", 3) and scan(desk) == "", m.at())
@@ -574,10 +684,82 @@ def phone(desk):
         ok("the phone sees the rig and the board", state["live"] and len(state["play"]["banks"]) > 3 and state["play"]["banks"][0]["sw"], str(state)[:200])
         said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "pitch", "arg": "-1"}')[1])
         ok("what isn't on its list is refused", not said["ok"] and said["error"])
-        said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "press", "arg": "1:1"}')[1])
-        ok("nor does it say it pressed a switch", not said["ok"])
-        said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "click", "arg": "on"}')[1])
-        ok("Practice's own presses go through", said["ok"], str(said))
+
+        def act(action, arg=""):
+            return json.loads(ask_phone(port, "/api/action?t=paired", me, json.dumps({"action": action, "arg": arg}))[1])
+
+        def now():
+            return json.loads(ask_phone(port, "/api/state?t=paired", me)[1])
+        ok("Practice's own presses go through", act("click", "on")["ok"])
+        ok("the pedal's router is up", m.until("pedal true", 8), m.at())
+        before = c.log().count("preset ")
+        said = act("press", "2:1")
+        ok("a phone's press is the pedal's: the rig gets it and the board shows it", said["ok"] and m.until("bank 2 | plays ", 3) and c.wait("the preset", lambda: c.log().count("preset ") > before, 5), f"{said} {m.at()}")
+        ok("an empty switch does nothing, and says so", act("press", "1:4")["error"] == "that switch is empty in this bank")
+        c.wait("the phone lists the Takes", lambda: len(now()["takes"]) == 2, 8)
+        rows, whole = now()["takes"], now()
+        ok("newest first", [x["take"] for x in rows] == [2, 1] and rows[0]["label"] == "guitar only", str(rows)[:300])
+        leaks = {k: str(v)[:200] for k, v in whole.items() if str(c.dir) in json.dumps(v)}
+        ok("a phone sees no folder of this laptop", not leaks, str(leaks))
+        r, sound = ask_phone(port, f"/media/{rows[0]['id']}?t=paired", me)
+        ok("a Take plays on the phone", r.status == 200 and r.getheader("Content-Type") == "audio/mp4" and sound[4:8] == b"ftyp", f"{r.status} {len(sound)}")
+        ok("nobody else can hear it", ask_phone(port, f"/media/{rows[0]['id']}")[0].status == 403)
+        ok("the owner keeps one", act("take_keep", rows[0]["id"])["ok"])
+        c.wait("the Take is the keeper", lambda: json.loads((takes[1] / "take.json").read_text()).get("keeper") is True and any(x["keeper"] for x in now()["takes"]), 8)
+        ok("without a session nothing is thrown away", ask_phone(port, "/api/action", "", json.dumps({"action": "take_delete", "arg": rows[1]["id"]}))[0].status == 403 and takes[0].exists())
+        ok("and throws one away", act("take_delete", rows[1]["id"])["ok"])
+        c.wait("it's in the trash, and off the phone", lambda: not takes[0].exists() and len(now()["takes"]) == 1, 8)
+        ok("it can be put back", any(f.name == "take.json" for f in (Path(c.env["HOME"]) / ".local/share/Trash").rglob("*")))
+        ok("an upload asks for the sign-in first", "Sign in to YouTube" in act("take_upload", rows[0]["id"])["error"])
+        # this board's presets are made up, so they have no words; app/phone_tests.blood has the words' own requests
+        ok("Tone follows for the phone without its screen", act("tone_open")["ok"] and c.wait("Tone", lambda: (now()["tone"] or {}).get("live"), 5), str(now()["tone"])[:300])
+        ok("a word that isn't there is refused", "no word" in act("tone_word", "purple")["error"])
+        ok("Film can't start before its checks", "Open FILM IT first" in act("film", "start")["error"] or "The rig isn't running" in act("film", "start")["error"], str(act("film", "start")))
+        c.wait("Practice has its Section", lambda: now()["current"], 8)
+        ok("no Take to discard", act("discard")["error"] == "No Take to discard")
+        ok("Record on the phone starts a Take", act("record")["ok"])
+        c.wait("it records, and the phone shows it", lambda: (now()["take"] or {}).get("state") == "recording" and (c.dir / "rolling").exists(), 8)
+        dropped = Path((c.dir / "rolling").read_text().strip())
+        ok("Discard throws it away", act("discard")["ok"] and c.wait("it's gone", lambda: not dropped.exists() and now()["take"] is None, 8))
+        (c.dir / "rolling").unlink()
+        ok("the next one", act("record")["ok"])
+        c.wait("records", lambda: (now()["take"] or {}).get("state") == "recording" and (c.dir / "rolling").exists(), 8)
+        fresh = Path((c.dir / "rolling").read_text().strip())
+        (c.dir / "section-over").touch()
+        c.wait("at the Section's end it waits for the owner", lambda: (now()["take"] or {}).get("state") == "pending", 8)
+        ok("undecided until then", json.loads((fresh / "take.json").read_text())["keeper"] is False)
+        ok("Keep keeps it", act("record")["ok"] and c.wait("it's the keeper", lambda: json.loads((fresh / "take.json").read_text())["keeper"] is True and now()["take"] is None, 8))
+        c.wait("and it's in the phone's Takes", lambda: any(x["keeper"] and x["recorded"] == json.loads((fresh / "take.json").read_text())["recorded"][:len(x["recorded"])] for x in now()["takes"]), 8)
+        # a phone gone wild: presses, wrong codes and pages, as fast as they go
+        def busy():
+            a = Path(f"/proc/{m.p.pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return (int(a[11]) + int(a[12])) / os.sysconf("SC_CLK_TCK")
+        used, began, over = busy(), time.monotonic(), threading.Event()
+
+        def wild(path, body):
+            while not over.is_set():
+                try:
+                    ask_phone(port, path, me if body else "", body)
+                except OSError:
+                    pass
+        crew = [threading.Thread(target=wild, args=x, daemon=True) for x in [("/api/action?t=paired", '{"action": "refresh", "arg": ""}')] * 4 + [("/?c=" + "0" * 32, None)] * 4]
+        for x in crew:
+            x.start()
+        time.sleep(1)
+        before = c.log().count("preset ")
+        t = time.monotonic()
+        c.client.event_output(ProgramChangeEvent(channel=0, value=9), port=c.port)
+        c.client.drain_output()
+        c.wait("the pedal's press meanwhile", lambda: c.log().count("preset ") > before, 3)
+        pressed = time.monotonic() - t
+        time.sleep(3)
+        share = (busy() - used) / (time.monotonic() - began)
+        over.set()
+        for x in crew:
+            x.join(8)
+        print(f"beside a phone gone wild: the window takes {share:.0%} of a core, and the pedal's press reaches the rig in {pressed * 1000:.0f} ms")
+        ok("a phone gone wild doesn't hold the window or the rig up", share < 0.25 and pressed < 0.1, f"{share:.0%}, {pressed:.3f} s")
+        ok("the laptop's own screen stayed where it was", "at phone |" in m.at(), m.at())
         ok("no pitch moved", " pitch " not in c.log(), "")
         desk.picture("phone-on")
         desk.click(*PHONE_ON)
@@ -619,8 +801,12 @@ esac
 """
 GH = """echo "gh $*" >>"$LIFE_DIR/said"
 [ "$2" = view ] && echo 0123456789abcdef
+[ "$2" = create ] && echo https://example.com/pull/8
 exit 0
 """
+
+
+TAKE_BACK = (1035, 128)  # the first row's button in HISTORY
 
 
 def vibe(desk):
@@ -672,6 +858,196 @@ def vibe(desk):
             ok(w, False)
     finally:
         c.close()
+
+
+def taken_back(desk):
+    """An installed tone, taken back from HISTORY: one click, its PR (stand-ins for git and gh; golden/app/taken_back.py has the real git), and
+    the rig starts again on what's left."""
+    c = life.Case("taken-back")
+    plug(c)
+    try:
+        (c.dir / "repo/.git").mkdir(parents=True)
+        for name, text in (("git", GIT), ("gh", GH)):
+            program(c, name, text)
+        store = c.dir / ".local/state/guitarmood/history"
+        e = store / "20260102-030405-000000000-abcd"
+        e.mkdir(parents=True)
+        (e / "meta.json").write_text(json.dumps({"id": e.name, "t": time.time() - 3600, "kind": "tone", "title": "Installed: a made-up tone", "files": [], "pr": 7, "sha": "0123456789abcdef", "job": ""}))
+        said = lambda: (c.dir / "said").read_text() if (c.dir / "said").exists() else ""
+        program(c, "gh", "[ -e $LIFE_DIR/refuse ] && { echo made-up trouble >&2; exit 1; }\n" + GH)
+        (c.dir / "refuse").touch()
+        m = Mood(desk, "taken-back", "open=history", f"history={store}", case=c, made_up=False)
+        ok("history opens beside a live rig", m.until("rig live", 15) and m.until("at history |", 3), m.at())
+        time.sleep(0.5)
+        desk.picture("taken-back")
+        ok("nothing happens by itself", said() == "")
+        desk.click(*TAKE_BACK)
+        c.wait("it asks for a PR", lambda: "git worktree remove" in said(), 8)
+        time.sleep(0.6)
+        desk.picture("taken-back-refused")
+        ok("GitHub refuses: nothing is marked, and the rig plays on", "undone_by" not in (e / "meta.json").read_text() and c.log().count("systemd-run") == 1 and c.plays())
+        (c.dir / "refuse").unlink()
+        desk.click(*TAKE_BACK)
+        c.wait("the revert goes in", lambda: "gh pr merge https://example.com/pull/8 --squash --delete-branch" in said(), 8)
+        c.wait("history has it", lambda: "undone_by" in (e / "meta.json").read_text(), 5)
+        c.wait("the rig starts again", lambda: c.log().count("systemd-run") == 2, 20)
+        time.sleep(0.5)
+        ok("and is live, in a window of its own again", m.until("rig live", 15) and m.until("pedal true", 8) and c.plays(), m.at())
+        desk.picture("taken-back-done")
+        ok("one PR each time, one merge", said().count("gh pr merge") == 1, said())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+class Tone3000(http.server.BaseHTTPRequestHandler):
+    """TONE3000's sign-in, made up, on this laptop: pending twice, then yes. It looks for the secrets in every program's arguments."""
+    KEY, DEVICE, TOKEN = "made-up-key-12345", "made-up-device-1", "made-up-access-1"
+    asked, seen = [], []
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        cls = type(self)
+        body = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+        for f in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                words = f.read_bytes().decode(errors="replace")
+            except OSError:
+                continue
+            cls.seen += [x for x in (cls.KEY, cls.DEVICE, cls.TOKEN) if x in words]
+        cls.asked.append((self.path, body))
+        n = sum(p.endswith("/token") for p, _ in cls.asked)
+        if self.path.endswith("/device_authorization"):
+            code, out = (200, {"device_code": cls.DEVICE, "user_code": "ABCD-1234", "verification_uri": "https://example.com/device", "expires_in": 60, "interval": 1}) \
+                if f"client_id={cls.KEY}" in body else (400, {"error": "invalid_client"})
+        else:
+            code, out = (400, {"error": "authorization_pending"}) if n < 3 else (200, {"access_token": cls.TOKEN, "refresh_token": "made-up-refresh-1", "expires_in": 3600})
+        out = json.dumps(out).encode()
+        self.send_response(code)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+
+def connect(desk):
+    """Vibe's Connect against a TONE3000 on this laptop, with a stand-in for the browser: a wrong key, then the right one."""
+    c = life.Case("connect")
+    plug(c)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Tone3000)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    auth = c.dir / "sign-in/tone3000.json"
+    c.env |= {"TONE3000_STAND_IN": f"http://127.0.0.1:{server.server_address[1]}", "TONE3000_AUTH": str(auth)}
+    program(c, "xdg-open", 'echo "$*" >>"$LIFE_DIR/opened"\n')
+    try:
+        m = Mood(desk, "connect", "open=vibe", case=c, made_up=False)
+        ok("Vibe opens", m.until("rig live", 15) and m.until("at tone/vibe |", 3), m.at())
+        time.sleep(0.6)
+        ok("nobody was asked anything yet", Tone3000.asked == [])
+
+        def put(key):
+            desk.click(*KEY_FIELD)
+            time.sleep(0.2)
+            desk.key("ctrl", "a")
+            subprocess.run(["wtype", "-s", "80", "-d", "15", key], env=desk.env, check=True)
+            time.sleep(0.3)
+            desk.click(*CONNECT)
+        put("not-the-right-key")
+        c.wait("a wrong key is asked about", lambda: len(Tone3000.asked) == 1, 6)
+        time.sleep(0.5)
+        desk.picture("connect-refused")
+        ok("it opens no page, and keeps nothing", not (c.dir / "opened").exists() and not auth.exists())
+        put(Tone3000.KEY)
+        c.wait("the page opens in the browser", lambda: (c.dir / "opened").exists(), 6)
+        ok("at the address it gave", (c.dir / "opened").read_text() == "https://example.com/device\n")
+        time.sleep(0.4)
+        desk.picture("connect-code")
+        c.wait("the sign-in is kept", auth.exists, 10)
+        ok("for its owner alone", auth.stat().st_mode & 0o777 == 0o600 and json.loads(auth.read_text())["access_token"] == Tone3000.TOKEN)
+        time.sleep(0.5)
+        desk.picture("connect-in")
+        ok("it asked until the code was typed, and no more", [p.rsplit("/", 1)[1] for p, _ in Tone3000.asked] == ["device_authorization"] * 2 + ["token"] * 3, str(len(Tone3000.asked)))
+        ok("no program had the key or a secret in its arguments", Tone3000.seen == [])
+        words = m.log.read_text() + c.log()
+        ok("nor has a log", not any(x in words for x in (Tone3000.KEY, Tone3000.DEVICE, Tone3000.TOKEN)))
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        server.shutdown()
+        c.close()
+
+
+def repair(desk):
+    """The app without Film's helper: the page says what doesn't work, and one press builds it, here with a stand-in for blood/build-app."""
+    global APP
+    real, d = APP, SCRATCH / "bare"
+    (d / "repo/blood").mkdir(parents=True)
+    shutil.copy2(real, d / "guitarmood")
+    f = d / "repo/blood/build-app"
+    f.write_text(f'#!/bin/sh\necho "$*" >>"{d}/asked"\nsleep 1\n[ -e "{d}/broken" ] && {{ echo "error: x" >&2; exit 1; }}\ncp "{real}-film" "$1-film"\n')
+    f.chmod(0o755)
+    (d / "broken").touch()
+    APP = d / "guitarmood"
+    try:
+        m = Mood(desk, "repair", "open=film", f"repo={d / 'repo'}", made_up=False)
+        ok("Film opens", m.until("at film |", 6), m.at())
+        time.sleep(0.5)
+        desk.picture("repair")
+        ok("and nothing asks the owner to build", "build" not in m.at(), m.at())
+        desk.click(*REPAIR)
+        time.sleep(0.4)
+        desk.picture("repair-busy")
+        time.sleep(1.4)
+        desk.picture("repair-failed")
+        (d / "broken").unlink()
+        desk.click(*REPAIR)
+        time.sleep(2.2)
+        desk.picture("repair-done")
+        ok("two presses, two builds of this app's helper alone", (d / "asked").read_text() == f"{APP} film\n" * 2)
+        ok("the helper is there", (d / "guitarmood-film").exists())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+    finally:
+        APP = real
+
+
+def repair_real(desk):
+    """Repair as the owner would press it: the real blood/build-app, in a scratch HOME with an empty cache. Only by name: it takes minutes."""
+    global APP
+    real, d = APP, SCRATCH / "real-repair"
+    d.mkdir()
+    shutil.copy2(real, d / "guitarmood")
+    (SCRATCH / "home/.local").mkdir(parents=True, exist_ok=True)
+    (SCRATCH / "home/.local/opt").symlink_to(Path.home() / ".local/opt")  # the compiler, only read
+    APP = d / "guitarmood"
+    try:
+        m = Mood(desk, "repair-real", "open=film", f"repo={BLOOD.parent}", made_up=False)
+        ok("Film opens", m.until("at film |", 6), m.at())
+        time.sleep(0.5)
+        desk.click(*REPAIR)
+        began = time.monotonic()
+        while time.monotonic() - began < 380 and not (d / "guitarmood-film").exists():
+            time.sleep(0.5)
+        print(f"the repair took {time.monotonic() - began:.0f} s")
+        time.sleep(3)
+        desk.picture("repair-real")
+        ok("the helper is there", (d / "guitarmood-film").exists(), str(list(d.iterdir())))
+        r = subprocess.run([str(d / "guitarmood-film"), f"home:{SCRATCH}/home", "sections"], capture_output=True, text=True, timeout=20)
+        ok("and it answers", "sections" in r.stdout, r.stdout[:200] + r.stderr[:200])
+        ok("nothing else was built", sorted(x.name for x in d.iterdir()) == ["guitarmood", "guitarmood-film"], str(list(d.iterdir())))
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+    finally:
+        APP = real
 
 
 def library(c):
@@ -863,6 +1239,70 @@ def covers(desk):
         c.close()
 
 
+WATCH_IT = (667, 468)
+
+
+def paying(desk):
+    """Progress out of a made-up pass log, a pass that comes while it's open, a song's own cover, and its video in a stand-in for the browser."""
+    import datetime
+    import gig_world
+    c = life.Case("paying")
+    plug(c)
+    try:
+        gig_world.make(c.dir, str(APP), BLOOD.parent)
+        shorts, records = c.dir / "Music/fcb-rig/shorts", c.dir / "Projects/shorts/records"
+        song = records / "made-alpha.flac"
+        art = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(song), "-f", "lavfi", "-i", "color=c=0xff00ff:s=400x400,noise=alls=9", "-frames:v", "1", "-map", "0:a", "-map", "1:v",
+                              "-c:a", "copy", "-c:v", "mjpeg", "-disposition:v", "attached_pic", str(c.dir / "with.flac")], capture_output=True, text=True)
+        ok("the made-up song has a picture", art.returncode == 0, art.stderr)
+        (c.dir / "with.flac").rename(song)
+        riff = {"name": "Alpha riff", "record": str(song), "cue": 1.0, "first_note": 2.0, "end": 8.0}
+        (shorts / "sections/alpha-riff.json").write_text(json.dumps(riff | {"id": "alpha-riff"}))
+        (shorts / "section.json").write_text(json.dumps(riff))
+        day = datetime.datetime.now().replace(hour=0, minute=1)
+        row = lambda n, score: json.dumps({"t": (day + datetime.timedelta(seconds=n)).isoformat(timespec="seconds"), "section": "alpha-riff", "name": "Alpha riff", "key": f"{song}|1.000|8.000", "speed": 0.8,
+                                           "loop": None, "score": score, "clean": score > 90, "rule": 3, "seconds": 9.0, "timing": {"within_25ms": 0.7}, "pitch_ok": 0.95}) + "\n"
+        log = shorts / "practice-log.jsonl"
+        log.write_text("".join(row(n, 80 + n) for n in range(12)))
+        before = log.read_bytes()
+        take = shorts / "takes/alpha-riff/20260101-100000"
+        take.mkdir(parents=True)
+        (take / "take.json").write_text(json.dumps({"section": riff | {"id": "alpha-riff"}, "keeper": True, "recorded": "2026-01-01 10:00:00"}))
+        (take / "short.mp4").write_bytes(b"0")
+        (take / "youtube.json").write_text(json.dumps({"url": "https://youtube.com/shorts/made-up", "privacy": "public"}))
+        m = Mood(desk, "paying", "open=progress", case=c, made_up=False)
+        ok("Progress opens beside a live rig", m.until("rig live", 15) and m.until("/progress |", 3), m.at())
+        time.sleep(1.5)
+        desk.picture("progress-live")
+        ok("it has the passes", m.p.poll() is None and "Reading" not in m.at() and "can't" not in m.at(), m.at())
+        one = desk.pixels("0,0 1200x700")
+        with log.open("a") as f:
+            f.write(row(13, 97))
+        time.sleep(3.0)
+        ok("a new pass shows up by itself", desk.pixels("0,0 1200x700") != one)
+        desk.picture("progress-more")
+        ok("reading changes nothing", log.read_bytes().startswith(before) and not (shorts / "practice-rescore.jsonl").exists())
+        desk.key("Escape")
+        desk.key("i")
+        m.until("/pipeline |", 3)
+        time.sleep(3.5)
+        desk.picture("songs-cover")
+        px = desk.pixels("0,0 1200x700")
+        ok("the song's own cover shows", sum(px[i] > 200 and px[i + 1] < 70 and px[i + 2] > 200 for i in range(0, len(px) - 2, 3)) > 1500)
+        ok("and is kept as Python keeps it", len(list((c.dir / ".config/guitarmood/covers/songs").glob("made-alpha-*.jpg"))) == 1 and len(list((c.dir / ".config/guitarmood/covers/songs").glob("*.none"))) == 2)
+        opened = c.dir / "opened"
+        ok("no browser by itself", not opened.exists())
+        desk.click(*WATCH_IT)
+        c.wait("the video's address goes to the browser", lambda: opened.exists() and opened.read_text() == "https://youtube.com/shorts/made-up\n", 3)
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
 def star(repo):
     rows = list(csv.reader((repo / "rigs/tone.csv").read_text().splitlines()))
     return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
@@ -1048,11 +1488,16 @@ def main():
             pitch(desk)
             clicks(desk)
             covers(desk)
+            paying(desk)
             guitar(desk)
             own(desk)
+            installed(desk)
+            taken_back(desk)
             doctor(desk)
             phone(desk)
             vibe(desk)
+            connect(desk)
+            repair(desk)
             section(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))

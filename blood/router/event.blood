@@ -22,16 +22,20 @@ pub enum Event {
     PitchBend { ch: u64, value: u64 }
     /// 14 bits as two CCs: `cc`, then `cc + 32`.
     Cc14 { ch: u64, cc: u64, value: u64 }
+    /// The whole rig's pitch shift in semitones, as rigd takes it live (`F0 7D 01 st+64 F7`).
+    Pitch(i64)
     Fx(Job)
     Whammy { mode: bool, armed: bool, st: f64, dive: f64, raw: u64 }
     Volume { raw: u64, db: Option<f64> }
     /// A practice bank's bottom row: the job pressed.
     Practice(str)
     Game(str)
+    /// `Translator.taps`: "start" or "tap".
+    Metronome(str)
 }
 
 /// Is this one sent to the rig?
-pub fn Event.is_midi(e: Event) -> bool { e is .Pc { .. } | .Cc { .. } | .PitchBend { .. } | .Cc14 { .. } }
+pub fn Event.is_midi(e: Event) -> bool { e is .Pc { .. } | .Cc { .. } | .PitchBend { .. } | .Cc14 { .. } | .Pitch(_) }
 
 @derive(Copy, Eq, Show)
 pub struct Address { bank: u64, sw: u64 }
