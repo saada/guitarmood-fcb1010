@@ -50,7 +50,8 @@ class History(QObject):
                 "title": m["title"], "when": time.strftime("%a %H:%M", time.localtime(m["t"])), "ago": ago(m["t"], now),
                 "undone": undone, "isUndo": bool(m.get("is_undo")),
                 "action": "" if undone else ("Redo" if m.get("is_undo") else "Undo"),
-                "pr": str(m.get("pr") or "")}
+                "pr": str(m.get("pr") or ""),
+                "restarts": not history.cell_or_file(m)}  # only a VIBE install; a TONE word goes back live
 
     @Slot()
     def refresh(self):

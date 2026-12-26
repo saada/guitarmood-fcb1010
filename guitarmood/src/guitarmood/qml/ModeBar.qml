@@ -233,7 +233,6 @@ Item {
             visible: !!bar.guitars && Ui.width >= 1180 && !bar.tight
             Layout.alignment: Qt.AlignVCenter
             guitars: bar.guitars; c: Ui.c; u: Ui.scale; fontFamily: Ui.font
-            showLabel: false
             onClicked: bar.guitar()
         }
         UiButton {

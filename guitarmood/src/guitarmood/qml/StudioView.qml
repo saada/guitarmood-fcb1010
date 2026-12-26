@@ -10,13 +10,13 @@ import QtQuick.Layouts
 //
 // On the responsive primitives (D95, qml/README-UI.md), laid out per breakpoint:
 //   - wide (>= 1100 px): the songs in a column on the left; else a strip of song chips along the top
-//     that slides sideways, next to + ADD SONG and Close.
-//   - the song's title and Backing stay at the top, and the name box, BACKING REMOVES and SAVE /
-//     SAVE & PRACTICE stay pinned at the foot, on one line with room or two without, so SAVE is
+//     that slides sideways, next to Add a song and Close.
+//   - the song's title and Backing stay at the top, and the name box, Backing removes and Save /
+//     Save and practice stay pinned at the foot, on one line with room or two without, so Save is
 //     always on screen.
 //   - between them: the Sections, the waveform, the ruler, the transport, the exact markers and
 //     Ask Claude. With room the waveform grows, up to about a third of the window (waveCap), and the
-//     rest is calm space at the foot; on a short window they scroll, the waveform at its minimum height. The marker cards and HEAR reflow (UiGrid, a wrapping row).
+//     rest is calm space at the foot; on a short window they scroll, the waveform at its minimum height. The marker cards and Hear reflow (UiGrid, a wrapping row).
 Rectangle {
     id: view
     // YouTube's auto channels name the artist "Dream Theater - Topic": the artist is the part before (D99)
@@ -152,9 +152,7 @@ Rectangle {
         implicitHeight: Ui.touch
         implicitWidth: Ui.dp(200)
         radius: Ui.radiusS
-        color: Ui.c.background
-        border.width: Ui.line
-        border.color: inp.activeFocus ? Ui.c.cyan : Ui.c.selection
+        color: inp.activeFocus ? Ui.c.selection : Ui.c.background
         TextInput {
             id: inp
             anchors { fill: parent; leftMargin: Ui.gapS; rightMargin: Ui.gapS }
@@ -162,13 +160,10 @@ Rectangle {
             color: Ui.c.bright_foreground; clip: true; selectByMouse: true
             font { family: Ui.font; pixelSize: Ui.body }
             onTextChanged: if (!activeFocus) cursorPosition = 0  // a loaded name shows its start
-            UiText { anchors.fill: parent; visible: !inp.text && !inp.activeFocus; text: parent.parent.hint; color: Ui.c.muted }
+            UiText { anchors.fill: parent; visible: !inp.text && !inp.activeFocus; text: parent.parent.hint; color: Ui.c.foreground }
         }
     }
-    component Caption: UiText {  // a CAPS label beside a group of buttons
-        role: "label"
-        color: Ui.c.muted
-    }
+    component Caption: UiText { color: Ui.c.foreground }  // the words beside a group of buttons
 
     ColumnLayout {
         anchors { fill: parent; margins: Ui.margin }
@@ -205,8 +200,8 @@ Rectangle {
                         id: chipRow
                         anchors { fill: parent; leftMargin: Ui.gapM; rightMargin: Ui.gapM }
                         spacing: Ui.gapS
-                        Rectangle { implicitWidth: Math.max(6, Ui.dp(8)); implicitHeight: implicitWidth; radius: width / 2
-                                    color: view.backingHue(chip.modelData.backing) }  // the Backing's state
+                        Rectangle { visible: chip.modelData.backing !== "ready"; implicitWidth: Math.max(6, Ui.dp(8)); implicitHeight: implicitWidth; radius: width / 2
+                                    color: view.backingHue(chip.modelData.backing) }  // its Backing isn't ready
                         UiText { Layout.fillWidth: true; font.bold: true; color: Ui.c.bright_foreground; text: chip.modelData.title }
                     }
                     Rectangle {  // Demucs' progress
@@ -219,9 +214,8 @@ Rectangle {
                                 onClicked: studio.selectSong(chip.modelData.id) }
                 }
             }
-            UiButton { text: Ui.narrow ? "+ ADD" : "+ ADD SONG"; primary: true; tone: "cyan"; onClicked: picker.open() }
-            UiButton { text: Ui.narrow ? "" : "Close"; icon: Ui.narrow ? "✕" : ""; hint: "Esc"; action: true
-                       Accessible.name: "Close"; onClicked: view.close() }
+            UiButton { text: Ui.narrow ? "Add" : "Add a song"; icon: "plus"; tone: "cyan"; onClicked: picker.open() }
+            UiButton { text: "Close"; hint: Ui.narrow ? "" : "Esc"; action: true; onClicked: view.close() }
         }
 
         RowLayout {
@@ -242,31 +236,32 @@ Rectangle {
                     UiText { Layout.fillWidth: true; role: "title"; text: "STUDIO"; color: Ui.c.cyan; font.letterSpacing: 3 * Ui.scale }
                     UiButton { text: "Close"; hint: "Esc"; action: true; onClicked: view.close() }
                 }
-                UiButton { Layout.fillWidth: true; text: "+ ADD SONG"; primary: true; tone: "cyan"; onClicked: picker.open() }
+                UiButton { Layout.fillWidth: true; visible: studio.songs.length > 0; text: "Add a song"; icon: "plus"; tone: "cyan"; onClicked: picker.open() }
                 UiList {
                     id: songList
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     model: studio.songs
-                    delegate: Rectangle {
+                    delegate: FxPanel {
                         id: songRow
                         required property var modelData
                         readonly property bool current: modelData.id === view.song.id
                         width: ListView.view.width
                         height: songCol.implicitHeight + 2 * Ui.gapS
                         radius: Ui.radiusS
-                        color: current ? Qt.alpha(Ui.c.cyan, 0.16) : songArea.containsMouse ? Ui.c.lighter_background : "transparent"
-                        border.width: Ui.line
-                        border.color: current ? Ui.c.cyan : Ui.c.selection
+                        border.width: current ? 2 * Ui.line : 0
+                        hue: Ui.c.cyan
+                        selected: current
+                        hot: songArea.containsMouse
+                        pressed: songArea.pressed
                         ColumnLayout {
                             id: songCol
                             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Ui.gapS + Ui.gapXs }
                             spacing: Ui.gapXs / 2
                             UiText { Layout.fillWidth: true; role: "bodyLarge"; font.bold: true; color: Ui.c.bright_foreground; text: songRow.modelData.title }
-                            UiText { Layout.fillWidth: true; role: "caption"
-                                     text: (songRow.modelData.artist ? view.artistName(songRow.modelData.artist) + " · " : "") + view.fmt(songRow.modelData.duration).replace(/\.\d$/, "") }
-                            UiText { Layout.fillWidth: true; role: "caption"; color: view.backingHue(songRow.modelData.backing)
-                                     text: (songRow.modelData.backing === "ready" ? "✓ " : "") + songRow.modelData.backingText }
+                            UiText { Layout.fillWidth: true; visible: text !== ""; text: view.artistName(songRow.modelData.artist) }
+                            UiText { Layout.fillWidth: true; visible: songRow.modelData.backing !== "ready"; color: view.backingHue(songRow.modelData.backing)
+                                     text: songRow.modelData.backingText }  // a Backing that's ready goes without saying
                             Rectangle {  // Demucs' progress
                                 visible: songRow.modelData.backing === "running" || songRow.modelData.backing === "paused"
                                 Layout.fillWidth: true; implicitHeight: Math.max(2, Ui.dp(3)); radius: height / 2; color: Ui.c.selection
@@ -280,12 +275,11 @@ Rectangle {
                 }
                 UiText {
                     Layout.fillWidth: true
-                    role: "caption"; wrapMode: Text.WordWrap; maximumLineCount: 2
-                    text: studio.songs.length ? "Drop a song file anywhere here to add it." : "No songs yet: add one, or drop a song file here."
+                    visible: studio.songs.length > 0
+                    wrapMode: Text.WordWrap; maximumLineCount: 2
+                    text: "Or drop a song file anywhere here."
                 }
             }
-
-            Rectangle { visible: view.sideSongs; Layout.fillHeight: true; implicitWidth: Ui.line; color: Ui.c.selection }
 
             // ------------------------------------------------------------ the song
             ColumnLayout {
@@ -303,14 +297,13 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 0
                         UiText { Layout.fillWidth: true; role: "title"; text: view.song.title || "" }
-                        UiText { Layout.fillWidth: true; role: "caption"
-                                 text: (view.song.artist ? view.artistName(view.song.artist) + " · " : "") + view.fmt(view.duration) + " · " + (view.song.backingText || "")
-                                       + (view.song.error ? " (" + view.song.error + ")" : "")
-                                 color: view.song.backing === "failed" ? Ui.c.red : Ui.c.dark_foreground }
+                        UiText { Layout.fillWidth: true; visible: text !== ""  // the Backing, while it isn't ready
+                                 text: view.song.backing === "ready" ? "" : (view.song.backingText || "") + (view.song.error ? ": " + view.song.error : "")
+                                 color: view.backingHue(view.song.backing) }
                     }
-                    UiButton { visible: view.song.backing === "none" || view.song.backing === "failed"; text: "MAKE BACKING"; tone: "yellow"; primary: true
+                    UiButton { visible: view.song.backing === "none" || view.song.backing === "failed"; text: "Make the Backing"; tone: "yellow"
                                onClicked: studio.queueBacking(view.song.id) }
-                    UiButton { visible: ["waiting", "running", "paused"].indexOf(view.song.backing) >= 0; text: "CANCEL BACKING"
+                    UiButton { visible: ["waiting", "running", "paused"].indexOf(view.song.backing) >= 0; text: "Cancel the Backing"
                                Layout.maximumWidth: editor.width * 0.4
                                onClicked: studio.cancelBacking(view.song.id) }
                 }
@@ -331,7 +324,6 @@ Rectangle {
                     Flow {
                         Layout.fillWidth: true
                         spacing: Ui.gapS
-                        Caption { text: "SECTIONS"; height: Ui.touch; rightPadding: Ui.gapXs }
                         Repeater {
                             model: view.song.sections || []
                             UiButton { required property var modelData
@@ -339,7 +331,7 @@ Rectangle {
                                        text: modelData.name + "  " + view.fmt(modelData.end - modelData.first_note).replace(/\.\d$/, "")
                                        checked: view.editId === modelData.id; tone: "cyan"; onClicked: view.load(modelData) }
                         }
-                        UiButton { text: "+ NEW"; checked: view.editId === "" && view.hasDraft; onClicked: { view.clearDraft(); view.wholeSong() } }
+                        UiButton { text: "New Section"; icon: "plus"; checked: view.editId === "" && view.hasDraft; onClicked: { view.clearDraft(); view.wholeSong() } }
                     }
 
                     // ---------------------------------------------------------- the waveform
@@ -356,7 +348,7 @@ Rectangle {
                         function xt(x) { return view.viewStart + x / Math.max(1, width) * (view.viewEnd - view.viewStart) }
                         FontMetrics { id: tagMetrics; font { family: Ui.font; pixelSize: Ui.caption; bold: true } }
 
-                        Rectangle { anchors.fill: parent; radius: Ui.radiusM; color: Ui.c.background; border.width: Ui.line; border.color: Ui.c.selection }
+                        Rectangle { anchors.fill: parent; radius: Ui.radiusM; color: Ui.c.background }
                         Canvas {
                             id: canvas
                             anchors.fill: parent
@@ -416,7 +408,16 @@ Rectangle {
                                 envelope(ctx, guitar, Ui.c.yellow, 1)
                             }
                         }
-                        UiText { anchors.centerIn: parent; visible: !(view.wave.peaks || []).length; text: "reading the waveform…"; color: Ui.c.muted }
+                        UiText {  // no wave yet, or none to be had: why, in a sentence
+                            objectName: "studioWaveNote"
+                            anchors.centerIn: parent
+                            width: Math.min(implicitWidth, parent.width - 2 * Ui.gapL)
+                            horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+                            visible: !(view.wave.peaks || []).length
+                            role: "bodyLarge"
+                            text: view.wave.error || "Reading the waveform…"
+                            color: view.wave.error ? Ui.c.orange : Ui.c.foreground
+                        }
 
                         MouseArea {  // click = play from there; wheel = zoom around the pointer, sideways = scroll
                             anchors.fill: parent
@@ -505,22 +506,24 @@ Rectangle {
                                 Text { id: tagText; anchors.centerIn: parent; text: mk.label; color: Ui.c.darker_background
                                        font { family: Ui.font; pixelSize: Ui.caption; bold: true; letterSpacing: 0.5 * Ui.scale } }
                             }
-                            MouseArea {
-                                anchors.fill: parent
+                            MouseArea {  // Cue and First note closer than a grip is wide: each keeps its own side
+                                readonly property real apart: (waveBox.tx(view.first) - waveBox.tx(view.cue)) / 2
+                                x: mk.which === "cue" ? Math.min(0, apart - width / 2) : mk.which === "first" && view.cue >= 0 ? Math.max(0, width / 2 - apart) : 0
+                                width: mk.width; height: mk.height
                                 cursorShape: Qt.SizeHorCursor
                                 preventStealing: true
                                 onPositionChanged: function (m) { if (pressed) view.setMarker(mk.which, waveBox.xt(mapToItem(waveBox, m.x, 0).x), !!(m.modifiers & Qt.ShiftModifier)) }
                             }
                         }
-                        Marker { which: "cue"; t: view.cue; hue: Ui.c.muted; label: "CUE"; foot: true }
-                        Marker { id: firstMk; which: "first"; t: view.first; hue: Ui.c.cyan; label: "FIRST NOTE" }
+                        Marker { which: "cue"; t: view.cue; hue: Ui.c.foreground; label: "Cue"; foot: true }
+                        Marker { id: firstMk; which: "first"; t: view.first; hue: Ui.c.cyan; label: "First note" }
                         Marker {
-                            which: "end"; t: view.end; hue: Ui.c.magenta; label: "END"; leftward: true
+                            which: "end"; t: view.end; hue: Ui.c.magenta; label: "End"; leftward: true
                             // a Section too short in view for both tags side by side: END's goes a row lower
                             row: waveBox.tx(view.end) - waveBox.tx(view.first) < endMetrics.width + firstMetrics.width + 4 * Ui.gapS + Ui.gapXs ? 1 : 0
                         }
-                        TextMetrics { id: firstMetrics; font: tagMetrics.font; text: "FIRST NOTE" }
-                        TextMetrics { id: endMetrics; font: tagMetrics.font; text: "END" }
+                        TextMetrics { id: firstMetrics; font: tagMetrics.font; text: "First note" }
+                        TextMetrics { id: endMetrics; font: tagMetrics.font; text: "End" }
 
                         Rectangle {  // the playhead
                             visible: view.play.pos >= view.viewStart && view.play.pos <= view.viewEnd
@@ -533,33 +536,31 @@ Rectangle {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Ui.gapS
-                        UiText { role: "caption"; text: view.fmt(view.viewStart) }
+                        UiText { text: view.fmt(view.viewStart) }
                         UiText {  // the beat grid: what snapping does here
                             Layout.fillWidth: true; Layout.preferredWidth: 1
-                            role: "caption"
-                            color: Ui.c.muted
-                            text: ({ loading: "finding the beat… (markers snap once it's in)",
-                                     failed: "no beat grid: markers go where they're put",
+                            text: ({ loading: "Finding the beat…",
+                                     failed: "No steady beat to snap to",
                                      ready: (view.grid.beats || []).length
-                                            ? "snaps to steady beats (" + Math.round(100 * (view.grid.steady_share || 0)) + " %) · tall tick = bar 1? · Shift-drag: free"
-                                            : "no steady beat found: markers go where they're put" })[view.grid.state] || ""
+                                            ? "Shift-drag ignores the beat"
+                                            : "No steady beat to snap to" })[view.grid.state] || ""
                         }
-                        UiButton { size: "s"; text: "WHOLE SONG"; onClicked: view.wholeSong() }
-                        UiButton { size: "s"; text: Ui.narrow ? "ZOOM IN" : "ZOOM TO SECTION"; enabled: view.hasDraft; onClicked: view.zoomToDraft() }
+                        UiButton { size: "s"; text: "Whole song"; onClicked: view.wholeSong() }
+                        UiButton { size: "s"; text: Ui.narrow ? "Zoom in" : "Zoom to Section"; enabled: view.hasDraft; onClicked: view.zoomToDraft() }
                         Item { Layout.fillWidth: true; Layout.preferredWidth: 1 }
                         Repeater {  // the legend: what the two colours are
-                            model: (view.wave.guitar || []).length > 0 && !Ui.narrow ? [["song", Ui.c.accent], ["its guitar", Ui.c.yellow]] : []
+                            model: (view.wave.guitar || []).length > 0 && !Ui.narrow ? [["Song", Ui.c.accent], ["Its guitar", Ui.c.yellow]] : []
                             RowLayout {
                                 required property var modelData
                                 spacing: Ui.gapXs
                                 Rectangle { implicitWidth: Math.max(8, Ui.dp(9)); implicitHeight: implicitWidth; radius: Ui.radiusS / 3; color: modelData[1] }
-                                UiText { role: "caption"; text: modelData[0] }
+                                UiText { text: modelData[0] }
                             }
                         }
-                        UiText { role: "caption"; text: view.fmt(view.viewEnd) }
+                        UiText { text: view.fmt(view.viewEnd) }
                     }
 
-                    // the transport: HEAR goes on a line of its own when both don't fit
+                    // the transport: Hear goes on a line of its own when both don't fit
                     GridLayout {
                         id: transport
                         Layout.fillWidth: true
@@ -571,19 +572,19 @@ Rectangle {
                         RowLayout {
                             id: playRow
                             spacing: Ui.gapS
-                            UiButton { text: view.play.playing ? "❚❚  PAUSE" : "▶  PLAY"; primary: true; tone: "green"; hint: Ui.level >= 2 ? "Space" : ""
+                            UiButton { text: view.play.playing ? "Pause" : "Play"; icon: view.play.playing ? "pause" : "play"; tone: "green"; checked: view.play.playing; hint: Ui.level >= 2 ? "Space" : ""
                                        onClicked: studio.toggle() }
                             UiText { text: view.fmt(view.play.pos) + " / " + view.fmt(view.duration); font.bold: true }
-                            UiButton { text: "▶ FROM CUE"; enabled: view.hasDraft; onClicked: studio.playRange(view.cue >= 0 ? view.cue : view.first, view.end) }
-                            UiButton { text: "▶ LAST 4 s"; enabled: view.hasDraft; onClicked: studio.playRange(Math.max(view.first, view.end - 4), view.end + 1.5) }
+                            UiButton { text: "From the cue"; enabled: view.hasDraft; onClicked: studio.playRange(view.cue >= 0 ? view.cue : view.first, view.end) }
+                            UiButton { text: "Last 4 s"; enabled: view.hasDraft; onClicked: studio.playRange(Math.max(view.first, view.end - 4), view.end + 1.5) }
                         }
                         Item { visible: transport.oneLine; Layout.fillWidth: true }
                         RowLayout {
                             id: hearRow
                             spacing: Ui.gapS
-                            Caption { text: "HEAR" }
+                            Caption { text: "Hear" }
                             Repeater {
-                                model: [["song", "SONG"], ["guitar", "NO GUITAR"], ["guitar+vocals", "NO GUITAR/VOX"]]
+                                model: [["song", "The song"], ["guitar", "No guitar"], ["guitar+vocals", "No guitar or vocals"]]
                                 UiButton { required property var modelData; text: modelData[1]; checked: view.play.source === modelData[0]; tone: "cyan"
                                            enabled: modelData[0] === "song" || !!(view.song.backings && view.song.backings[modelData[0]])
                                            onClicked: studio.setSource(modelData[0]) }
@@ -597,8 +598,8 @@ Rectangle {
                         minCell: 290
                         maxColumns: 3
                         Repeater {
-                            model: [["cue", "CUE · where each pass starts", "muted"], ["first", "FIRST NOTE · where the Short starts", "cyan"],
-                                    ["end", "END · where it loops back", "magenta"]]
+                            model: [["cue", "Cue: where each pass starts", "foreground"], ["first", "First note: where the Short starts", "cyan"],
+                                    ["end", "End: where it loops back", "magenta"]]
                             ColumnLayout {
                                 id: mrow
                                 required property var modelData
@@ -611,11 +612,11 @@ Rectangle {
                                     Layout.fillWidth: true
                                     spacing: Ui.gapXs
                                     UiText { role: "bodyLarge"; font.bold: true; color: Ui.c.bright_foreground; text: view.fmt(mrow.t) }
-                                    UiText { Layout.fillWidth: true; Layout.leftMargin: Ui.gapXs; role: "caption"; color: Ui.c.green
-                                             text: mrow.place === "bar" ? "on the beat · bar 1?" : mrow.place === "beat" ? "on the beat" : "" }
-                                    UiButton { size: "s"; text: "−"; enabled: mrow.t >= 0; Accessible.name: "0.1 s earlier"; onClicked: view.setMarker(mrow.modelData[0], mrow.t - 0.1, true) }
-                                    UiButton { size: "s"; text: "+"; enabled: mrow.t >= 0; Accessible.name: "0.1 s later"; onClicked: view.setMarker(mrow.modelData[0], mrow.t + 0.1, true) }
-                                    UiButton { size: "s"; text: "◉ HERE"; tone: mrow.modelData[2]; onClicked: view.setMarker(mrow.modelData[0], view.play.pos) }
+                                    UiText { Layout.fillWidth: true; Layout.leftMargin: Ui.gapXs; color: Ui.c.green
+                                             text: mrow.place ? "On the beat" : "" }
+                                    UiButton { size: "s"; icon: "minus"; enabled: mrow.t >= 0; Accessible.name: "0.1 s earlier"; onClicked: view.setMarker(mrow.modelData[0], mrow.t - 0.1, true) }
+                                    UiButton { size: "s"; icon: "plus"; enabled: mrow.t >= 0; Accessible.name: "0.1 s later"; onClicked: view.setMarker(mrow.modelData[0], mrow.t + 0.1, true) }
+                                    UiButton { size: "s"; text: "Set here"; Accessible.name: "Put it where the song is now"; onClicked: view.setMarker(mrow.modelData[0], view.play.pos) }
                                 }
                             }
                         }
@@ -632,10 +633,10 @@ Rectangle {
                         Field { id: partBox; Layout.fillWidth: true; Layout.minimumWidth: Ui.dp(160)
                                 hint: "Name a part and Claude finds it: \"the unison, part 1\", \"the solo\"…"
                                 input.onAccepted: if (input.text.trim()) studio.askClaude(input.text) }
-                        UiButton { text: view.ask.state === "running" ? "CANCEL" : "ASK CLAUDE"; primary: view.ask.state !== "running"; tone: "yellow"
+                        UiButton { text: view.ask.state === "running" ? "Cancel" : "Ask Claude"; tone: "yellow"
                                    onClicked: view.ask.state === "running" ? studio.cancelAsk() : (partBox.input.text.trim() ? studio.askClaude(partBox.input.text) : partBox.input.forceActiveFocus()) }
                         UiButton {  // put the proposal on the markers again (after editing something else)
-                            visible: view.ask.state === "done"; text: "USE CLAUDE'S MARKERS"; tone: "yellow"
+                            visible: view.ask.state === "done"; text: "Use Claude's markers"; tone: "yellow"
                             Layout.columnSpan: askRow.oneLine ? 1 : 2
                             Layout.alignment: Qt.AlignRight
                             Layout.maximumWidth: askRow.width
@@ -649,14 +650,14 @@ Rectangle {
                         maximumLineCount: 3
                         text: {
                             var a = view.ask
-                            if (a.state === "running") return "Claude is looking for \"" + a.part + "\" · " + Math.floor(a.elapsed / 60) + ":" + String(a.elapsed % 60).padStart(2, "0")
-                                                           + (a.log && a.log.length ? " · " + a.log[a.log.length - 1] : "")
+                            if (a.state === "running") return "Claude is looking for \"" + a.part + "\": " + Math.floor(a.elapsed / 60) + ":" + String(a.elapsed % 60).padStart(2, "0")
+                                                           + (a.log && a.log.length ? ". " + a.log[a.log.length - 1] : "")
                             if (a.state === "done") return "\"" + a.part + "\" (" + (a.result.confidence || "?") + "): " + fmt(a.result.first_note) + "–" + fmt(a.result.end)
-                                                           + (view.proposalNote ? " (" + view.proposalNote + ")" : "") + " · " + (a.result.why || "")
+                                                           + (view.proposalNote ? " (" + view.proposalNote + ")" : "") + ". " + (a.result.why || "")
                             if (a.state === "failed") return "Claude couldn't place \"" + a.part + "\": " + a.error
                             return "Cancelled."
                         }
-                        color: view.ask.state === "failed" ? Ui.c.red : view.ask.state === "done" ? Ui.c.foreground : Ui.c.dark_foreground
+                        color: view.ask.state === "failed" ? Ui.c.red : Ui.c.foreground
                     }
 
                     // the Section's sound (D100): the preset and pitch shift practice and filming start it on, once
@@ -669,34 +670,33 @@ Rectangle {
                         readonly property var snd: sec ? (sec.sound || {}) : (view.song.suggested || {})
                         readonly property var sug: view.song.suggested || {}
                         readonly property int pitch: sec && sec.hasPitch ? sec.pitch_st : 0
-                        Caption { Layout.fillWidth: true; text: "SOUND · the preset and pitch shift this Section starts on" }
+                        Caption { Layout.fillWidth: true; text: "The sound it starts on" }
                         UiText {
                             Layout.fillWidth: true
                             role: "body"
                             elide: Text.ElideRight
-                            text: (soundRow.snd.name ? soundRow.snd.name + " · bank " + soundRow.snd.bank + " SW" + soundRow.snd.switch
-                                                       + (soundRow.sec ? "" : " (suggested: save the Section to keep it)")
-                                                     : "No preset: it plays on whatever is on")
-                                  + " · pitch " + (soundRow.sec && soundRow.sec.hasPitch ? (soundRow.pitch > 0 ? "+" : soundRow.pitch < 0 ? "−" : "")
-                                                     + Math.abs(soundRow.pitch) + " st" : "as TUNING is")
-                                  + (soundRow.sug.record_st ? " · the record is " + Math.abs(soundRow.sug.record_st) + " st down: −"
-                                                              + Math.abs(soundRow.sug.record_st) + " matches it" : "")
+                            text: (soundRow.snd.name ? soundRow.snd.name + " (bank " + soundRow.snd.bank + " SW" + soundRow.snd.switch + ")"
+                                                       + (soundRow.sec ? "" : ", suggested. Save the Section to keep it")
+                                                     : "No preset, so it plays on whatever is on")
+                                  + (soundRow.sec && soundRow.sec.hasPitch ? ", pitch " + (soundRow.pitch > 0 ? "+" : soundRow.pitch < 0 ? "−" : "")
+                                                     + Math.abs(soundRow.pitch) + " semitone" + (Math.abs(soundRow.pitch) === 1 ? "" : "s") : "")
+                                  + (soundRow.sug.record_st ? ". The record is " + Math.abs(soundRow.sug.record_st) + " semitone" + (Math.abs(soundRow.sug.record_st) === 1 ? "" : "s") + " down" : "")
                         }
                         Flow {
                             Layout.fillWidth: true
                             visible: !!soundRow.sec
                             spacing: Ui.gapS
-                            UiButton { size: "s"; text: "USE WHAT'S PLAYING"; onClicked: studio.setSectionSound(view.editId, "playing") }
-                            UiButton { size: "s"; text: "SUGGESTED"; visible: !!soundRow.sug.name; onClicked: studio.setSectionSound(view.editId, "suggested") }
-                            UiButton { size: "s"; text: "NO PRESET"; enabled: !!soundRow.snd.name; onClicked: studio.setSectionSound(view.editId, "none") }
-                            UiButton { size: "s"; text: "PITCH −"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch - 1) }
-                            UiButton { size: "s"; text: "PITCH +"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch + 1) }
-                            UiButton { size: "s"; text: "AS TUNING"; enabled: !!soundRow.sec && soundRow.sec.hasPitch; onClicked: studio.clearSectionPitch(view.editId) }
+                            UiButton { size: "s"; text: "Use what's playing"; onClicked: studio.setSectionSound(view.editId, "playing") }
+                            UiButton { size: "s"; text: "Use the suggested one"; visible: !!soundRow.sug.name; onClicked: studio.setSectionSound(view.editId, "suggested") }
+                            UiButton { size: "s"; text: "No preset"; enabled: !!soundRow.snd.name; onClicked: studio.setSectionSound(view.editId, "none") }
+                            UiButton { size: "s"; text: "Pitch −"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch - 1) }
+                            UiButton { size: "s"; text: "Pitch +"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch + 1) }
+                            UiButton { size: "s"; text: "Pitch as in TUNING"; enabled: !!soundRow.sec && soundRow.sec.hasPitch; onClicked: studio.clearSectionPitch(view.editId) }
                         }
                     }
                 }
 
-                // save (pinned: always on screen): one line with room; else the name with SAVE, and BACKING REMOVES under it
+                // save (pinned: always on screen): one line with room; else the name with Save, and Backing removes under it
                 GridLayout {
                     id: saveBar
                     Layout.fillWidth: true
@@ -706,48 +706,47 @@ Rectangle {
                     columnSpacing: Ui.gapM
                     rowSpacing: Ui.gapS
                     Field { id: nameBox; Layout.fillWidth: true; Layout.row: 0; Layout.column: 0; Layout.minimumWidth: Ui.dp(140)
-                            hint: "Section name (\"In the Name of God unison, part 1\")" }
+                            hint: "Name this Section" }
                     RowLayout {
                         id: removeRow
                         Layout.row: saveBar.oneLine ? 0 : 1; Layout.column: saveBar.oneLine ? 1 : 0
                         Layout.columnSpan: saveBar.oneLine ? 1 : 2
                         spacing: Ui.gapS
-                        Caption { text: "BACKING REMOVES" }
-                        UiButton { text: "GUITAR"; checked: view.remove === "guitar"; tone: "cyan"; onClicked: view.remove = "guitar" }
-                        UiButton { text: "GUITAR + VOCALS"; checked: view.remove === "guitar+vocals"; tone: "cyan"; onClicked: view.remove = "guitar+vocals" }
+                        Caption { text: "Backing removes" }
+                        UiButton { text: "Guitar"; checked: view.remove === "guitar"; tone: "cyan"; onClicked: view.remove = "guitar" }
+                        UiButton { text: "Guitar and vocals"; checked: view.remove === "guitar+vocals"; tone: "cyan"; onClicked: view.remove = "guitar+vocals" }
                     }
                     RowLayout {
                         id: saveRow
                         Layout.row: 0; Layout.column: saveBar.oneLine ? 2 : 1
                         Layout.alignment: Qt.AlignRight
                         spacing: Ui.gapS
-                        UiButton { visible: view.editId !== ""; text: "DELETE"; tone: "red"; action: true
+                        UiButton { visible: view.editId !== ""; text: "Delete"; tone: "red"; action: true
                                    onClicked: { studio.deleteSection(view.editId); view.clearDraft() } }
-                        UiButton { text: "SAVE"; enabled: view.hasDraft; action: true; onClicked: view.save(false) }
-                        UiButton { text: "SAVE & PRACTICE"; primary: true; tone: "cyan"; enabled: view.hasDraft; action: true; onClicked: view.save(true) }
+                        UiButton { text: "Save"; enabled: view.hasDraft; action: true; onClicked: view.save(false) }
+                        UiButton { text: "Save and practice"; primary: true; tone: "cyan"; enabled: view.hasDraft; action: true; onClicked: view.save(true) }
                     }
                 }
 
                 UiText {
                     Layout.fillWidth: true
-                    role: "caption"
-                    text: studio.message || (view.hasDraft ? (view.editId ? "Editing a saved Section." : "A new Section: listen, drag the markers, save.")
-                                                           + " " + view.fmt(view.end - view.first) + " from the first note" + (view.end - view.first > 55 ? " (over 55 s: too long for a Short)" : "")
-                                                           : "Click the waveform to play from there · Space plays/pauses · wheel zooms · drag the markers")
-                    color: view.end - view.first > 55 && view.hasDraft && !studio.message ? Ui.c.orange : Ui.c.dark_foreground
+                    text: studio.message || (view.hasDraft ? (view.end - view.first > 55 ? "Over 55 s from the first note: too long for a Short" : view.fmt(view.end - view.first) + " from the first note")
+                                                           : "Click the waveform to play from there. The wheel zooms.")
+                    color: view.end - view.first > 55 && view.hasDraft && !studio.message ? Ui.c.orange : Ui.c.foreground
                 }
                 Item { Layout.fillHeight: true; Layout.verticalStretchFactor: 1 }  // calm space once the waveform is at its cap
             }
 
-            UiText {  // no song picked
+            ColumnLayout {  // no song picked: what to do next
                 visible: !view.song.id
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                role: "bodyLarge"
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                color: Ui.c.dark_foreground
-                text: "Add a song: + ADD SONG, or drop a file here.\nIts Backing (the guitar removed) is made while the rig is closed."
+                Layout.alignment: Qt.AlignVCenter
+                spacing: Ui.gapM
+                UiIcon { Layout.alignment: Qt.AlignHCenter; name: "note"; size: Ui.display; color: Ui.c.cyan }
+                UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; role: "title"; text: studio.songs.length ? "Pick a song" : "Add your first song" }
+                UiText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; role: "bodyLarge"; visible: !studio.songs.length
+                         text: "Choose a file or drop one here. The guitar is taken out of it while the rig is closed." }
+                UiButton { Layout.alignment: Qt.AlignHCenter; visible: !studio.songs.length; size: "l"; primary: true; tone: "cyan"; icon: "plus"; text: "Add a song"; onClicked: picker.open() }
             }
         }
     }

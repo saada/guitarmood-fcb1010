@@ -955,7 +955,7 @@ cameras,1024x640,font-small,hard,+ SUNPLUSIT INTEGRATED RGB CAMERA,QQuickText,,6
 cameras,1024x640,font-small,hard,✕,QQuickText,,807.8,160.8,4.6,10,Btn<Scroller<CamerasPanel,7 px
 cameras,1024x640,font-small,hard,✕,QQuickText,,356.6,195.6,4.6,10,Btn<Scroller<CamerasPanel,7 px
 cameras,1024x640,font-small,hard,checking…,QQuickText,,270.3,297.8,37.7,10,Scroller<CamerasPanel,7 px
-cameras,1024x640,font-small,hard,Moblin → srt://192.168.1.32:9871,QQuickText,,210.6,394.1,134,10,Scroller<CamerasPanel,7 px
+cameras,1024x640,font-small,hard,Moblin → srt://192.168.x.x:9871,QQuickText,,210.6,394.1,134,10,Scroller<CamerasPanel,7 px
 cameras,1024x640,font-small,hard,FRETBOARD,QQuickText,,216.6,411.7,41.8,10,Btn<Scroller<CamerasPanel,7 px
 cameras,1024x640,font-small,hard,PICKING,QQuickText,,275.1,411.7,32.5,10,Btn<Scroller<CamerasPanel,7 px
 cameras,1024x640,font-small,hard,WIDE,QQuickText,,323.3,411.7,18.6,10,Btn<Scroller<CamerasPanel,7 px
@@ -965,7 +965,7 @@ cameras,1024x640,font-small,hard,CENTER,QQuickText,,285.2,433.4,27.8,10,Btn<Scro
 cameras,1024x640,font-small,hard,RIGHT,QQuickText,,328.7,433.4,23.2,10,Btn<Scroller<CamerasPanel,7 px
 cameras,1024x640,font-small,hard,✕,QQuickText,,533.5,195.6,4.6,10,Btn<Scroller<CamerasPanel,7 px
 cameras,1024x640,font-small,hard,checking…,QQuickText,,447.2,297.8,37.7,10,Scroller<CamerasPanel,7 px
-cameras,1024x640,font-small,hard,Moblin → srt://192.168.1.32:9872,QQuickText,,387.5,394.1,134,10,Scroller<CamerasPanel,7 px
+cameras,1024x640,font-small,hard,Moblin → srt://192.168.x.x:9872,QQuickText,,387.5,394.1,134,10,Scroller<CamerasPanel,7 px
 cameras,1024x640,font-small,hard,FRETBOARD,QQuickText,,393.5,411.7,41.8,10,Btn<Scroller<CamerasPanel,7 px
 cameras,1024x640,font-small,hard,PICKING,QQuickText,,452,411.7,32.5,10,Btn<Scroller<CamerasPanel,7 px
 cameras,1024x640,font-small,hard,WIDE,QQuickText,,500.2,411.7,18.6,10,Btn<Scroller<CamerasPanel,7 px
@@ -1023,7 +1023,7 @@ cameras,1280x800,font-small,hard,+ SUNPLUSIT INTEGRATED RGB CAMERA,QQuickText,,7
 cameras,1280x800,font-small,hard,✕,QQuickText,,1010,207,6,12,Btn<Scroller<CamerasPanel,9 px
 cameras,1280x800,font-small,hard,✕,QQuickText,,445.3,246.3,6,12,Btn<Scroller<CamerasPanel,9 px
 cameras,1280x800,font-small,hard,no picture yet: is the phone streaming?,QQuickText,,286,365.3,150.9,24,Scroller<CamerasPanel,9 px
-cameras,1280x800,font-small,hard,Moblin → srt://192.168.1.32:9871,QQuickText,,263.3,491.3,172.5,12,Scroller<CamerasPanel,9 px
+cameras,1280x800,font-small,hard,Moblin → srt://192.168.x.x:9871,QQuickText,,263.3,491.3,172.5,12,Scroller<CamerasPanel,9 px
 cameras,1280x800,font-small,hard,FRETBOARD,QQuickText,,271.3,513.2,53.7,12,Btn<Scroller<CamerasPanel,9 px
 cameras,1280x800,font-small,hard,PICKING,QQuickText,,344.6,513.2,41.8,12,Btn<Scroller<CamerasPanel,9 px
 cameras,1280x800,font-small,hard,WIDE,QQuickText,,406,513.2,23.9,12,Btn<Scroller<CamerasPanel,9 px
@@ -1033,7 +1033,7 @@ cameras,1280x800,font-small,hard,CENTER,QQuickText,,358.3,539.7,36.8,12,Btn<Scro
 cameras,1280x800,font-small,hard,RIGHT,QQuickText,,414.7,539.7,29.8,12,Btn<Scroller<CamerasPanel,9 px
 cameras,1280x800,font-small,hard,✕,QQuickText,,666.4,246.3,6,12,Btn<Scroller<CamerasPanel,9 px
 cameras,1280x800,font-small,hard,no picture yet: is the phone streaming?,QQuickText,,507.1,365.3,150.9,24,Scroller<CamerasPanel,9 px
-cameras,1280x800,font-small,hard,Moblin → srt://192.168.1.32:9872,QQuickText,,484.4,491.3,172.5,12,Scroller<CamerasPanel,9 px
+cameras,1280x800,font-small,hard,Moblin → srt://192.168.x.x:9872,QQuickText,,484.4,491.3,172.5,12,Scroller<CamerasPanel,9 px
 cameras,1280x800,font-small,hard,FRETBOARD,QQuickText,,492.4,513.2,53.7,12,Btn<Scroller<CamerasPanel,9 px
 cameras,1280x800,font-small,hard,PICKING,QQuickText,,565.7,513.2,41.8,12,Btn<Scroller<CamerasPanel,9 px
 cameras,1280x800,font-small,hard,WIDE,QQuickText,,627.1,513.2,23.9,12,Btn<Scroller<CamerasPanel,9 px
@@ -1091,7 +1091,7 @@ cameras,1440x900,font-small,hard,+ SUNPLUSIT INTEGRATED RGB CAMERA,QQuickText,,8
 cameras,1440x900,font-small,hard,✕,QQuickText,,1137,231,6.6,14,Btn<Scroller<CamerasPanel,10 px
 cameras,1440x900,font-small,hard,✕,QQuickText,,502.2,275.2,6.6,14,Btn<Scroller<CamerasPanel,10 px
 cameras,1440x900,font-small,hard,no picture yet: is the phone streaming?,QQuickText,,322.6,408.5,168,28,Scroller<CamerasPanel,10 px
-cameras,1440x900,font-small,hard,Moblin → srt://192.168.1.32:9871,QQuickText,,296.2,550.8,192,14,Scroller<CamerasPanel,10 px
+cameras,1440x900,font-small,hard,Moblin → srt://192.168.x.x:9871,QQuickText,,296.2,550.8,192,14,Scroller<CamerasPanel,10 px
 cameras,1440x900,font-small,hard,FRETBOARD,QQuickText,,305.2,576.3,59.8,14,Btn<Scroller<CamerasPanel,10 px
 cameras,1440x900,font-small,hard,PICKING,QQuickText,,387,576.3,46.5,14,Btn<Scroller<CamerasPanel,10 px
 cameras,1440x900,font-small,hard,WIDE,QQuickText,,455.6,576.3,26.6,14,Btn<Scroller<CamerasPanel,10 px
@@ -1101,7 +1101,7 @@ cameras,1440x900,font-small,hard,CENTER,QQuickText,,402.5,606.7,39.8,14,Btn<Scro
 cameras,1440x900,font-small,hard,RIGHT,QQuickText,,464.4,606.7,33.2,14,Btn<Scroller<CamerasPanel,10 px
 cameras,1440x900,font-small,hard,✕,QQuickText,,750.9,275.2,6.6,14,Btn<Scroller<CamerasPanel,10 px
 cameras,1440x900,font-small,hard,no picture yet: is the phone streaming?,QQuickText,,571.4,408.5,168,28,Scroller<CamerasPanel,10 px
-cameras,1440x900,font-small,hard,Moblin → srt://192.168.1.32:9872,QQuickText,,544.9,550.8,192,14,Scroller<CamerasPanel,10 px
+cameras,1440x900,font-small,hard,Moblin → srt://192.168.x.x:9872,QQuickText,,544.9,550.8,192,14,Scroller<CamerasPanel,10 px
 cameras,1440x900,font-small,hard,FRETBOARD,QQuickText,,553.9,576.3,59.8,14,Btn<Scroller<CamerasPanel,10 px
 cameras,1440x900,font-small,hard,PICKING,QQuickText,,635.8,576.3,46.5,14,Btn<Scroller<CamerasPanel,10 px
 cameras,1440x900,font-small,hard,WIDE,QQuickText,,704.3,576.3,26.6,14,Btn<Scroller<CamerasPanel,10 px
@@ -1164,7 +1164,7 @@ cameras,1920x540,font-small,hard,+ SUNPLUSIT INTEGRATED RGB CAMERA,QQuickText,,1
 cameras,1920x540,font-small,hard,✕,QQuickText,,1294.5,91.5,5.3,11,Btn<Scroller<CamerasPanel,8 px
 cameras,1920x540,font-small,hard,✕,QQuickText,,784.1,128.1,5.3,11,Btn<Scroller<CamerasPanel,8 px
 cameras,1920x540,font-small,hard,no picture yet: is the phone streaming?,QQuickText,,640.8,237.3,134.3,22,Scroller<CamerasPanel,8 px
-cameras,1920x540,font-small,hard,Moblin → srt://192.168.1.32:9871,QQuickText,,619.1,351.6,153.5,11,Scroller<CamerasPanel,8 px
+cameras,1920x540,font-small,hard,Moblin → srt://192.168.x.x:9871,QQuickText,,619.1,351.6,153.5,11,Scroller<CamerasPanel,8 px
 cameras,1920x540,font-small,hard,FRETBOARD,QQuickText,,626.1,370.9,47.8,11,Btn<Scroller<CamerasPanel,8 px
 cameras,1920x540,font-small,hard,PICKING,QQuickText,,691.7,370.9,37.2,11,Btn<Scroller<CamerasPanel,8 px
 cameras,1920x540,font-small,hard,WIDE,QQuickText,,746.6,370.9,21.3,11,Btn<Scroller<CamerasPanel,8 px
@@ -1174,7 +1174,7 @@ cameras,1920x540,font-small,hard,CENTER,QQuickText,,704.1,395,31.9,11,Btn<Scroll
 cameras,1920x540,font-small,hard,RIGHT,QQuickText,,754.8,395,26.6,11,Btn<Scroller<CamerasPanel,8 px
 cameras,1920x540,font-small,hard,✕,QQuickText,,984.3,128.1,5.3,11,Btn<Scroller<CamerasPanel,8 px
 cameras,1920x540,font-small,hard,no picture yet: is the phone streaming?,QQuickText,,841,237.3,134.3,22,Scroller<CamerasPanel,8 px
-cameras,1920x540,font-small,hard,Moblin → srt://192.168.1.32:9872,QQuickText,,819.3,351.6,153.5,11,Scroller<CamerasPanel,8 px
+cameras,1920x540,font-small,hard,Moblin → srt://192.168.x.x:9872,QQuickText,,819.3,351.6,153.5,11,Scroller<CamerasPanel,8 px
 cameras,1920x540,font-small,hard,FRETBOARD,QQuickText,,826.3,370.9,47.8,11,Btn<Scroller<CamerasPanel,8 px
 cameras,1920x540,font-small,hard,PICKING,QQuickText,,891.9,370.9,37.2,11,Btn<Scroller<CamerasPanel,8 px
 cameras,1920x540,font-small,hard,WIDE,QQuickText,,946.8,370.9,21.3,11,Btn<Scroller<CamerasPanel,8 px
@@ -1272,7 +1272,7 @@ cameras,800x500,font-small,hard,+ SUNPLUSIT INTEGRATED RGB CAMERA,QQuickText,,50
 cameras,800x500,font-small,hard,✕,QQuickText,,631,125,3.4,7,Btn<Scroller<CamerasPanel,5 px
 cameras,800x500,font-small,hard,✕,QQuickText,,278.5,155.5,3.4,7,Btn<Scroller<CamerasPanel,5 px
 cameras,800x500,font-small,hard,checking…,QQuickText,,212.4,238.3,27,7,Scroller<CamerasPanel,5 px
-cameras,800x500,font-small,hard,Moblin → srt://192.168.1.32:9871,QQuickText,,164.5,313.1,96,7,Scroller<CamerasPanel,5 px
+cameras,800x500,font-small,hard,Moblin → srt://192.168.x.x:9871,QQuickText,,164.5,313.1,96,7,Scroller<CamerasPanel,5 px
 cameras,800x500,font-small,hard,FRETBOARD,QQuickText,,169.5,325.7,30.2,7,Btn<Scroller<CamerasPanel,5 px
 cameras,800x500,font-small,hard,PICKING,QQuickText,,212.1,325.7,23.5,7,Btn<Scroller<CamerasPanel,5 px
 cameras,800x500,font-small,hard,WIDE,QQuickText,,247.8,325.7,13.4,7,Btn<Scroller<CamerasPanel,5 px
@@ -1282,7 +1282,7 @@ cameras,800x500,font-small,hard,CENTER,QQuickText,,221,341.8,20.2,7,Btn<Scroller
 cameras,800x500,font-small,hard,RIGHT,QQuickText,,253.4,341.8,16.8,7,Btn<Scroller<CamerasPanel,5 px
 cameras,800x500,font-small,hard,✕,QQuickText,,416.7,155.5,3.4,7,Btn<Scroller<CamerasPanel,5 px
 cameras,800x500,font-small,hard,checking…,QQuickText,,350.6,238.3,27,7,Scroller<CamerasPanel,5 px
-cameras,800x500,font-small,hard,Moblin → srt://192.168.1.32:9872,QQuickText,,302.7,313.1,96,7,Scroller<CamerasPanel,5 px
+cameras,800x500,font-small,hard,Moblin → srt://192.168.x.x:9872,QQuickText,,302.7,313.1,96,7,Scroller<CamerasPanel,5 px
 cameras,800x500,font-small,hard,FRETBOARD,QQuickText,,307.7,325.7,30.2,7,Btn<Scroller<CamerasPanel,5 px
 cameras,800x500,font-small,hard,PICKING,QQuickText,,350.2,325.7,23.5,7,Btn<Scroller<CamerasPanel,5 px
 cameras,800x500,font-small,hard,WIDE,QQuickText,,386,325.7,13.4,7,Btn<Scroller<CamerasPanel,5 px
@@ -1340,7 +1340,7 @@ cameras,960x1080,font-small,hard,+ SUNPLUSIT INTEGRATED RGB CAMERA,QQuickText,,6
 cameras,960x1080,font-small,hard,✕,QQuickText,,850,347,6,12,Btn<Scroller<CamerasPanel,9 px
 cameras,960x1080,font-small,hard,✕,QQuickText,,285.3,387.3,6,12,Btn<Scroller<CamerasPanel,9 px
 cameras,960x1080,font-small,hard,checking…,QQuickText,,177.2,512.3,48.5,12,Scroller<CamerasPanel,9 px
-cameras,960x1080,font-small,hard,Moblin → srt://192.168.1.32:9871,QQuickText,,103.3,632.3,172.5,12,Scroller<CamerasPanel,9 px
+cameras,960x1080,font-small,hard,Moblin → srt://192.168.x.x:9871,QQuickText,,103.3,632.3,172.5,12,Scroller<CamerasPanel,9 px
 cameras,960x1080,font-small,hard,FRETBOARD,QQuickText,,111.3,654.2,53.7,12,Btn<Scroller<CamerasPanel,9 px
 cameras,960x1080,font-small,hard,PICKING,QQuickText,,184.6,654.2,41.8,12,Btn<Scroller<CamerasPanel,9 px
 cameras,960x1080,font-small,hard,WIDE,QQuickText,,246,654.2,23.9,12,Btn<Scroller<CamerasPanel,9 px
@@ -1350,7 +1350,7 @@ cameras,960x1080,font-small,hard,CENTER,QQuickText,,198.3,680.7,36.8,12,Btn<Scro
 cameras,960x1080,font-small,hard,RIGHT,QQuickText,,254.7,680.7,29.8,12,Btn<Scroller<CamerasPanel,9 px
 cameras,960x1080,font-small,hard,✕,QQuickText,,506.4,387.3,6,12,Btn<Scroller<CamerasPanel,9 px
 cameras,960x1080,font-small,hard,checking…,QQuickText,,398.3,512.3,48.5,12,Scroller<CamerasPanel,9 px
-cameras,960x1080,font-small,hard,Moblin → srt://192.168.1.32:9872,QQuickText,,324.4,632.3,172.5,12,Scroller<CamerasPanel,9 px
+cameras,960x1080,font-small,hard,Moblin → srt://192.168.x.x:9872,QQuickText,,324.4,632.3,172.5,12,Scroller<CamerasPanel,9 px
 cameras,960x1080,font-small,hard,FRETBOARD,QQuickText,,332.4,654.2,53.7,12,Btn<Scroller<CamerasPanel,9 px
 cameras,960x1080,font-small,hard,PICKING,QQuickText,,405.7,654.2,41.8,12,Btn<Scroller<CamerasPanel,9 px
 cameras,960x1080,font-small,hard,WIDE,QQuickText,,467.1,654.2,23.9,12,Btn<Scroller<CamerasPanel,9 px
