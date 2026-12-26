@@ -61,6 +61,7 @@ def _isolated_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GUITARMOOD_YOUTUBE", str(base / "youtube"))
     monkeypatch.setenv("GUITARMOOD_FCB_SETUP", str(base / "fcb-setup.json"))
     monkeypatch.setenv("GUITARMOOD_DROPS", str(base / "drops.jsonl"))  # never the owner's drop log
+    monkeypatch.setenv("GUITARMOOD_TRASH", str(base / "data"))  # never the owner's trash (D140)
     monkeypatch.setenv("GUITARMOOD_SILENCE", "0")  # never a real pw-record tap on the rig
     monkeypatch.setenv("RIG_EARS", "0")  # never the running rigd's ears (D112): a test passes its own
     monkeypatch.setenv("GUITARMOOD_REMOTE_HOST", "127.0.0.1")  # the phone remote never listens on the LAN in a test
