@@ -242,20 +242,58 @@ def asked(desk, m):
     quiet(m)
 
 
-# reached by a name: no key or button leads there from the bar
+# every place `try-it` can open. Not all of them have a key or a button on the bar
 PLACES = [("takes", "at film/takes |"), ("cameras", "/cameras |"), ("learn-stage", "at learn stage |"), ("games", "at learn/games |"),
-          ("vibe", "/vibe |"), ("fcb", "/fcb |"), ("search", "at find |"), ("setlist", "at setlist |"), ("section", "at section |"), ("band", "at band |"), ("keys", "at keys |")]
+          ("vibe", "/vibe |"), ("fcb", "/fcb |"), ("search", "at find |"), ("setlist", "at setlist |"), ("section", "at section |"), ("band", "at band |"), ("keys", "at keys |"),
+          ("board", "at play |"), ("learn", "at learn |"), ("film", "at film |"), ("tone", "at tone |"), ("gig", "at gig |"), ("gear", "at gear |"), ("studio", "/studio |"),
+          ("notes", "/notes |"), ("pipeline", "/pipeline |"), ("options", "/options |"), ("progress", "/progress |"), ("setup", "/setup |"), ("drops", "/drops |"),
+          ("guitars", "at guitars |"), ("pitch", "at pitch |"), ("phone", "at phone |"), ("plan", "at plan |"), ("metronome", "/metronome |"), ("history", "at history |"), ("doctor", "at doctor |"), ("done", "at day |")]
 
 
 def places(desk):
     for name, where in PLACES:
-        m = Mood(desk, name, "look=plain", f"open={name}")
+        m = Mood(desk, name, "look=plain", *([f"open={name}"] if name != "board" else []))
         ok(f"open={name}", m.until(where), m.at())
-        time.sleep(0.8)
+        time.sleep(0.5)
+        ok(f"{name} has a page and no alarm", "| empty  |" in m.at() and "| alarm  |" in m.at(), m.at())
         desk.picture(name)
         quiet(m)
         m.p.terminate()
         ok(f"{name} ends", m.ends(5) != "killed")
+
+
+def practice(desk):
+    """Practice in a look around: its made-up player plays, is scored, and waits. The plan runs."""
+    m = Mood(desk, "gig-pitch", "look=plain", "open=gig")
+    m.until("at gig |")
+    time.sleep(0.5)
+    desk.click(870, 205)  # the song whose record is a semitone down
+    time.sleep(0.4)
+    desk.picture("gig-pitch")
+    m.p.terminate()
+    m.ends(5)
+    m = Mood(desk, "practice", "look=forge", "open=learn-stage")
+    m.until("at learn stage |")
+    time.sleep(0.5)
+    desk.key("p")
+    ok("Practice plays", m.until("practice plays 5 passes") and m.until("says A made-up song and player"), m.at())
+    time.sleep(3)
+    roads = [desk.pixels("300,150 600x450") for _ in range(2) if not time.sleep(0.3)]
+    ok("its road moves", roads[0] != roads[1])
+    desk.picture("practice-plays")
+    desk.key("l")  # the weak bars
+    ok("a pass is scored", m.until("practice plays 6 passes", 14), m.at())
+    ok("with its card", m.until("card true", 3), m.at())
+    time.sleep(0.4)
+    desk.picture("practice-result")
+    m.until("card false", 5)  # it makes way for the next pass
+    desk.click(558, 58)  # "Wait for me"
+    ok("“Wait for me” stands at a note", m.until("practice stands", 12), m.at())
+    desk.picture("practice-waits")
+    ok("and goes on when it's played", m.until("practice plays", 3), m.at())
+    quiet(m)
+    m.p.terminate()
+    ok("it ends", m.ends(5) != "killed")
 
 
 def real(desk):
@@ -463,6 +501,7 @@ def main():
             m.p.terminate()
             ok(f"{look}: SIGTERM ends it", m.ends(5) != "killed")
         places(desk)
+        practice(desk)
         real(desk)
         try_it(desk)
         rig(desk, result)
