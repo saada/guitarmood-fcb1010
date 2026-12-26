@@ -1,0 +1,163 @@
+build,run,block,cpu_mean,cpu_p99,cpu_max,own_max,wall_p99,wall_max
+main,1,nothing on,0.0001,0.0001,0.0002,0.0001,0.0001,0.0023
+main,1,"level, low cut, mids",0.0005,0.0005,0.0007,0.0005,0.0006,0.0011
+main,1,double side,0.0006,0.0008,0.0021,0.0007,0.0009,0.0021
+main,1,double wide,0.0008,0.0013,0.0017,0.0009,0.0014,0.0048
+main,1,mod ce2,0.0010,0.0013,0.0023,0.0010,0.0014,0.0023
+main,1,mod ce1,0.0010,0.0014,0.0022,0.0011,0.0015,0.0024
+main,1,mod jc120,0.0007,0.0008,0.0015,0.0007,0.0009,0.0034
+main,1,mod tri,0.0013,0.0017,0.0026,0.0013,0.0018,0.0061
+main,1,mod dimension,0.0009,0.0012,0.0020,0.0010,0.0013,0.0056
+main,1,mod flanger,0.0008,0.0010,0.0014,0.0009,0.0011,0.0047
+main,1,mod phaser,0.0008,0.0010,0.0016,0.0009,0.0011,0.0036
+main,1,delay digital,0.0011,0.0012,0.0026,0.0012,0.0014,0.0046
+main,1,delay tape,0.0018,0.0019,0.0025,0.0018,0.0021,0.0053
+main,1,delay bbd,0.0012,0.0013,0.0434,0.0012,0.0014,0.0435
+main,1,reverb stereo,0.0037,0.0050,0.0087,0.0050,0.0051,0.0087
+main,1,reverb true stereo,0.0063,0.0085,0.0121,0.0082,0.0086,0.0322
+main,1,"all, in series",0.0076,0.0098,0.0506,0.0092,0.0099,0.0510
+main,1,"all, a new preset every second",0.0183,0.0292,0.0377,0.0235,0.0294,0.0378
+main,2,nothing on,0.0001,0.0002,0.0007,0.0001,0.0002,0.0019
+main,2,"level, low cut, mids",0.0008,0.0010,0.0411,0.0009,0.0012,0.0412
+main,2,double side,0.0013,0.0022,0.0032,0.0014,0.0023,0.0049
+main,2,double wide,0.0023,0.0037,0.0059,0.0026,0.0040,0.0070
+main,2,mod ce2,0.0055,0.0094,0.0117,0.0063,0.0096,0.0191
+main,2,mod ce1,0.0035,0.0080,0.0130,0.0033,0.0083,0.0181
+main,2,mod jc120,0.0013,0.0023,0.0029,0.0014,0.0023,0.0075
+main,2,mod tri,0.0026,0.0047,0.0060,0.0038,0.0048,0.0083
+main,2,mod dimension,0.0020,0.0035,0.0046,0.0024,0.0035,0.0074
+main,2,mod flanger,0.0020,0.0034,0.0044,0.0021,0.0035,0.0061
+main,2,mod phaser,0.0020,0.0025,0.0344,0.0023,0.0028,0.0345
+main,2,delay digital,0.0043,0.0093,0.0130,0.0045,0.0096,0.0179
+main,2,delay tape,0.0096,0.0148,0.0487,0.0114,0.0150,0.0496
+main,2,delay bbd,0.0030,0.0046,0.0060,0.0037,0.0047,0.0120
+main,2,reverb stereo,0.0119,0.0338,0.1600,0.0158,0.0348,0.2137
+main,2,reverb true stereo,0.0177,0.0411,0.1004,0.0224,0.0421,0.2451
+main,2,"all, in series",0.0157,0.0231,0.2000,0.0187,0.0235,0.2010
+main,2,"all, a new preset every second",0.0443,0.0684,0.1225,0.0530,0.0698,0.3655
+main,3,nothing on,0.0001,0.0001,0.0006,0.0001,0.0002,0.0013
+main,3,"level, low cut, mids",0.0004,0.0005,0.0009,0.0004,0.0006,0.0032
+main,3,double side,0.0006,0.0007,0.0012,0.0006,0.0008,0.0050
+main,3,double wide,0.0008,0.0011,0.0015,0.0008,0.0012,0.0072
+main,3,mod ce2,0.0010,0.0015,0.0020,0.0011,0.0016,0.0059
+main,3,mod ce1,0.0010,0.0012,0.0025,0.0010,0.0013,0.0051
+main,3,mod jc120,0.0006,0.0007,0.0011,0.0006,0.0008,0.0052
+main,3,mod tri,0.0012,0.0016,0.0021,0.0013,0.0017,0.0044
+main,3,mod dimension,0.0009,0.0012,0.0019,0.0010,0.0012,0.0042
+main,3,mod flanger,0.0008,0.0011,0.0014,0.0009,0.0011,0.0040
+main,3,mod phaser,0.0009,0.0010,0.0014,0.0010,0.0012,0.0030
+main,3,delay digital,0.0011,0.0014,0.0026,0.0012,0.0015,0.0033
+main,3,delay tape,0.0018,0.0021,0.0035,0.0019,0.0022,0.0063
+main,3,delay bbd,0.0013,0.0016,0.0353,0.0014,0.0017,0.0360
+main,3,reverb stereo,0.0043,0.0071,0.0084,0.0061,0.0072,0.0097
+main,3,reverb true stereo,0.0070,0.0102,0.0157,0.0092,0.0104,0.0158
+main,3,"all, in series",0.0084,0.0136,0.0419,0.0102,0.0138,0.0420
+main,3,"all, a new preset every second",0.0197,0.0257,0.0541,0.0268,0.0260,0.0542
+"this branch, Rust",1,nothing on,0.0001,0.0001,0.0002,0.0001,0.0001,0.0016
+"this branch, Rust",1,"level, low cut, mids",0.0004,0.0007,0.0031,0.0004,0.0007,0.0049
+"this branch, Rust",1,double side,0.0006,0.0008,0.0012,0.0006,0.0008,0.0050
+"this branch, Rust",1,double wide,0.0008,0.0011,0.0015,0.0009,0.0011,0.0039
+"this branch, Rust",1,mod ce2,0.0008,0.0010,0.0017,0.0008,0.0011,0.0046
+"this branch, Rust",1,mod ce1,0.0008,0.0010,0.0017,0.0008,0.0011,0.0048
+"this branch, Rust",1,mod jc120,0.0006,0.0007,0.0393,0.0006,0.0008,0.0394
+"this branch, Rust",1,mod tri,0.0012,0.0016,0.0035,0.0012,0.0018,0.0089
+"this branch, Rust",1,mod dimension,0.0008,0.0010,0.0018,0.0008,0.0011,0.0068
+"this branch, Rust",1,mod flanger,0.0008,0.0011,0.0020,0.0008,0.0012,0.0056
+"this branch, Rust",1,mod phaser,0.0009,0.0010,0.0017,0.0009,0.0012,0.0071
+"this branch, Rust",1,delay digital,0.0011,0.0014,0.0318,0.0012,0.0015,0.0318
+"this branch, Rust",1,delay tape,0.0015,0.0020,0.0038,0.0016,0.0021,0.0063
+"this branch, Rust",1,delay bbd,0.0011,0.0018,0.0034,0.0011,0.0018,0.0056
+"this branch, Rust",1,reverb stereo,0.0041,0.0056,0.0401,0.0055,0.0059,0.0402
+"this branch, Rust",1,reverb true stereo,0.0075,0.0105,0.0140,0.0094,0.0109,0.0197
+"this branch, Rust",1,"all, in series",0.0085,0.0144,0.0439,0.0093,0.0147,0.0444
+"this branch, Rust",1,"all, a new preset every second",0.0185,0.0295,0.0584,0.0248,0.0299,0.0591
+"this branch, Rust",2,nothing on,0.0001,0.0001,0.0010,0.0001,0.0002,0.0015
+"this branch, Rust",2,"level, low cut, mids",0.0006,0.0009,0.0013,0.0008,0.0010,0.0078
+"this branch, Rust",2,double side,0.0007,0.0011,0.0015,0.0009,0.0012,0.0039
+"this branch, Rust",2,double wide,0.0009,0.0013,0.0021,0.0009,0.0014,0.0021
+"this branch, Rust",2,mod ce2,0.0009,0.0015,0.0020,0.0008,0.0016,0.0025
+"this branch, Rust",2,mod ce1,0.0011,0.0017,0.0021,0.0016,0.0020,0.0070
+"this branch, Rust",2,mod jc120,0.0008,0.0013,0.0020,0.0008,0.0015,0.0103
+"this branch, Rust",2,mod tri,0.0020,0.0029,0.0042,0.0025,0.0031,0.1945
+"this branch, Rust",2,mod dimension,0.0011,0.0018,0.0033,0.0016,0.0020,0.1935
+"this branch, Rust",2,mod flanger,0.0009,0.0015,0.0023,0.0010,0.0016,0.0077
+"this branch, Rust",2,mod phaser,0.0010,0.0013,0.0046,0.0011,0.0014,0.0155
+"this branch, Rust",2,delay digital,0.0014,0.0021,0.0029,0.0017,0.0022,0.0366
+"this branch, Rust",2,delay tape,0.0019,0.0028,0.0040,0.0027,0.0031,0.0191
+"this branch, Rust",2,delay bbd,0.0012,0.0019,0.0032,0.0016,0.0020,0.0062
+"this branch, Rust",2,reverb stereo,0.0047,0.0070,0.1025,0.0062,0.0072,0.1110
+"this branch, Rust",2,reverb true stereo,0.0079,0.0126,0.0410,0.0097,0.0129,0.0417
+"this branch, Rust",2,"all, in series",0.0080,0.0123,0.0438,0.0094,0.0125,0.0442
+"this branch, Rust",2,"all, a new preset every second",0.0186,0.0249,0.1962,0.0252,0.0252,0.1968
+"this branch, Rust",3,nothing on,0.0002,0.0003,0.0006,0.0003,0.0004,0.0014
+"this branch, Rust",3,"level, low cut, mids",0.0012,0.0016,0.0370,0.0015,0.0020,0.0371
+"this branch, Rust",3,double side,0.0013,0.0021,0.0027,0.0014,0.0022,0.0117
+"this branch, Rust",3,double wide,0.0036,0.0077,0.0102,0.0044,0.0079,0.0143
+"this branch, Rust",3,mod ce2,0.0018,0.0026,0.0039,0.0019,0.0026,0.0076
+"this branch, Rust",3,mod ce1,0.0018,0.0031,0.0044,0.0018,0.0032,0.0066
+"this branch, Rust",3,mod jc120,0.0014,0.0023,0.0032,0.0020,0.0024,0.0053
+"this branch, Rust",3,mod tri,0.0022,0.0025,0.0401,0.0024,0.0028,0.0405
+"this branch, Rust",3,mod dimension,0.0018,0.0031,0.0042,0.0021,0.0033,0.0073
+"this branch, Rust",3,mod flanger,0.0021,0.0046,0.0064,0.0027,0.0048,0.0122
+"this branch, Rust",3,mod phaser,0.0045,0.0065,0.0110,0.0057,0.0069,0.0187
+"this branch, Rust",3,delay digital,0.0029,0.0056,0.0448,0.0029,0.0057,0.0453
+"this branch, Rust",3,delay tape,0.0028,0.0034,0.0070,0.0029,0.0035,0.0071
+"this branch, Rust",3,delay bbd,0.0019,0.0025,0.0041,0.0019,0.0026,0.0058
+"this branch, Rust",3,reverb stereo,0.0073,0.0100,0.0391,0.0099,0.0103,0.0392
+"this branch, Rust",3,reverb true stereo,0.0070,0.0134,0.1920,0.0083,0.0135,0.1929
+"this branch, Rust",3,"all, in series",0.0070,0.0098,0.0147,0.0081,0.0101,0.0151
+"this branch, Rust",3,"all, a new preset every second",0.0185,0.0311,0.0628,0.0245,0.0316,0.0629
+"this branch, Blood library",1,nothing on,0.0001,0.0002,0.0007,0.0001,0.0003,0.0016
+"this branch, Blood library",1,"level, low cut, mids",0.0005,0.0007,0.0026,0.0004,0.0008,0.0110
+"this branch, Blood library",1,double side,0.0007,0.0010,0.0017,0.0008,0.0011,0.0050
+"this branch, Blood library",1,double wide,0.0008,0.0012,0.0019,0.0010,0.0013,0.0062
+"this branch, Blood library",1,mod ce2,0.0007,0.0011,0.0017,0.0007,0.0011,0.0039
+"this branch, Blood library",1,mod ce1,0.0007,0.0008,0.0034,0.0007,0.0009,0.0052
+"this branch, Blood library",1,mod jc120,0.0005,0.0006,0.0013,0.0005,0.0007,0.0050
+"this branch, Blood library",1,mod tri,0.0011,0.0013,0.0024,0.0012,0.0015,0.0052
+"this branch, Blood library",1,mod dimension,0.0007,0.0009,0.0015,0.0008,0.0009,0.0050
+"this branch, Blood library",1,mod flanger,0.0007,0.0009,0.0359,0.0008,0.0010,0.0362
+"this branch, Blood library",1,mod phaser,0.0009,0.0009,0.0019,0.0009,0.0010,0.0038
+"this branch, Blood library",1,delay digital,0.0008,0.0009,0.0029,0.0009,0.0011,0.0045
+"this branch, Blood library",1,delay tape,0.0012,0.0013,0.0018,0.0013,0.0015,0.0042
+"this branch, Blood library",1,delay bbd,0.0007,0.0008,0.0010,0.0007,0.0009,0.0049
+"this branch, Blood library",1,reverb stereo,0.0028,0.0046,0.0064,0.0044,0.0048,0.0074
+"this branch, Blood library",1,reverb true stereo,0.0041,0.0099,0.0136,0.0083,0.0100,0.0194
+"this branch, Blood library",1,"all, in series",0.0069,0.0116,0.0399,0.0088,0.0118,0.0403
+"this branch, Blood library",1,"all, a new preset every second",0.0137,0.0173,0.0545,0.0170,0.0176,0.0549
+"this branch, Blood library",2,nothing on,0.0001,0.0001,0.0006,0.0001,0.0001,0.0053
+"this branch, Blood library",2,"level, low cut, mids",0.0004,0.0005,0.0011,0.0005,0.0006,0.0067
+"this branch, Blood library",2,double side,0.0006,0.0007,0.0010,0.0007,0.0008,0.0050
+"this branch, Blood library",2,double wide,0.0008,0.0011,0.0015,0.0008,0.0012,0.0062
+"this branch, Blood library",2,mod ce2,0.0008,0.0011,0.0018,0.0008,0.0012,0.0052
+"this branch, Blood library",2,mod ce1,0.0008,0.0010,0.0018,0.0008,0.0011,0.0044
+"this branch, Blood library",2,mod jc120,0.0006,0.0008,0.0313,0.0006,0.0009,0.0315
+"this branch, Blood library",2,mod tri,0.0012,0.0017,0.0027,0.0013,0.0018,0.0058
+"this branch, Blood library",2,mod dimension,0.0008,0.0009,0.0015,0.0008,0.0011,0.0033
+"this branch, Blood library",2,mod flanger,0.0008,0.0009,0.0015,0.0008,0.0011,0.0030
+"this branch, Blood library",2,mod phaser,0.0009,0.0011,0.0016,0.0010,0.0012,0.0082
+"this branch, Blood library",2,delay digital,0.0009,0.0010,0.0015,0.0009,0.0011,0.0056
+"this branch, Blood library",2,delay tape,0.0013,0.0015,0.0022,0.0013,0.0016,0.0071
+"this branch, Blood library",2,delay bbd,0.0008,0.0008,0.0014,0.0008,0.0010,0.0048
+"this branch, Blood library",2,reverb stereo,0.0031,0.0050,0.0080,0.0050,0.0052,0.0099
+"this branch, Blood library",2,reverb true stereo,0.0040,0.0085,0.0397,0.0084,0.0086,0.0403
+"this branch, Blood library",2,"all, in series",0.0076,0.0171,0.0286,0.0083,0.0173,0.0287
+"this branch, Blood library",2,"all, a new preset every second",0.0245,0.0339,0.0856,0.0302,0.0344,0.1616
+"this branch, Blood library",3,nothing on,0.0002,0.0003,0.0011,0.0002,0.0003,0.0024
+"this branch, Blood library",3,"level, low cut, mids",0.0006,0.0007,0.0014,0.0006,0.0008,0.0066
+"this branch, Blood library",3,double side,0.0005,0.0007,0.0009,0.0006,0.0007,0.0014
+"this branch, Blood library",3,double wide,0.0007,0.0010,0.0013,0.0008,0.0011,0.0046
+"this branch, Blood library",3,mod ce2,0.0008,0.0010,0.0016,0.0008,0.0011,0.0041
+"this branch, Blood library",3,mod ce1,0.0008,0.0011,0.0014,0.0008,0.0012,0.0022
+"this branch, Blood library",3,mod jc120,0.0006,0.0007,0.0010,0.0006,0.0008,0.0020
+"this branch, Blood library",3,mod tri,0.0012,0.0015,0.0028,0.0012,0.0016,0.0037
+"this branch, Blood library",3,mod dimension,0.0008,0.0009,0.0014,0.0008,0.0010,0.0024
+"this branch, Blood library",3,mod flanger,0.0008,0.0009,0.0024,0.0008,0.0010,0.0042
+"this branch, Blood library",3,mod phaser,0.0009,0.0014,0.0364,0.0010,0.0014,0.0364
+"this branch, Blood library",3,delay digital,0.0009,0.0011,0.0020,0.0009,0.0012,0.0029
+"this branch, Blood library",3,delay tape,0.0013,0.0017,0.0027,0.0014,0.0017,0.0050
+"this branch, Blood library",3,delay bbd,0.0008,0.0010,0.0016,0.0008,0.0010,0.0024
+"this branch, Blood library",3,reverb stereo,0.0031,0.0051,0.0079,0.0049,0.0053,0.0370
+"this branch, Blood library",3,reverb true stereo,0.0039,0.0083,0.0143,0.0082,0.0085,0.0143
+"this branch, Blood library",3,"all, in series",0.0060,0.0085,0.0397,0.0078,0.0086,0.0398
+"this branch, Blood library",3,"all, a new preset every second",0.0138,0.0175,0.0559,0.0174,0.0178,0.0563
