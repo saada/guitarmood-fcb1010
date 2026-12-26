@@ -1,0 +1,26 @@
+D126 realtime trial, second test. Written before any run. D125's FAIL stands; this test has its own limits.
+
+Scheduling: SCHED_FIFO 83, no CPU pinning. That is what the live rigd's audio thread should have: rigd is a JACK client,
+its audio thread is PipeWire's data loop, ~/.config/pipewire/jack.conf leaves module-rt at its default rt.prio 83 with
+rtkit off, and the owner is in the `realtime` group (limit 98). The rig was down, so this was read from the files and from
+other PipeWire clients' loops (FF 83 in ps), not from rigd's own thread. D125 ran at 10, under the kernel's interrupt threads (50).
+
+Load: rt.blood and rt.rs from D125, same libraries. One C thread; each block picks Blood or Rust at random, called once
+per period on synthetic noise, flush-to-zero on. No JACK, no TONE3000, no rig.
+Runs, once each, no reruns for a better number: 64 frames 10 min, 128 frames 10 min, 1024 frames 20 min (few calls per minute).
+A run cut short (rig started) is thrown away whole and done again.
+
+"slow" = a call over 10 % of the period. "late" = the call's block missed the next period's start.
+For both, d = Blood's rate - Rust's rate, with a 95 % Newcombe (score) interval.
+  PASS       the interval's upper end is at or under 0.03 % of calls (3 in 10,000)
+  FAIL       the interval's lower end is over 0
+  UNDECIDED  otherwise
+p99.9: PASS if Blood's is within 1.5x of Rust's.
+A size passes when all three pass. The test passes when all three sizes pass.
+
+Cause of each slow call, from this thread's own counters (user-mode cycles, instructions, reference cycles; involuntary
+switches; CPU before and after), against the median of the same language on the same core type:
+  switched     an involuntary switch or a CPU change during the call
+  kernel       not in user mode for at least half of the extra time, with no switch (interrupts, faults)
+  stalled      in user mode, at least 1.5x the cycles for the same work
+  slow clock   anything else: the core ran at a low frequency
