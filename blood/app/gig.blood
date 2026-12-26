@@ -214,6 +214,7 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
             // the score first, then the note that the song was on: whatever comes between, one of them is there
             for a in r.say_to(.Settled { stamp: stamp_of(here.wall_ns / 1000000000 + r.zone()) }, here) { if a is .Remove { key: "marker", .. } { marker.push(a.clone()) } else { out.push(a.clone()) } }
             for a in marker { out.push(a.clone()) }
+            if r.read { r.saving(true, here) }
             out
         }
         .Cue(name) => if here.rig && r.cues { [one_sound("${here.repo}/sounds/cues/$name.flac")] } else { [] },
@@ -299,7 +300,7 @@ priv fn GigRoom.close(mut r: GigRoom, here: Here) -> Vec<Act> {
     r.rolls = false
     r.polls = false
     r.asks = []
-    let out: Vec<Act> = [.Forget { key: "poll" }, .Forget { key: "connect" }]
+    let out: Vec<Act> = [.Forget { key: "poll" }, .Forget { key: "connect" }, .Forget { key: "cut off" }]
     if was is .Opening | .Mpv {
         if was is .Mpv { out.push(.Tell { key: r.wire(), text: learning.player.line(.Quit) }) }
         for a in [Act.End { key: r.wire() }, .End { key: r.player_key() }, .Remove { key: "socket", path: r.socket(here) }] { out.push(a.clone()) }
@@ -446,6 +447,21 @@ priv fn stats_of(s: learning.live_judge.Stats) -> applogic.gig.PassStats {
 
 // ---------------------------------------------------------------- what comes in
 
+/// The end comes on the screen once its score is in the file, so what was shown is never lost.
+priv fn GigRoom.saving(mut r: GigRoom, on: bool, here: Here) {
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(g) {
+        if g.saving != on {
+            g.saving = on
+            g.now = here.now
+            g.since = here.now
+        }
+        r.page = .Some(move g)
+    }
+}
+
+priv fn GigRoom.saves(r: GigRoom) -> bool { if r.page is .Some(g) { g.saving } else { false } }
+
 priv fn GigRoom.pitched(mut r: GigRoom) {
     let held = std.mem.replace(mut r.page, .None)
     if move held is .Some(g) {
@@ -578,7 +594,7 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
         }
         .Text { key: "marker", text, .. } => {
             if text.trim() == "" { return [] }
-            let out = r.say_to(.Say("GuitarMood closed in the middle of ${text.trim()}, so that run has no score. Your other scores are safe."), here)
+            let out = r.say_to(.Say("GuitarMood closed in the middle of ${text.trim()}, so that run has no score. Your other scores are safe. Pick it and press Play the song to start again."), here)
             out.push(.Remove { key: "marker", path: marker_path(here) })
             out
         }
@@ -617,9 +633,15 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
             if code != 0 && r.unwritten == "" { r.unwritten = last_line(err) }
             if r.page is .Some(g) && g.s.phase is .Loading && g.s.song == r.writes { [r.load(r.writes.clone(), here)] } else { [] }
         }
+        .Saved { key: "records", error } if error != "" && r.saves() => r.say_to(.Say("This score couldn't be saved. It's kept until you close GuitarMood, and saved with your next one."), here),
+        // the last thing the end asks of the files
+        .Saved { key: "marker", .. } => {
+            r.saving(false, here)
+            []
+        }
         .Fired { key: "cut off" } => if r.page is .Some(g) && g.s.running() {
             let out = r.say_to(.Quit, here)
-            for a in r.say_to(.Say("The record's player stopped in the middle, so this run has no score."), here) { out.push(a.clone()) }
+            for a in r.say_to(.Say("The record's player stopped in the middle, so this run has no score. Press Play the song to start again."), here) { out.push(a.clone()) }
             out
         } else { [] },
         .Fired { key: "count" } => {
@@ -671,9 +693,9 @@ priv fn GigRoom.player_gone(mut r: GigRoom, code: i64, err: str, here: Here) -> 
     r.asks = []
     // the record is over, or its player died: what was heard counts
     if !r.watch { return [] }
-    // a tab may go on after its record does, so only notes that never came count as cut off
+    // a tab may go on after its record does, and a level leaves notes out, so only notes asked for that never came count as cut off
     let early = false
-    if r.packet is .Some(p) { for n in p.notes { if n.t > r.pos + 0.3 { early = true } } }
+    if r.page is .Some(g) && g.road is .Some(road) { for n in road.view.gems { if n.req && n.t > r.pos + 0.3 { early = true } } }
     if early && code != 0 {
         // it was stopped from outside. When that's the app closing, this moment never comes, and the next start says so
         r.watch = false

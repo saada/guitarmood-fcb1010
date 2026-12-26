@@ -37,6 +37,8 @@ pub struct Gig {
     facts: Vec<Facts> = []
     bests: Vec<applogic.games_screen.Best> = []
     rig_pitch: i64 = 0
+    /// The song is over and its score is on its way to the file: the end waits for it.
+    saving: bool = false
     adding: bool = false, path: str = ""
     now: f64 = 0.0
     /// What the combo just did, in words, and when.
@@ -45,6 +47,9 @@ pub struct Gig {
     /// When the multiplier last rose, when a run reached a milestone, how many did, and when the phase came.
     mult_at: f64 = -1.0e9, mile_at: f64 = -1.0e9, miles: u64 = 0, since: f64 = -1.0e9
 }
+
+/// Whether the end's score is on the screen.
+pub fn Gig.shows_end(g: Gig) -> bool { !g.saving && g.s.phase is .Done && g.s.result.is_some() }
 
 /// Whether something moves: the window draws every frame only then.
 pub fn Gig.moving(g: Gig) -> bool { g.s.phase is .Playing | .CountIn || g.now - g.since < drawing.CHEERED }
@@ -144,7 +149,7 @@ priv fn apart(st: i64) -> str {
 priv fn semitones(n: i64) -> str { if n == 0 { "off" } else if n < 0 { "−${-n}" } else { "+$n" } }
 
 pub fn Gig.draw(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
-    if g.s.running() { g.song(t, mut v) } else if g.s.phase is .Done && g.s.result is .Some(r) { g.end(r, t, mut v) } else { g.list(t, mut v) }
+    if g.s.running() || g.saving { g.song(t, mut v) } else if g.s.phase is .Done && g.s.result is .Some(r) { g.end(r, t, mut v) } else { g.list(t, mut v) }
 }
 
 // ---------------------------------------------------------------- the songs
