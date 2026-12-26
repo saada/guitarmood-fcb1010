@@ -1,0 +1,141 @@
+/// The rig's live screens: what each asks for, and what an answer makes of its page. Everything here is made up.
+namespace app
+
+priv fn asks(acts: Vec<Act>) -> str {
+    let out: Vec<str> = []
+    for a in acts {
+        out.push(match a {
+            .Run { key, argv, .. } => "run $key: ${std.text.join(argv.slice(1, argv.len()), " ")}",
+            .Read { key, path } => "read $key $path",
+            .Write { key, path, text } => "write $key $path $text",
+            .Remove { key, path } => "remove $key $path",
+            .After { key, ms } => "after $key $ms",
+            .Forget { key } => "forget $key",
+            .Router(x) => "router $x",
+            .Press { bank, sw } => "press ${bank ?? 99} $sw",
+            .Say(x) => "say $x",
+            .NotYet(x) => "not yet $x",
+            .Go(_) => "go",
+            _ => "other",
+        })
+    }
+    std.text.join(out, "; ")
+}
+
+priv fn here(rig: bool) -> Here { Here { home: "/h", repo: "/r", config: "/h/.config/guitarmood", rig, wall_ns: 1000000000000 } }
+
+priv fn line(key: str, text: str) -> Heard { .Line { key: key.clone(), text: text.clone() } }
+
+test "guitars: a pick and a voice go to its files, the pedal's treadle follows, and what needs its sound says so" {
+    let h = here(true)
+    let r = GuitarsRoom {}
+    assert asks(r.hear(.Shown(true), h)) == "run guitars: rigwork /h /r guitars"
+    assert r.missing() == "Reading your guitars"
+    assert asks(r.hear(line("guitars", "{\"active\": \"a\", \"items\": [{\"id\": \"a\"}, {\"id\": \"b\", \"whammy\": true}]}"), h)) == ""
+    assert r.missing() == ""
+    assert asks(r.on(.Do(.Select("b")), h)) == "run guitar: rigwork /h /r guitar b"
+    assert asks(r.on(.Do(.Voice { guitar: "b", voice: "v2" }), h)) == "run voice: rigwork /h /r voice b v2"
+    assert asks(r.on(.Do(.Delete("b")), h)) == "run forget: rigwork /h /r forget b"
+    let after = r.hear(line("guitar", "{\"active\": \"b\", \"items\": [{\"id\": \"a\"}, {\"id\": \"b\", \"whammy\": true}]}"), h)
+    assert asks(after).starts_with("router exp_a whammy; say ")
+    assert r.page is .Some(x) && x.active() == "b"
+    // without the rig nothing is said to its router
+    assert asks(r.hear(line("guitar", "{\"active\": \"a\", \"items\": [{\"id\": \"a\"}]}"), here(false))) == ""
+    assert asks(r.on(.Do(.Calibrate { guitar: "a", active: "a" }), h)) == "not yet Listening to a guitar"
+    assert r.page is .Some(x) && !x.locked()
+    // a mistake leaves the page as it was
+    assert asks(r.hear(line("guitar", "{\"error\": \"no guitar 'z'\"}"), h)) == "say Guitars: no guitar 'z'"
+    assert r.page is .Some(x) && x.active() == "a"
+}
+
+test "the pedal's setup never sends: a dry run says how much it would be, and the test hears the router" {
+    let h = here(true)
+    let r = PedalRoom {}
+    assert asks(r.hear(.Shown(true), h)) == "read ports /proc/asound/seq/clients"
+    let list = "Client info\n  cur  clients : 3\n\nClient   0 : \"System\" [Kernel Legacy]\n  Port   0 : \"Timer\" (Rwe-) [In/Out]\nClient  14 : \"Midi Through\" [Kernel]\n  Port   0 : \"Midi Through Port-0\" (RWe-)\nClient  24 : \"USB Example\" [Kernel]\n  Port   0 : \"USB Example MIDI 1\" (RWeX)\n"
+    assert ports_in(list) == ["Midi Through:Midi Through Port-0 14:0", "USB Example:USB Example MIDI 1 24:0"]
+    assert asks(r.hear(.Text { key: "ports", text: list, error: "" }, h)) == ""
+    assert r.page is .Some(a) && a.port == "USB Example:USB Example MIDI 1 24:0"
+    let _ = r.on(.Do(.Goto("receive")), h)
+    assert asks(r.on(.Do(.Send), h)) == ""
+    assert r.page is .Some(b) && b.step == "receive" && b.busy == "" && b.message.ends_with("bytes for USB Example. Nothing was sent to the pedal")
+    // nothing is heard before the test
+    let _ = r.hear(.Router("event 0,2|cc 0 27 5"), h)
+    assert r.page is .Some(c) && c.pressed.is_empty()
+    let _ = r.on(.Do(.Goto("test")), h)
+    for sw in 1..=10u64 { let _ = r.hear(.Router("event 0,$sw|pc 0 5;cc 0 80 1"), h) }
+    for x in ["event 1,1|-", "event -|cc 0 27 0", "event -|whammy dive 1 -3.0 0.5 127", "event -|volume 1 -", "event -|volume 126 0.0", "status links 1 1"] { let _ = r.hear(.Router(x.clone()), h) }
+    assert r.page is .Some(d) && d.passed && d.foreign == ""
+    assert asks(r.on(.Do(.Goto("done")), h)) == "run pedal-done: rigwork /h /r pedal-done guide USB Example:USB Example MIDI 1 24:0"
+    assert asks(r.hear(line("pedal-done", "{\"error\": \"full\"}"), h)) == "say The setup wasn't saved: full"
+}
+
+test "without the rig the pedal's setup looks at nothing" {
+    let r = PedalRoom {}
+    assert asks(r.hear(.Shown(true), here(false))) == ""
+    assert r.page is .Some(x) && x.message == NO_RIG && x.busy == ""
+}
+
+test "find reads the board's sounds, keeps what's typed, and presses the one picked" {
+    let h = here(true)
+    let r = FindRoom {}
+    assert asks(r.hear(.Shown(true), h)) == "run sounds: rigwork /h /r sounds"
+    let two = "{\"found\": [{\"bank\": 2, \"sw\": 1, \"label\": \"Night\", \"detail\": \"\", \"kind\": \"song\", \"bankName\": \"B\", \"preset\": \"Night\", \"artist\": \"\", \"album\": \"\", \"year\": \"\", \"cover\": \"\", \"text\": \"night\"}, {\"bank\": 3, \"sw\": 4, \"label\": \"Glass\", \"detail\": \"\", \"kind\": \"song\", \"bankName\": \"C\", \"preset\": \"Glass\", \"artist\": \"\", \"album\": \"\", \"year\": \"\", \"cover\": \"\", \"text\": \"glass\"}]}"
+    let _ = r.hear(line("sounds", two), h)
+    let _ = r.on(.Type("glass"), h)
+    let _ = r.hear(line("sounds", two), h)
+    assert asks(r.on(.GoPicked, h)) == "press 3 4"
+    assert asks(r.hear(line("sounds", "no"), h)).starts_with("say ")
+    assert r.page is .Some(x) && x.all.len() == 2
+}
+
+priv fn mixed(level: i64) -> str { "{\"ok\": true, \"on\": true, \"custom\": true, \"parts\": [{\"part\": \"drums\", \"label\": \"Drums\", \"level\": $level}]}" }
+
+test "the band's changes go one after another, and only the last answer moves the faders" {
+    let h = here(true)
+    let r = BandRoom {}
+    assert asks(r.hear(.Shown(true), h)) == "run mix: rigwork /h /r mix"
+    let _ = r.hear(line("mix", mixed(100)), h)
+    let _ = r.hear(.Ended { key: "mix", code: 0, err: "" }, h)
+    assert asks(r.on(.Part { part: "drums", level: 60, done: false }, h)) == ""
+    assert asks(r.on(.Part { part: "drums", level: 55, done: true }, h)) == "run mix: rigwork /h /r mix drums 55"
+    assert asks(r.on(.Part { part: "drums", level: 40, done: true }, h)) == ""
+    let _ = r.hear(line("mix", mixed(55)), h)
+    assert r.page is .Some(x) && x.parts[0].level == 40
+    assert asks(r.hear(.Ended { key: "mix", code: 0, err: "" }, h)) == "run mix: rigwork /h /r mix drums 40"
+    let _ = r.hear(line("mix", mixed(40)), h)
+    assert asks(r.hear(.Ended { key: "mix", code: 0, err: "" }, h)) == ""
+    assert asks(r.on(.ResetBand, h)) == "run mix: rigwork /h /r mix reset"
+}
+
+test "the dropouts are the log's last word on each, newest first, and Clear keeps the old log" {
+    let h = here(true)
+    let r = DropoutsRoom {}
+    assert asks(r.hear(.Shown(true), h)) == "read log /h/.local/state/guitarmood/drops.jsonl; forget again; after again 5000"
+    let text = "{\"id\": \"a\", \"t\": 100.0, \"kind\": \"drop\", \"title\": \"One\"}\nnot json\n{\"id\": \"b\", \"t\": 900.0, \"kind\": \"cut\", \"title\": \"Two\", \"clues\": [\"a cable\"]}\n{\"id\": \"a\", \"t\": 100.0, \"last\": 110.0, \"count\": 3, \"kind\": \"drop\", \"title\": \"One\"}\n"
+    let _ = r.hear(.Text { key: "log", text: text.clone(), error: "" }, h)
+    assert r.page is .Some(x) && x.log.len() == 2 && x.log[0].id == "b" && x.log[1].event.count == 3 && x.log[1].last == 110.0 && x.top.level == "warn"
+    assert asks(r.on(.ClearLog, h)) == "write old /h/.local/state/guitarmood/drops.old.jsonl $text"
+    assert asks(r.hear(.Saved { key: "old", error: "full" }, h)) == "say The log wasn't cleared: full"
+    assert asks(r.hear(.Saved { key: "old", error: "" }, h)) == "remove clear /h/.local/state/guitarmood/drops.jsonl"
+    let _ = r.hear(.Text { key: "log", text: "", error: "not there" }, h)
+    assert r.page is .Some(y) && y.log.is_empty() && y.top.level == "ok"
+}
+
+test "learn's home shows what rigwork read, the song to do next first, and picks a Section" {
+    let h = here(true)
+    let r = HomeRoom {}
+    assert asks(r.hear(.Shown(true), h)) == "run learn: rigwork /h /r learn"
+    let page = "{\"page\": {\"plan\": {\"state\": \"setup\", \"plan\": {\"day\": \"2026-01-02\", \"kind\": \"none\", \"note\": \"\"}, \"states\": [], \"counting\": false, \"up\": false, \"minutes_played\": 0.0}, \"now\": 5.0, \"sections\": [{\"id\": \"s\", \"name\": \"Riff\", \"song\": \"x\", \"clean\": 85}], \"current\": \"s\", \"week_minutes\": 12.5, \"error\": \"\"}, \"board\": {\"songs\": [{\"id\": \"one\", \"title\": \"One\", \"done\": false, \"next\": {}}, {\"id\": \"two\", \"title\": \"Two\", \"done\": false, \"next\": {}}, {\"id\": \"out\", \"title\": \"Out\", \"done\": true, \"next\": {}}], \"next\": {\"song\": \"two\"}}}"
+    let _ = r.hear(line("learn", page), h)
+    assert r.page is .Some(x) && x.songs.len() == 2 && x.songs[0].id == "two" && x.sections[0].clean == .Some(85) && x.week_minutes == 12.5
+    assert asks(r.on(.Pick { id: "s" }, h)) == "run section: rigwork /h /r section s"
+    assert asks(r.on(.Plan { what: "start" }, h)) == "not yet Today's plan"
+}
+
+test "made-up pages stay made up" {
+    let h = here(false)
+    let r = Rooms {}
+    r.made_up()
+    for room in [Room.Guitars, .Find, .Home, .Band] { assert asks(r.hear(room, .Shown(true), h)) == "" }
+}

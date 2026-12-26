@@ -14,6 +14,7 @@ pub fn SectionRoom.on(mut r: SectionRoom, move m: screens.rig.SectionMsg, _here:
         for d in x.on(m) {
             out.push(match d {
                 .Close => .Leave,
+                .Pitch => .Go(.Open { name: "pitch" }),
                 .Practice => .Go(.Open { name: "learn-stage" }),
                 .Do(_) => .NotYet("That part of the Section editor"),
             })

@@ -1,19 +1,81 @@
-/// GUITARS: which one is in the hand, and its calibration.
+/// GUITARS: which one is in the hand, and its voice. `rigwork` reads and writes the profiles; what listens to a guitar isn't here yet.
 namespace app
 
-pub struct GuitarsRoom { pub page: Option<screens.rig.Guitars> = .None }
-
-pub fn GuitarsRoom.hear(mut _r: GuitarsRoom, _h: Heard, _here: Here) -> Vec<Act> {
-    []
+pub struct GuitarsRoom {
+    pub page: Option<screens.rig.Guitars> = .None
+    /// It shows the owner's guitars, not made-up ones.
+    live: bool = false
+    error: str = ""
 }
 
-pub fn GuitarsRoom.on(mut r: GuitarsRoom, move m: screens.rig.GuitarsMsg, _here: Here) -> Vec<Act> {
+/// `rigwork` beside the window. The answer is one line of JSON, for `work_said`.
+fn rig_work(here: Here, verb: str, args: Vec<str>) -> Act {
+    let argv: Vec<str> = [here.me.clone(), "rigwork", here.home.clone(), here.repo.clone(), verb.clone()]
+    for a in args { argv.push(a.clone()) }
+    .Run { key: verb.clone(), argv, folder: "", limit_ms: 20000 }
+}
+
+struct WorkSaid { verb: str, text: str, error: str }
+
+/// rigwork's answer in what a screen hears, or none.
+fn work_said(h: Heard) -> Option<WorkSaid> {
+    match h {
+        .Line { key, text } => {
+            let error = if (try pyjson.Json.read(text)).ok() is .Some(j) { j.at("error").as_text() } else { "its answer can't be understood" }
+            .Some(WorkSaid { verb: key.clone(), text: text.clone(), error })
+        }
+        // 1 is an error it has said already
+        .Ended { key, code, err } => if code == 0 || code == 1 { .None } else { .Some(WorkSaid { verb: key.clone(), text: "", error: if err.trim() == "" { "it stopped" } else { err.trim().clone() } }) },
+        _ => .None,
+    }
+}
+
+pub fn GuitarsRoom.hear(mut r: GuitarsRoom, h: Heard, here: Here) -> Vec<Act> {
+    if r.page.is_some() && !r.live { return [] }
+    if h is .Shown(true) { return [rig_work(here, "guitars", [])] }
+    let a = work_said(h) ?? return []
+    if a.error != "" {
+        if r.page.is_none() { r.error = "Your guitars can't be read: ${a.error}" }
+        return [.Say("Guitars: ${a.error}")]
+    }
+    let view = pyjson.Json.read(a.text) ?? pyjson.Json.of_object()
+    r.live = true
+    r.error = ""
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        x.view = move view
+        r.page = .Some(move x)
+    } else { r.page = .Some(screens.rig.Guitars { view: move view }) }
+    if a.verb == "guitars" || !here.rig { return [] }
+    // the pedal's EXP A follows the guitar at once; its match goes with the rig's next start
+    let whammy = false
+    if r.page is .Some(x) { for g in x.view.at("items").items() { if g.at("id") == x.view.at("active") { whammy = g.at("whammy").is_set() } } }
+    [.Router("exp_a ${if whammy { "whammy" } else { "wah" }}"), .Say("The running rig keeps its last match: sending a new one isn't connected in Blood yet")]
+}
+
+pub fn GuitarsRoom.on(mut r: GuitarsRoom, move m: screens.rig.GuitarsMsg, here: Here) -> Vec<Act> {
     if m is .Close { return [.Go(.Close { sheet: .Guitars })] }
+    // these need the guitar's sound: the page stays as it is
+    if m is .Do(x) {
+        if x is .Calibrate { .. } | .MeasureNoise { .. } | .SaveToneReference { return [.NotYet("Listening to a guitar")] }
+    }
     let out: Vec<Act> = []
     let held = std.mem.replace(mut r.page, .None)
     if move held is .Some(x) {
         let does = x.on(m) catch { pedal.BadBands { .. } => [] }
-        if !does.is_empty() { out.push(.NotYet("That part of Guitars")) }
+        for d in does {
+            if !r.live {
+                out.push(.NotYet("That part of Guitars"))
+                break
+            }
+            out.push(match d {
+                .Select(id) => rig_work(here, "guitar", [id.clone()]),
+                .Voice { guitar, voice } => rig_work(here, "voice", [guitar.clone(), voice.clone()]),
+                .Delete(id) => rig_work(here, "forget", [id.clone()]),
+                .Warn(why) => .Say(why.clone()),
+                _ => .NotYet("Listening to a guitar"),
+            })
+        }
         r.page = .Some(move x)
     }
     out
@@ -21,4 +83,4 @@ pub fn GuitarsRoom.on(mut r: GuitarsRoom, move m: screens.rig.GuitarsMsg, _here:
 
 pub fn GuitarsRoom.draw(r: GuitarsRoom, t: drawing.Theme, mut v: ui.View<screens.rig.GuitarsMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
 
-pub fn GuitarsRoom.missing(r: GuitarsRoom) -> str { if r.page.is_some() { "" } else { "Guitars isn't connected in Blood yet" } }
+pub fn GuitarsRoom.missing(r: GuitarsRoom) -> str { if r.page.is_some() { "" } else if r.error != "" { r.error.clone() } else { "Reading your guitars" } }

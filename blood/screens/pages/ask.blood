@@ -23,6 +23,8 @@ pub enum Ask {
     Job { key: str }
     Bank { number: u64 }
     NewSong { bank: u64, sw: u64 }
+    /// Vibe, asked for another pedal in the sound that plays.
+    AddPedal
     /// A pedal's knob on the board, by `applogic.turns`' name: heard while it turns, kept when `done`.
     Turn { knob: str, v: f64, done: bool }
     /// The tuner: back to playing (SW10), the rig's pitch shift by semitones, and what A4 is.

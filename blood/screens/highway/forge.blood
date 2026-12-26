@@ -42,6 +42,8 @@ priv fn hud(s: State, g: Stage, mut v: ui.View<Msg>) {
     let kick = drawing.spring(s.now - s.hit_at, g.look.m.kick)
     let num_w = kit.ink_width("000", big)
     kit.text(mut v, n, kit.at(right - num_w, 0.0, num_w, h), kit.Ink { px: big, color: if s.streak < 10 { g.steel(1.0) } else { hot }, bold: true, align: .Center, scale: 1.0 + kick })
+    // beside the number, where the last note's words leave room for it
+    if right - num_w - u.gap_m - s.w * 0.68 < kit.ink_width("in a row, 100 %", u.label) || h / 2.0 < u.title * kit.LINE + kit.EDGE { return }
     let side = right - num_w - u.gap_m - 160.0
     kit.text(mut v, drawing.heat_word(drawing.heat(s.streak)), kit.at(side, h / 2.0 - u.title * kit.LINE, 160.0, u.title * kit.LINE),
         kit.Ink { px: u.title, color: if s.streak < 10 { g.steel(0.8) } else { hot }, bold: true, align: .Right })
@@ -288,11 +290,13 @@ pub fn draw_forge(s: State, mut v: ui.View<Msg>, glow: bool) {
         if s.bare { return }
         kit.place(mut v, "hud", whole_, false) { mut v => hud(s, g, mut v) }
         kit.place(mut v, "tools", kit.at(0.0, g.f.tools_y, s.w, look.ui.touch), false) { mut v =>
-            chips(s, look, mut v, look.ui.gap_l, look.ui.touch / 2.0)
+            let bars = g.f.ahead / s.view.song.bar_s
+            chips(s, look, mut v, look.ui.gap_l, look.ui.touch / 2.0, s.w - steppers_width(s, look, bars) - kit.button_width(look, "Tab") - 3.0 * look.ui.gap_l)
             v.row("row", ui.Box { w: .Fill, h: .Fill, gap: look.ui.gap_l.to_f32(), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: look.ui.gap_l.to_f32(), bottom: 0.0 } }) { mut v =>
-                steppers(s, look, mut v, g.f.ahead / s.view.song.bar_s)
+                steppers(s, look, mut v, bars)
                 kit.button(mut v, look, "tab", "Tab", kit.Btn {}, .Tab)
             }
         }
+        opened(s, look, mut v, g.f.ahead / s.view.song.bar_s, s.w, g.f.tools_y)
     }
 }
