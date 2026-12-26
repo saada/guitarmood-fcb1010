@@ -7787,6 +7787,39 @@ any theme (they were 2.8:1 on the owner's).
 **Simulated / not measured.** The sync was measured on virtual outputs, not the interface, and its table at 0.5x is a
 middle value between two materials (28 and 50 ms). Nobody has played it on the live rig yet.
 
+## D117 — "Something is not right in our chain": the two sides of a double are one performance 1.4 ms apart
+
+*Data:* `d117/pairs.csv` (left against right, and their mono sum, per variant), `d117/bands.csv` (third octaves of the renders
+and the records). Bench: `d117/chain.py`, `d117/measure.py`.
+
+**Question.** The owner: "I want this to sound literally like Petrucci for the dream theater bank on those albums.
+Something is not right in our chain." Which stage is it?
+
+**Hypothesis.** The amps, cabs and EQ are near enough; something after them spoils the sum.
+
+**Method.** The owner's DI through each Dream Theater preset, offline, one stage changed at a time: TONE3000's align and
+wobble off, `outputBalance` 0.5 instead of 0.56. Lag and correlation of left and right, third octaves of the mono sum.
+
+**Result.**
+
+| preset | lag, corr | mono dip as it was | align and wobble off |
+|---|---|---|---|
+| 34 Images and Words | 1.60 ms, −0.51 | −11.3 dB at 565 Hz | −13.2: the two amps are out of polarity |
+| 36 Train of Thought | 1.42 ms, +0.66 | −17.8 dB at 317 Hz | −0.3 dB |
+| 37 Octavarium | 2.17 ms, −0.37 | −12.3 dB at 448 Hz | −4.1 |
+| 33, 35 (one amp) | 0, 1.0 | 0 | 0 |
+
+- A double is one performance delayed about 1.4 ms, so it combs: whole bands of the guitar cancel wherever the two sides
+  meet, and it isn't two takes either.
+- Train of Thought's lead against the record: 4.06 dB of third-octave error, 1.73 with the align off. Its amp and cab
+  need no EQ for this.
+- `outputBalance` 0.56 makes the right side about 2.9 dB louder than its trim says.
+
+**Conclusion.** The fault is the doubling, not the amps. Per preset: align off, polarity checked, balance 0.5 with the trims
+re-measured (D121). Train of Thought must not be inverted.
+
+**Simulated / not measured.** All offline. Only Train of Thought has a record to compare with here.
+
 ## D120 — One effects section in rigd: tails that survive a change, a double that vanishes in mono, 1 % of the cycle
 
 *Data:* `d120/bench.txt` (`rigd fx bench`), `d120/tests.txt` (`cargo test`, the numbers each test prints).
@@ -7832,3 +7865,91 @@ partitions) costs the same work each cycle, but a lot of it.
 voicings are estimates, not measured from the pedals they are named after.
 
 **Tests.** `cargo test`: 50 passed.
+
+## D121 — Every preset rebuilt: two sides that add up, effects in rigd, a lead on SW8, and footswitches that hit the right block
+
+*Data:* `d121/image-now.csv` and `image-after.csv` (every preset at load and with SW8), `polarity.csv`, `monofix.csv`,
+`fx-bench.txt`. Scripts beside them: `bench.py` (a preset as the pedal plays it, through `rigd render`), `now.py`,
+`after.py`, `level.py`, `migrate.py`, `whole.py`. Per-song reasons: each preset's `fx.note`, printed in rigs/RIGS.md.
+
+**Question.** The owner: "Rethink the entire pedal board. The chains... rhythm... lead... clean... delays... choruses...
+reverbs... gates... filters." Can every preset keep both sides in mono, carry its song's effects and nobody else's, and
+have a lead that is one?
+
+**Hypothesis.** Yes with the effects in rigd (D120): the amps go to 0 ms, doubles become side-only, SW8 a scene.
+
+**Method.** The owner's DI, 15.7 s, through the real TONE3000 in `rigd render`, with the footswitch's own MIDI. `dip` is the
+deepest third octave of the mono sum against the two sides' power; `mono_loss` the loudness lost in mono. Three rounds of
+leveling with the effects on: −14 LUFS, −15 for cleans and the acoustic, SW8 +3 dB.
+
+**Result.**
+- **The footswitches hit the wrong blocks.** TONE3000 counts the blocks a chain has, not its slots, so an empty slot moves every
+  later one. On Images and Words SW8 toggled the room; on Octavarium's right side the second delay; on Sweet Child and
+  Pride and Joy SW9 did nothing (−120 dB null). Hence "leads" of −1.5 to +1.1 dB in most banks. The builder pads the empty
+  slots now, and SW7–SW9 mostly left TONE3000.
+- **Polarity.** Maiden Heavy (dip −13.5 → −3.6), Maiden Clean (−27.1 → −1.1), Radiohead (−6.3 → −4.6) and Nirvana (low mids
+  −8.7 → −0.7) have two captures out of polarity, so the right is inverted. Radiohead and Nirvana also needed 0.24 ms
+  (→ −1.8, −2.1). Djent, Stormblade, Back in Black and the Dream Theater pairs must not be inverted.
+- **Effects.** Each song's `fx` object replaces its tails, spread and chorus. A song's PC also turns wah, vibe, octaver and
+  harmony off, so nothing leaks from the last one.
+- **Images and Words** is built on the Mesa Quad + 2:90 captures (TONE3000 1036), the record's documented preamp and power
+  amp, into the same Mesa V30 cab. Raw they are 16 dB lighter than the old pair at 80–100 Hz. With EQ they stay 7–10 dB
+  lighter at 50–125 Hz and within about 1.5 dB from 250 Hz to 4 kHz. The old TriAxis pair, polarity fixed, is in
+  `rigs/archive/34-images-and-words-triaxis.json`.
+- **Cost.** The busiest preset, Purple Rain's lead with everything on: 0.0126 of a cycle, 0.0181 at p99, budget 0.05.
+
+| preset | LUFS | right − left | mono dip | mono loss | SW8 lift |
+|---|---|---|---|---|---|
+| 00-maiden-heavy | -13.6 → -14.1 | +0.4 → -0.2 | -8.2 → -3.6 | -1.9 → -1.1 | +2.5 → +3.0 |
+| 01-maiden-clean | -16.3 → -15.1 | -0.1 → +0.1 | -5.3 → -2.3 | -3.2 → -1.5 | -1.2 → +3.0 |
+| 02-maiden-acoustic | -15.4 → -15.0 | +0.2 → +0.3 | -10.3 → -8.2 | -3.4 → -2.5 | -1.3 → +3.0 |
+| 03-van-halen-1 | -14.1 → -14.0 | +1.9 → +0.1 | -4.2 → -0.2 | -0.9 → -0.1 | -0.2 → +3.0 |
+| 04-van-halen-1984 | -14.1 → -14.0 | +4.2 → +0.0 | -6.6 → -1.1 | -2.7 → -1.0 | -0.1 → +3.0 |
+| 05-def-leppard-pyromania | -13.4 → -14.0 | +2.7 → -0.5 | -14.0 → -1.6 | -4.0 → -1.3 | -0.1 → +3.0 |
+| 06-def-leppard-hysteria | -13.4 → -14.0 | +4.3 → -0.3 | -8.9 → -1.6 | -3.1 → -1.5 | +0.2 → +3.0 |
+| 07-u2-streets | -15.1 → -15.0 | +2.9 → +0.2 | -13.2 → -0.8 | -4.5 → -0.6 | -0.1 → +3.0 |
+| 08-comfortably-numb | -14.5 → -14.0 | +4.1 → -0.1 | -7.5 → -0.7 | -3.0 → -0.4 | -0.2 → +3.0 |
+| 09-radiohead | -13.8 → -14.0 | +2.7 → +0.1 | -3.0 → -1.8 | -1.2 → -0.7 | +1.8 → +3.0 |
+| 10-nirvana | -14.0 → -13.9 | +0.7 → +0.0 | -12.5 → -2.1 | -2.5 → -0.6 | -0.1 → +3.0 |
+| 11-djent | -14.0 → -14.0 | +0.6 → -0.0 | -12.4 → -7.8 | -3.2 → -2.5 | -0.5 → +3.0 |
+| 12-purple-rain | -15.8 → -15.0 | +4.2 → -0.1 | -7.3 → -0.3 | -2.6 → -0.1 | -0.9 → +3.0 |
+| 13-satan-full-rig | -13.2 → -13.9 | +0.0 → +0.0 | +0.0 → +0.0 | +0.0 → +0.0 | -0.3 → +3.0 |
+| 14-satan-50-modern | -14.0 → -14.0 | +0.0 → +0.0 | +0.0 → +0.0 | +0.0 → +0.0 | -0.3 → +3.0 |
+| 15-satan-50-low-tuned | -14.0 → -14.0 | +0.0 → +0.0 | +0.0 → +0.0 | +0.0 → +0.0 | -1.0 → +3.0 |
+| 16-satan-50-lead | -13.7 → -14.0 | +0.0 → +0.0 | +0.0 → +0.0 | +0.0 → +0.0 | -1.5 → +3.0 |
+| 17-stormblade | -13.8 → -14.0 | +0.2 → +0.0 | -18.1 → -1.1 | -3.9 → -0.2 | -1.1 → +3.0 |
+| 18-is-this-love | -15.7 → -15.1 | +2.9 → -0.2 | -12.9 → -2.5 | -3.1 → -1.2 | +0.1 → +3.0 |
+| 19-rule-the-world | -15.3 → -15.0 | +3.6 → +0.1 | -8.1 → -2.6 | -2.6 → -1.2 | -0.6 → +2.9 |
+| 20-every-breath | -15.3 → -14.9 | +2.9 → -0.0 | -14.6 → -13.0 | -3.4 → -3.2 | -0.1 → +2.9 |
+| 21-hysteria-clean | -15.5 → -15.0 | +4.3 → +0.1 | -7.9 → -1.5 | -2.8 → -0.9 | +1.1 → +3.0 |
+| 22-this-charming-man | -15.5 → -15.1 | +3.9 → +0.1 | -7.1 → -1.2 | -2.5 → -0.6 | -0.5 → +3.0 |
+| 23-whos-crying-now | -14.5 → -14.0 | +0.0 → +0.1 | +0.0 → -0.4 | +0.0 → -0.2 | -1.4 → +3.1 |
+| 24-sweet-child | -14.0 → -14.0 | +0.0 → +0.1 | +0.0 → -0.1 | +0.0 → -0.1 | -0.3 → +3.0 |
+| 25-crazy-train | -14.3 → -14.1 | +0.0 → -0.4 | +0.0 → -1.7 | +0.0 → -1.4 | +1.0 → +3.0 |
+| 26-master-of-puppets | -14.0 → -14.0 | +2.9 → +0.2 | -14.7 → -1.7 | -2.8 → -1.4 | -0.0 → +3.0 |
+| 27-eruption | -14.0 → -14.0 | +2.0 → +0.1 | -4.3 → -0.2 | -0.9 → -0.1 | -0.2 → +3.0 |
+| 28-pride-and-joy | -14.0 → -14.0 | +1.1 → -0.1 | -1.9 → -3.2 | -0.7 → -0.6 | -0.2 → +3.0 |
+| 29-voodoo-child | -14.4 → -14.0 | +0.0 → -0.0 | +0.0 → -0.1 | +0.0 → -0.1 | +0.7 → +3.0 |
+| 30-bohemian-rhapsody | -13.8 → -14.0 | +0.0 → -0.1 | +0.0 → -0.2 | +0.0 → -0.1 | +0.3 → +3.0 |
+| 31-whole-lotta-love | -13.7 → -14.0 | +0.0 → -0.1 | +0.0 → -0.2 | +0.0 → -0.1 | +0.2 → +3.0 |
+| 32-back-in-black | -13.9 → -14.0 | -0.1 → +0.2 | -8.5 → -5.3 | -3.3 → -2.9 | +0.5 → +3.0 |
+| 33-iw-clean | -16.2 → -15.0 | +0.3 → +0.0 | -9.6 → -3.9 | -1.7 → -0.9 | +4.6 → +3.1 |
+| 34-images-and-words | -13.8 → -14.0 | -0.0 → +0.2 | -12.1 → -4.0 | -2.4 → -1.6 | +1.9 → +3.0 |
+| 35-tot-clean | -16.7 → -15.0 | +0.2 → -0.4 | -5.9 → -1.1 | -1.1 → -0.5 | +6.5 → +3.1 |
+| 36-train-of-thought | -13.9 → -14.1 | -0.3 → +0.4 | -19.8 → -1.2 | -3.2 → -1.0 | +2.6 → +3.0 |
+| 37-octavarium | -13.8 → -14.0 | +0.0 → +0.2 | -12.5 → -4.0 | -2.6 → -1.6 | +1.1 → +3.0 |
+
+Six one-amp presets were exactly mono and now have a little stereo from the room or the double (Crazy Train loses 1.4 dB
+in mono, the others up to 0.24). Pride and Joy's deepest third is 1.3 dB deeper, though it loses less overall. Every Breath
+keeps `jc120`, dry left and chorused right, because the record is documented so; it costs 13 dB at 100 Hz in mono.
+
+**Conclusion.** The chain's faults were the doubled delay, two amps in opposite polarity, and switches on the wrong blocks.
+All three are measured and gone offline. Whether the effects are right for each song is for the owner's ears.
+
+**Simulated / not measured.** Nothing ran live. How close Images and Words is to the album is unmeasured: there is no copy of
+the record here, and its shipped EQ is a step past the variant whose spectrum was measured. The cleans and several leads
+touch the −1 dBFS limiter on this DI. Not modeled: the rotary, Radiohead's two separate delays, the dry guitar panned away
+from its chamber, a second amp for a lead. Qtractor, the fallback, plays the dry amps: no delay, double, modulation, reverb
+or lead scene.
+
+**Tests.** `cargo test`: 55 passed. the whole suite with the layout audit: 1088 passed, 9 skipped.

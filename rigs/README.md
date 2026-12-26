@@ -49,8 +49,8 @@ models (`a2` in `models` output). IR blocks use `a-` models.
   "split_after": 2,                  // optional: dual-rig stereo, split after left slot N
   "right": [ /* blocks, slot R1..n */ ],
   "params": { "spreadEnabled": 1.0 }, // optional global-param overrides
-  "chorus": {"rate_hz": 0.6, "depth_ms": 4.0, "mix": 0.5, "note": "..."}, // optional: the DAW chorus
-  "instance": "clean",              // optional, song presets: play on the clean TONE3000, Clean Chorus on at load (D32)
+  "fx": { /* delay, reverb, chorus, double and the lead: see "The effects" below */ },
+  "instance": "clean",              // optional, song presets: play on the clean TONE3000 (D32)
   "record": { /* the record's real rig, structured: see "The record" below */ }
 }
 ```
@@ -86,31 +86,51 @@ copies), structured so GuitarMood can draw it under the pedalboard. It is resear
 
 | Left slot | role | FCB | default |
 |---|---|---|---|
-| 1 | `boost` — lead boost pedal | SW8 (CC 22) | usually off |
-| 2 | `drive` — the song's drive pedal | SW9 (CC 23) | on if always-on in the song |
+| 1 | `boost` — the lead pedal | SW8, with the lead scene (CC 22) when it loads off | off; on when it's always on in the song |
+| 2 | `drive` — the song's drive pedal | SW9 in Variety and Modern (CC 23) | on if always-on in the song |
 | 3 | `amp` — amp capture (full rig or DI) | — | on |
 | 4 | `cab` — cab IR, or `insert` if slot 3 is a full rig | — | on |
-| 5 | `echo` — solo delay | Maiden SW8 / 80s SW9 (CC 24) | off |
-| 6 | `echo2` — second delay (Maiden heavy only), else `ambience` | Maiden SW9 (CC 30) | off |
-| 6+ | `ambience` — reverb/space IRs, extra always-on blocks | — | on |
 
-Right chain (only with `split_after`): R1 `amp`, R2 `cab`, R3 `echo` (same CC as
-slot 5), R4 `echo2` (same CC as slot 6) or `ambience`, then `ambience`. Everything before the split (slots 1..N) feeds both.
-Other globals: SW6 (CC 20) noise gate, SW7 (CC 21) `spreadEnabled`, EXP A
-(CC 27) treble. (In the DAW rig Qtractor takes CC 20/21/27 for the wah and octaver, and the
-80s banks' SW7 sends CC 31 to the DAW chorus, the Legends bank's CC 92 to the DAW vibe.) EXP B (CC 7) is not a TONE3000 param: it is the
-DAW's Volume stage before the limiter, so presets never reset it (experiments D22).
+Right chain (only with `split_after`): R1 `amp`, R2 `cab`. Everything before the split (slots 1..N)
+feeds both. A pair is two *different* rigs, level with each other and in polarity (experiments D121);
+one amp on both sides is one amp, and its width is `fx.double`.
 
-### The DAW chorus (`chorus`)
+**TONE3000 counts blocks, not slots.** Its "Block 2" is the second *real* block: an `insert` isn't
+counted, so an empty slot 1 used to put every footswitch on the wrong block (D121). The builder
+therefore writes an empty slot that something follows as a dry block, switched off.
 
-TONE3000 has no time-varying effects, so the DAW rig (`qtractor_rig.py` `CHORUS`) puts LSP
-Chorus Stereo after the heavy TONE3000: two voices, triangle LFO, the sides 180° apart, 7 ms
-base delay, bypassed by default and toggled by SW7 (CC 31) in the 80s, 80s Clean and 80s Leads banks. A
-preset's optional `chorus` block sets its `rate_hz` (0.01–20), `depth_ms` (0.1–20) and `mix`
-(0–1, the wet share); missing keys take `CHORUS_DEFAULT` (0.6 Hz, 4 ms, 0.5, a slow CE-2-style
-80s chorus). `qtractor_rig.chorus_ccs(pc)` turns them into CC 89/90/91, which Qtractor maps
-linearly onto the ports (`check` validates the ranges). The chorus is not in tone.csv or the
-simulator.
+Other globals: EXP B (CC 7) is not a TONE3000 param: it is the DAW's Volume stage before the limiter, so
+presets never reset it (experiments D22).
+
+### The effects (`fx`, experiments D120, D121)
+
+Everything with a tail, a tempo or a stereo image plays in rigd's effects section, once, after the
+amps: level and mids, the double, the modulation, the delay, the reverb. A preset says what it wants in
+`fx`; docs/board-redesign.md has each song's evidence, and `fx.note` what is documented and what is
+judgment. rig-host/README.md lists every parameter, its range and its CC; `uv run fx.py STEM` prints a
+preset's two scenes.
+
+```jsonc
+"fx": {
+  "double": {"mode": "side", "ms": 19, "cents": 4, "db": -6},      // a second guitar that vanishes in mono
+  "mod": {"on": false, "mode": "ce2", "rate_hz": 0.6},              // ce1, ce2, tri, jc120, flanger
+  "delay": {"on": false, "time": [420, 560], "feedback": 0.35, "db": -9.6}, // ms (left, right) or note values with bpm
+  "reverb": {"ir": {"tone_id": 88464, "model_id": 745823, "seconds": 1.0}, "db": -12.7},
+  "lead": {"level": {"db": 3.2, "mid_db": 1.5, "mid_hz": 900}, "double": {"on": false}, "delay": {"db": -6, "duck_db": 4}},
+  "note": "why these"
+}
+```
+
+- **Levels are dB against the dry guitar**: `delay.db` is the first repeat, `reverb.db` the reverb.
+- **`lead` is SW8's scene**: the rhythm with these laid over it. Naming a block switches it on, so
+  `"delay": {}` brings the song's own delay in with the solo.
+- **A song loads with exactly these effects.** Its Program Change sets both scenes and lands on the
+  rhythm; SW8, SW9 (`delay.on`) and SW7 (`mod.on`) are absolute CCs that the router works out.
+- `check` refuses a TONE3000 `echo`, `echo2` or `ambience` block beside `fx`: the wet would play twice.
+- **Qtractor has no effects section.** The fallback plays every such preset dry.
+
+A preset without `fx` still works the old way (delay and room blocks in TONE3000, `chorus`): the rest of
+this file's "echo", "ambience" and DAW-tail text is about those (rigs/archive).
 
 ### The DAW vibe (`vibe`, Legends bank)
 
@@ -124,22 +144,11 @@ missing keys take `VIBE_DEFAULT` (1.5 Hz, 1.0, 1.0). `qtractor_rig.vibe_ccs(pc)`
 into CC 93/94/95 after the PC. Only presets with a `vibe` block send them, so every preset in a
 bank whose SW7 is VIBE needs one (else the last song's rate stays). Not in tone.csv or the simulator.
 
-### Dream Theater: one preset per album, the lead as a pedal (experiments D41)
+### Dream Theater: one preset per album, the lead as a scene (experiments D41, D121)
 
-The album presets (`34-images-and-words`, `36-train-of-thought`, `37-octavarium`) load as the rhythm and use
-the slots so that the lead is two stomps on any rhythm, without a Program Change:
-
-| slot | block | at load | switch |
-|---|---|---|---|
-| 1 `boost` | the album's lead pedal, with a pre-model mid push in its `eq` (-2 / 0 / +3 / +2 / 0 / -2) | off | SW8 LEAD (CC 26) |
-| 2 `drive` | ToT: the TS9 tight push | on | — |
-| 5 `echo` / R3 | the lift: an `echo` with `wet_db` -90 (only its dry impulse) at mix 1 and `out_db` | off | SW8 LEAD (CC 26) |
-| 6 `echo2` / R4 | the solo delay | off | SW9 DELAY (CC 30) |
-| 7+ `ambience` | the room | on | — |
-
-The lift needs `out_db` +21.9 for +3 dB: TONE3000 plays a single-impulse IR about 18 dB down
-(JUCE's fixed IR normalisation), so the gain is measured, not assumed (rigsim with a sheet that
-sets `boost_on` and `echo_on`). GuitarMood draws the lift as its own small pedal with the SW8 badge.
+The album presets (`34-images-and-words`, `36-train-of-thought`, `37-octavarium`) load as the rhythm. SW8
+turns on slot 1 (the album's lead pedal, with a pre-model mid push in its `eq`: -2 / 0 / +3 / +2 / 0 / -2)
+and `fx.lead`: about 3 dB louder, the double off so the solo is centered, the album's solo delay.
 
 ### Block types
 
@@ -308,7 +317,9 @@ non-numbers and out-of-range cells, and names the line, row and column.
 | `echo_ms` `echo_fb` `echo_mix` `echo_cutoff` | the echo blocks' `delay_ms`, `feedback`, `mix`, `cutoff_hz` (slot 5 + R3) | set |
 | `amb_mix` | `mix` of the ambience IRs | set |
 | `echo2_mix` | `mix` of the second delay (`echo2`, slot 6 + R4: the album and Maiden banks' DELAY pedal) | set |
-| `verb_db` | every always-on reverb against the dry sound, in dB ("Reverb level" below) | add, and the preset cell adds too |
+| `verb_db` | every always-on reverb against the dry sound, in dB ("Reverb level" below); with `fx`, `reverb.db` | add, and the preset cell adds too |
+| `delay_ms` `delay_fb` `delay_db` `reverb_db` `double_db` `mod_mix` | the preset's `fx`: `delay.time` (the left side; the right keeps its ratio), `delay.feedback`, `delay.db`, `reverb.db`, `double.db`, `mod.mix` | set |
+| `lead_db` `lead_delay_db` | the lead scene's `level.db` and `delay.db` | set |
 | `gate_db` `gate_hold` `gate_release` `gate_range` | `gateThreshold` (beats `GLOBAL_PARAMS`), `gateHold`, `gateRelease`, `gateRange` | set |
 | `bass` `mid` `treble` | the TONE3000 tone stack, 0–10, 5 = flat | set |
 | `pitch_st` | opt-in retune in semitones (`pitchEnabled` + `pitchSemitones`); empty or 0 = off; adds 11–31 ms while on | set |
@@ -390,11 +401,12 @@ agent (Vibe, the CLI) turn the same knob the same way:
 
 | knob | column | GuitarMood plays a turn |
 |---|---|---|
-| `delay.mix` `delay2.mix` `room.mix` | `echo_mix` `echo2_mix` `amb_mix` (solved through `verb_db`) | the preset reloads with the block patched (D90) |
-| `delay.time` `delay.feedback` | `echo_ms` `echo_fb` | at the next build |
+| `delay.db` `delay.time` `delay.feedback` `reverb.db` `double.db` `mod.mix` | `delay_db` `delay_ms` `delay_fb` `reverb_db` `double_db` `mod_mix` | its CC, no reload, kept in rigd's copy of the preset (D121) |
+| `lead.db` `lead.delay` | `lead_db` `lead_delay_db` | the same, in the lead scene |
+| `delay.mix` `delay2.mix` `room.mix` (presets without `fx`) | `echo_mix` `echo2_mix` `amb_mix` (solved through `verb_db`) | the preset reloads with the block patched (D90) |
 | `hicut.freq` | `hicut_hz` | its CC, no reload (D91) |
 
-`uv run knobs.py STEM` lists a preset's knobs and values, `uv run knobs.py STEM delay.mix=0.12
+`uv run knobs.py STEM` lists a preset's knobs and values, `uv run knobs.py STEM delay.db=-12
 hicut.freq=6500` turns them (tone.csv only, the preset's own row), `--list` shows the table.
 
 A knob's **default** is the preset as shipped: what it reads with its own tone.csv cell as
@@ -419,9 +431,9 @@ changes the sound and adds distortion, and no preset uses it (experiments D31).
 ### Useful `params`
 
 `spreadEnabled`, `spreadWobble` (0–1), `spreadWobbleEnabled` — stereo
-widening / chorus-like movement. For dual rigs: `chainPanLeft` 0 /
-`chainPanRight` 1, `alignEnabled`, `alignWobbleEnabled`, `alignWobble`
-(inter-rig chorus). `toneBass`/`toneMid`/`toneTreble` (0–10, 5 = flat).
+widening / chorus-like movement; no preset uses it since D121 (nor `align*`: it delays one side of
+one performance, which combs in mono). For dual rigs: `chainPanLeft` 0 / `chainPanRight` 1,
+`chainInvertRight` 1 where the two captures are out of polarity (measured, `experiments/d121/polarity.py`). `toneBass`/`toneMid`/`toneTreble` (0–10, 5 = flat).
 Gate (TONE3000 ≥ 0.0.11): `gateRelease` (5–500 ms, default here 100), `gateHold` (0–200 ms,
 here 50), `gateRange` (20–80 dB, here 80): the builder's defaults reproduce v0.0.9's fixed gate;
 a tight high-gain preset can set e.g. release 15 / hold 10. Pitch (≥ 0.0.11, off by default):
@@ -437,19 +449,17 @@ in TONE3000; the builder re-encodes them
 automatically (mono, first channel), so any catalog IR is usable.
 
 TONE3000 has no modulation, wah or delay blocks (chorus/flanger/phaser/wah): use Spread/Align
-for chorus-like movement and note the gap in `notes`; for a real chorus, give the preset a
-`chorus` block (the DAW chorus above). Since v0.0.11 it can pitch-shift the whole
+never for width (it combs the mono sum): chorus, flanger, double and delay are rigd's (`fx` above). Since v0.0.11 it can pitch-shift the whole
 input (see Useful `params`), but with no dry blend and no scale awareness.
 
 ## The Maiden bank (FCB bank 1): album model since D41
 
 The Maiden bank has three presets: heavy on the Brave New World / Dance of Death chain,
-clean on Strat-voiced Fender Twins with the DAW's Clean Chorus for the Revelations and Infinite
+clean on Strat-voiced Fender Twins with a chorus for the Revelations and Infinite
 Dreams intros, and acoustic as steel-string body IRs for 2 A.M., with no capture that distorts
 (experiments D31). Since D41 it plays like Dream Theater: SW1 loads the heavy preset (rhythm) and
 its generated harmony partner on ch 3, SW2/SW3 the clean and the acoustic on the clean instance,
-SW8 LEAD toggles slot 1 (Gers' GE-7 mid boost) + slot 5 / R3 (the lift), SW9 DELAY slot 6 / R4 (The
-Evil That Men Do, 375 ms). The Madness delay and the CRUNCH scene are retired (the guitar's volume
+SW8 LEAD is Gers' GE-7 mid boost (slot 1) with the lead scene, SW9 DELAY The Evil That Men Do's 375 ms. The Madness delay and the CRUNCH scene are retired (the guitar's volume
 knob is the crunch). The presets keep their `scene` kinds, which pick the TONE3000 instance
 (`heavy` ch 1, `clean`/`acoustic` ch 2) and generate the harmony partner:
 
@@ -462,10 +472,6 @@ knob is the crunch). The presets keep their `scene` kinds, which pick the TONE30
 The scene machinery (`tone3000.SCENES`, CC 80 drive / CC 81 rig, five scene switches) is still in
 the code: put a bank number in `rig.py` `SCENE_BANK_NUMBERS` to play a bank's scene presets as
 scenes again.
-
-The clean instance has its own DAW chorus (`Clean Chorus`, CC 96 on/off, CC 97-99 rate/depth/mix).
-A `clean` or `acoustic` preset's `chorus` block switches it on with those settings when its PC
-loads, and a preset without one switches it off, so no footswitch is involved.
 
 Add `"scene"` and `"bank"` to these presets. Because SW10 only reaches the heavy
 instance, `clean` and `acoustic` presets keep their delay and reverb switched *on*.

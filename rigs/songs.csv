@@ -1,13 +1,13 @@
 song,artist,preset,record_st,tip,tuning
-Pull Me Under,Dream Theater,Images and Words,0,SW1 for the riffs; SW8 LEAD (the TS9 push) and SW9 DELAY (420 ms) for the solo,
-Take the Time,Dream Theater,Images and Words,0,SW1 for the riffs; SW8 LEAD and SW9 DELAY (420 ms) for the solo,
-Under a Glass Moon,Dream Theater,Images and Words,0,SW1 for the riffs; SW8 LEAD and SW9 DELAY (420 ms) for the solo,
+Pull Me Under,Dream Theater,Images and Words,0,SW1 for the riffs; SW8 LEAD for the solo (the TS9 push and its stereo delay come with it),
+Take the Time,Dream Theater,Images and Words,0,SW1 for the riffs; SW8 LEAD for the solo (its stereo delay comes with it),
+Under a Glass Moon,Dream Theater,Images and Words,0,SW1 for the riffs; SW8 LEAD for the solo (its stereo delay comes with it),
 Another Day,Dream Theater,I&W Clean,0,the chorused clean intro; neck pickup,
 Surrounded,Dream Theater,I&W Clean,0,the chorused clean intro; neck pickup,
-This Dying Soul,Dream Theater,Train of Thought,0,seven-string standard; SW8 LEAD (a hot TS808) and SW9 DELAY (462 ms) for the solo,B standard (7)
-Honor Thy Father,Dream Theater,Train of Thought,0,C standard: one fret up on the low B; SW8 LEAD + SW9 DELAY for the solo,C standard
-As I Am,Dream Theater,Train of Thought,0,C standard: one fret up on the low B; SW8 LEAD + SW9 DELAY (462 ms) for the solo,C standard
-In the Name of God,Dream Theater,Train of Thought,0,C standard: one fret up on the low B; SW8 LEAD + SW9 DELAY for the solo,C standard
+This Dying Soul,Dream Theater,Train of Thought,0,seven-string standard; SW8 LEAD for the solo (a hot TS808 and a low 462 ms delay),B standard (7)
+Honor Thy Father,Dream Theater,Train of Thought,0,C standard: one fret up on the low B; SW8 LEAD for the solo,C standard
+As I Am,Dream Theater,Train of Thought,0,C standard: one fret up on the low B; SW8 LEAD for the solo,C standard
+In the Name of God,Dream Theater,Train of Thought,0,C standard: one fret up on the low B; SW8 LEAD for the solo,C standard
 Endless Sacrifice,Dream Theater,ToT Clean,0,the clean intro; SW3 TRAIN OF THOUGHT when it gets heavy,D standard
 The Evil That Men Do,Iron Maiden,Maiden Heavy,0,SW9 DELAY for the melodic lines; SW8 LEAD for the solo; SW7 HARMONY for the harmonised bridge,
 Can I Play with Madness,Iron Maiden,Maiden Heavy,0,SW8 LEAD + SW9 DELAY for the lead lines and the solo,
@@ -20,23 +20,23 @@ The Trooper,Iron Maiden,Maiden Heavy,0,SW7 HARMONY for the twin lines; SW8 LEAD 
 Fear of the Dark,Iron Maiden,Maiden Heavy,0,guitar volume rolled back + SW9 DELAY for the quiet intro; volume up for the gallop; SW8 LEAD,
 2 A.M.,Iron Maiden,Maiden Acoustic,0,the quiet parts; neck pickup; picked lightly,
 Journeyman,Iron Maiden,Maiden Acoustic,0,neck pickup; picked lightly,
-Ain't Talkin' 'bout Love,Van Halen,Van Halen I,-1,SW8 BOOST for the solos,Eb standard
-Runnin' with the Devil,Van Halen,Van Halen I,-1,SW8 BOOST for the solos,Eb standard
-Panama,Van Halen,Van Halen 1984,0,SW9 DELAY (319 ms) for the solo,
-Hot for Teacher,Van Halen,Van Halen 1984,0,SW9 DELAY (319 ms) for the solo,
-Photograph,Def Leppard,Def Leppard Pyromania,0,SW9 DELAY (363 ms) for the solo,
-Rock of Ages,Def Leppard,Def Leppard Pyromania,0,SW8 BOOST for the solo,
-Pour Some Sugar on Me,Def Leppard,Def Leppard Hysteria,0,SW9 DELAY (529 ms) for the solo,
-Armageddon It,Def Leppard,Def Leppard Hysteria,0,SW9 DELAY (529 ms) for the solo,
+Ain't Talkin' 'bout Love,Van Halen,Van Halen I,-1,SW8 LEAD for the solos,Eb standard
+Runnin' with the Devil,Van Halen,Van Halen I,-1,SW8 LEAD for the solos,Eb standard
+Panama,Van Halen,Van Halen 1984,0,SW8 LEAD for the solo (its 319 ms delay comes with it),
+Hot for Teacher,Van Halen,Van Halen 1984,0,SW8 LEAD for the solo (its 319 ms delay comes with it),
+Photograph,Def Leppard,Def Leppard Pyromania,0,SW8 LEAD for the solo (its 363 ms delay comes with it),
+Rock of Ages,Def Leppard,Def Leppard Pyromania,0,SW8 LEAD for the solo,
+Pour Some Sugar on Me,Def Leppard,Def Leppard Hysteria,0,SW8 LEAD for the solo (its delay comes with it),
+Armageddon It,Def Leppard,Def Leppard Hysteria,0,SW8 LEAD for the solo (its delay comes with it),
 Where the Streets Have No Name,U2,U2 Streets,0,the dotted-eighth delays are already on: play eighths,
-Who's Crying Now,Journey,Who's Crying Now,0,the outro solo: the TS9 (SW8) and the 500 ms delay (SW9) are on; bridge pickup; long vibrato,
-Sweet Child O' Mine,Guns N' Roses,Sweet Child O' Mine,-1,SW8 BOOST for the solos; SW6 WAH + EXP A for the outro solo,Eb standard
-Welcome to the Jungle,Guns N' Roses,Sweet Child O' Mine,-1,SW9 DELAY (318 ms) for the intro; SW8 BOOST for the solos,Eb standard
-Crazy Train,Ozzy Osbourne,Crazy Train,0,the Distortion+ is always on; SW9 DELAY (380 ms) for the solo,
-Master of Puppets,Metallica,Master of Puppets,0,tight gate; SW8 BOOST + SW9 DELAY (400 ms) for Kirk's solo,
-Eruption,Van Halen,Eruption,-1,the 300 ms tape echo is on: SW9 off for the body; back on for the ending,Eb standard
-Pride and Joy,Stevie Ray Vaughan,Pride and Joy,-1,the TS9 (SW8) is on; neck or middle pickup; SW7 VIBE for Cold Shot's Vibratone,Eb standard
+Who's Crying Now,Journey,Who's Crying Now,0,the outro solo: SW8 LEAD; the TS9 and the 500 ms delay (SW9) are always on; bridge pickup; long vibrato,
+Sweet Child O' Mine,Guns N' Roses,Sweet Child O' Mine,-1,SW8 LEAD for the solos; SW6 WAH + EXP A for the outro solo,Eb standard
+Welcome to the Jungle,Guns N' Roses,Sweet Child O' Mine,-1,SW9 DELAY (318 ms) for the intro; SW8 LEAD for the solos,Eb standard
+Crazy Train,Ozzy Osbourne,Crazy Train,0,the Distortion+ is always on; SW8 LEAD for the solo (a 120 ms slap comes with it),
+Master of Puppets,Metallica,Master of Puppets,0,tight gate; SW8 LEAD for Kirk's solo (its 400 ms delay comes with it),
+Eruption,Van Halen,Eruption,-1,dry with the room; SW9 DELAY (the 300 ms tape echo) for the ending; SW7 PHASE 90,Eb standard
+Pride and Joy,Stevie Ray Vaughan,Pride and Joy,-1,the TS9 is always on; SW8 LEAD for the solo; neck or middle pickup; SW7 VIBE for Cold Shot's Vibratone,Eb standard
 Voodoo Child (Slight Return),Jimi Hendrix,Voodoo Child,-1,SW6 WAH + EXP A for the intro; SW7 VIBE for the 1969-70 live versions,Eb standard
-Bohemian Rhapsody,Queen,Bohemian Rhapsody,0,the guitar solo: the treble booster (SW8) is on; SW8 off for a darker AC30,
+Bohemian Rhapsody,Queen,Bohemian Rhapsody,0,the guitar solo: the treble booster is always on; SW8 LEAD lifts it,
 Whole Lotta Love,Led Zeppelin,Whole Lotta Love,0,for the solo: SW6 WAH and park EXP A forward,
-Back in Black,AC/DC,Back in Black,0,SW8 BOOST (the Schaffer-Vega) for the solos,
+Back in Black,AC/DC,Back in Black,0,SW8 LEAD (the Schaffer-Vega) for the solos,

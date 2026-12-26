@@ -8,8 +8,10 @@ each TONE3000 on its own core), and GuitarMood (`guitarmood/`) shows and drives 
 The owner plays and agents change the rig, through files and generators, so the rig rebuilds
 the same way every time and nobody clicks.
 - Sounds live in `rigs/*.json`: edit, then `uv run tone3000.py check`, `build`, `docs` (RIGS.md is generated).
-- GuitarMood's pedalboard knobs are `knobs.py` (`uv run knobs.py STEM delay.mix=0.12 hicut.freq=6000`):
+- GuitarMood's pedalboard knobs are `knobs.py` (`uv run knobs.py STEM delay.db=-12 hicut.freq=6000`):
   turn the same knob the owner would, so every change is one they can see and turn back.
+- Effects (delay, reverb, chorus, double, the SW8 lead scene) are each preset's `fx` object, played by
+  rigd (`fx.py`, rigs/README.md "The effects"). Qtractor plays them dry.
 - Every number we tune (levels, EQ, drive, switches, echo, gate, tone stack) lives in
   `rigs/tone.csv` and wins over the JSON. Tune by words with `tone3000.py tune @tag <word>`
   (rigs/vocab.csv); rigs/README.md has the rules.
@@ -57,6 +59,9 @@ TONE3000 maps CCs to block positions, so slot order is fixed (rigs/README.md). A
 Change re-applies the preset's params after any CCs in the same burst (experiments D8): a
 switch that sends a PC sends only CC values equal to the preset's own, and a switch that
 changes a param sends CCs alone. `rig.py syx` and `send` assert this through `verify()`.
+SW7-SW9's effects are absolute CCs on channel 12 that the router works out (`fx.Pedal`), and a song
+change switches every DAW toggle off (`qtractor_rig.EFFECT_STATE`), so a song loads with exactly its own
+effects (experiments D121).
 So a control that must survive a preset change, like EXP B's volume, lives in the DAW, not in
 TONE3000's MIDI map (experiments D22).
 
