@@ -244,6 +244,16 @@ test "the pitch shift: the rig first, then the files, and the page says how it w
     assert asks(r.hear(.Text { key: "state", text: "{\"pitch\": -1}", error: "" }, h)) == "run tuning: rigwork /h /r tuning 4"
     let _ = r.hear(line("tuning", "{\"st\": 4, \"presets\": 3}"), h)
     assert r.page is .Some(c) && c.error == "The rig didn't take it (it's at -1): it comes with the next start"
+    // no shift is an answer like any other: the page doesn't say the rig was silent
+    let _ = r.set(0, h)
+    let _ = r.hear(.Text { key: "clients", text: "Client 129 : \"Stand-in\" [User Legacy]\n", error: "" }, h)
+    assert asks(r.hear(.Text { key: "state", text: "{\"pitch\": 0}", error: "" }, h)) == "run tuning: rigwork /h /r tuning 0"
+    let _ = r.hear(line("tuning", "{\"st\": 0, \"presets\": 3}"), h)
+    assert r.st == 0 && r.page is .Some(z) && z.error == ""
+    let _ = r.set(4, h)
+    let _ = r.hear(.Text { key: "clients", text: "Client 129 : \"Stand-in\" [User Legacy]\n", error: "" }, h)
+    let _ = r.hear(.Text { key: "state", text: "{\"pitch\": 4}", error: "" }, h)
+    let _ = r.hear(line("tuning", "{\"st\": 4, \"presets\": 3}"), h)
     // files that can't be written, no rig, another program's name: nothing has changed
     let _ = r.set(0, h)
     let _ = r.hear(.Text { key: "clients", text: "Client 129 : \"Somebody else\" [User Legacy]\n", error: "" }, h)

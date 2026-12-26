@@ -301,6 +301,7 @@ priv fn owner(room: Room) -> Room { if room == .Plan || room == .Day || room == 
 /// Practice's part of what the shell knows: does it play, and is the end of the day up?
 priv fn Screen.learned(mut s: Screen) -> Vec<Work> {
     let out: Vec<Work> = s.act(.Practice, s.rooms.learn.engine_is(s.engine, s.detail, s.here))
+    for w in s.act(.Pitch, s.rooms.pitch.engine_is(s.engine, s.here)) { out.push(w.clone()) }
     let filming = if s.rooms.filming.page is .Some(p) { p.sign().recording } else { false }
     for w in s.act(.Progress, s.rooms.progress.beside(s.rooms.learn.on || s.rooms.gig.has_pedal() || filming, s.here)) { out.push(w.clone()) }
     let f = s.nav.facts.clone()
@@ -457,6 +458,7 @@ fn Screen.kept(mut s: Screen, id: str, make: (str) -> Heard) -> Vec<Work> {
 
 /// The live screen on the window now, if any.
 priv fn Screen.room_now(s: Screen) -> Option<Room> {
+    if s.nav.shows(.Pitch) && s.nav.facts.recap != "arming" { return .Some(.Pitch) }
     if s.nav.facts.recap != "idle" { return .Some(.Day) }
     if s.nav.doctor || s.nav.shows(.History) { return .None }
     for x in [(shell.nav.Sheet.Guitars, Room.Guitars), (.Search, .Find), (.Pitch, .Pitch), (.Setlist, .Setlist), (.Phone, .Phone)] { if s.nav.shows(x.0) { return .Some(x.1) } }
@@ -707,7 +709,14 @@ priv fn turn(mut s: Screen, move m: Msg) -> Vec<Work> {
             let by_bar = msg is .PickMode { .. }
             let shown = s.nav.shows(.History)
             let setup = s.nav.page() == "setup"
+            let tuning = s.nav.shows(.Pitch)
             for d in shell.nav.on(mut s.nav, msg) { for w in s.did(d) { out.push(w.clone()) } }
+            // one press opens it, whatever was up: nothing stays over it, and a countdown to the end of the day stops as for any press
+            if !tuning && s.nav.shows(.Pitch) {
+                s.nav.doctor = false
+                for i in 0..7u64 { s.nav.sheets[i] = i == 2 }
+                if s.nav.facts.recap == "arming" { for w in s.did(.RecapCancel) { out.push(w.clone()) } }
+            }
             if s.nav.mode != mode && !by_bar { s.picked += 1 }
             if !shown && s.nav.shows(.History) { out.push(s.ask_history(.Look)) }
             if !setup && s.nav.page() == "setup" { out.push(.Setup { id: s.id(), skip: .None, dismiss: .None }) }
@@ -761,6 +770,11 @@ priv fn in_hand(s: Screen) -> screens.rig.InHand {
     if g.voices.len() > 1 { for x in g.voices { if g.voice == .Some(x.id) { voice = x.name.clone() } } }
     screens.rig.InHand { name: g.name.clone(), voice, matched: g.id == "jp70" || g.match_.is_some(), listening: s.nav.facts.listening }
 }
+/// The bar's Pitch button says where the rig is, everywhere: the owner plays in standard tuning and shifts the rig instead.
+pub fn Screen.pitch_label(s: Screen) -> str {
+    let st = s.nav.facts.pitch
+    if st == 0 { "Pitch" } else { "Pitch ${if st > 0 { "+" } else { "" }}$st" }
+}
 priv fn light(s: Screen) -> screens.rig.Light {
     let l = screens.rig.Light { open: s.nav.doctor }
     // no rig was asked for, so nothing is wrong with it
@@ -771,6 +785,11 @@ priv fn light(s: Screen) -> screens.rig.Light {
     l
 }
 
+priv fn pitch_button(s: Screen, words: str, t: drawing.Theme, mut v: ui.View<Msg>) {
+    let shifted = s.nav.facts.pitch != 0
+    kit.button(mut v, t, "pitch${s.picked}", words, kit.Btn { small: true, on: shifted || s.nav.shows(.Pitch), tone: if shifted { .Info } else { .Calm } }, .Nav { msg: .Open { name: "pitch" } })
+}
+
 priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
     let small = kit.narrow(t)
     let edge = v.style(ui.Style { bg: .Some(kit.color(t.c.lighter)) })
@@ -779,23 +798,29 @@ priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
             let name = match m { "play" => "Play", "learn" => "Learn", "film" => "Film", "tone" => "Tone", _ => "Gig" }
             kit.button(mut v, t, "$m${s.picked}", name, kit.Btn { small: true, on: s.nav.mode == m }, .Mode { mode: m.clone() })
         }
-        // what the mode buttons leave: the doctor's light first, then the guitar, then the rest
+        // what the mode buttons leave: the pitch always, then the doctor's light, the guitar and the rest
         let gap = t.ui.gap_xs
         let free = s.w - 2.0 * t.ui.gap_s
         for m in ["Play", "Learn", "Film", "Tone", "Gig"] { free -= kit.button_width(t, m, true) + gap }
+        let tune = s.pitch_label()
+        free -= kit.button_width(t, tune, true) + gap
         let l = light(s)
         let g = in_hand(s)
         if !small { for m in ["History", "Setup"] { free -= kit.button_width(t, m, true) + gap } }
         let engine_w = t.ui.label + 4.0 * gap + kit.ink_width(engine_words(s), t.ui.label) + 4.0
         let engine = !small && s.engine != "" && free - engine_w >= l.width(t, 0.0) + 2.0 * gap
         if engine { free -= engine_w }
+        // the light's shape, the guitar, and then the light's words: an alarm doesn't move what's beside it
+        let guitar_w = g.width(t, free - l.width(t, 0.0) - 2.0 * gap)
+        free -= guitar_w + gap
         let light_w = l.width(t, free - gap)
-        free -= light_w + 2.0 * gap
-        let guitar_w = g.width(t, free - gap)
+        free -= light_w + gap
         if small {
             v.spacer("gap", .Fill, kit.pt(1.0))
-            g.draw<Msg>(t, guitar_w, mut v, .Nav { msg: .Key { key: "G" } })
+            // the light's words come and go: what's right of it stays where it is
             if free >= -gap { l.draw<Msg>(t, light_w, mut v, .Nav { msg: .Key { key: "D" } }) }
+            pitch_button(s, tune, t, mut v)
+            g.draw<Msg>(t, guitar_w, mut v, .Nav { msg: .Key { key: "G" } })
             return
         }
         if engine {
@@ -804,8 +829,9 @@ priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
             kit.word(mut v, t, "engine", engine_words(s), .Label, t.c.foreground)
         }
         v.spacer("gap2", .Fill, kit.pt(1.0))
-        g.draw<Msg>(t, guitar_w, mut v, .Nav { msg: .Key { key: "G" } })
         l.draw<Msg>(t, light_w, mut v, .Nav { msg: .Key { key: "D" } })
+        pitch_button(s, tune, t, mut v)
+        g.draw<Msg>(t, guitar_w, mut v, .Nav { msg: .Key { key: "G" } })
         kit.button(mut v, t, "history", "History", kit.Btn { small: true, on: s.nav.shows(.History) }, .Nav { msg: .Key { key: "H" } })
         kit.button(mut v, t, "setup", "Setup", kit.Btn { small: true, on: s.nav.page() == "setup" }, .Nav { msg: .Key { key: "?" } })
     }
@@ -905,7 +931,7 @@ pub fn draw(s: Screen, mut v: ui.View<Msg>) {
         } else if words != "" {
             kit.place(mut v, "toast", kit.at(0.0, s.bar(), s.w, s.room_h()), false) { mut v => kit.toast(mut v, t, "toast", words, .Warn) }
         }
-        for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") }, .Nav { msg: .Key { key: k.1.clone() } }) }
+        for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") || k.1 == "?" }, .Nav { msg: .Key { key: k.1.clone() } }) }
     }
 }
 
