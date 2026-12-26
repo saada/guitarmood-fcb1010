@@ -98,6 +98,96 @@ priv fn lv2_script(json: str) -> str needs { std.Unsafe, C, Call, Lilv, Run, AtL
     o
 }
 
+/// D134, as rig-host/src/lv2.rs tests it: from its first switch-on the Octaver plays what a zeroed one plays, that was
+/// switched on once before, on silence, whatever byte the memory was full of: within
+/// -100 dBFS in the first block, and -60 after it, where gx_detune's FFT is one that FFTW chose by a stopwatch. `plain`: without the run-in, to see it fail.
+priv fn octaver_script(plain: bool) -> str needs { std.Unsafe, C, Call, Lilv, Run, AtLv2 } fails { NoPlugin, host.Bad } {
+    let o = ""
+    for block in [64u64, 128, 512, 1024] {
+        let w = World.new(block)
+        let old = filled(w, 0, true, false)?
+        let _ = press(mut old, 0.0, true)
+        let want: Vec<Vec<f32>> = []
+        for _ in 0..3u64 { want.push(press(mut old, 0.2, true)) }
+        old.close()
+        let first = std.num.max(block, 512)
+        for byte in [0u32, 0x3F, 0x43, 0x44, 0x45, 0x7E, 0x7F, 0xC4, 0xFE] {
+            let far: f32 = 0.0
+            let later: f32 = 0.0
+            let burst: f32 = 0.0
+            let muted: u64 = 0
+            for on in [false, true] {
+                let new = filled(w, byte, plain, on)?
+                for time in 0..3u64 {
+                    let got = press(mut new, 0.2, time > 0 || !on)
+                    far = furthest(far, got[0..first], want[time][0..first])
+                    later = furthest(later, got[first..got.len()], want[time][first..got.len()])
+                }
+                muted += new.errors
+                new.close()
+                let quiet = filled(w, byte, plain, on)?
+                let still: Vec<f32> = Vec.filled(RUN_IN, 0.0)
+                burst = furthest(burst, press(mut quiet, 0.0, true), still)
+                quiet.close()
+            }
+            o.push("${if far < 0.00001 && later < 0.001 && burst < 0.00001 { "ok" } else { "BAD" }}: blocks of $block, memory of $byte: the first block $far from the zeroed one, the rest $later, $burst out of silence, $muted muted\n")
+        }
+        w.close()
+    }
+    let _ = C.mallopt(-6, 0)
+    let l: Vec<f32> = Vec.filled(4, 0.5)
+    for bad in [std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 16.0, -15.99] {
+        let a = l.clone()
+        let b = l.clone()
+        b[3] = bad
+        let wild = mute_if_wild(mut a, mut b)
+        o.push("$bad: muted $wild, left ${a[0]} ${b[0]} ${b[3]}\n")
+    }
+    o
+}
+
+/// The Octaver in memory full of `byte` (0xFF can't be asked for). `plain`: without its run-in.
+priv fn filled(w: World, byte: u32, plain: bool, on: bool) -> Slot needs { std.Unsafe, C, Call, Lilv, Run, AtLv2 } fails { NoPlugin, host.Bad } {
+    let cfg = host.SlotCfg.parse("{\"uri\":\"$OCTAVER\",\"label\":\"Octaver\",\"activated\":$on,\"params\":{\"2\":-12,\"6\":45,\"7\":80},\"bindings\":[{\"port\":\"activate\",\"kind\":\"cc\",\"channel\":0,\"cc\":21,\"latch\":true}]}")?
+    let _ = C.mallopt(-6, (byte ^ 0xFF).to_i32())
+    if plain { w.load(cfg, 48000.0)? } else { w.slot(cfg, 48000.0)? }
+}
+
+/// The left side of RUN_IN samples of three strings, or of silence, switched on again first.
+priv fn press(mut s: Slot, level: f32, again: bool) -> Vec<f32> needs { std.Unsafe, C, Run, AtLv2 } {
+    if again {
+        s.midi([0xB0, 21, 0])
+        s.midi([0xC0, 3])
+        s.midi([0xB0, 21, 127])
+    }
+    let work: Vec<Work> = []
+    s.work(mut work)
+    let out: Vec<f32> = []
+    while out.len() < RUN_IN {
+        let l: Vec<f32> = []
+        for k in 0..s.most {
+            let t = (out.len() + k).to_f32() * 6.2831855 / 48000.0
+            l.push(level * (std.f32.sin(97.3 * t + 97.3) + std.f32.sin(196.1 * t + 196.1) + std.f32.sin(331.7 * t + 331.7)))
+        }
+        let r = l.clone()
+        s.process(mut l, mut r)
+        for x in work { x.run() }
+        for x in l { out.push(x) }
+    }
+    out
+}
+
+priv fn furthest(so_far: f32, a: [f32], b: [f32]) -> f32 {
+    let most = so_far
+    for i in 0..a.len() {
+        let d = a[i] - b[i]
+        let size = if d < 0.0 { -d } else { d }
+        if !(size < std.f32.INFINITY) { return std.f32.INFINITY } // NaN too
+        if size > most { most = size }
+    }
+    most
+}
+
 /// A new plugin's own state, for `render`.
 priv fn save(path: str, to: str) -> str needs { std.Unsafe, C, At, Call, std.sys.Fs } fails { NoPlugin, std.sys.IoError } {
     let p = Plugin.load(path, "Test", false)?
@@ -174,6 +264,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { std
                 else if args[0] == "save" { save(args[1], args[2])? }
                 else if args[0] == "render" { render(args[1], args[2], args[3], (std.num.parse_u64(args[4]) ?? 0).to_i32())? }
                 else if args[0] == "section" { whole(args)? }
+                else if args[0] == "octaver" { octaver_script(args[1] == "plain")? }
                 else if args[0] == "denormals" { "${dying(false)}${dying(true)}${dying(false)}${dying(true)}" }
                 else { clap_script(args[1])? })?
             0
