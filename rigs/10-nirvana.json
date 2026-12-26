@@ -9,7 +9,7 @@
     "https://www.guitarworld.com/features/the-definitive-kurt-cobain-gear-guide",
     "https://en.wikipedia.org/wiki/Nevermind"
   ],
-  "notes": "Dual-rig stereo for Vig's double-tracked rhythms: DS-1 (always on) feeds both; left = Mesa Studio Preamp (preamp-only capture, the Crown SS power amp assumed clean) + Nevermind-matched T75 4x12 IR, right = '71 Bassman DI at a pedal-platform setting + a second Nevermind IR, hard-panned. Exact Bassman year and Kurt's preamp settings are unknown (guesses). Small Clone can't be modelled: SW7 (spread) is preset with wobble as a stand-in for the watery verse/Come As You Are chorus. No reverb: Vig kept the guitars dry and in your face. Echo is only a solo helper (not on the record). SW8 = RAT stacked for extra saturation. The DS-1 (SW9) is Kurt's quiet-verse/loud-chorus switch: toggling it off drops ~5 dB by design.",
+  "notes": "Dual-rig stereo for Vig's double-tracked rhythms: DS-1 (always on) feeds both; left = Mesa Studio Preamp (preamp-only capture, the Crown SS power amp assumed clean) + Nevermind-matched T75 4x12 IR, right = '71 Bassman DI at a pedal-platform setting + a second Nevermind IR, hard-panned. Exact Bassman year and Kurt's preamp settings are unknown (guesses). Small Clone can't be modelled: SW7 (spread) is preset with wobble as a stand-in for the watery verse/Come As You Are chorus. No reverb: Vig kept the guitars dry and in your face. Echo is only a solo helper (not on the record). SW8 = RAT stacked for extra saturation. The DS-1 (SW9) is Kurt's quiet-verse/loud-chorus switch: toggling it off drops ~5 dB by design. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "humbucker",
   "left": [
     {
@@ -45,16 +45,6 @@
       "model_id": 395205,
       "enabled": true,
       "label": "Nevermind 4x12 IR (Celestion T75 blend), DIST 1"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 320,
-      "feedback": 0.3,
-      "cutoff_hz": 3000.0,
-      "mix": 0.2,
-      "enabled": false,
-      "label": "Solo echo (not on record)"
     }
   ],
   "split_after": 2,
@@ -75,28 +65,8 @@
       "model_id": 395207,
       "enabled": true,
       "label": "Nevermind 4x12 IR (T75/V30/Greenback blend), DIST 4"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 320,
-      "feedback": 0.3,
-      "cutoff_hz": 3000.0,
-      "mix": 0.2,
-      "enabled": false,
-      "label": "Solo echo (not on record)"
     }
   ],
-  "params": {
-    "chainPanLeft": 0.0,
-    "chainPanRight": 1.0,
-    "chainPanLinked": 1.0,
-    "alignEnabled": 1.0,
-    "alignWobbleEnabled": 0.0,
-    "spreadEnabled": 0.0,
-    "spreadWobbleEnabled": 1.0,
-    "spreadWobble": 0.45
-  },
   "levels": {
     "target_lufs": -14.0,
     "measured_lufs": -15.0,
@@ -111,6 +81,40 @@
       -14.4
     ],
     "pedals": "pedal levels set from a live toggle sweep: drive on/off step ~1.5 dB, boosts raised where they measured negative"
+  },
+  "params": {
+    "chainPanLeft": 0.0,
+    "chainPanRight": 1.0,
+    "chainPanLinked": 1.0,
+    "chainInvertRight": 1.0,
+    "alignEnabled": 1.0,
+    "alignOffset": 0.505
+  },
+  "fx": {
+    "mod": {
+      "on": false,
+      "mode": "ce2",
+      "rate_hz": 0.9,
+      "depth": 0.9,
+      "width": 0.5
+    },
+    "delay": {
+      "on": false,
+      "time": 320,
+      "feedback": 0.3,
+      "db": -9.6,
+      "low_cut_hz": 150,
+      "high_cut_hz": 4000
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      },
+      "delay": {}
+    },
+    "note": "The two captures lined up to 0.24 ms (D121). The Small Clone (documented) is on SW7, deep, in place of the octaver; dry otherwise."
   },
   "record": {
     "guitar": "Fender Mustang / Jaguar",

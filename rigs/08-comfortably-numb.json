@@ -11,7 +11,7 @@
     "https://reverb.com/news/how-to-nail-gilmours-comfortably-numb-solo",
     "https://liveplayrock.com/blogs/news/david-gilmour-pulse-gear-guitars-amps-and-effects-info-liveplayrock"
   ],
-  "notes": "Single rig: real 1972 Hiwatt DR103 + its Fane-loaded 4x12 full rig (linked inputs, clean, like Gilmour's) stands in for the DR103 into WEM Starfinder/Fane Crescendo stacks. The Yamaha RA-200 (studio) / Doppola (live) rotary split can't be captured: both Leslie captures in the catalog (37391, 38834) fail to resolve (null model URLs) and NAM can't rotate anyway, so Spread + wobble 0.4 fakes the rotor movement. Muff is the Vick '73 Ram's Head clone at sustain ~7 / tone 5 (Gilmour ran ~6/6, not maxed; the amp does part of the work); Ram's Head chosen over Sovtek because the only Sovtek capture is maxed and not reamped. No Colorsound Powerboost capture exists: the boost slot is the BK Butler Tube Driver clean-boost setting (Tube Driver #1 on the PULSE board). Electric Mistress/CE2 chorus, MXR Dyna Comp and James Guthrie's heavy studio compression are not modeled. Echo (SW8 (LEAD), off by default): 460 ms, ~4 audible repeats, brighter cutoff for a digital MXR DDL / TC 2290; switch it on for the solos. Voicing single-coil (the Black Strat) in front of the Big Muff (voicing_block drive), so the fuzz hears the single coil; on the Hiwatt after the fuzz it brightened the solo by 790 Hz of centroid and 2 dB (experiments D29). With SW9 off the clean Hiwatt hears the plain JP70.",
+  "notes": "Single rig: real 1972 Hiwatt DR103 + its Fane-loaded 4x12 full rig (linked inputs, clean, like Gilmour's) stands in for the DR103 into WEM Starfinder/Fane Crescendo stacks. The Yamaha RA-200 (studio) / Doppola (live) rotary split can't be captured: both Leslie captures in the catalog (37391, 38834) fail to resolve (null model URLs) and NAM can't rotate anyway, so Spread + wobble 0.4 fakes the rotor movement. Muff is the Vick '73 Ram's Head clone at sustain ~7 / tone 5 (Gilmour ran ~6/6, not maxed; the amp does part of the work); Ram's Head chosen over Sovtek because the only Sovtek capture is maxed and not reamped. No Colorsound Powerboost capture exists: the boost slot is the BK Butler Tube Driver clean-boost setting (Tube Driver #1 on the PULSE board). Electric Mistress/CE2 chorus, MXR Dyna Comp and James Guthrie's heavy studio compression are not modeled. Echo (SW8 (LEAD), off by default): 460 ms, ~4 audible repeats, brighter cutoff for a digital MXR DDL / TC 2290; switch it on for the solos. Voicing single-coil (the Black Strat) in front of the Big Muff (voicing_block drive), so the fuzz hears the single coil; on the Hiwatt after the fuzz it brightened the solo by 790 Hz of centroid and 2 dB (experiments D29). With SW9 off the clean Hiwatt hears the plain JP70. Since D121 the effects are rigd's (`fx` below): this replaces any align, spread, chorus, echo or room block and any SW7, SW8 or SW9 job named above.",
   "voicing": "single-coil",
   "voicing_block": "drive",
   "left": [
@@ -40,37 +40,8 @@
       "enabled": true,
       "label": "1972 Hiwatt DR103 + its Fane 4x12, linked inputs clean, SM57 (full rig)",
       "out_db": 0.7
-    },
-    {
-      "role": "cab",
-      "type": "insert"
-    },
-    {
-      "role": "echo",
-      "type": "echo",
-      "delay_ms": 460,
-      "feedback": 0.45,
-      "cutoff_hz": 5000.0,
-      "mix": 0.28,
-      "enabled": false,
-      "label": "MXR DDL / TC 2290 solo delay, 460 ms, 3-4 repeats"
-    },
-    {
-      "role": "ambience",
-      "type": "ir",
-      "tone_id": 84558,
-      "model_id": 719211,
-      "enabled": true,
-      "mix": 0.25,
-      "trim_seconds": 4.0,
-      "label": "EMT 140 plate (Sunset Sound), wet 25%"
     }
   ],
-  "params": {
-    "spreadEnabled": 1.0,
-    "spreadWobbleEnabled": 1.0,
-    "spreadWobble": 0.4
-  },
   "levels": {
     "target_lufs": -14.0,
     "measured_lufs": -11.9,
@@ -81,6 +52,46 @@
     "measured_peak_dbfs": 0.8,
     "method": "live sweep, user playing one riff, 10 s per preset, output +12 dB",
     "pedals": "pedal levels set from a live toggle sweep: drive on/off step ~1.5 dB, boosts raised where they measured negative"
+  },
+  "fx": {
+    "mod": {
+      "mode": "ce1",
+      "rate_hz": 0.8,
+      "depth": 0.5,
+      "mix": 0.25,
+      "width": 0.5
+    },
+    "delay": {
+      "time": [
+        460,
+        460
+      ],
+      "feedback": 0.45,
+      "db": -15,
+      "low_cut_hz": 150,
+      "high_cut_hz": 7000
+    },
+    "reverb": {
+      "ir": {
+        "tone_id": 84558,
+        "model_id": 719211,
+        "seconds": 4.0
+      },
+      "db": -12.0,
+      "predelay_ms": 30
+    },
+    "lead": {
+      "level": {
+        "db": 3.0,
+        "mid_db": 1.5,
+        "mid_hz": 900
+      },
+      "delay": {
+        "db": -10.1,
+        "duck_db": 3
+      }
+    },
+    "note": "A subtle long delay added in the mix (documented) is on at load, the lead's at the old level. The rotary beside the Hiwatt (documented) isn't in rigd; a slow light chorus stands in (judgment)."
   },
   "record": {
     "guitar": "Black Strat (DiMarzio FS-1)",
