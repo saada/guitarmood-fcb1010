@@ -183,11 +183,17 @@ after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s 
   fixes something only on a press. Not looked at yet: heat and busy programs, the disk, TONE3000's log, and silence while playing.
 - **Practice** starts with one act: `.Practice { section, bars }`. The plan's buttons are `.Shorts { action: "plan", arg }`, because the plan
   runs in Practice's own program.
-- **Phone** (`app/phone.blood`, `guitarmood phone`, remote/README.md). `PHONE_HOST` is 127.0.0.1, so no phone reaches it yet. Opening it to
-  the Wi-Fi is a decision for the day GuitarMood moves over. The address holds a one-use code: it goes to the screen, never to a log. A phone
-  sees Practice, the plan and the board. It can't press switches, film, change the tone or see Takes yet, and it says so when asked.
-- **Vibe** (`app/vibe.blood`, `guitarmood vibe`). Builds are in vibe.py's folder and form, and outlive the window. Connecting TONE3000 stays in
-  Python: only tone3000.py may touch the sign-in, and it has no command for it.
+- **Phone** (`app/phone.blood`, `guitarmood phone`, remote/README.md). It does what `remote.py` does, and `golden/app/phone_acts.py` compares
+  the two on 225 requests. An action is another screen's own press: `.As(RoomMsg)` presses that room's button, `.Then` says it's done, and
+  `.Watch` keeps Takes, Film or Tone going for a phone while the window shows something else. Nothing listens before Turn on. Then it's this
+  laptop's Wi-Fi address, or `GUITARMOOD_REMOTE_HOST`; every check sets that to 127.0.0.1. The address holds a one-use code: it goes to the
+  screen, never to a log. Two differences: a Take is recorded in Film alone, so the page's Record says so, and Tone's list of older changes
+  stays empty.
+- **Vibe** (`app/vibe.blood`, `guitarmood vibe`). Builds are in vibe.py's folder and form, and outlive the window. Connect is
+  `guitarmood vibe connect` (`app/connect.blood`): the key goes in on stdin, and the sign-in goes to its own file and nowhere else. It has only
+  been run against the stand-in in `golden/app/window.py`, never the real site.
+- **An empty screen** uses `kit.nothing`: what's missing, how it gets there, and one button that starts it.
+- **Film without its helper** (`app/repair.blood`) offers Repair, which is `blood/build-app OUT film`, and never while the rig plays.
 - **Section editor** (`app/section.blood`) is Studio's room with another page, so there is one way to read, play and save a Section.
 
 `golden/app/window.py APP GUARD SCRATCH only NAME...` runs single cases, and `only sheet` or `only sheet_forge` takes a picture of every live
