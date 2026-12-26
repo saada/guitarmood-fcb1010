@@ -163,6 +163,39 @@ fn pretty(v: std.json.Value) -> str {
     std.json.format_pretty_with(v.encode(), std.json.PrettyOptions { indent: 1, escape_non_ascii: true }) catch { std.json.Bad { .. } => v.encode() }
 }
 
+/// `json.dumps(v)`: one line, a space after each comma and colon, everything but ASCII escaped.
+fn dumps(v: std.json.Value) -> str {
+    let out = std.bytes.Bytes.new()
+    dump(v, mut out)
+    out.to_str() catch { std.Malformed { .. } => v.encode() }
+}
+
+priv fn dump(v: std.json.Value, mut out: std.bytes.Bytes) {
+    let how = std.json.PutStrOptions { escape_non_ascii: true }
+    match v {
+        .Str { value } => std.json.push_str_with(mut out, value, how),
+        .List { items } => {
+            out.push_str("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push_str(", ") }
+                dump(items[i], mut out)
+            }
+            out.push_str("]")
+        },
+        .Object { keys, values } => {
+            out.push_str("{")
+            for i in 0..keys.len() {
+                if i > 0 { out.push_str(", ") }
+                std.json.push_str_with(mut out, keys[i], how)
+                out.push_str(": ")
+                dump(values[i], mut out)
+            }
+            out.push_str("}")
+        },
+        _ => out.push_str(v.encode()),
+    }
+}
+
 // ---- files and the clock
 
 @repr(C) @derive(Copy)
@@ -232,4 +265,16 @@ fn env_path(name: str, or: str, blank: bool) -> str needs { std.sys.Env } {
     let v = std.sys.Env.var(name) ?? or
     if v == "" && !blank { v = or.clone() }
     if v == "~" || v.starts_with("~/") { "${std.sys.Env.var("HOME") ?? ""}${v[1..]}" } else { v }
+}
+
+/// OSError's words, for the commonest failures.
+fn words(e: std.sys.IoError) -> str {
+    let why = match e.kind {
+        .NotFound => "[Errno 2] No such file or directory",
+        .Denied => "[Errno 13] Permission denied",
+        .NotDir => "[Errno 20] Not a directory",
+        .IsDir => "[Errno 21] Is a directory",
+        _ => "the file system refused",
+    }
+    "$why: '${e.path}'"
 }

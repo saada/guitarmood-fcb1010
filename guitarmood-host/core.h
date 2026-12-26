@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaMethod>
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -130,6 +131,11 @@ private:
         return m_engine->rootContext()->contextProperty(name).value<QObject *>();
     }
 
+    static bool speaks(const QObject *o, const QByteArray &name) {
+        for (int i = 0; i < o->metaObject()->methodCount(); ++i) if (o->metaObject()->method(i).name() == name) return true;
+        return false;
+    }
+
     static QJsonValue json(QVariant v) {
         if (v.metaType() == QMetaType::fromType<QJSValue>()) v = v.value<QJSValue>().toVariant();
         return QJsonValue::fromVariant(v);
@@ -144,6 +150,7 @@ private:
             const QObject *o = object(path.section('.', 0, 0));
             const QVariant v = o ? o->property(path.section('.', 1).toUtf8().constData()) : QVariant();
             if (v.isValid()) read.insert(path, json(v));
+            else if (o && speaks(o, path.section('.', 1).toUtf8())) read.insert(path, true);  // a signal or a slot: that it's there
         }
         return {{"bridge", b.about["bridge"]}, {"slot", slot}, {"args", args}, {"read", read}, {"now", double(ns) / 1e9},
                 {"ns", QString::number(ns)}, {"mono", double(m_mono.nsecsElapsed()) / 1e9},

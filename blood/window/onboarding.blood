@@ -1,3 +1,469 @@
+/// onboarding.py and onboarding_bridge.py: SETUP's checklist, read from what's on disk, and the owner's flags.
+/// GUITARMOOD_REPO is the checkout (the host sets it), GUITARMOOD_SYSFS stands in for /sys in tests.
 namespace window
-pub const onboarding.DESCRIBE: str = "{}"
-fn onboarding.turn(mut t: Turn, before: str) needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } { fail Broken { what: before.clone() } }
+
+pub const onboarding.DESCRIBE: str = """
+    {"name":"getStarted","bridge":"onboarding","props":{"steps":[],"groups":[{"id":"play","title":"TO PLAY"},{"id":"learn","title":"TO LEARN"},{"id":"film","title":"TO FILM"},{"id":"more","title":"MORE"}],"goodToKnow":[{"key":"I","title":"PIPELINE","why":"Every song from imported to a public Short, and the one thing to do next for each.","action":"pipeline"},{"key":"H","title":"HISTORY","why":"Every change GuitarMood makes can be undone (Ctrl+Z).","action":"history"},{"key":"V","title":"VIBE","why":"Describe a tone in words, or tune the one you're playing.","action":"vibe"},{"key":"","title":"Cameras","why":"Add camera angles, and every Take films the Section too.","action":"cameras"}],"done":0,"total":0,"complete":false,"dismissed":false,"skipped":0,"firstRun":false,"chip":true},"signals":{},"slots":{"start":0,"refresh":0,"setOpen":1,"setSkipped":2,"setDismissed":1},"reads":["remote.state"]}
+    """
+
+priv const OPEN_MS: i64 = 3000
+priv const CLOSED_MS: i64 = 20000
+
+struct Step { id: str, group: str, title: str, action: str, label: str, required: bool, why: str, how: str }
+
+priv fn steps() -> Vec<Step> {
+    [
+        Step {
+            id: "realtime", group: "play", title: "Real-time audio", action: "", label: "", required: true,
+            why: "The rig needs real-time priority, or it crackles under load.",
+            how: "In a terminal: sudo pacman -S realtime-privileges, then sudo usermod -aG realtime $$USER. Log out and back in, then open GuitarMood again: this ticks itself.",
+        },
+        Step {
+            id: "interface", group: "play", title: "Plug in the audio interface", action: "", label: "", required: true,
+            why: "The Scarlett carries the guitar in and the rig's sound out.",
+            how: "Guitar into Input 2 with INST on, headphones into the headphone socket, USB into the laptop (not a hub, if you can).",
+        },
+        Step {
+            id: "pedal", group: "play", title: "Set up the FCB1010", action: "fcb", label: "PEDAL SETUP", required: true,
+            why: "Put GuitarMood's layout on the pedal, once, so every switch reaches the rig.",
+            how: "A five-minute guide: pick the MIDI cable, send the layout, save it on the pedal, calibrate the expression pedals.",
+        },
+        Step {
+            id: "guitar", group: "play", title: "Pick your guitar", action: "guitars", label: "GUITARS", required: true,
+            why: "A guitar other than the JP70 gets a match from a minute of playing, so it hits the presets the same.",
+            how: "Pick the guitar you play. A new one plays a minute of chords and riffs, and GuitarMood matches it to the JP70.",
+        },
+        Step {
+            id: "soundcheck", group: "play", title: "Sound check", action: "doctor", label: "OPEN THE DOCTOR", required: true,
+            why: "Hear the rig: the guitar goes in, the sound comes out.",
+            how: "With the rig on, play a chord. The doctor shows the signal from the guitar to your headphones, and names the one thing to fix if it stops.",
+        },
+        Step {
+            id: "song", group: "learn", title: "Add a song", action: "studio", label: "STUDIO", required: true,
+            why: "Drop the record you want to learn into STUDIO.",
+            how: "STUDIO: + ADD SONG, then pick a file you own.",
+        },
+        Step {
+            id: "backing", group: "learn", title: "Let its Backing render", action: "studio", label: "STUDIO", required: true,
+            why: "Demucs takes the guitar out (about five minutes a song, only while the rig is off).",
+            how: "It renders by itself the next time the rig is off (when you close GuitarMood).",
+        },
+        Step {
+            id: "section", group: "learn", title: "Save a Section", action: "studio", label: "STUDIO", required: true,
+            why: "Mark the bars you want to learn; Practice loops them with a two-bar run-in.",
+            how: "In STUDIO, pick the song, mark where the part starts and ends, name it and SAVE & PRACTICE.",
+        },
+        Step {
+            id: "pass", group: "learn", title: "Play a scored pass", action: "shorts", label: "LEARN", required: true,
+            why: "Every pass through the Section gets a score.",
+            how: "Go UP to bank 9 (LEARN) and press SW1: play along, and the score shows after each pass.",
+        },
+        Step {
+            id: "cameras", group: "film", title: "Add a camera", action: "cameras", label: "Cameras", required: false,
+            why: "A Take films the Section too: the fretboard, your picking hand, the room.",
+            how: "In Cameras, add a phone (it streams over Wi-Fi) or a USB camera, and see its picture.",
+        },
+        Step {
+            id: "take", group: "film", title: "Record a Take and keep it", action: "shorts", label: "LEARN", required: true,
+            why: "A Take is the Section at full speed, with the cameras.",
+            how: "FILM (bank 8): SW1 starts three Takes, and the best is kept.",
+        },
+        Step {
+            id: "youtube", group: "film", title: "Sign in to YouTube", action: "takes", label: "TAKES", required: false,
+            why: "So a finished Short uploads from GuitarMood (always private first).",
+            how: "TAKES has the sign-in. The first time needs a Google Cloud client secret: README, \"Publishing a Short\".",
+        },
+        Step {
+            id: "phone", group: "film", title: "Drive it from your phone", action: "phone", label: "PHONE", required: false,
+            why: "Practice from the music stand: scan the code, and the phone is a remote.",
+            how: "LEARN, then PHONE: scan the code with the phone's camera.",
+        },
+        Step {
+            id: "tone3000", group: "more", title: "Connect TONE3000", action: "vibe", label: "VIBE", required: false,
+            why: "Only for building new sounds with VIBE: the presets you have play without it.",
+            how: "VIBE: CONNECT, and sign in in the browser.",
+        },
+    ]
+}
+
+struct Paths { fcb: str, guitars: str, records: str, section: str, remote_cache: str, shipped: str, youtube: str, t3k: str, flags: str }
+
+priv fn plain(name: str, or: str) -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(name) ?? "${std.sys.Env.var("HOME") ?? ""}/$or" }
+
+priv fn paths() -> Paths needs { std.sys.Env } {
+    let fcb = env_path("GUITARMOOD_FCB_SETUP", "~/.config/guitarmood/fcb-setup.json", true)
+    Paths {
+        flags: env_path("GUITARMOOD_ONBOARDING", beside(fcb, "onboarding.json"), false), fcb,
+        guitars: plain("GUITARMOOD_GUITARS", ".config/guitarmood/guitars"),
+        records: env_path("SHORTS_RECORDS", "~/Projects/shorts/records", true),
+        section: env_path("SHORTS_SECTION", "~/Music/fcb-rig/shorts/section.json", true),
+        remote_cache: plain("GUITARMOOD_REMOTE_CACHE", ".cache/guitarmood/remote"),
+        shipped: "${std.sys.Env.var("GUITARMOOD_REPO") ?? "."}/rigs/guitars",
+        youtube: env_path("GUITARMOOD_YOUTUBE", "~/.config/guitarmood/youtube", true),
+        t3k: env_path("TONE3000_AUTH", "~/.config/guitarmood/tone3000.json", false),
+    }
+}
+
+// ---- the owner's choices
+
+priv fn flags(p: Paths) -> std.json.Value needs { std.sys.Fs } {
+    if read_json(p.flags) is .Some(d) { if d.is_object() { return d.clone() } }
+    std.json.object().finish()
+}
+
+priv fn set_flag(p: Paths, key: str, to: std.json.Value) needs { std.sys.Fs } fails { Broken } {
+    let tmp = "${std.path.join(folder(p.flags), stem(name_of(p.flags)))}.tmp"
+    replace_file(p.flags, tmp, "${dumps(with(flags(p), key, to))}\n") catch { std.sys.IoError { path, .. } => fail Broken { what: "can't write $path" } }
+}
+
+// ---- files
+
+priv fn name_of(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// Where a name's suffix starts, as pathlib sees it: not at its first letter, not at its last.
+priv fn dot(name: str) -> u64 {
+    let at = name.len()
+    for i in 1..std.num.max(name.len(), 1) { if name.byte(i) == '.' && i + 1 < name.len() { at = i } }
+    at
+}
+priv fn stem(name: str) -> str { name[..dot(name)].clone() }
+
+/// What `path` is, through links.
+priv fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    try { Option.Some(std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind) } catch { std.sys.IoError { .. } => .None }
+}
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } { kind_of(path) is .Some(.File) }
+priv fn is_dir(path: str) -> bool needs { std.sys.Fs } { kind_of(path) is .Some(.Dir) }
+
+/// The names in a folder that end in `end`; none when there's no folder.
+priv fn named(dir: str, end: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    if !is_dir(dir) { return out }
+    for e in std.sys.Fs.list(dir)? { if e.name.ends_with(end) { out.push(e.name.clone()) } }
+    out
+}
+
+priv fn songs(p: Paths) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for name in named(p.records, "")? {
+        let low = applogic.text.lower(name[dot(name)..])
+        let song = match low { ".mp3" | ".flac" | ".wav" | ".m4a" | ".ogg" | ".opus" | ".aac" | ".aiff" => true, _ => false }
+        if song && is_file("${p.records}/$name") { out.push(stem(name)) }
+    }
+    out
+}
+
+// ---- one function per step
+
+struct Found { done: bool, detail: str, action: Option<(str, str)> = .None }
+
+priv fn found(done: bool, detail: str) -> Found { Found { done, detail: detail.clone() } }
+
+priv fn plural(n: u64, word: str, many: str = "") -> str { if n == 1 { "$n $word" } else if many != "" { "$n $many" } else { "$n ${word}s" } }
+
+priv fn realtime() -> Found needs { Libc } {
+    let limits: Vec<u64> = [0, 0]
+    let _ = Libc.getrlimit(14, mut limits) // RLIMIT_RTPRIO
+    let most = limits[1]
+    if most == 0 { return found(false, "not allowed yet: the rig would crackle") }
+    found(true, if most < 1000 { "allowed (priority up to $most)" } else { "allowed" })
+}
+
+/// A USB port's name, as "3-1.4".
+priv fn is_port(name: str) -> bool {
+    let at = name.find("-") catch { NotFound { .. } => return false }
+    if at == 0 || at + 1 == name.len() { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !(c >= '0' && c <= '9' || i == at || i > at && c == '.') { return false }
+    }
+    true
+}
+
+/// USB sound cards that aren't cameras.
+priv fn interface() -> Found needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let sound = "${std.sys.Env.var("GUITARMOOD_SYSFS") ?? "/sys"}/class/sound"
+    let names: Vec<str> = []
+    for card in named(sound, "")? {
+        if !card.starts_with("card") { continue }
+        let dev = folder(std.sys.Fs.resolve("$sound/$card/device") catch { std.sys.IoError { .. } => continue })
+        let port = name_of(dev)
+        if !is_port(port) { continue }
+        let camera = false
+        for i in named(dev, "")? {
+            if i.starts_with("$port:") {
+                let class = std.sys.Fs.read_text("$dev/$i/bInterfaceClass") catch { _ => "" }
+                if class.trim() == "0e" { camera = true }
+            }
+        }
+        if camera { continue }
+        let product = std.sys.Fs.read_text("$dev/product") catch { _ => "" }
+        let name = if product.trim() == "" { port } else { product.trim() }
+        if !names.contains(name) { names.push(name) }
+    }
+    if names.is_empty() { return found(false, "no audio interface on USB") }
+    names.sort()
+    found(true, "${std.text.join(names, " and ")} on USB")
+}
+
+/// `f"{v}"` of a JSON value that is text or a number.
+priv fn shown(v: std.json.Value) -> str { v.as_str() ?? v.encode() }
+
+priv fn soundcheck(flags: std.json.Value) -> Found {
+    let h = member(flags, "heard")
+    if !h.is_object() { return found(false, "not heard yet: with the rig on, play a chord") }
+    let db = if has(h, "in_db") { shown(member(h, "in_db")) } else { "?" }
+    let at = if truthy(h, "at") { " · ${shown(member(h, "at"))}" } else { "" }
+    found(true, "heard the guitar at $db dBFS and the rig's sound$at")
+}
+
+priv fn cameras(p: Paths) -> Found needs { std.sys.Fs } {
+    let d = read_json(beside(p.section, "angles.json")) ?? std.json.Value.Null
+    let n = if d.is_array() { d.len() } else { member(d, "angles").len() }
+    if n == 0 { found(false, "no cameras yet: Takes record the sound only") } else { found(true, plural(n, "camera")) }
+}
+
+priv fn youtube(p: Paths) -> Found needs { std.sys.Fs } {
+    if is_file("${p.youtube}/token.json") { return found(true, "signed in (a saved sign-in)") }
+    if is_file("${p.youtube}/client_secret.json") { return found(false, "the client secret is saved: sign in once") }
+    found(false, "not signed in: uploads wait until you do")
+}
+
+priv fn tone3000(p: Paths) -> Found needs { std.sys.Fs } {
+    let d = read_json(p.t3k) ?? std.json.Value.Null
+    if truthy(d, "access_token") || truthy(d, "refresh_token") { found(true, "connected") } else { found(false, "not connected: only VIBE's new sounds need it") }
+}
+
+priv fn pedal(p: Paths) -> Found needs { std.sys.Fs } {
+    let st = read_json(p.fcb) ?? std.json.Value.Null
+    if !truth(st) { return found(false, "not set up yet") }
+    found(true, match member(st, "how").as_str() ?? "" {
+        "guide" => "set up with the guide's press test",
+        "owner" => "marked as already set up",
+        "pressed" => "the pedal speaks GuitarMood's layout",
+        _ => "set up",
+    })
+}
+
+priv fn guitar(p: Paths) -> Found needs { std.sys.Fs } {
+    let active = "${p.guitars}/active"
+    let id = if is_file(active) { (std.sys.Fs.read_text(active) catch { _ => "" }).trim() } else { "" }
+    if id == "" { return found(false, "nothing picked yet: the JP70 reference plays until you pick yours") }
+    let raw = read_json("${p.guitars}/$id.json") ?? std.json.Value.Null
+    if !truth(raw) { raw = read_json("${p.shipped}/$id.json") ?? std.json.Value.Null }
+    if raw.is_null() { return found(false, "the picked guitar ($id) has no profile") }
+    let voice = member(raw, "voice")
+    let calibrated = truthy(raw, "calibration")
+    let voices = list_of(raw, "voices")
+    if !voices.is_empty() {
+        let v = voices[0].clone()
+        let hit = false
+        for x in voices { if !hit && member(x, "id") == voice {
+            v = x.clone()
+            hit = true
+        } }
+        voice = member(v, "id")
+        calibrated = truthy(v, "calibration")
+    }
+    let name = if has(raw, "name") { shown(member(raw, "name")) } else { id }
+    if id == "jp70" { return found(true, "$name, the reference: no calibration needed") }
+    if calibrated { return found(true, "$name, calibrated${if truth(voice) { " (${shown(voice)})" } else { "" }}") }
+    found(false, "$name picked, not calibrated yet")
+}
+
+priv fn song(p: Paths) -> Found needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n = songs(p)?.len()
+    if n == 0 { found(false, "no songs yet") } else { found(true, plural(n, "song")) }
+}
+
+priv fn backing(p: Paths) -> Found needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Set<str> = Set.new()
+    for s in songs(p)? { all.insert(s.clone()) }
+    let ready: Set<str> = Set.new()
+    for f in named("${p.records}/backing", ".flac")? {
+        let first = f.split(".")[0].clone()
+        if all.contains(first) { ready.insert(first) }
+    }
+    let waiting: u64 = 0
+    let queue = beside(p.section, "backing-queue")
+    for j in named(queue, ".json")? {
+        let state = member(read_json("$queue/$j") ?? std.json.Value.Null, "state").as_str() ?? ""
+        if state == "waiting" || state == "running" || state == "paused" { waiting += 1 }
+    }
+    let said = if all.len() == 0 { "add a song first" } else { "${ready.len()} of ${plural(all.len(), "song")} ready" }
+    if waiting > 0 { said.push(" · $waiting rendering (waits while the rig plays)") }
+    found(ready.len() > 0, said)
+}
+
+priv fn section(p: Paths) -> Found needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n = named(beside(p.section, "sections"), ".json")?.len()
+    if n == 0 { found(false, "no Sections yet") } else { found(true, plural(n, "Section")) }
+}
+
+/// `f"{x:g}"` for a score: six digits, no trailing zeros.
+priv fn general(x: f64) -> str {
+    let digits: u64 = if x.abs() >= 100.0 { 3 } else if x.abs() >= 10.0 { 4 } else { 5 }
+    let s = std.text.show(applogic.num.round_to(x, digits))
+    if s.ends_with(".0") { s[..s.len() - 2].clone() } else { s }
+}
+
+priv fn scored_pass(p: Paths) -> Found needs { std.sys.Fs } {
+    let log = std.sys.Fs.read_text(beside(p.section, "practice-log.jsonl")) catch { _ => "" }
+    let n: u64 = 0
+    let scored: u64 = 0
+    let best: Option<f64> = .None
+    for line in log.lines() {
+        let e = std.json.Value.parse(line) catch { std.json.Bad { .. } => continue }
+        n += 1
+        if member(e, "score").as_f64() is .Some(x) {
+            scored += 1
+            best = .Some(match best { .Some(b) => std.f64.max(b, x), .None => x })
+        }
+    }
+    if scored > 0 { return found(true, "${plural(scored, "scored pass", "scored passes")} · best ${general(best ?? 0.0)}") }
+    found(false, if n == 0 { "no passes yet" } else { "${plural(n, "pass")} logged, none scored yet" })
+}
+
+priv fn take(p: Paths) -> Found needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = beside(p.section, "takes")
+    let kept: u64 = 0
+    let recorded: u64 = 0
+    let sections = if is_dir(root) { std.sys.Fs.list(root)? } else { [] }
+    for d in sections {
+        let keeper = "$root/${d.name}/keeper"
+        if d.kind == .Dir && std.sys.Fs.exists(keeper)? && std.sys.Fs.stat(keeper)?.kind == .Symlink { kept += 1 }
+    }
+    for d in sections {
+        if d.kind != .Dir { continue }
+        for t in std.sys.Fs.list("$root/${d.name}")? { if t.kind == .Dir && is_file("$root/${d.name}/${t.name}/take.json") { recorded += 1 } }
+    }
+    if kept > 0 { return found(true, "${plural(kept, "Section")} with a kept Take · ${plural(recorded, "Take")}") }
+    if recorded > 0 { return Found { done: false, detail: "${plural(recorded, "Take")} recorded, none kept yet", action: .Some(("takes", "TAKES")) } }
+    found(false, "no Takes yet")
+}
+
+priv fn phone(p: Paths, now: i64) -> Found needs { std.sys.Fs } fails { std.sys.IoError } {
+    if now != 0 { return found(true, "${plural(now.to_u64(), "phone")} connected now") }
+    if named(p.remote_cache, ".m4a")?.is_empty() { found(false, "not used yet") } else { found(true, "a phone has played a Take") }
+}
+
+priv fn check(id: str, p: Paths, flags: std.json.Value, phones: i64) -> Found needs { std.sys.Fs, std.sys.Env, Libc } fails { std.sys.IoError } {
+    match id {
+        "realtime" => realtime(),
+        "interface" => interface()?,
+        "pedal" => pedal(p),
+        "guitar" => guitar(p),
+        "soundcheck" => soundcheck(flags),
+        "song" => song(p)?,
+        "backing" => backing(p)?,
+        "section" => section(p)?,
+        "pass" => scored_pass(p),
+        "cameras" => cameras(p),
+        "take" => take(p)?,
+        "youtube" => youtube(p),
+        "tone3000" => tone3000(p),
+        _ => phone(p, phones)?,
+    }
+}
+
+// ---- the list
+
+priv fn group_title(id: str) -> str { match id { "play" => "TO PLAY", "learn" => "TO LEARN", "film" => "TO FILM", _ => "MORE" } }
+
+priv fn show_all(mut t: Turn, p: Paths) needs { std.sys.Fs, std.sys.Env, Libc } {
+    let kept = flags(p)
+    let skips: Set<str> = Set.new()
+    for x in list_of(kept, "skipped") { skips.insert(x.as_str() ?? "") }
+    let phones = number(member(t.read, "remote.state"), "clients", 0.0).to_i64()
+    let rows: Vec<std.json.Value> = []
+    let next_seen = false
+    let used = false
+    let done: i64 = 0
+    let settled: i64 = 0
+    let total: i64 = 0
+    let skipped: i64 = 0
+    for s in steps() {
+        let f = check(s.id, p, kept, phones) catch { std.sys.IoError { kind, path } => found(false, "couldn't read it: ${words(std.sys.IoError { kind: kind, path: path })}") }
+        let skip = skips.contains(s.id) && !f.done
+        let next = s.required && !f.done && !skip && !next_seen
+        if next { next_seen = true }
+        if f.done && (s.id == "pedal" || s.id == "guitar" || s.id == "song") { used = true }
+        if skip { skipped += 1 }
+        if s.required {
+            total += 1
+            if f.done { done += 1 }
+            if f.done || skip { settled += 1 }
+        }
+        let action = s.action.clone()
+        let label = s.label.clone()
+        if f.action is .Some(a) {
+            action = a.0.clone()
+            label = a.1.clone()
+        }
+        let o = std.json.object()
+        o.push("id", string(s.id))
+        o.push("group", string(s.group))
+        o.push("groupTitle", string(group_title(s.group)))
+        o.push("title", string(s.title))
+        o.push("why", string(s.why))
+        o.push("how", string(s.how))
+        o.push("done", flag(f.done))
+        o.push("skipped", flag(skip))
+        o.push("detail", string(f.detail))
+        o.push("action", string(action))
+        o.push("label", string(label))
+        o.push("required", flag(s.required))
+        o.push("next", flag(next))
+        rows.push(o.finish())
+    }
+    let dismissed = truthy(kept, "dismissed")
+    let all = std.json.object()
+    all.push("steps", list(rows))
+    all.push("done", int(done))
+    all.push("total", int(total))
+    all.push("complete", flag(settled == total))
+    all.push("skipped", int(skipped))
+    all.push("dismissed", flag(dismissed))
+    all.push("firstRun", flag(!truthy(kept, "seen") && !used))
+    all.push("chip", flag(settled != total && !dismissed))
+    let now = all.finish()
+    let text = now.encode()
+    if text == t.state { return } // nothing moved: no property set, no signal
+    if now is .Object { keys, values } { for i in 0..keys.len() { t.set(keys[i], values[i]) } }
+    t.state = text
+}
+
+/// The state is what was last shown, as text.
+fn onboarding.turn(mut t: Turn, before: str) needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } {
+    let p = paths()
+    t.state = before.clone()
+    match t.slot.clone() {
+        "start" => {
+            t.every("refresh", CLOSED_MS)
+            show_all(mut t, p)
+        },
+        "refresh" => show_all(mut t, p),
+        "setOpen" => {
+            t.every("refresh", if t.arg_bool(0) { OPEN_MS } else { CLOSED_MS })
+            if t.arg_bool(0) {
+                if !truthy(flags(p), "seen") { set_flag(p, "seen", flag(true))? }
+                show_all(mut t, p)
+            }
+        },
+        "setSkipped" => {
+            let ids: Vec<std.json.Value> = []
+            for x in list_of(flags(p), "skipped") { if (x.as_str() ?? "") != t.arg_str(0) { ids.push(x.clone()) } }
+            if t.arg_bool(1) { ids.push(t.arg(0)) }
+            set_flag(p, "skipped", list(ids))?
+            show_all(mut t, p)
+        },
+        "setDismissed" => {
+            set_flag(p, "dismissed", flag(t.arg_bool(0)))?
+            show_all(mut t, p)
+        },
+        _ => fail Broken { what: "no slot ${t.slot}" },
+    }
+}

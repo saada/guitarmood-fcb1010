@@ -35,6 +35,8 @@ int main(int argc, char **argv) {
         else if (o == "--only") only = v.split(',');
         else return fprintf(stderr, "what is %s?\n", qPrintable(o)), 2;
     }
+    if (!qEnvironmentVariableIsSet("GUITARMOOD_REPO"))  // QML_DIR is guitarmood/src/guitarmood/qml in it
+        qputenv("GUITARMOOD_REPO", QFileInfo(a[2] + "/../../../..").canonicalFilePath().toUtf8());
     void *lib = dlopen(qPrintable(QFileInfo(a[1]).absoluteFilePath()), RTLD_NOW);  // never closed: blood #2472
     if (!lib) return fprintf(stderr, "%s\n", dlerror()), 1;
     const auto describe = Describe(dlsym(lib, "gm_describe"));

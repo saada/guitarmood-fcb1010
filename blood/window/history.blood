@@ -105,18 +105,6 @@ priv fn record(c: Ctx, kind: str, title: str, paths: Vec<str>, undoes: str, is_u
     id
 }
 
-/// OSError's words, for the failures an undo can meet.
-priv fn words(e: std.sys.IoError) -> str {
-    let why = match e.kind {
-        .NotFound => "[Errno 2] No such file or directory",
-        .Denied => "[Errno 13] Permission denied",
-        .NotDir => "[Errno 20] Not a directory",
-        .IsDir => "[Errno 21] Is a directory",
-        _ => "the file system refused",
-    }
-    "$why: '${e.path}'"
-}
-
 /// Put a file entry's saved copies back, after recording the files as they are now.
 priv fn undo_files(c: Ctx, m: std.json.Value) needs { std.sys.Fs, Libc } fails { Refused, Broken } {
     let id = text(m, "id")?

@@ -10,6 +10,7 @@ Window {
     color: Ui.c.background
     Binding { target: Ui; property: "width"; value: stage.width }
     Binding { target: Ui; property: "height"; value: stage.height }
+    Binding { target: Fx; property: "off"; value: still }  // no motion in a picture
     Loader {
         id: loader
         anchors.fill: parent

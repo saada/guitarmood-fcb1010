@@ -1,9 +1,9 @@
 """Golden data for blood/window (the History panel): made-up edits run through history_bridge.py, its answers kept.
 
-    PYTHONPATH=.:guitarmood/src python blood/golden/window/make.py > blood/golden/window/history.json
+    PYTHONPATH=.:guitarmood/src python blood/golden/window/make_history.py > blood/golden/window/history.json
 
 Run from the repo root with TZ=America/New_York. The store and the edited files are in /tmp/gm-window-golden, so the paths are
-the same when replay.py runs the library. Steps: "files" writes files as they were before the panel is asked, "call" is one
+the same when replay_history.py runs the library. Steps: "files" writes files as they were before the panel is asked, "call" is one
 slot. After each call: the properties, the signals, the effects, and every file with its text (mode and mtime for the restored).
 """
 import json

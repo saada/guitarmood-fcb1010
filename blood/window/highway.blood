@@ -1,3 +1,379 @@
+/// highway_bridge.py: LEARN's note highway. The Section as gems once, and a card after each pass.
+/// The Section itself comes from the `section` object's `map` (load_current: notes.py and practice.py), and GIG's own speed
+/// and views built off the Qt thread are left to GIG's port.
 namespace window
-pub const highway.DESCRIBE: str = "{}"
-fn highway.turn(mut t: Turn, before: str) needs { std.sys.Fs, std.sys.Env } fails { Broken } { fail Broken { what: before.clone() } }
+
+pub const highway.DESCRIBE: str = """
+    {"name":"highway","bridge":"highway","props":{"view":{"notes":[],"chords":[],"hands":[],"barStarts":[],"barLines":[],"beats":[],"status":"","level":1,"maxLevel":5},"pinned":false,"results":{},"level":5,"wait":false,"reducedMotion":false,"bars":0,"speed":1},"signals":{"optionsChanged":0},"slots":{"start":0,"refresh":0,"setBars":1,"nudgeSpeed":1,"setSpeed":1,"setPinned":1,"finishPass":0,"dismissResults":0,"setLevel":1,"setWait":1,"setReducedMotion":1,"nextStep":2,"judged":1,"ended":1,"running":0,"liveChanged":0},"listens":{"live.noteJudged":["judged",1],"live.passEnded":["ended",1],"live.runningChanged":["running",0],"live.changed":["liveChanged",0]},"reads":["live.level","live.running","live.passStats","live.noteJudged","live.passEnded","section.map"]}
+    """
+
+priv const TOP: i64 = 5
+
+@derive(std.Json)
+struct highway.State {
+    saved: std.json.Value = std.json.Value.Null
+    raw: std.json.Value = std.json.Value.Null
+    /// What a judgement needs of the view.
+    id: str = ""
+    name: str = ""
+    speed: f64 = 1.0
+    shown_level: i64 = 1
+    bars: Vec<f64> = []
+    required: Vec<str> = []
+    /// The ids a pass expects: all judged is the end of it, when the live bridge doesn't say so.
+    expect: Vec<str> = []
+    pass: Vec<std.json.Value> = []
+    last_t: Option<f64> = .None
+    live_pass: std.json.Value = std.json.Value.Null
+    passes: i64 = 0
+    wait: bool = false
+    results: std.json.Value = std.json.Value.Null
+}
+
+priv fn store_path() -> str needs { std.sys.Env } { beside(env_path("SHORTS_SECTION", "~/Music/fcb-rig/shorts/section.json", true), "highway.json") }
+
+priv fn write(s: highway.State) needs { std.sys.Fs, std.sys.Env } {
+    let path = store_path()
+    // A best not kept is no reason to stop the pass.
+    replace_file(path, beside(path, "highway.tmp"), pretty(s.saved)) catch { std.sys.IoError { .. } => {} }
+}
+
+/// `saved[group][key]`, null when it isn't there.
+priv fn kept(s: highway.State, group: str, key: str) -> std.json.Value { member(member(s.saved, group), key) }
+
+priv fn keep(mut s: highway.State, group: str, key: str, value: std.json.Value) {
+    s.saved = with(s.saved, group, with(member(s.saved, group), key, value))
+}
+
+priv fn clamp(n: i64) -> i64 { std.num.clamp(n, 1, TOP) }
+
+/// This Section's level: the one last chosen here, else the live judge's, else the top.
+priv fn level(t: Turn, s: highway.State) -> i64 {
+    let own = kept(s, "level", member(s.raw, "id").as_str() ?? "")
+    if truth(own) { return clamp((own.as_f64() ?? 0.0).to_i64()) }
+    let live = (member(t.read, "live.level").as_f64() ?? 0.0).to_i64()
+    clamp(if live == 0 { TOP } else { live })
+}
+
+priv fn floats(v: std.json.Value, key: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for x in list_of(v, key) { out.push(x.as_f64() ?? 0.0) }
+    out
+}
+
+/// The ids the level asks for, or none for every note.
+priv fn asked(tab: Vec<std.json.Value>, beats: Vec<f64>, bars: Vec<f64>, level: i64) -> Option<Set<str>> {
+    if tab.is_empty() { return .None }
+    let notes: Vec<live_levels.Note> = []
+    for n in tab { notes.push(live_levels.Note { t: number(n, "t", 0.0), midi: number(n, "midi", 0.0).to_i64() }) }
+    let grid = if beats.is_empty() { live_levels.Grid { beats: [], downbeats: [] } } else { live_levels.Grid { beats: beats.clone(), downbeats: bars.clone() } }
+    let ids: Set<str> = Set.new()
+    for i in live_levels.notes_for(notes, level, grid) { ids.insert(member(tab[i], "id").as_str() ?? "") }
+    .Some(ids)
+}
+
+/// The gems and the grid of the Section at its level, and a pass begun afresh.
+priv fn build(mut t: Turn, mut s: highway.State) {
+    let r = s.raw.clone()
+    let at = level(t, s)
+    let open: Vec<applogic.highway.Open> = []
+    for x in list_of(r, "tuning") {
+        if x.is_str() { open.push(.Name(x.as_str() ?? "")) } else { open.push(.Midi((x.as_f64() ?? 0.0).to_i64())) }
+    }
+    let tun = applogic.highway.tuning(open)
+    let tab: Vec<std.json.Value> = []
+    for n in list_of(r, "tab") { if number(n, "string", 0.0).to_i64() <= tun.n.to_i64() { tab.push(n.clone()) } }
+    let bars = floats(r, "bars")
+    let beats = floats(r, "beats")
+    let notes: Vec<applogic.highway.Note> = []
+    for n in tab {
+        notes.push(applogic.highway.Note { id: member(n, "id").as_str() ?? "", t: number(n, "t", 0.0), d: number(n, "d", 0.0),
+            string: number(n, "string", 0.0).to_i64(), fret: number(n, "fret", -1.0).to_i64(), tech: member(n, "tech").as_str() ?? "" })
+    }
+    let gems = applogic.highway.lane_notes(notes, asked(tab, beats, bars, at))
+    let from = number(r, "from", 0.0)
+    let to = number(r, "to", 0.0)
+    let loop_ = floats(r, "loop")
+    let a = if loop_.len() == 2 { loop_[0] } else { from }
+    let b = if loop_.len() == 2 { loop_[1] } else { to }
+    s.expect = []
+    s.required = []
+    let ghosts: i64 = 0
+    for g in gems {
+        if !g.req {
+            ghosts += 1
+            continue
+        }
+        s.required.push(g.id.clone())
+        if a - 0.001 <= g.t && g.t < b + 0.001 { s.expect.push(g.id.clone()) }
+    }
+    // Each gem's room on its string: the seconds to its nearest neighbor there.
+    let room: Vec<f64> = Vec.filled(gems.len(), 9.0)
+    let last: Map<i64, u64> = Map.new()
+    for i in 0..gems.len() {
+        if last.lookup(gems[i].s) is .Some(p) {
+            let d = gems[i].t - gems[p].t
+            room[p] = std.f64.min(room[p], d)
+            room[i] = d
+        }
+        last.insert(gems[i].s, i)
+    }
+    let shown: Vec<std.json.Value> = []
+    for i in 0..gems.len() { shown.push(with(of(gems[i]), "room", real(room[i]))) }
+    room.sort_by { x, y => applogic.num.by_value(x, y) }
+    let dense = if room.is_empty() { 1.0 } else { room[room.len() / 10] } // the tightest tenth: the zoom keeps these apart
+    let marks = applogic.highway.grid(bars, beats, from, to)
+    let source = member(r, "source").as_str() ?? ""
+    let speed = if has(r, "speed") { member(r, "speed") } else { real(1.0) }
+
+    let chords: Vec<std.json.Value> = []
+    for c in applogic.highway.named(gems, tun.midi, bars) {
+        let o = std.json.object()
+        o.push("t", real(c.t))
+        o.push("lo", int(c.lo))
+        o.push("hi", int(c.hi))
+        o.push("n", std.json.Value.from_u64(c.n))
+        o.push("req", flag(c.req))
+        o.push("name", string(c.name))
+        o.push("fresh", flag(c.fresh))
+        o.push("onBar", flag(c.on_bar))
+        o.push("clear", real(c.clear))
+        chords.push(o.finish())
+    }
+
+    let v = std.json.object()
+    v.push("id", or_empty(r, "id"))
+    v.push("name", or_empty(r, "name"))
+    v.push("status", or_empty(r, "status"))
+    v.push("from", real(from))
+    v.push("to", real(to))
+    v.push("first_note", real(number(r, "first_note", from)))
+    v.push("loop", member(r, "loop"))
+    v.push("loop_bars", member(r, "loop_bars"))
+    v.push("speed", speed)
+    v.push("notes", list(shown))
+    v.push("chords", list(chords))
+    v.push("hands", of(applogic.highway.hand_spans(gems, 0.35)))
+    v.push("barStarts", of(bars))
+    v.push("barLines", of(marks.bars))
+    v.push("beats", of(marks.beats))
+    v.push("strings", std.json.Value.from_u64(tun.n))
+    v.push("names", of(tun.names))
+    v.push("openMidi", of(tun.midi))
+    v.push("tuning", string(tun.label))
+    v.push("source", string(source))
+    v.push("guessed", flag(source == "auto"))
+    v.push("dense", real(applogic.num.round_to(dense, 4)))
+    v.push("level", int(at))
+    v.push("maxLevel", int(TOP))
+    v.push("required", std.json.Value.from_u64(s.required.len()))
+    v.push("ghosts", int(ghosts))
+
+    s.id = member(r, "id").as_str() ?? ""
+    s.name = member(r, "name").as_str() ?? ""
+    s.bars = bars.clone()
+    s.shown_level = at
+    s.speed = speed.as_f64() ?? 1.0
+    s.pass = []
+    s.last_t = .None
+    t.set("level", int(at))
+    show_speed(mut t, s)
+    t.set("view", v.finish())
+}
+
+priv fn or_empty(r: std.json.Value, key: str) -> std.json.Value { if has(r, key) { member(r, key) } else { string("") } }
+
+priv fn show_speed(mut t: Turn, s: highway.State) { t.set("speed", real(if s.speed == 0.0 { 1.0 } else { s.speed })) }
+
+priv fn show_options(mut t: Turn, s: highway.State) needs { std.sys.Env } {
+    t.set("wait", flag(s.wait))
+    t.set("reducedMotion", flag(match std.sys.Env.var("GUITARMOOD_REDUCED_MOTION") {
+        .Some(v) => v != "" && v != "0" && v != "false",
+        .None => truthy(s.saved, "reduced_motion"),
+    }))
+    t.set("bars", real(std.f64.max(0.0, std.f64.min(16.0, number(s.saved, "bars", 0.0)))))
+}
+
+// ---- a pass, judged note by note
+
+priv fn seen(s: highway.State, id: str) -> bool {
+    for e in s.pass { if (member(e, "id").as_str() ?? "") == id { return true } }
+    false
+}
+
+priv fn all_seen(s: highway.State, events: Vec<std.json.Value>) -> bool {
+    let ids: Set<str> = Set.new()
+    for e in events { ids.insert(member(e, "id").as_str() ?? "") }
+    for id in s.expect { if !ids.contains(id) { return false } }
+    true
+}
+
+priv fn judged(mut t: Turn, mut s: highway.State, e: std.json.Value) needs { std.sys.Fs, std.sys.Env, Libc } {
+    let id = member(e, "id").as_str() ?? ""
+    let at = number(e, "t", 0.0)
+    let pass = member(e, "pass")
+    let new_pass = !pass.is_null() && !s.live_pass.is_null() && pass.as_f64() != s.live_pass.as_f64()
+    let wrapped = match s.last_t { .Some(x) => at < x - 1.0, .None => false }
+    if !s.pass.is_empty() && (new_pass || wrapped || seen(s, id)) { finish(mut t, mut s, std.json.Value.Null) }
+    s.live_pass = pass
+    s.pass.push(e.clone())
+    s.last_t = .Some(at)
+    if !has(t.read, "live.passEnded") && !s.expect.is_empty() && all_seen(s, s.pass) { finish(mut t, mut s, std.json.Value.Null) }
+}
+
+priv fn stamp(t: Turn) -> str needs { Libc } {
+    let tm = local(t.time().floor().to_i64())
+    let s = ""
+    pad(mut s, tm.year.to_i64() + 1900, 4)
+    s.push("-")
+    pad(mut s, tm.mon.to_i64() + 1, 2)
+    s.push("-")
+    pad(mut s, tm.mday.to_i64(), 2)
+    s.push("T")
+    pad(mut s, tm.hour.to_i64(), 2)
+    s.push(":")
+    pad(mut s, tm.min.to_i64(), 2)
+    s.push(":")
+    pad(mut s, tm.sec.to_i64(), 2)
+    s
+}
+
+priv fn maybe(v: std.json.Value, key: str) -> Option<i64> { match member(v, key).as_f64() { .Some(x) => .Some(x.to_i64()), .None => .None } }
+
+/// The card for what was judged. `given`: the live judge's own numbers for the pass.
+priv fn finish(mut t: Turn, mut s: highway.State, given: std.json.Value) needs { std.sys.Fs, std.sys.Env, Libc } {
+    let events = std.mem.take(mut s.pass)
+    s.last_t = .None
+    let need: Set<str> = Set.new()
+    for id in s.required { need.insert(id.clone()) }
+    let scored: Vec<std.json.Value> = []
+    for e in events { if need.len() == 0 || need.contains(member(e, "id").as_str() ?? "") { scored.push(e.clone()) } }
+    if scored.is_empty() { return }
+    let order: Vec<u64> = []
+    for i in 0..scored.len() { order.push(i) }
+    order.sort_by { a, b =>
+        let c = applogic.num.by_value(number(scored[a], "t", 0.0), number(scored[b], "t", 0.0))
+        if c == .Equal { a.cmp(b) } else { c }
+    }
+    let notes: Vec<applogic.highway.Judged> = []
+    for i in order {
+        if applogic.gig.Verdict.from_name(member(scored[i], "verdict").as_str() ?? "") is .Some(v) {
+            notes.push(applogic.highway.Judged { t: number(scored[i], "t", 0.0), verdict: v, dt_ms: member(scored[i], "dt_ms").as_f64() })
+        }
+    }
+    let speed = applogic.num.whole((if s.speed == 0.0 { 1.0 } else { s.speed }) * 100.0)
+    let at = level(t, s)
+    let key = "$speed|$at"
+    let bests = kept(s, "best", s.id)
+    if bests.is_null() {
+        bests = std.json.object().finish()
+        keep(mut s, "best", s.id, bests)
+    }
+    let stats = if truth(given) { given.clone() } else { member(t.read, "live.passStats") }
+    let res = applogic.highway.pass_result(notes, s.bars,
+        applogic.highway.PassAt { speed: .Some(speed), level: at, max_level: .Some(TOP), best: maybe(member(bests, key), "accuracy") },
+        applogic.gig.PassStats { accuracy_pct: member(stats, "accuracy_pct").as_f64(), best_streak: maybe(stats, "best_streak") })
+    s.passes += 1
+    let partial = if has(stats, "partial") { truthy(stats, "partial") } else { !all_seen(s, events) }
+    let card = with(with(with(of(res), "pass_no", int(s.passes)), "section", string(s.name)), "ghosts", int(events.len().to_i64() - scored.len().to_i64()))
+    card = with(with(card, "at", real(applogic.num.round_to(t.mono, 3))), "partial", flag(partial))
+    for name in ["best_before", "delta"] { if !has(card, name) { card = with(card, name, std.json.Value.Null) } }
+    if res.new_best && !partial {
+        let best = std.json.object()
+        best.push("accuracy", int(res.accuracy))
+        best.push("best_streak", int(res.best_streak))
+        best.push("t", string(stamp(t)))
+        keep(mut s, "best", s.id, with(bests, key, best.finish()))
+        write(s)
+    }
+    s.results = card
+    t.set("results", s.results)
+}
+
+priv fn dismiss(mut t: Turn, mut s: highway.State) {
+    if !truth(s.results) { return }
+    s.results = with(s.results, "dismissed", flag(true))
+    t.set("results", s.results)
+}
+
+// ---- the owner's choices
+
+priv fn set_level(mut t: Turn, mut s: highway.State, n: i64) needs { std.sys.Fs, std.sys.Env } {
+    keep(mut s, "level", member(s.raw, "id").as_str() ?? "", int(clamp(n)))
+    write(s)
+    if has(t.read, "live.noteJudged") { t.ask("live.setLevel", [int(clamp(n))]) }
+    build(mut t, mut s)
+}
+
+priv fn act(mut t: Turn, action: str, arg: str) { t.ask("rig.shortsAction", [string(action), string(arg)]) }
+
+fn highway.turn(mut t: Turn, before: str) needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } {
+    let s = if before == "" { highway.State {} } else { std.json.decode<highway.State>(before) catch { std.json.Bad { .. } => fail Broken { what: "highway's state" } } }
+    let live = has(t.read, "live.noteJudged")
+    match t.slot.clone() {
+        "start" => {
+            if read_json(store_path()) is .Some(d) { if d.is_object() { s.saved = d.clone() } }
+            if s.saved.is_null() { s.saved = std.json.object().finish() }
+            t.set("level", int(level(t, s)))
+            show_options(mut t, s)
+            if live {
+                t.ask("live.setLevel", [int(level(t, s))])
+                t.ask("live.setWait", [flag(s.wait)])
+            }
+        },
+        "refresh" => {
+            s.raw = member(t.read, "section.map")
+            build(mut t, mut s)
+        },
+        "judged" => judged(mut t, mut s, t.arg(0)),
+        "ended" => { if !s.pass.is_empty() { finish(mut t, mut s, t.arg(0)) } },
+        "running" => { if !truthy(t.read, "live.running") && !s.pass.is_empty() { finish(mut t, mut s, std.json.Value.Null) } },
+        "finishPass" => { if !s.pass.is_empty() { finish(mut t, mut s, std.json.Value.Null) } },
+        "liveChanged" => {
+            if member(t.read, "live.level").as_f64() is .Some(x) {
+                let n = x.to_i64()
+                if n >= 1 && n <= TOP && n != s.shown_level {
+                    keep(mut s, "level", member(s.raw, "id").as_str() ?? "", int(n))
+                    write(s)
+                    build(mut t, mut s)
+                }
+            }
+        },
+        "dismissResults" => dismiss(mut t, mut s),
+        "setLevel" => set_level(mut t, mut s, t.arg_int(0)),
+        "setWait" => {
+            s.wait = t.arg_bool(0)
+            if live { t.ask("live.setWait", [flag(s.wait)]) }
+            show_options(mut t, s)
+            t.emit("optionsChanged", [])
+        },
+        "setReducedMotion" => {
+            s.saved = with(s.saved, "reduced_motion", flag(t.arg_bool(0)))
+            write(s)
+            show_options(mut t, s)
+            t.emit("optionsChanged", [])
+        },
+        "setBars" => {
+            s.saved = with(s.saved, "bars", real(t.arg_f64(0)))
+            write(s)
+            show_options(mut t, s)
+            t.emit("optionsChanged", [])
+        },
+        "nudgeSpeed" => { if t.arg_int(0) != 0 { act(mut t, if t.arg_int(0) > 0 { "faster" } else { "slower" }, "") } },
+        "setSpeed" => {
+            s.speed = t.arg_f64(0)
+            show_speed(mut t, s)
+        },
+        "setPinned" => t.set("pinned", flag(t.arg_bool(0))),
+        "nextStep" => {
+            let kind = t.arg_str(0)
+            let arg = t.arg_str(1)
+            if (kind == "level-up" || kind == "level-down") && arg != "" {
+                set_level(mut t, mut s, std.num.parse_i64(arg) catch { _ => fail Broken { what: "$arg isn't a level" } })
+            } else if kind == "speed-up" { act(mut t, "faster", "") } else if kind == "slower" { act(mut t, "slower", "") } else if kind == "drill" && arg != "" { act(mut t, "loop", arg) }
+            dismiss(mut t, mut s)
+        },
+        _ => fail Broken { what: "no slot ${t.slot}" },
+    }
+    t.state = std.json.encode(s)
+}
