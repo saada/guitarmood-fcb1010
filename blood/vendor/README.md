@@ -1,7 +1,8 @@
 # Blood's ui packages, our own copy
 
 The official packages of Blood 0.0.23 (tag `v0.0.23`, commit `f3fc22cb0beab5bef698feaf274a7d472deb61af`,
-github.com/anomalyco/blood), under Blood's MIT license (`LICENSE`).
+github.com/anomalyco/blood), under Blood's MIT license (`LICENSE`). The Wayland protocol files in `ui/linux/protocols` and
+`ui/linux/third_party` keep their own notices at the top of each file.
 
 **Why a copy:** on Linux, `ui` doesn't build as a downloaded package: Blood refuses wgpu's headers and inline assembly in downloaded
 C code (anomalyco/blood#229). As workspace members these packages are treated as our own code, so **those limits don't apply to their

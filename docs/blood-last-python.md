@@ -52,8 +52,8 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 
 ## Can go
 
-- With the switch: `biasfx2.py` with its step in `bootstrap.sh`, `blood_router.py`, `rig_host.py`, `coach_worker.py`, `quiet.py`, `guitarmood/tests`, the layout audit, `guitarmood-host/`
-  and `blood/window`'s Qt bridge, `rig-host/export.py`.
+- With the switch: `biasfx2.py` with its step in `bootstrap.sh`, `blood_router.py`, `rig_host.py`, `coach_worker.py`, `quiet.py`, `guitarmood/tests`, the layout audit,
+  `rig-host/export.py`.
 - `rigsim_validate.py`: a one-off check of rigsim against recordings (its numbers are in the notebook).
 - `rig.py syx` without `--universal`, `send --legacy`: the old layout for the pedal, which AGENTS.md forbids sending.
 

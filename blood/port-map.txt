@@ -37,6 +37,7 @@ rigsim_validate.py||||all of it, until there is a host that runs TONE3000
 studio.py|filming/studio.blood filming/files.blood filming/songs.blood listen/jobs.blood listen/separate.blood listen/studio/main.blood listen/waveform.blood|golden/listen/check_studio.py||Demucs stays an outside program
 studio_analysis.py|listen/song.blood listen/beat.blood listen/spectral.blood listen/cqt.blood listen/cli/main.blood|golden/listen/check_listen.py||
 tabs.py|tabs/model.blood tabs/align.blood tabs/gp5.blood tabs/gpif.blood tabs/musicxml.blood tabs/song.blood tabs/cli/main.blood|golden/tabs/make.py||
+trash.py|filming/hands/hands.blood|golden/filming/live/compare.py||
 tone3000.py|presets/build.blood presets/sheet.blood presets/t3kb.blood presets/tails.blood presets/tune.blood presets/cli/main.blood presets/cli/configure.blood|golden/presets/real.py||
 weak_spots.py|learning/weak_spots.blood|golden/learning/make.py||
 whammy.py|router/whammy.blood pedal/whammy.blood|pedal/golden/make.py|blood_router.py:class BloodRouter|
@@ -57,7 +58,7 @@ guitarmood/src/guitarmood/gig.py|applogic/gig.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/gig_bridge.py|applogic/gig_screen.blood|golden/applogic/make.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/health.py|rigapp/health.blood|golden/rigapp/make.py||
 guitarmood/src/guitarmood/highway.py|applogic/highway.blood|golden/applogic/make.py||
-guitarmood/src/guitarmood/highway_bridge.py|window/highway.blood|golden/window/make_highway.py||
+guitarmood/src/guitarmood/highway_bridge.py|playing/road.blood applogic/highway.blood app/learn.blood|golden/app/gig.py||
 guitarmood/src/guitarmood/history_bridge.py|window/history.blood screens/pages/history.blood|golden/window/make_history.py||undoing a tone.csv edit and an installed tone
 guitarmood/src/guitarmood/install.py||||all of it
 guitarmood/src/guitarmood/live_bridge.py|learning/live_screen.blood|golden/learning/make_screens.py||its drawing, and doing what it asks
