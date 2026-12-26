@@ -22,6 +22,8 @@ pub struct TakesRoom {
     changes: u64 = 0
     /// What came of the last upload asked for: "" when it's on its way, "confirm" when the page asks first, else why not.
     upload_said: Option<str> = .None
+    /// The Take a phone said yes to, and the mark of what it said yes to: only that goes up.
+    only: Option<(str, str)> = .None
 }
 
 /// `guitarmood youtube auth` or `status`: the tokens stay in that program.
@@ -85,7 +87,11 @@ priv fn TakesRoom.act(mut r: TakesRoom, d: screens.film.TakesDo, here: Here) -> 
                 [youtube(here, "auth", 400000)]
             },
             // only from the owner's own press: UPLOAD, and once more for a Short that didn't pass its check
-            .Publish { dir } => [goes_up(here, dir)],
+            .Publish { dir } => {
+                let mark = if r.only is .Some(o) && o.0 == dir { o.1.clone() } else { "" }
+                r.only = .None
+                [goes_up(here, dir, mark)]
+            },
         },
     }
 }
@@ -105,7 +111,8 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
         .Watched(true) => {
             r.live = true
             if r.page.is_none() { r.page = .Some(screens.film.Takes { desk: filming.takes.State {} }) }
-            return [hands(here, "account", [])]
+            // the stand-in's account, and the real one: an upload from the phone needs to know it
+            return if r.page is .Some(p) && p.desk.youtube is .Some(_) { [] } else { [hands(here, "account", []), youtube(here, "status", 90000)] }
         }
         .Shown(false) => {
             r.shown = false
@@ -147,7 +154,7 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
         }
         .Ended { key, code, err } if key.starts_with("publish|") => {
             let last = std.mem.replace(mut r.said, "")
-            return r.turned(.Do(.Uploaded { dir: key[8..].clone(), ok: code == 0, last, err: err.clone() }), here)
+            return r.turned(.Do(.Uploaded { dir: key[8..].clone(), ok: code == 0, last, err: if code == 9 && err == "" { "this Short is already going up" } else { err.clone() } }), here)
         }
         _ => {}
     }
@@ -181,6 +188,7 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
         "upload" | "upload-anyway" => {
             let out = r.turned(.Do(.UploadRead { view: a.v.at("view") ?? .Null, anyway: a.verb == "upload-anyway", error }), here)
             if r.page is .Some(p) { r.upload_said = .Some(if p.desk.upload_confirm == dir { "confirm" } else if p.desk.busy.any({ b => b.key == dir }) { "" } else if p.desk.message == "" { "Couldn't upload it" } else { p.desk.message.clone() }) }
+            r.only = .None
             return out
         }
         "mix" => .Mixed { dir, wav: a.v.text_at("wav"), error },
@@ -243,7 +251,9 @@ pub fn TakesRoom.draw(r: TakesRoom, t: drawing.Theme, mut v: ui.View<screens.fil
 pub fn TakesRoom.missing(r: TakesRoom) -> str { if r.page.is_some() { "" } else { "Takes hasn't opened yet" } }
 
 /// `guitarmood youtube publish DIR --send`, whose lines come back with the key "publish|DIR". It has a session of its own, so it goes on
-/// when the window closes.
-priv fn goes_up(here: Here, dir: str) -> Act {
-    .Run { key: "publish|$dir", argv: ["setsid", "-f", "-w", here.me.clone(), "youtube", "publish", dir.clone(), "--send"], folder: "", limit_ms: 0 }
+/// when the window closes; the lock on the Short keeps a second one out, from another window too.
+priv fn goes_up(here: Here, dir: str, mark: str) -> Act {
+    let argv: Vec<str> = ["setsid", "-f", "-w", "flock", "-n", "-E", "9", "$dir/short.mp4", here.me.clone(), "youtube", "publish", dir.clone(), "--send"]
+    if mark != "" { argv.push("--only=$mark") }
+    .Run { key: "publish|$dir", argv, folder: "", limit_ms: 0 }
 }

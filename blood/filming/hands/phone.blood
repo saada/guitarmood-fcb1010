@@ -41,6 +41,20 @@ fn phone_rows(st: filming.files.Studio, worker: bool) -> Vec<filming.py.Val> nee
     out
 }
 
+/// What the phone asks about before an upload: the Short's words, whether its check passed, its mark, and a word for one use that says yes.
+fn phone_upload(at: filming.files.Studio, dir: str, worker: bool) -> filming.py.Val needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { No, filming.files.Broken, std.sys.IoError } {
+    is_take(dir)?
+    let v = view(at, dir, worker)?
+    if !v.truth_at("short") { fail No { why: "No Short yet: it's still rendering" } }
+    if v.at("youtube") is .Some(y) && y.truth_at("url") { fail No { why: "Already uploaded: ${y.text_at("url")}" } }
+    if v.truth_at("meta_error") { fail No { why: "Fix the title, description or tags on the laptop first: ${v.text_at("meta_error")}" } }
+    let yes = std.enc.hex_str(try { std.sys.Random.bytes(16)? } catch { std.os.Errno { .. } => fail No { why: "No random word to ask with: nothing was sent" } })
+    .Obj([
+        p("mark", t(filming.shortview.mark(dir)?)), p("yes", t(yes)), p("title", t((v.at("meta") ?? .Null).text_at("title"))), p("name", v.at("name") ?? .Null), p("take", v.at("take") ?? .Null),
+        p("anyway", .Bool(filming.takes.needs_confirm(v))), p("why", t(filming.takes.doubt(v))),
+    ])
+}
+
 /// ffmpeg's arguments for a copy any phone plays; two sources are mixed as they were heard.
 pub fn copy_args(sources: Vec<str>, to: str) -> Vec<str> {
     let out: Vec<str> = ["chrt", "-i", "0", "nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", "1"]

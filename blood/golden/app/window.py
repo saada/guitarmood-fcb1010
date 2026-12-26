@@ -973,38 +973,44 @@ def taken_back(desk):
         c.close()
 
 
+def made_up_youtube(c):
+    """A Take with a Short in the case's home, and a made-up YouTube it's signed in to. -> the Take, the server, what it's asked, what it was asked to do"""
+    import urllib.request
+    shorts = c.dir / "Music/fcb-rig/shorts"
+    take = shorts / "takes/night-song/20260101-100000"
+    take.mkdir(parents=True)
+    (shorts / "sections").mkdir()
+    riff = {"id": "night-song", "name": "Night Song solo", "artist": "Nobody", "song": "Night Song", "record": "/nowhere.flac", "cue": 1.0, "first_note": 2.0, "end": 8.0}
+    (shorts / "sections/night-song.json").write_text(json.dumps(riff))
+    (take / "take.json").write_text(json.dumps({"take": 1, "section": riff, "keeper": True, "recorded": "2026-01-01 10:00:00"}))
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=c=red:s=90x160:r=5:d=2", str(take / "short.mp4")], check=True)
+    (take / "thumb.jpg").write_bytes(b"made-up picture")
+    (c.dir / ".cache/guitarmood").mkdir(parents=True)
+    note = c.dir / ".cache/guitarmood/open-next.json"
+    note.write_text(json.dumps({"short": str(take)}))
+    account = c.dir / "account"
+    account.mkdir()
+    (account / "token.json").write_text(json.dumps({"token": "made-up-token", "refresh_token": "r", "token_uri": "https://oauth2.googleapis.com/token", "client_id": "x", "client_secret": "y", "expiry": "2099-01-01T00:00:00Z"}))
+    (c.dir / "t").write_text("made-up-token")
+    server = subprocess.Popen([sys.executable, str(BLOOD / "golden/filming/youtube_fake.py"), str(c.dir / "port"), str(c.dir / "t"), "https://youtube.googleapis.com"])
+    c.wait("the made-up YouTube", lambda: (c.dir / "port").exists(), 5)
+    base = f"http://127.0.0.1:{(c.dir / 'port').read_text()}"
+    ask = lambda path, body=None: json.loads(urllib.request.urlopen(base + path, json.dumps(body).encode() if body is not None else None).read())  # noqa: E731
+    busy = [503, {"error": {"errors": [{"reason": "backendError"}]}}]
+    slow = [[200, {"items": [{"processingDetails": {"processingStatus": "processing"}}]}]] * 150
+    ask("/script", {"upload": [busy], "videos.list": [*slow, [200, {"items": [{"processingDetails": {"processingStatus": "succeeded"}}]}]], "channels.list": [[200, {"items": [{"snippet": {"title": "Made Up"}}]}]]})
+    calls = lambda: [x[0] for x in ask("/log")["log"] if x[0] != "channels.list"]  # noqa: E731
+    c.env |= {"GUITARMOOD_YOUTUBE": str(account), "GUITARMOOD_YOUTUBE_STAND_IN": base}
+    return take, server, ask, calls
+
+
 def published(desk):
     """A Short from Takes to a made-up YouTube: only after UPLOAD and a yes, private, and it goes on when the window closes."""
-    import urllib.request
     c = life.Case("published")
     plug(c)
     server = None
     try:
-        shorts = c.dir / "Music/fcb-rig/shorts"
-        take = shorts / "takes/night-song/20260101-100000"
-        take.mkdir(parents=True)
-        (shorts / "sections").mkdir()
-        riff = {"id": "night-song", "name": "Night Song solo", "artist": "Nobody", "song": "Night Song", "record": "/nowhere.flac", "cue": 1.0, "first_note": 2.0, "end": 8.0}
-        (shorts / "sections/night-song.json").write_text(json.dumps(riff))
-        (take / "take.json").write_text(json.dumps({"take": 1, "section": riff, "keeper": True, "recorded": "2026-01-01 10:00:00"}))
-        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=c=red:s=90x160:r=5:d=2", str(take / "short.mp4")], check=True)
-        (take / "thumb.jpg").write_bytes(b"made-up picture")
-        (c.dir / ".cache/guitarmood").mkdir(parents=True)
-        note = c.dir / ".cache/guitarmood/open-next.json"
-        note.write_text(json.dumps({"short": str(take)}))
-        account = c.dir / "account"
-        account.mkdir()
-        (account / "token.json").write_text(json.dumps({"token": "made-up-token", "refresh_token": "r", "token_uri": "https://oauth2.googleapis.com/token", "client_id": "x", "client_secret": "y", "expiry": "2099-01-01T00:00:00Z"}))
-        (c.dir / "t").write_text("made-up-token")
-        server = subprocess.Popen([sys.executable, str(BLOOD / "golden/filming/youtube_fake.py"), str(c.dir / "port"), str(c.dir / "t"), "https://youtube.googleapis.com"])
-        c.wait("the made-up YouTube", lambda: (c.dir / "port").exists(), 5)
-        base = f"http://127.0.0.1:{(c.dir / 'port').read_text()}"
-        ask = lambda path, body=None: json.loads(urllib.request.urlopen(base + path, json.dumps(body).encode() if body is not None else None).read())  # noqa: E731
-        busy = [503, {"error": {"errors": [{"reason": "backendError"}]}}]
-        slow = [[200, {"items": [{"processingDetails": {"processingStatus": "processing"}}]}]] * 150
-        ask("/script", {"upload": [busy], "videos.list": [*slow, [200, {"items": [{"processingDetails": {"processingStatus": "succeeded"}}]}]], "channels.list": [[200, {"items": [{"snippet": {"title": "Made Up"}}]}]]})
-        calls = lambda: [x[0] for x in ask("/log")["log"] if x[0] != "channels.list"]  # noqa: E731
-        c.env |= {"GUITARMOOD_YOUTUBE": str(account), "GUITARMOOD_YOUTUBE_STAND_IN": base}
+        take, server, ask, calls = made_up_youtube(c)
         m = Mood(desk, "published", "open=takes", case=c, made_up=False)
         ok("the Short opens beside a live rig", m.until("rig live", 15) and m.until("/takes |", 3), m.at())
         time.sleep(3)
@@ -1024,6 +1030,81 @@ def published(desk):
         c.wait("and it's finished without it", lambda: (take / "youtube.json").exists() and json.loads((take / "youtube.json").read_text()).get("thumbnail") == "set", 20)
         ok("it's private, and went up once", json.loads((take / "youtube.json").read_text())["privacy"] == "private" and calls().count("piece") == 1, calls())
         ok("the sign-in stayed in its header", ask("/log")["wrong"] == [], ask("/log"))
+        c.wait("nothing is left", lambda: not [x for x in left(c) if "youtube_fake" not in str(x)], 8)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        if server:
+            server.terminate()
+            server.wait()
+        c.close()
+
+
+def phone_upload(desk):
+    """UPLOAD from a phone: one request sends nothing, the phone's own yes sends that file once, and nobody else's does."""
+    c = life.Case("phone-upload")
+    plug(c)
+    server = None
+    try:
+        take, server, ask, calls = made_up_youtube(c)
+        (c.dir / ".cache/guitarmood/open-next.json").unlink()
+        m = Mood(desk, "phone-upload", "open=phone", case=c, made_up=False)
+        ok("the phone page opens beside a live rig", m.until("rig live", 15) and m.until("at phone |", 3), m.at())
+        time.sleep(0.4)
+        desk.click(*PHONE_ON)
+
+        def new_phone(last=""):
+            url = c.wait("a code on the screen", lambda: (lambda u: u if u not in ("", last) else "")(scan(desk)), 8) and scan(desk)
+            port, code = int(url.split(":")[2].split("/")[0]), "/" + url.split("127.0.0.1")[1].split("/", 1)[1]
+            return port, ask_phone(port, code)[0].getheader("Set-Cookie", "").split(";")[0], url
+        port, me, url = new_phone()
+        time.sleep(0.6)
+        _, other, _ = new_phone(url)
+        ok("two phones are in", me and other and me != other)
+
+        def act(action, arg="", who=None):
+            return json.loads(ask_phone(port, "/api/action?t=paired", who or me, json.dumps({"action": action, "arg": arg}))[1])
+        c.wait("the phone lists the Take", lambda: json.loads(ask_phone(port, "/api/state?t=paired", me)[1])["takes"], 8)
+        one = json.loads(ask_phone(port, "/api/state?t=paired", me)[1])["takes"][0]["id"]
+        c.wait("the sign-in is known", lambda: act("take_upload", one).get("confirm"), 8)
+        q = act("take_upload", one)
+        ok("the question names the Short, the channel and Private", "confirm" in q and not q["ok"] and q["confirm"]["title"] and "Night Song solo" in q["confirm"]["name"] and q["confirm"]["channel"] == "Made Up" and q["confirm"]["privacy"] == "Private", q)
+        q.setdefault("confirm", {"yes": "0"})
+        ok("and no folder", str(c.dir) not in json.dumps(q), q)
+        for what, said in (("another phone's yes", lambda: act("take_upload_yes", q["confirm"]["yes"], other)), ("the word again, now spent", lambda: act("take_upload_yes", q["confirm"]["yes"])),
+                           ("no word", lambda: act("take_upload_yes")), ("a made-up word", lambda: act("take_upload_yes", "0" * 32)), ("the old way past the check", lambda: act("take_upload_anyway", one))):
+            got = said()
+            ok(f"{what} is refused", not got["ok"] and got["error"] and "confirm" not in got, got)
+        q = act("take_upload", one)
+        short = take / "short.mp4"
+        was, at = short.read_bytes(), short.stat()
+        short.write_bytes(was[:-1] + bytes([was[-1] ^ 1]))
+        os.utime(short, ns=(at.st_atime_ns, at.st_mtime_ns))  # as long and as old as before: only what's in it changed
+        got = act("take_upload_yes", q["confirm"]["yes"])
+        ok("a yes for a file that changed since is refused", not got["ok"] and "changed" in got["error"], got)
+        r = subprocess.run([str(APP), "youtube", "publish", str(take), "--send", "--only=" + "0" * 64], env=c.env, capture_output=True, text=True)
+        ok("and the program that sends looks for itself", r.returncode == 1 and "changed since you said yes" in r.stderr, r)
+        short.write_bytes(was)
+        q = act("take_upload", one)
+        time.sleep(1)
+        ok("so far nothing was sent", calls() == [], calls())
+        got = []
+        twice = [threading.Thread(target=lambda: got.append(act("take_upload_yes", q["confirm"]["yes"]))) for _ in range(2)]
+        for t in twice:
+            t.start()
+        for t in twice:
+            t.join(10)
+        ok("two presses at once: one yes", sorted(x["ok"] for x in got) == [False, True], got)
+        c.wait("it's sent", lambda: "videos.insert" in calls(), 8)
+        q = act("take_upload", one)
+        if "confirm" in q:  # still going up: even a new yes adds nothing
+            act("take_upload_yes", q["confirm"]["yes"])
+        c.wait("and finished", lambda: (take / "youtube.json").exists() and json.loads((take / "youtube.json").read_text()).get("thumbnail") == "set", 20)
+        ok("private, and up once", json.loads((take / "youtube.json").read_text())["privacy"] == "private" and calls().count("piece") == 1 and calls().count("videos.insert") == 2, calls()[:9])  # the first was told to come back: the server is busy once
+        got = act("take_upload", one)
+        ok("one that's up isn't asked about again", "confirm" not in got and "Already uploaded" in got["error"], got)
+        m.p.terminate()
+        ok("SIGTERM ends the window", m.ends(15) != "killed")
         c.wait("nothing is left", lambda: not [x for x in left(c) if "youtube_fake" not in str(x)], 8)
         for w in c.wrong:
             ok(w, False)
@@ -1724,6 +1805,7 @@ def main():
             cover_comes(desk)
             pedal_guide(desk)
             published(desk)
+            phone_upload(desk)
             paying(desk)
             guitar(desk)
             own(desk)

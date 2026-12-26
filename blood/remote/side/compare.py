@@ -15,7 +15,10 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).resolve().parents[2] / "runner/side")]
+import leave  # noqa: E402
+
+leave.nothing()
 import blood_server  # noqa: E402
 from guitarmood import remote as old  # noqa: E402
 
