@@ -67,6 +67,23 @@ def gp_song(version, bars=5):
     return song
 
 
+def ties(version, voice=0):
+    """One bar on a string: open, held, fret 5, held. The last beat looks like the second while it is read."""
+    song = gp.Song(title="Ties", tracks=[], measureHeaders=[])
+    h = gp.MeasureHeader(number=1, start=960)
+    song.addMeasureHeader(h)
+    t = gp.Track(song, name="Guitar", strings=[gp.GuitarString(s + 1, m) for s, m in enumerate([64, 59, 55, 50, 45, 40])], measures=[])
+    t.channel = gp.MidiChannel(channel=0, effectChannel=1)
+    song.tracks.append(t)
+    m = gp.Measure(t, h)
+    t.measures.append(m)
+    for i, (fret, kind) in enumerate([(0, gp.NoteType.normal), (0, gp.NoteType.tie), (5, gp.NoteType.normal), (5, gp.NoteType.tie)]):
+        b = gp.Beat(m.voices[0], duration=gp.Duration(value=4), start=960 * (i + 1), status=gp.BeatStatus.normal)
+        b.notes.append(gp.Note(b, value=fret, string=1, type=kind))
+        m.voices[0].beats.append(b)
+    return song
+
+
 def beat_effects(b, major):
     if rng.random() < 0.1:
         b.effect.slapEffect = rng.choice([gp.SlapEffect.tapping, gp.SlapEffect.popping])
@@ -80,8 +97,13 @@ def beat_effects(b, major):
     if rng.random() < 0.12:
         b.effect.mixTableChange = gp.MixTableChange(tempo=gp.MixTableItem(rng.choice([88, 150])) if rng.random() < 0.7 else None,
                                                     volume=gp.MixTableItem(9) if rng.random() < 0.5 else None)
-    if rng.random() < 0.08:
+    if rng.random() < 0.12:
         c = gp.Chord(6, name="Am", firstFret=1, strings=[0, 1, 2, 2, 0, -1], newFormat=False)
+        if rng.random() < 0.6:
+            c = gp.Chord(6, name="C#m7", firstFret=4, strings=[0, 5, 4, 6, 4, -1], newFormat=True, sharp=True, root=gp.PitchClass(1), type=gp.ChordType(4),
+                         extension=gp.ChordExtension(0), bass=gp.PitchClass(1), tonality=gp.ChordAlteration(0), add=False, fifth=gp.ChordAlteration(0),
+                         ninth=gp.ChordAlteration(0), eleventh=gp.ChordAlteration(0), barres=[gp.Barre(4, 1, 5)], omissions=[False] * 7,
+                         fingerings=[gp.Fingering(1)] * 7, show=True)
         b.effect.chord = c
 
 
@@ -292,6 +314,16 @@ def main():
                 f = io.BytesIO()
                 gp.write(gp_song(v), f, version=v)
                 files[f"v{''.join(map(str, v))}-{i}.{ext}"] = f.getvalue()
+    for ext, v in (("gp4", (4, 0, 6)), ("gp5", (5, 1, 0))):
+        f = io.BytesIO()
+        gp.write(ties(v), f, version=v)
+        files[f"ties.{ext}"] = f.getvalue()
+        clip = gp_song(v)
+        clip.clipboard = gp.Clipboard()
+        clip.versionTuple = v
+        f = io.BytesIO()
+        gp.write(clip, f, version=v)
+        files[f"clipboard.{ext}"] = f.getvalue()
     for i in range(2):
         files[f"gp7-{i}.gp"] = zipped("Content/score.gpif", gpif(3), zipfile.ZIP_STORED if i == 1 else zipfile.ZIP_DEFLATED)
     files["gp6.gpx"] = bcfz(bcfs("score.gpif", gpif(1, 4)))
@@ -317,4 +349,5 @@ def main():
     print("files", len(cases), len(text), sum(map(len, files.values())))
 
 
-main()
+if __name__ == "__main__":
+    main()
