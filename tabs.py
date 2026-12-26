@@ -1042,6 +1042,11 @@ def align(tab, rec_notes, beats=None, song_len=None, nudge=0.0, scales=None, dri
     if even is not None:
         starts, scale = even
         offset = starts[0]
+    chain = _section_clocks(tl, per_bar, at, starts, offset, scale, m, miss) if even is None else None
+    if chain is not None:
+        starts, even = chain, chain
+        offset = starts[0]
+        scale = (starts[-1] - starts[0]) / max(1e-9, tl[-1]["s0"] - tl[0]["s0"])
     starts = [x + nudge for x in starts]
     if beats and even is None:
         bt = np.asarray(sorted(beats))
@@ -1078,7 +1083,101 @@ def align(tab, rec_notes, beats=None, song_len=None, nudge=0.0, scales=None, dri
     return {"offset": round(offset + nudge, 4), "scale": round(scale, 4), "bars": out,
             "error_ms": round(float(np.median(errs)), 1) if errs else None,
             "found": round(found_all / n_all, 3) if n_all else None,
-            "method": "notes+clock" if even is not None else "notes+grid" if beats else "notes"}
+            "method": "notes+sections" if chain is not None else "notes+clock" if even is not None else "notes+grid" if beats else "notes"}
+
+
+REACH = 12.0       # s: how far from the global fit a section may sit
+PIECE = 8          # bars: a section's tempo is fitted this many at a time (or up to the tab's next tempo)
+BREAK = 8.0        # notes of evidence a cut in the tab's clock has to buy (a pause the file doesn't write)
+
+
+def _section_clocks(tl, per_bar, at, starts, offset, scale, m, miss):
+    """A file whose tempos are each a little off the record's (D127: In the Name of God, 1-3 % by section): every few
+    bars at their own steady tempo, each piece starting where the one before ends. Viterbi over (start, tempo).
+    -> the bars' starts, or None when they don't beat the bars bent one by one."""
+    import numpy as np
+    notes = [(p, tab_seconds(tl[p], at[i]["q"]), at[i]["midi"] % 12, at[i]["q"]) for p in range(len(tl)) for i in per_bar[p]]
+    if len(notes) < 40:
+        return None
+    pieces, a = [], 0
+    for p in range(1, len(tl) + 1):
+        if p == len(tl) or tl[p]["tempo"] != tl[p - 1]["tempo"] or p - a >= PIECE:
+            pieces.append((a, p))
+            a = p
+    w = int(2.0 / FRAME)  # evidence over what any place nearby would get: a busy stretch isn't a better one
+    box = np.ones(2 * w + 1) / (2 * w + 1)
+    ev = m - np.array([np.convolve(row, box, mode="same") for row in m])
+    ks = np.arange(0.95, 1.0501, 0.0025)
+    step = 0.02
+    grid = np.arange(-REACH, REACH + step / 2, step)
+    nom = [offset + scale * tl[a]["s0"] for a, _ in pieces] + [offset + scale * tl[-1]["s1"]]
+    turn = 60.0 * np.abs(ks[:, None] - ks[None, :])  # notes of evidence per change of tempo: 1.5 for 2.5 %
+    cost, back = np.zeros((len(grid), len(ks))), []
+    for j, (a, b) in enumerate(pieces):
+        mine = [n for n in notes if a <= n[0] < b]
+        got = np.zeros((len(grid), len(ks)))
+        if mine:
+            ts = np.array([tl[n[0]]["s0"] - tl[a]["s0"] + n[1] for n in mine])
+            pcs = np.array([n[2] for n in mine])
+            for c, k in enumerate(ks):
+                f = np.round((nom[j] + grid[:, None] + k * ts[None, :]) / FRAME).astype(int)
+                ok = (f >= 0) & (f < ev.shape[1])
+                f = np.clip(f, 0, ev.shape[1] - 1)
+                got[:, c] = ((ev[pcs[None, :], f] + 0.25 * ev[12, f]) * ok).sum(axis=1)
+        if j == 0:
+            best = got
+        else:
+            from_k = (cost[:, None, :] - turn[None, :, :])  # [start, to, from]
+            kk = np.argmax(from_k, axis=2)
+            stay = np.take_along_axis(from_k, kk[:, :, None], axis=2)[:, :, 0]
+            top = np.argmax(stay, axis=0)
+            cut = stay[top, np.arange(len(ks))] - BREAK
+            use = cut[None, :] > stay
+            pre = np.where(use, top[None, :], np.arange(len(grid))[:, None])
+            back.append((pre, np.where(use, kk[top, np.arange(len(ks))][None, :], kk)))
+            best = np.maximum(stay, cut[None, :]) + got
+        # the end of this piece is the next one's start
+        cost = np.full_like(best, -1e9)
+        length = tl[b - 1]["s1"] - tl[a]["s0"]
+        for c, k in enumerate(ks):
+            at_end = nom[j] + grid + k * length - nom[j + 1]
+            cost[:, c] = np.interp(grid, at_end, best[:, c], left=-1e9, right=-1e9)
+        if j + 1 == len(pieces):
+            g, c = np.unravel_index(int(np.argmax(best)), best.shape)
+    out = [0.0] * len(tl)
+    for j in range(len(pieces) - 1, -1, -1):
+        a, b = pieces[j]
+        t0 = nom[j] + grid[g]
+        for p in range(a, b):
+            out[p] = float(t0 + ks[c] * (tl[p]["s0"] - tl[a]["s0"]))
+        if j:
+            pre, frm = back[j - 1]
+            g, c = int(pre[g, c]), int(frm[g, c])
+            length = tl[a - 1]["s1"] - tl[pieces[j - 1][0]]["s0"]
+            g = int(np.clip(round((nom[j] + grid[g] - ks[c] * length - nom[j - 1] + REACH) / step), 0, len(grid) - 1))
+    # the grids are coarse: a slow lean onto the notes, as the even clock's
+
+    def ends_of(st):
+        return st[1:] + [st[-1] + (tl[-1]["s1"] - tl[-1]["s0"]) * scale]
+
+    def misses(st):
+        en = ends_of(st)
+        return [(n[0], miss(place(tl[n[0]], st[n[0]], en[n[0]], n[3]), n[2])) for n in notes]
+    for _ in range(2):
+        by_bar = [[] for _ in tl]
+        for p, d in misses(out):
+            if d is not None and abs(d) <= 0.1:
+                by_bar[p].append(d)
+        lean = np.zeros(len(tl))
+        for p in range(len(tl)):
+            ds = [d for x in by_bar[max(0, p - 3):p + 4] for d in x]
+            lean[p] = float(np.median(ds)) if len(ds) >= 12 else 0.0
+        lean = np.convolve(np.pad(lean, 2, mode="edge"), np.ones(5) / 5, mode="valid")
+        out = [x + float(y) for x, y in zip(out, lean)]
+
+    def share(st):
+        return sum(d is not None and abs(d) <= CLOSE for _, d in misses(st)) / len(notes)
+    return out if share(out) > share(starts) and all(y > x for x, y in zip(out, out[1:])) else None
 
 
 CLOSE = 0.04       # s: a note this near the record's is in time
@@ -1157,11 +1256,33 @@ def drum_lag(x, sr, bars, reach=0.08):
     return (k - w) * hop / sr if clear else None
 
 
+STRETCH = 48  # bars: the drums are read this many at a time under a tab laid section by section
+
+
+def _sections_onto_drums(al, x, sr, lag):
+    """Each section has its own small error (D127), so the lag is read stretch by stretch, on the bars and their
+    halves, and slides between the stretches where the drums are clear. Fewer than three of those: left alone."""
+    import numpy as np
+    bars, at, ds = al["bars"], [], []
+    for a in range(0, max(1, len(bars) - STRETCH // 2), STRETCH // 2):
+        some = [b for b in bars[a:a + STRETCH] if b["n"]]
+        d = drum_lag(x, sr, [b["t0"] + lag + h * (b["t1"] - b["t0"]) for b in some for h in (0, 0.5)])
+        if d is not None:
+            at.append(a + STRETCH / 2)
+            ds.append(d)
+    if len(ds) < 3:
+        return al
+    ds = [float(np.median(ds[max(0, i - 1):i + 2])) for i in range(len(ds))]  # one odd stretch doesn't pull its bars
+    by = np.interp(np.arange(len(bars) + 1), at, ds)
+    moved = [{**b, "t0": round(b["t0"] + float(by[i]), 4), "t1": round(b["t1"] + float(by[i + 1]), 4)} for i, b in enumerate(bars)]
+    return {**al, "bars": moved, "offset": moved[0]["t0"], "method": al["method"] + "+drums", "drums_ms": round(float(np.median(ds)) * 1000, 1)}
+
+
 def _onto_drums(song_id, al):
     """Lay an even-clock alignment on the record's drums (D124). basic-pitch hears a distorted attack late
     (As I Am: every bar 38 ms), and the judge would call a player in time with the band early."""
     f = _stems(song_id) / "drums.flac"
-    if al.get("method") != "notes+clock" or not f.is_file():
+    if al.get("method") not in ("notes+clock", "notes+sections") or not f.is_file():
         return al
     import subprocess
 
@@ -1173,10 +1294,13 @@ def _onto_drums(song_id, al):
     if p.returncode or not p.stdout:
         return al
     lag = float(studio.stem_lag(song_id))
-    d = drum_lag(np.frombuffer(p.stdout, "f4"), sr, [b["t0"] + lag for b in al["bars"] if b["n"]])
+    x = np.frombuffer(p.stdout, "f4")
+    if al["method"] == "notes+sections":
+        return _sections_onto_drums(al, x, sr, lag)
+    d = drum_lag(x, sr, [b["t0"] + lag for b in al["bars"] if b["n"]])
     if d is None:
         return al
-    return {**shift_alignment(al, d), "method": "notes+clock+drums", "drums_ms": round(d * 1000, 1)}
+    return {**shift_alignment(al, d), "method": al["method"] + "+drums", "drums_ms": round(d * 1000, 1)}
 
 
 def _lay(song_id, tab):
