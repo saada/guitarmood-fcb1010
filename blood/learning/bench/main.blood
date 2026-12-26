@@ -1,0 +1,37 @@
+/// The learning side's own I/O by hand, for the checks: the listen check's clip and the doctor's fixes.
+///
+///     cd blood && blood run learning.bench.main -- clip NOTES.json FROM TO STEM LAG OUT.wav
+///     cd blood && blood run learning.bench.main -- fix RIG.json relink|open_input|SAMPLES
+///
+/// golden/learning/check_clip.py and check_fixes.py run it. `fix` changes the audio graph: only with stand-in programs.
+namespace learning.bench
+
+fn number(i: u64) -> f64 needs { std.sys.Env } fails { std.json.Bad } { learning.json.parse(std.os.args()[i])?.as_number() ?? 0.0 }
+
+fn clip() needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, learning.listen_check.NoClip } {
+    let notes = std.json.decode<Vec<tabs.TabNote>>(std.sys.Fs.read_text(std.os.args()[1])?)?
+    learning.listen_check.make(notes, number(2)?, number(3)?, std.os.args()[4], number(5)?, std.os.args()[6])?
+}
+
+fn fix() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let rig = std.json.decode<learning.doctor_fix.Rig>(std.sys.Fs.read_text(std.os.args()[1])?)?
+    match std.os.args()[2] {
+        "relink" => learning.doctor_fix.relink(rig),
+        "open_input" => learning.doctor_fix.open_input(rig),
+        _ => learning.doctor_fix.set_buffer(number(2)?.to_i64()) ?? "set",
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    try {
+        match std.os.args()[0] {
+            "clip" => clip()?,
+            _ => std.sys.Stdio.write_out("${fix()?}\n")?,
+        }
+        0
+    } catch {
+        learning.listen_check.NoClip { why } => { std.sys.Stdio.eprintln(why); 1 },
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't use $path"); 1 },
+        _ => { std.sys.Stdio.eprintln("the input isn't what the checks write"); 2 },
+    }
+}
