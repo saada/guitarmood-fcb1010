@@ -1,5 +1,5 @@
-/// The shared pieces. Positions and colors come from `drawing`; only this package turns them into `ui` calls. docs/blood-screens.md
-/// has the rules.
+/// Drawing at a place: text, boxes and light. Positions and colors come from `drawing`; only this package turns them into `ui` calls.
+/// The controls and the layout of ordinary screens are in controls.blood. docs/blood-screens.md has the rules.
 namespace kit
 
 pub const FONT: u8 = ui.FACE_USER
@@ -7,12 +7,6 @@ pub const BOLD: u8 = 17
 /// JetBrains Mono: a character's width and a line's height, for each pixel of size.
 pub const ADVANCE: f64 = 0.6
 pub const LINE: f64 = 1.32
-
-/// The window's tokens and colors, made once a frame.
-@derive(Copy)
-pub struct Look { ui: drawing.Tokens, c: drawing.Palette }
-
-pub fn Look.new(w: f64, h: f64) -> Look { Look { ui: drawing.Tokens.new(w, h), c: drawing.Palette.night() } }
 
 /// Give the window the desktop's own monospace font, regular and bold.
 pub fn fonts(mut sh: ui.Window) -> bool needs { ui.WindowHost } {
@@ -54,29 +48,37 @@ pub fn chars(s: str) -> u64 {
 /// How wide `s` is drawn.
 pub fn ink_width(s: str, px: f64, tracking: f64 = 0.0) -> f64 { chars(s).to_f64() * (px * ADVANCE + tracking) }
 
-/// A radial light, brightest in its middle and clear at its edge: a fan, and a softer ring round it. 48 triangles, drawn over the
-/// group's rectangles and texts, so give light its own group under the numbers. The colors are made once: turning sRGB into linear
-/// light is the dear part.
-pub fn glow<Msg>(mut v: ui.View<Msg>, x: f64, y: f64, rx: f64, ry: f64, c: drawing.Rgba) {
-    if c.a <= 0.01 { return }
-    let mid = color(c)
-    let half = color(c.alpha(c.a * 0.3))
-    let none = color(c.alpha(0.0))
-    let a = drawing.around(0, 16)
-    for k in 1..17u64 {
-        let b = drawing.around(k, 16)
-        let ax = (x + a.x * rx).to_f32()
-        let ay = (y + a.y * ry).to_f32()
-        let bx = (x + b.x * rx).to_f32()
-        let by = (y + b.y * ry).to_f32()
-        let cx = (x + a.x * rx * 0.45).to_f32()
-        let cy = (y + a.y * ry * 0.45).to_f32()
-        let dx = (x + b.x * rx * 0.45).to_f32()
-        let dy = (y + b.y * ry * 0.45).to_f32()
-        v.tri(ui.engine.tri_inst(x.to_f32(), y.to_f32(), cx, cy, dx, dy, mid, half, half, 1.0, ui.engine.NO_CLIP, 0))
-        v.tri(ui.engine.tri_inst(cx, cy, ax, ay, bx, by, half, none, none, 1.0, ui.engine.NO_CLIP, 0))
-        v.tri(ui.engine.tri_inst(cx, cy, bx, by, dx, dy, half, none, half, 1.0, ui.engine.NO_CLIP, 0))
-        a = b
+/// Round lights as pictures, made once and shared: a glow is then one stretched picture instead of 48 triangles.
+@derive(Copy)
+pub struct Lights { warm: ui.ImageId = ui.ImageId.none(), hot: ui.ImageId = ui.ImageId.none(), fire: ui.ImageId = ui.ImageId.none() }
+
+/// Where the fire's middle is across its picture: it burns by the window's left edge and spreads right.
+pub const FIRE_X: f64 = 0.26
+
+pub fn Lights.new(mut sh: ui.Window, c: drawing.Palette) -> Lights needs { ui.WindowHost } {
+    Lights { warm: light(mut sh, c.hot(0.62), 0.5), hot: light(mut sh, c.hot(0.80), 0.5), fire: light(mut sh, c.hot(0.5), FIRE_X) }
+}
+
+priv const LIGHT: u64 = 96
+priv fn light(mut sh: ui.Window, c: drawing.Rgba, middle: f64) -> ui.ImageId needs { ui.WindowHost } {
+    let px: Vec<u8> = []
+    let n = LIGHT.to_f64()
+    for j in 0..LIGHT { for i in 0..LIGHT {
+        px.push(byte(c.r))
+        px.push(byte(c.g))
+        px.push(byte(c.b))
+        px.push(byte(drawing.falloff((i.to_f64() + 0.5) / n, (j.to_f64() + 0.5) / n, middle)))
+    } }
+    sh.upload_image(px, LIGHT, LIGHT)
+}
+
+/// A light's picture in `r`, `alpha` strong. Give lights their own group, under the numbers. `r` can't start left of or above its group:
+/// `ui` has no negative places.
+pub fn glow<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, r: drawing.Rect, picture: ui.ImageId, alpha: f64) {
+    if alpha <= 0.02 || picture.is_none() || r.w <= 0.0 || r.h <= 0.0 { return }
+    let st = v.style(ui.Style { opacity: alpha.to_f32() })
+    v.stack_at(name, ix, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: r.x.to_f32(), top: r.y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.image_styled("light", ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }, picture, st)
     }
 }
 
@@ -107,48 +109,15 @@ pub fn place<Msg>(mut v: ui.View<Msg>, key: str, r: drawing.Rect, clip: bool, bo
     }
 }
 
-/// UiButton: tonal, or lit when `on`. `tone` is its color.
-pub fn button<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, tone: drawing.Rgba, on: bool, small: bool, move msg: Msg) {
-    let u = look.ui
-    let base = look.c.background
-    let shade = if on { tone } else { look.c.foreground }
-    let st = v.style(ui.Style {
-        radius: u.radius_s.to_f32(), bg: .Some(color(shade.alpha(if on { 0.24 } else { 0.08 }).on(base))),
-        hover_bg: .Some(color(shade.alpha(if on { 0.34 } else { 0.17 }).on(base))), pressed_bg: .Some(color(shade.alpha(if on { 0.34 } else { 0.22 }).on(base))),
-        border_w: if on { u.line.to_f32() } else { 0.0 }, border: .Some(color(tone)), color: .Some(color(if on { look.c.bright } else { tone })),
-        font: Ink { px: u.label, color: tone, bold: true, align: .Center }.font(), text_align: .Some(.Center),
-    })
-    let h = if small { drawing.MIN_TOUCH } else { u.touch }
-    let w = std.f64.max(h, ink_width(label, u.label) + 2.0 * (if small { u.gap_s } else { u.gap_m }))
-    v.button_box(key, label, .Fixed { pt: w.to_f32() }, .Fixed { pt: h.to_f32() }, st, move msg)
-}
-
 /// UiChip: a pill with a fact in it, drawn at `x`, its middle at `y`. -> its width.
-pub fn chip<Msg>(mut v: ui.View<Msg>, look: Look, label: str, x: f64, y: f64, tone: drawing.Rgba, filled: bool) -> f64 {
+pub fn chip<Msg>(mut v: ui.View<Msg>, look: drawing.Theme, label: str, x: f64, y: f64, tone: drawing.Rgba, filled: bool) -> f64 {
     let u = look.ui
     let h = u.caption * LINE + u.gap_xs * 1.5
     let w = ink_width(label, u.caption) + 2.0 * u.gap_s + u.gap_xs
     let back = if filled { tone.alpha(0.16) } else { look.c.foreground.alpha(0.12) }
-    fill(mut v, at(x, y - h / 2.0, w, h), back.on(look.c.background), h / 2.0)
+    fill(mut v, at(x, y - h / 2.0, w, h), back.on(look.c.background), if look.skin == .Plain { h / 2.0 } else { u.radius_s })
     text(mut v, label, at(x, y - h / 2.0, w, h), Ink { px: u.caption, color: tone, bold: true, align: .Center })
     w
-}
-
-/// UiPanel's face: a titled card. The body is drawn below its title.
-@inline
-pub fn panel<Msg>(mut v: ui.View<Msg>, look: Look, key: str, title: str, r: drawing.Rect, body: (mut ui.View<Msg>) -> ()) {
-    let u = look.ui
-    place(mut v, key, r, true) { mut v =>
-        fill(mut v, at(0.0, 0.0, r.w, r.h), look.c.lighter, u.radius_l)
-        text(mut v, title, at(u.gap_l, u.gap_m, r.w - 2.0 * u.gap_l, u.title * LINE), Ink { px: u.title, color: look.c.bright, bold: true })
-        body(mut v)
-    }
-}
-
-/// UiRow: children side by side, `gap` between them.
-@inline
-pub fn row<Msg>(mut v: ui.View<Msg>, key: str, gap: f64, body: (mut ui.View<Msg>) -> ()) {
-    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: gap.to_f32(), align: .Center }) { mut v => body(mut v) }
 }
 
 /// A bar through a point, up to the right: a wrong note.

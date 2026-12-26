@@ -14,6 +14,8 @@ pub struct Forge {
     hud_h: f64
     /// The lanes at the anvil: their top, height and one lane.
     top: f64, high: f64, lane_h: f64
+    /// The row of chips and buttons at the bottom.
+    tools_y: f64
     hit_x: f64, right: f64
     /// Where the lanes run to.
     eye_y: f64
@@ -30,11 +32,12 @@ pub fn Forge.new(w: f64, h: f64, song: Song, zoom: f64) -> Forge {
     let ui = Tokens.new(w, h)
     let hud_h = round(max(ui.touch, min(ui.stage * 1.5, h * 0.17)))
     let top = hud_h + ui.gap_m
-    let high = h - top - round(ui.label * 2.6)
+    let tools_y = h - ui.gap_s - ui.touch
+    let high = tools_y - top - round(ui.label * 2.4)
     let lane_h = high / song.strings.to_f64()
     let ahead = (if zoom > 0.0 { zoom } else { 2.0 }) * song.bar_s
     let shrink = min((1.0 / FAR - 1.0) / ahead, SHRINK)
-    Forge { ui: ui, strings: song.strings.to_f64(), hud_h: hud_h, top: top, high: high, lane_h: lane_h, hit_x: round(lane_h * 2.1), right: w, eye_y: top + high * 0.44,
+    Forge { ui: ui, strings: song.strings.to_f64(), hud_h: hud_h, top: top, high: high, tools_y: tools_y, lane_h: lane_h, hit_x: round(lane_h * 2.1), right: w, eye_y: top + high * 0.44,
         ahead: ahead, shrink: shrink, far: 1.0 / (1.0 + shrink * ahead) }
 }
 
@@ -49,16 +52,17 @@ pub fn Forge.spot(f: Forge, ahead: f64) -> Spot {
 /// Down the window: string `s` (1 on top; 0.5 is the road's upper edge) where things are `k` big.
 pub fn Forge.y(f: Forge, s: f64, k: f64) -> f64 { f.eye_y + (f.top + f.lane_h * (s - 0.5) - f.eye_y) * k }
 
+/// `frame` is its edge in the string's color; `thick` is more of it below.
 @derive(Copy)
-pub struct Plate { w: f64, h: f64, px: f64, radius: f64, thick: f64, small: bool }
+pub struct Plate { w: f64, h: f64, px: f64, radius: f64, frame: f64, thick: f64, small: bool }
 
 /// A note's plate, `gap` pixels from the next one on its string.
 pub fn Forge.plate(f: Forge, g: Gem, k: f64, gap: f64) -> Plate {
     let small = g.rep || !g.req
-    let size = f.lane_h * 0.9 * k * (if small { 0.76 } else { 1.0 })
+    let size = f.lane_h * 0.92 * k * (if small { 0.76 } else { 1.0 })
     let n = if g.f >= 10 { 2.0 } else { 1.0 }
     let w = max(n * 0.62 * MIN_FONT + 4.0, min(size * 1.04, gap * 0.94))
-    Plate { w: w, h: size, px: fret_px(n, w, size), radius: max(3.0, size * 0.13), thick: max(2.0, size * 0.09), small: small }
+    Plate { w: w, h: size, px: fret_px(n, w, size), radius: max(3.0, size * 0.13), frame: max(2.0, size * 0.055), thick: max(3.0, size * 0.07), small: small }
 }
 
 /// How hot a plate is on its way in: cold until 0.6 s before the anvil, all the way at it.
@@ -67,8 +71,11 @@ pub fn warmth(ahead: f64) -> f64 {
     u * u
 }
 
-/// The ring that closes on the next note: how much bigger than its plate. 1 is now.
-pub fn closing(ahead: f64) -> f64 { 1.0 + 0.9 * part(ahead, 0.5) }
+/// What's left of a struck plate `age` seconds on: gone in `fade`, and sooner when the next note on its string (`room` seconds later) is close.
+pub fn leaving(age: f64, room: f64, fade: f64) -> f64 {
+    let long = min(fade, room * 0.55)
+    if long <= 0.0 { 0.0 } else { 1.0 - part(age, long) }
+}
 
 /// A combo's heat, 0 to 1: 10 in a row is warm, 50 hot, 120 white.
 pub fn heat(streak: i64) -> f64 { 1.0 - std.f64.exp(-(max(0.0, streak.to_f64())) / 32.0) }
@@ -77,20 +84,8 @@ pub fn cooling(was: f64, age: f64) -> f64 { was * std.f64.exp(-max(0.0, age) * 3
 /// The heat in words, so it's never only a color.
 pub fn heat_word(h: f64) -> str { if h >= 0.95 { "White hot" } else if h >= 0.75 { "Hot" } else if h >= 0.5 { "Glowing" } else if h >= 0.25 { "Warm" } else { "Cold" } }
 
-/// Metal at that heat: each step brighter than the last, so it reads without its hue.
-pub fn metal(h: f64) -> Rgba {
-    let at: [f64; 5] = [0.0, 0.3, 0.55, 0.8, 1.0]
-    let c: [Rgba; 5] = [rgb(0x32150f), rgb(0xa82a14), rgb(0xf0641a), rgb(0xffbb4d), rgb(0xfff1d2)]
-    let x = clamp(h, 0.0, 1.0)
-    let i: u64 = 0
-    while i < 3 && x > at[i + 1] { i += 1 }
-    blend(c[i], c[i + 1], (x - at[i]) / (at[i + 1] - at[i]))
-}
-pub fn blend(a: Rgba, b: Rgba, t: f64) -> Rgba { Rgba { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t } }
-
-pub const STEEL: u32 = 0xc4cad4
-/// A plate's face: steel, then nearly white hot at the anvil.
-pub fn face(warm: f64) -> Rgba { blend(rgb(STEEL), metal(0.9), clamp(warm, 0.0, 1.0)) }
+/// A plate's face: steel tinted by its string, then nearly white hot at the anvil.
+pub fn Palette.face(p: Palette, hue: Rgba, warm: f64) -> Rgba { blend(blend(rgb(0xd4d9e2), hue, 0.42), p.hot(0.93), clamp(warm, 0.0, 1.0)) }
 
 /// A spring let go at `by`: it swings past its rest twice and is still within half a second.
 pub fn spring(age: f64, by: f64) -> f64 { if age < 0.0 { 0.0 } else { by * std.f64.exp(-9.0 * age) * std.f64.cos(26.0 * age) } }
@@ -103,6 +98,10 @@ pub fn chance(n: u64) -> f64 {
     let x = (n + 1) * 2654435761 % 4294967296
     ((x ^ (x >> 15)) * 2246822519 % 4294967296).to_f64() / 4294967296.0
 }
+
+/// How many sparks a hit strikes with `live` already flying: never more than 40 in all.
+pub const SPARKS: u64 = 40
+pub fn strikes(clean: bool, live: u64) -> u64 { std.num.min(if clean { 10u64 } else { 4 }, SPARKS - std.num.min(live, SPARKS)) }
 
 /// Spark `i` of hit `n`, `age` seconds on: where it is from the anvil, its streak, how bright. They fly up and back, away from the notes to come.
 pub fn spark(n: u64, i: u64, age: f64) -> Spark {
