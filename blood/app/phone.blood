@@ -171,7 +171,7 @@ fn phone_act(action: str, arg: str, learn: LearnRoom, here: Here) -> (Vec<Act>, 
 
 priv fn PhoneRoom.show(mut r: PhoneRoom, change: (mut screens.rig.Phone) -> ()) {
     let held = std.mem.replace(mut r.page, .None)
-    let x = held ?? screens.rig.Phone {}
+    let x = held ?? screens.rig.Phone { laptop_only: true }
     change(mut x)
     r.page = .Some(move x)
 }
@@ -196,7 +196,7 @@ pub fn PhoneRoom.hear(mut r: PhoneRoom, h: Heard, learn: LearnRoom, here: Here) 
             // a made-up page stays; the real one starts as off
             if r.page.is_none() && here.repo != "" {
                 r.live = true
-                r.page = .Some(screens.rig.Phone {})
+                r.page = .Some(screens.rig.Phone { laptop_only: true })
             }
             []
         }
@@ -219,7 +219,7 @@ pub fn PhoneRoom.hear(mut r: PhoneRoom, h: Heard, learn: LearnRoom, here: Here) 
             let asked = !r.up && r.port == "off"
             r.up = false
             r.port = ""
-            r.show({ mut p => p = screens.rig.Phone { error: if asked { "" } else { "The phone page stopped: ${err.trim()}" } } })
+            r.show({ mut p => p = screens.rig.Phone { laptop_only: true, error: if asked { "" } else { "The phone page stopped: ${err.trim()}" } } })
             [.Forget { key: "again" }]
         }
         _ => [],
@@ -270,7 +270,7 @@ pub fn PhoneRoom.on(mut r: PhoneRoom, move m: screens.rig.SheetMsg, here: Here) 
         .Phone { on: false } if r.live && r.up => {
             r.up = false
             r.port = "off"
-            r.show({ mut p => p = screens.rig.Phone {} })
+            r.show({ mut p => p = screens.rig.Phone { laptop_only: true } })
             // its end closes every open page
             [.Tell { key: r.key(), text: "stop\n" }, .Forget { key: "again" }, .End { key: r.key() }]
         }

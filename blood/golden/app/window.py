@@ -11,6 +11,7 @@ Pictures and what the window said stay in SCRATCH.
 
 import csv
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -35,6 +36,7 @@ import pitch as files  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
+PHONE_ON = (90, 669)
 checks, wrong = 0, []
 
 
@@ -392,6 +394,105 @@ def doctor(desk):
         c.close()
 
 
+def scan(desk, size=(1200, 700)):
+    """Reads the QR code on the screen, as a phone's camera does. -> its text, or "" without one"""
+    raw = desk.pixels(f"0,0 {size[0]}x{size[1]}")
+    raw = raw[len(raw) - size[0] * size[1] * 3:]
+    white = [raw[i * 3:i * 3 + 3] == b"\xff\xff\xff" for i in range(size[0] * size[1])]
+    rows = [y for y in range(size[1]) if sum(white[y * size[0]:(y + 1) * size[0]]) > 60]
+    if not rows:
+        return ""
+    y0, line = rows[0], white[rows[0] * size[0]:(rows[0] + 1) * size[0]]
+    x0 = line.index(True)
+    side = line[x0:].index(False)
+    for n in (21, 25, 29, 33, 37, 41):
+        cell = side / (n + 8)
+        m = [[not white[int(y0 + (y + 4.5) * cell) * size[0] + int(x0 + (x + 4.5) * cell)] for x in range(n)] for y in range(n)]
+        if cell == int(cell) and all(m[0][:7]) and not any(m[1][1:6]) and all(m[0][-7:]) and all(m[-1][:7]):
+            break
+    else:
+        return ""
+    mask = int("".join(str(int(m[8][x])) for x in (2, 3, 4)), 2) ^ 5
+    flips = [lambda x, y: (x + y) % 2, lambda x, y: y % 2, lambda x, y: x % 3, lambda x, y: (x + y) % 3, lambda x, y: (y // 2 + x // 3) % 2,
+             lambda x, y: x * y % 2 + x * y % 3, lambda x, y: (x * y % 2 + x * y % 3) % 2, lambda x, y: ((x + y) % 2 + x * y % 3) % 2]
+
+    def fixed(x, y):
+        return (x < 9 and y < 9) or (x >= n - 8 and y < 9) or (x < 9 and y >= n - 8) or x == 6 or y == 6 or (n > 21 and n - 9 <= x < n - 4 and n - 9 <= y < n - 4)
+
+    bits, up, right = "", True, n - 1
+    while right > 0:
+        for i in range(n):
+            y = n - 1 - i if up else i
+            bits += "".join(str(int(m[y][x] ^ (flips[mask](x, y) == 0))) for x in (right, right - 1) if not fixed(x, y))
+        up, right = not up, 5 if right == 8 else right - 2
+    words = [int(bits[i:i + 8], 2) for i in range(0, len(bits) - 7, 8)]
+    blocks, each = {21: (1, 16), 25: (1, 28), 29: (1, 44), 33: (2, 32), 37: (2, 43), 41: (4, 27)}[n]
+    data = "".join(f"{words[i * blocks + b]:08b}" for b in range(blocks) for i in range(each))
+    size_ = int(data[4:12], 2)
+    return bytes(int(data[12 + 8 * i:20 + 8 * i], 2) for i in range(size_)).decode("latin-1")
+
+
+def ask_phone(port, path, cookie="", body=None):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("POST" if body else "GET", path, body, {"Cookie": cookie} if cookie else {})
+    r = c.getresponse()
+    return r, r.read()
+
+
+def phone(desk):
+    """The phone page beside a stand-in rig: off until it's turned on, on this laptop alone, one code for one phone."""
+    c = life.Case("phone")
+    plug(c)
+    try:
+        m = Mood(desk, "phone", "open=phone", case=c, made_up=False)
+        ok("the phone page opens, off", m.until("rig live", 15) and m.until("at phone |", 3) and scan(desk) == "", m.at())
+        time.sleep(0.4)
+        desk.picture("phone-off")
+        desk.click(*PHONE_ON)
+        url = ""
+        for _ in range(60):
+            time.sleep(0.1)
+            url = scan(desk)
+            if url:
+                break
+        port = int(url.split(":")[2].split("/")[0]) if url.startswith("http://127.0.0.1:") else 0
+        ok("the code on the screen can be read", port > 0 and re.fullmatch(r"http://127\.0\.0\.1:\d+/\?c=[0-9a-f]{32}", url))
+        if not port:
+            return
+        heard = [x.split()[1] for x in Path("/proc/net/tcp").read_text().splitlines()[1:] if x.split()[3] == "0A" and x.split()[1].endswith(f":{port:04X}")]
+        ok("it listens on this laptop alone", heard == [f"0100007F:{port:04X}"], str(heard))
+        ok("nobody comes in without the code", ask_phone(port, "/")[0].status == 403 and ask_phone(port, "/api/state?t=paired")[0].status == 403)
+        code = url.split("127.0.0.1")[1].split("/", 1)[1]
+        r, _ = ask_phone(port, "/" + code)
+        me = r.getheader("Set-Cookie", "").split(";")[0]
+        ok("one scan lets one phone in", r.status == 303 and me and ask_phone(port, "/?t=paired", me)[0].status == 200)
+        ok("a second phone needs another code", ask_phone(port, "/" + code)[0].status == 403)
+        time.sleep(0.5)
+        ok("and the screen has it", scan(desk) not in ("", url))
+        state = json.loads(ask_phone(port, "/api/state?t=paired", me)[1])
+        ok("the phone sees the rig and the board", state["live"] and len(state["play"]["banks"]) > 3 and state["play"]["banks"][0]["sw"], str(state)[:200])
+        said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "pitch", "arg": "-1"}')[1])
+        ok("what isn't on its list is refused", not said["ok"] and said["error"])
+        said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "press", "arg": "1:1"}')[1])
+        ok("nor does it say it pressed a switch", not said["ok"])
+        said = json.loads(ask_phone(port, "/api/action?t=paired", me, '{"action": "click", "arg": "on"}')[1])
+        ok("Practice's own presses go through", said["ok"], str(said))
+        ok("no pitch moved", " pitch " not in c.log(), "")
+        desk.picture("phone-on")
+        desk.click(*PHONE_ON)
+        time.sleep(1.0)
+        ok("off: no code, no server", scan(desk) == "" and not any(x.split()[1].endswith(f":{port:04X}") and x.split()[3] == "0A" for x in Path("/proc/net/tcp").read_text().splitlines()[1:]))
+        words = m.log.read_text() + c.log()
+        ok("neither the code nor the address is in a log", code[3:] not in words and f":{port}" not in words)
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
 def star(repo):
     rows = list(csv.reader((repo / "rigs/tone.csv").read_text().splitlines()))
     return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
@@ -527,11 +628,23 @@ def main():
         rig(desk, result)
         pitch(desk)
         doctor(desk)
+        phone(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))
     print(f"{checks} checks, {len(wrong)} wrong")
     return 1 if wrong else 0
 
 
+def only(names):
+    """These cases by themselves: `window.py APP GUARD SCRATCH only phone doctor`."""
+    with Desk() as desk:
+        for x in names:
+            globals()[x](desk)
+    print(f"{checks} checks, {len(wrong)} wrong")
+    return 1 if wrong else 0
+
+
 if __name__ == "__main__":
+    if MODE[:1] == ["only"]:
+        sys.exit(only(MODE[1:]))
     sys.exit(opens() if MODE[:1] == ["opens"] else main())
