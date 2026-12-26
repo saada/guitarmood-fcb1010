@@ -274,3 +274,136 @@ pub fn quoted(s: str) -> str {
     let body = s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
     if s.contains("'") && !s.contains("\"") { "\"$body\"" } else { "'${body.replace("'", "\\'")}'" }
 }
+
+// ---------------------------------------------------------------- JSON files
+
+/// The value a JSON text holds. A number with no point or exponent is an int.
+pub fn parse(src: str) -> Option<Val> {
+    let bytes = std.bytes.of_str(src)
+    let v = try { read_val(std.json.Cursor.new(bytes))? }
+    v.ok()
+}
+
+priv fn read_val(c: std.json.Cursor) -> Val fails { std.json.Bad } {
+    match c.kind()? {
+        .Null => .Null,
+        .Bool => .Bool(c.as_bool()?),
+        .Str => .Str(c.as_str()?),
+        .Number => {
+            let raw = c.raw()?
+            let whole = true
+            for b in raw { if b == '.' || b == 'e' || b == 'E' { whole = false } }
+            if whole { .Int(c.as_i64()?) } else { .Num(c.as_f64()?) }
+        },
+        .Array => {
+            let out: Vec<Val> = []
+            let at = c
+            while at.next_elem()? is .Some(x) { out.push(read_val(x)?) }
+            .List(out)
+        },
+        .Object => {
+            let out: Vec<Pair> = []
+            let at = c
+            while at.next_field()? is .Some(f) {
+                let key = std.text.from_utf8_slice(f.key_raw) catch { std.Malformed { .. } => "" }
+                out.push(Pair { key, val: read_val(f.value)? })
+            }
+            .Obj(out)
+        },
+    }
+}
+
+/// `json.dumps(v, indent=1)`, which writes everything outside ASCII as `\u` escapes.
+pub fn pretty(v: Val) -> str {
+    let out = ""
+    push_pretty(mut out, v, 1)
+    out
+}
+
+priv fn push_ascii(mut out: str, s: str) {
+    let b = std.bytes.Bytes.new()
+    std.json.push_str_with(mut b, s, std.json.PutStrOptions { escape_non_ascii: true })
+    out.push(b.to_str() ?? "")
+}
+
+priv fn new_line(mut out: str, depth: u64) {
+    out.push("\n")
+    for _ in 0..depth { out.push(" ") }
+}
+
+priv fn push_pretty(mut out: str, v: Val, depth: u64) {
+    match v {
+        .Str(s) => push_ascii(mut out, s),
+        .List(xs) => {
+            if xs.is_empty() {
+                out.push("[]")
+                return
+            }
+            out.push("[")
+            for i in 0..xs.len() {
+                if i > 0 { out.push(",") }
+                new_line(mut out, depth)
+                push_pretty(mut out, xs[i], depth + 1)
+            }
+            new_line(mut out, depth - 1)
+            out.push("]")
+        },
+        .Obj(ps) => {
+            if ps.is_empty() {
+                out.push("{}")
+                return
+            }
+            out.push("{")
+            for i in 0..ps.len() {
+                if i > 0 { out.push(",") }
+                new_line(mut out, depth)
+                push_ascii(mut out, ps[i].key)
+                out.push(": ")
+                push_pretty(mut out, ps[i].val, depth + 1)
+            }
+            new_line(mut out, depth - 1)
+            out.push("}")
+        },
+        _ => push_val(mut out, v),
+    }
+}
+
+/// `v.get(key)`; `None` and a missing key are both none.
+pub fn Val.at(v: Val, key: str) -> Option<Val> {
+    if v is .Obj(ps) { for p in ps { if p.key == key { return if p.val is .Null { .None } else { .Some(p.val.clone()) } } } }
+    .None
+}
+
+/// `v.get(key) or ""` for a text.
+pub fn Val.text_at(v: Val, key: str) -> str { if v.at(key) is .Some(x) && x is .Str(s) { s.clone() } else { "" } }
+
+pub fn Val.num_at(v: Val, key: str) -> Option<f64> {
+    match v.at(key) { .Some(.Num(x)) => .Some(x), .Some(.Int(i)) => .Some(i.to_f64()), _ => .None }
+}
+
+pub fn Val.int_at(v: Val, key: str) -> Option<i64> {
+    match v.at(key) { .Some(.Num(x)) => .Some(x.to_i64()), .Some(.Int(i)) => .Some(i), _ => .None }
+}
+
+/// Whether Python takes `v.get(key)` for true.
+pub fn Val.truth_at(v: Val, key: str) -> bool {
+    match v.at(key) {
+        .None => false,
+        .Some(x) => match x { .Null => false, .Bool(b) => b, .Int(i) => i != 0, .Num(n) => n != 0.0, .Str(s) => !s.is_empty(), .List(l) => !l.is_empty(), .Obj(o) => !o.is_empty() },
+    }
+}
+
+/// `ps[key] = val`: in its old place, or at the end.
+pub fn put(mut ps: Vec<Pair>, key: str, move val: Val) {
+    for i in 0..ps.len() {
+        if ps[i].key == key {
+            ps[i].val = val
+            return
+        }
+    }
+    ps.push(Pair { key: key.clone(), val })
+}
+
+pub fn without(ps: Vec<Pair>, key: str) -> Vec<Pair> { ps.filter { p => p.key != key } }
+
+pub fn fields(v: Val) -> Vec<Pair> { if v is .Obj(ps) { ps.clone() } else { [] } }

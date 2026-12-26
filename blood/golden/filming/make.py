@@ -498,6 +498,199 @@ def make_measure():
         case("qc.verdict", {"xs": xs}, qc.verdict([qc.check_loudness(x) for x in xs]))
 
 
+ROOT = "/tmp/blood-filming-golden"  # both sides work in this scratch folder
+
+
+def tree():
+    return {str(p.relative_to(ROOT)): p.read_text() for p in sorted(Path(ROOT).rglob("*")) if p.is_file()}
+
+
+def make_files():
+    import shutil as sh
+
+    import history
+    import practice
+    st = {}
+    keep = (studio.RECORDS, practice.SECTION, studio.meta, studio.suggest_sound, studio.worker_alive, studio.ensure_worker, history.record, studio.time)
+    studio.RECORDS, practice.SECTION = Path(ROOT) / "records", Path(ROOT) / "shorts/section.json"
+    studio.meta, studio.suggest_sound = lambda p: {"duration": st["duration"]}, lambda s: st["suggested"]
+    studio.worker_alive, studio.ensure_worker = lambda: st["worker"], lambda s=None: False
+    studio.time = SimpleNamespace(time=lambda: st["now"])
+    history.record = lambda kind, title, paths, **k: st.update(history=title)
+    snd = [None, {"bank": 2, "switch": 3, "pc": 12, "name": "Glass “Clean” é🎸"}, {"bank": 1, "switch": 4, "pc": None, "name": ""}, {"bank": None, "switch": 1}, {"bank": 0, "switch": 5, "why": "tags"}]
+    for _ in range(10):
+        sh.rmtree(ROOT, ignore_errors=True)
+        Path(ROOT, "records").mkdir(parents=True)
+        for f in ("riff-a.flac", "night.MP3", "notes.txt"):
+            Path(ROOT, "records", f).touch()
+        ops, seen, jobs = [], [], ["riff-a", "render--x--1", "night"]
+        now = 1790000000.25
+        for _ in range(26):
+            now += u(0, 90, 3)
+            st.update(duration=R.choice([0, 200.0, 200.0, 61.5]), suggested=R.choice(snd), worker=R.random() < 0.5, now=now, history="")
+            op = R.choice(["save"] * 5 + ["sound", "sound", "delete", "queue", "queue", "write", "progress", "job", "jobs", "cancel", "remove"])
+            o = {"op": op, "now": now, "worker": st["worker"], "duration": st["duration"], "suggested": st["suggested"], "id": R.choice(jobs)}
+            sg, pg, sv, pv = R.random() < 0.5, R.random() < 0.5, R.choice(snd), R.choice([None, 0, -3, 20])
+            if op in ("save", "sound", "delete", "remove"):
+                o.update(id=R.choice(seen + ["gone"]) if R.random() < 0.6 else "", sound_given=sg, pitch_given=pg, sound=sv, pitch=pv)
+            kw = {**({"sound": sv} if sg else {}), **({"pitch_st": pv} if pg else {})}
+            try:
+                if op == "save":
+                    fn = u(0, 60)
+                    o.update(song=R.choice(["riff-a", "riff-a", "night", "night", "nope"]), name=R.choice(["Intro", "  Solo\t part 2 ", "Riff A end", "Été “fin”", "Intro", " "] if R.random() < 0.9 else ["***"]),
+                             first=fn, end=fn + R.choice([-1.0, 20.123, 30.0]), cue=R.choice([None, None, 0.0, fn - 0.505]), remove=R.choice(["guitar", "guitar+vocals", "guitar", "drums"]), bpm=R.choice([0, 0, 97.46, 120]))
+                    got = studio.save_section(o["song"], o["name"], fn, o["end"], o["cue"], o["remove"], o["id"] or None, o["bpm"] or None, **kw)
+                    seen.append(got["id"])
+                elif op == "sound":
+                    got = studio.set_section_sound(o["id"], **kw)
+                elif op == "delete":
+                    got = studio.delete_section(o["id"])
+                elif op == "remove":
+                    f = Path(ROOT, "shorts/sections", o["id"] + ".json")
+                    raw = R.choice([{}, {"backing_record": "/b/x.no-guitar-no-vocals.flac"}, {"backing": {"remove": ["vocals"]}}] + ([json.loads(f.read_text())] if f.is_file() else []))
+                    o["raw"] = raw
+                    got = studio.section_remove(raw)
+                elif op == "queue":
+                    o["kind"], o["fields"] = R.choice([("backing", {"record": "/r/é.flac"}), ("render", {"take": "/t/1", "name": "Riff · 1"})])
+                    got = studio.queue_job(o["id"], o["kind"], **o["fields"])
+                elif op == "write":
+                    o["fields"] = R.choice([{"state": "failed", "error": "no \"space\"\n"}, {"state": "done", "progress": 1.0, "made": {"a": [], "b": {}, "c": [1, 2.5, None, True]}}, {"state": "running", "started": 5}])
+                    got = studio._write_job(o["id"], **o["fields"])
+                elif op == "progress":
+                    o["x"], o["note"] = u(0, 1, 6), R.choice(["", "paused: the rig is live", "encoding"])
+                    studio._progress(o["id"], o["x"], o["note"])
+                    got = True
+                elif op == "job":
+                    got = studio.job(o["id"])
+                elif op == "jobs":
+                    got = studio.jobs()
+                else:
+                    got = studio.cancel_backing(o["id"])
+            except studio.StudioError as e:
+                got = {"refused": str(e)}
+            except studio.Cancelled:
+                got = False
+            ops.append({k: v for k, v in o.items() if v is not None})
+            ops[-1]["_got"] = [got, st["history"]]
+        want = [o.pop("_got") for o in ops]
+        case("files.studio", {"ops": ops}, [want, tree()])
+    sh.rmtree(ROOT)
+    studio.RECORDS, practice.SECTION, studio.meta, studio.suggest_sound, studio.worker_alive, studio.ensure_worker, history.record, studio.time = keep
+
+
+def make_session():
+    import practice as pm
+    import threading
+    old = (filming.time, filming.CUE_LEAD_S, render.keep, render.queue_render, render.audio_files, filming.Session._setup, filming.Session._restore_settings, filming.render_job, pm.load_section, threading.Thread, pm.section_key)
+    filming.time = SimpleNamespace(time=lambda: 1000.0, strftime=lambda f: "2026-01-02T03:04:05", sleep=lambda s: None)
+    filming.CUE_LEAD_S = 0
+    filming.Session._setup = lambda self: {"cue": 0.0}
+    filming.Session._restore_settings = lambda self: None
+    filming.render_job = lambda d: None
+    pm.load_section = lambda p: {"name": "Night Song “solo”"}
+    pm.section_key = lambda s: "k"
+    render.keep = lambda d: None
+    threading.Thread = lambda **k: SimpleNamespace(start=lambda: None)
+    for _ in range(30):
+        n_takes = R.choice([3, 3, 3, 1, 2])
+        script = [{"end": R.choice(["done"] * 6 + ["keep", "discard", "stop", "fail", "bad"]), "dropped": R.choice([[], [], ["wide", "neck", "wide"]]),
+                   "score": R.choice([None, 71.0, 64.5, 88.2, 88.2]), "clean": R.random() < 0.5, "timing": R.choice([{}, {"within_25ms": 0.75, "abs_ms": 11.5}, {"within_25ms": 0.75}]),
+                   "best": R.choice(["", "", "new best"]), "trouble": R.choice(["", "", "", "", "scorer", "di", "no onsets"]), "between": R.choice([[]] * 4 + [["discard"], ["record"], ["discard", "discard"], ["practice"], ["next"]]),
+                   "during": R.choice([[], [], [], ["next"], ["record"], ["discard"]] )} for _ in range(14)]
+        trouble = R.choice(["", "", "", "disk full"])
+        log, k = [], [0]
+
+        class P:
+            section_path, take, on, scorer = Path(ROOT) / "shorts/section.json", None, False, None
+            waiting = True
+
+            def cues(self, name):
+                log.append(["cue", name])
+
+            def _state(self):
+                return {}
+
+            def _passed(self, *a, **kw):
+                return script[k[0]]["best"]
+
+            def _record_press(self, film=None):
+                if film is None:
+                    log.append(["ask", "stop"])
+                    return "kept"
+                e = script[k[0]]
+                if e["end"] == "bad":
+                    self.take = None
+                    return "no rig"
+                self.take = {"film": film, "dir": f"/t/{k[0]}", "n": 40 + k[0], "state": "recording"}
+                return "recording"
+
+            def _discard_press(self):
+                log.append(["ask", "discard"])
+                return "dropped"
+
+            def notify(self, text):
+                log.append(["say", text, s.status(1002.5)])
+                e = script[k[0]]
+                if text.endswith("· recording"):
+                    if e["end"] == "fail":
+                        self.take = None
+                        return
+                    for a in e["during"]:
+                        log.append(["press", s.press(a)]) if a == "next" else s.press(a)
+                    then = {"keep": "keep", "discard": "discard", "stop": "keep"}.get(e["end"])
+                    if e["end"] == "stop":
+                        log.append(["press", None if s.press("practice") is None else s.message and "FILM IT stopping: the best whole Take so far is kept"])
+                    t = self.take
+                    self.take = None if False else t
+                    t["state"] = "ended"
+                    s.take_done({"dir": t["dir"], "dropped": e["dropped"], "reached_end": e["end"] == "done"}, then)
+                elif "· SW1 stops · SW2 redoes" in text:
+                    for a in e["between"]:
+                        log.append(["press", s.press(a)])
+                    k[0] += 1
+
+        p = P()
+        s = filming.Session(p, "s1", n_takes, 0.0)
+        real_save = filming.Session._save_now
+
+        def save_now(self, state, real_save=real_save, log=log):
+            real_save(self, state)
+            log.append(["file", self.record.read_text()])
+        filming.Session._save_now = save_now
+
+        def scorer(*a, **kw):
+            e = script[k[0]]
+            if e["trouble"]:
+                raise ValueError(e["trouble"])
+            return {"score": e["score"], "clean": e["clean"], "timing": e["timing"]}
+        real_score = filming.Session._score
+
+        def score(self, rec, real_score=real_score):
+            t = script[k[0]]["trouble"]
+            self.p.scorer = None if t == "scorer" else scorer
+            render.audio_files = lambda d: {"di": None if t == "di" else "/x"}
+            real_score(self, rec)
+        filming.Session._score = score
+
+        def queue(d):
+            if trouble:
+                raise ValueError(trouble)
+        render.queue_render = queue
+        log.append(["press", s.press("discard")])
+        log.append(["press", s.press("record")])
+        s._run()
+        log.append(["press", s.press("record")])
+        log.append(["end", s.status(1002.5)])
+        filming.Session._save_now, filming.Session._score = real_save, real_score
+        for row in log:
+            if len(row) == 3 or row[0] == "end":
+                row[-1].pop("job")
+        case("session.run", {"takes": n_takes, "script": script, "trouble": trouble}, log)
+    (filming.time, filming.CUE_LEAD_S, render.keep, render.queue_render, render.audio_files, filming.Session._setup, filming.Session._restore_settings, filming.render_job, pm.load_section, threading.Thread, pm.section_key) = old
+    import shutil as sh
+    sh.rmtree(ROOT, ignore_errors=True)
+
+
 def build():
     old, subprocess.run = subprocess.run, record
     make_cues()
