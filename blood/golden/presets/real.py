@@ -52,7 +52,7 @@ for rig in t3k.load_rigs():
     path.write_bytes(t3k.dump_preset(t3k.build_preset(rig)))
     names[path.name] = rig["name"]
 (scratch / "board.json").write_text(json.dumps({"board": make.board()}))
-run = subprocess.run([blood, "run", "presets.golden.real_presets", "--", str(t3k.RIGS), str(cache), str(home), str(scratch / "board.json"), str(new)],
+run = subprocess.run([blood, "run", "presets.golden.main", "--", "--real", str(t3k.RIGS), str(cache), str(home), str(scratch / "board.json"), str(new)],
                      cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True)
 print((run.stdout + run.stderr).strip()[-1500:])
 same = [n for n in names if (new / n).exists() and (new / n).read_bytes() == (old / n).read_bytes()]

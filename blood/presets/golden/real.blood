@@ -14,9 +14,8 @@ priv fn capture(folder: str, tone: i64, model: i64) -> Option<presets.Capture> n
     .None
 }
 
-/// Arguments: the presets' folder, the captures' folder, the home that `~` means, the layout as JSON, the folder to write.
-pub fn real_presets() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let a = std.os.args()
+/// `a` is the presets' folder, the captures' folder, the home that `~` means, the layout as JSON, the folder to write.
+pub fn real_presets(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let files: Vec<presets.RigFile> = []
     let stems: Vec<str> = []
     for e in std.sys.Fs.list(a[0])? {
@@ -29,13 +28,13 @@ pub fn real_presets() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fai
     let board = board_of(g, layout).0.clone()
     let sheet = presets.tone_sheet(std.sys.Fs.read_text("${a[0]}/tone.csv")?, stems, "tone.csv")
     let j = presets.Json.new()
-    let rigs = try { presets.load_rigs(mut j, files, sheet, no_echo)? } catch {
-        presets.ToneError { errors } => {
-            std.sys.Stdio.write_out("${std.text.join(errors, "\n")}\n")?
-            return 1
-        }
+    let rigs: Vec<u64> = []
+    let wrong = ""
+    try { rigs = presets.load_rigs(mut j, files, sheet, no_echo)? } catch {
+        presets.ToneError { errors } => { wrong = std.text.join(errors, "\n") }
         _ => ?
     }
+    if !wrong.is_empty() { std.sys.Stdio.write_out("$wrong\n")? }
     let failed: u64 = 0
     for rig in rigs {
         let shop = presets.Shop { captures: [], files: [], board: board.clone() }
@@ -52,17 +51,20 @@ pub fn real_presets() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fai
             }
         }
         let name = j.text(rig, "name")
+        let bytes: Vec<u8> = []
+        let said = ""
         try {
             let b = presets.build_preset(mut j, rig, shop, { n => "id$n" })?
-            std.sys.Fs.write("${a[4]}/${presets.preset_id(name)}.t3kpreset", presets.dump_preset(b.root))?
-            if !b.stages.is_empty() { std.sys.Stdio.write_out("$name: ${b.stages.len()} tails\n")? }
+            bytes = presets.dump_preset(b.root)
+            if !b.stages.is_empty() { said = "$name: ${b.stages.len()} tails\n" }
         } catch {
             presets.NoBuild { why } => {
                 failed += 1
-                std.sys.Stdio.write_out("$name: $why\n")?
+                said = "$name: $why\n"
             }
-            _ => ?
         }
+        if !said.is_empty() { std.sys.Stdio.write_out(said)? }
+        if !bytes.is_empty() { std.sys.Fs.write("${a[4]}/${presets.preset_id(name)}.t3kpreset", bytes)? }
     }
     std.sys.Stdio.write_out("${rigs.len() - failed} of ${rigs.len()} presets built\n")?
     if failed == 0 { 0 } else { 1 }

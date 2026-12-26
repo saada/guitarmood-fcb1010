@@ -465,8 +465,10 @@ priv fn builds(g: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let args = std.os.args()
+    if args.len() == 6 && args[0] == "--real" { return real_presets(args.slice(1, 6))? }
     let total = Tally {}
-    for path in std.os.args() {
+    for path in args {
         let j = presets.Json.new()
         let root = j.parse(std.sys.Fs.read_text(path)?)?
         let t = Tally {}
