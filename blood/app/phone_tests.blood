@@ -20,6 +20,7 @@ priv fn window_of(world: str) -> Rooms {
     desk.confirm = match world { "asks" => TAKE_ONE.clone(), "short" => TAKE_TWO.clone(), _ => "" }
     desk.youtube = .Some(filming.takes.Account { signed_in: world != "off", channel: "", client_secret: false, detail: "" })
     r.takes.page = .Some(screens.film.Takes { desk: move desk })
+    r.filming.rig = true
     let off = world == "off"
     let fresh = world == "asks"
     let words: Vec<applogic.tone_screen.Word> = [applogic.tone_screen.Word { word: "brighter" }, applogic.tone_screen.Word { word: "drier", ok: false, reason: "this sound has no reverb to change" }, applogic.tone_screen.Word { word: "tighter", ok: false }]
@@ -51,6 +52,8 @@ priv fn word_of(a: Act) -> str {
             _ => "takes ?",
         },
         .As(.Tone { m }) => match m { .Say { word } => "tone say $word", .Before => "tone a", .Now => "tone b", .ToneUndo => "tone undo", .Shipped => "tone reset", _ => "tone ?" },
+        .As(.Filming { m: .Record { section } }) => "practice record",
+        .As(.Filming { m: .Discard }) => "practice discard",
         .As(_) => "?",
         _ => "",
     }
@@ -86,9 +89,9 @@ test "a phone gets remote.py's answers, and does what remote.py does" {
             todo = next
         }
         let error = std.json.decode<PhoneAnswer>(answer)?.error
-        // Blood records Takes in Film alone, so these two are refused, and say where
-        if x.action == "record" || x.action == "discard" {
-            assert did.is_empty() && error != ""
+        // with no Take there's nothing to discard: remote.py says yes, and Practice says no in its own words
+        if x.action == "discard" && h.rig {
+            assert did.is_empty() && error == "No Take to discard"
             continue
         }
         assert "${x.world} ${x.action} ${x.arg}: $error; ${std.text.join(did, ", ")}" == "${x.world} ${x.action} ${x.arg}: ${x.error}; ${std.text.join(x.did, ", ")}"
@@ -159,6 +162,52 @@ test "the phone's state has the Takes, the words, the filming and the songs, and
         assert v.at("film") is .Some(f) && f.at("open") is .Some(.Bool(false))
         assert v.at("colors") is .Some(c) && c.text_at("background").len() == 7
     }
+}
+
+test "Record and Discard on the phone: one Take in Film's own program, kept or thrown away, never two at once" {
+    let s = provide { std.sys.Host } { window_with_phone()? }
+    let _ = s.tell(.Filming, spoke("sections|", "{\"sections\": [{\"id\": \"one\", \"name\": \"One\", \"record\": \"r\", \"seconds\": 9.0}], \"rig\": true, \"word\": \"/w\"}"))
+    s.rooms.learn.look = .Some(practice.Look { coach: learning.coach.Coach {}, sections: [practice.Choice { id: "one", name: "One" }], current: "one" })
+    assert by_phone(mut s, 1, "discard", "").contains("No Take to discard")
+    let words = by_phone(mut s, 1, "record", "")
+    assert words.contains("filming/one1") || words.contains("one1") || s.rooms.filming.one.state == "starting"
+    // it's still starting: a second press starts no second one
+    assert by_phone(mut s, 1, "record", "").contains("still closing") && s.rooms.filming.turn == 1
+    let _ = s.tell(.Filming, spoke("one1", "{\"session\": {\"name\": \"One\", \"takes\": [{\"take\": 4, \"state\": \"recording\"}]}}"))
+    assert phone_state(s.rooms, "[]", "[]", s.here).contains("\"take\":{\"n\":4,\"state\":\"recording\",\"name\":\"One\"}")
+    let _ = s.tell(.Filming, spoke("one1", "{\"one\": {\"n\": 4, \"state\": \"pending\", \"name\": \"One\"}}"))
+    assert s.rooms.filming.one.state == "pending"
+    let _ = by_phone(mut s, 1, "record", "")
+    assert s.rooms.filming.one.state == "stopping" && by_phone(mut s, 1, "discard", "").contains("No Take to discard")
+    let _ = s.tell(.Filming, .Ended { key: "one1", code: 0, err: "" })
+    assert s.rooms.filming.one.state == "" && s.rooms.filming.ones == 1
+    // a session of Film's own keeps it out, and so does a laptop where nothing records the rig
+    s.rooms.filming.running = true
+    assert by_phone(mut s, 1, "record", "").contains("stop it there first")
+    s.rooms.filming.running = false
+    s.rooms.filming.rig = false
+    assert by_phone(mut s, 1, "record", "").contains("by itself yet")
+}
+
+test "Record starts, ends and throws away with the words Film's program reads" {
+    let h = phone_here(true)
+    let r = FilmingRoom { live: true, rig: true, word: "/w" }
+    assert r.on(.Record { section: "one" }, h)[0] is .Keep { key, argv, .. } && key == "one1" && argv[argv.len() - 2] == "one" && argv[argv.len() - 1] == "one"
+    for x in [(true, "stop"), (false, "redo")] {
+        r.one = OneTake { n: 1, state: "recording", name: "One" }
+        assert r.on(if x.0 { .Record { section: "one" } } else { .Discard }, h)[0] is .Write { path, text, .. } && path == "/w" && text == x.1
+    }
+}
+
+test "Tone's list of changes on the phone: newest first, six of them, with how long ago" {
+    let h = phone_here(true)
+    let all = window_of("live")
+    assert phone_state(all, "[]", "[]", h).contains("\"changes\":[]")
+    for i in 0..8 { all.tone.changes.push(TonedBefore { title: "word $i", t: 1000.0 - i.to_f64() * 60.0, undone: i == 1 }) }
+    let v = filming.py.parse(phone_state(all, "[]", "[]", h)) ?? .Null
+    let shown = vals(v.at("tone") ?? .Null, "changes")
+    assert shown.len() == 6 && shown[0].text_at("title") == "word 0" && shown[0].text_at("ago") == "just now" && !shown[0].truth_at("undone")
+    assert shown[1].text_at("ago") == "1 min ago" && shown[1].truth_at("undone")
 }
 
 test "a Take plays on the phone by its id: a file, nothing recorded, or no reason that names a folder" {

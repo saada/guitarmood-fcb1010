@@ -66,7 +66,7 @@ class Phone:
 def talk(port, data, half_close=True):
     """Sends data, reads to the end."""
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
-        s.sendall(data)
+        s.sendall(data.replace(b"Host: x", b"Host: 127.0.0.1:%d" % port))  # the Blood server answers only to its own address
         if half_close:
             s.shutdown(socket.SHUT_WR)
         out = b""
@@ -89,6 +89,8 @@ def answers(raw, state_head=False):
         headers = {k.lower(): v.strip() for k, _, v in (x.partition(":") for x in lines[1:])}
         if "date" in headers:
             headers["date"] = re.sub(r"\d", "0", headers["date"][3:5]) + str(len(headers["date"]))
+        for k in ("x-content-type-options", "content-security-policy"):
+            headers.pop(k, None)  # stricter in Blood (attack.py)
         n = 0 if lines[0].split()[1] == "100" else int(headers.get("content-length", len(rest)))
         body = rest[:n]
         if b'"now": ' in body or state_head:

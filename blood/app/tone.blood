@@ -80,6 +80,8 @@ pub struct ToneRoom {
     asked: f64 = 0.0
     /// The newest word on this sound that History can take back.
     entry: str = ""
+    /// What was turned by words on this sound, newest first.
+    changes: Vec<TonedBefore> = []
     recovered: bool = false
 }
 
@@ -152,7 +154,10 @@ priv fn ToneRoom.answer(mut r: ToneRoom, a: ToneSaid, here: Here) -> Vec<Act> {
     if a.said == "recovered" { return if a.detail == "" { [] } else { [.Say(a.detail.clone())] } }
     let was = std.mem.replace(mut r.job, .None)
     let .Some(job) = move was else { return r.next(here) }
-    if a.said == "words" { r.entry = a.entry.clone() }
+    if a.said == "words" {
+        r.entry = a.entry.clone()
+        r.changes = a.changes.clone()
+    }
     let m: applogic.tone_screen.Msg = match a.said {
         "words" => .WordsDone { stem: a.stem.clone(), words: a.words.clone(), shipped: a.as_shipped, shape: a.shape.clone() },
         "done" => {
