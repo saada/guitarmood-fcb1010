@@ -1,0 +1,354 @@
+/// JSON as Python sees it: whole numbers stay whole, objects keep their order, and text comes out as `json.dumps`
+/// writes it. Every value sits in one table and is named by its place in it, so a preset's block can be changed
+/// where it lies, from any path that reaches it.
+namespace presets
+
+@derive(Copy)
+pub enum Kind { Null, Bool, Int, Num, Str, List, Obj }
+
+/// One value. Only the fields of its kind count.
+pub struct Cell { kind: Kind, i: i64 = 0, f: f64 = 0.0, s: str = "", keys: Vec<str>, kids: Vec<u64> }
+
+pub struct Json { cells: Vec<Cell> }
+
+/// A Python number: an int or a float.
+@derive(Copy)
+pub enum N { I(i64), F(f64) }
+
+pub fn N.f(n: N) -> f64 { match n { .I(i) => i.to_f64(), .F(f) => f } }
+
+pub fn N.add(a: N, b: N) -> N {
+    match (a, b) { (.I(x), .I(y)) => .I(x + y), _ => .F(a.f() + b.f()) }
+}
+
+pub fn N.is_zero(n: N) -> bool { n.f() == 0.0 }
+
+/// Python's `round(n, places)`: a whole number stays one.
+pub fn N.round(n: N, places: u64) -> N {
+    match n { .I(i) => .I(i), .F(f) => .F(round_to(f, places)) }
+}
+
+/// Python's `repr`: `5`, `5.0`, `1e-05`.
+pub fn N.repr(n: N) -> str { match n { .I(i) => "$i", .F(f) => repr(f) } }
+
+/// Python's `round(x, places)` on a float: the nearest decimal to the exact binary value.
+pub fn round_to(x: f64, places: u64) -> f64 {
+    if !x.is_finite() { return x }
+    std.num.parse_f64(std.text.fmt_f64_fixed_ties_even(x, places)) catch { std.Malformed { .. } => x }
+}
+
+/// Python's `repr` of a float. The shortest digits are the same; only the exponent is written differently.
+pub fn repr(x: f64) -> str {
+    if x.is_nan() { return "nan" }
+    let s = ""
+    std.text.push_f64_shortest(mut s, x)
+    let a = x.abs()
+    if a == 0.0 || a >= 1e16 || a < 1e-4 { exponent(s, a) } else { s }
+}
+
+/// `s` with its exponent as Python writes it: a sign and two digits at least.
+priv fn exponent(s: str, a: f64) -> str {
+    if a == 0.0 || !s.contains("e") { return s.clone() }
+    let parts = s.split("e")
+    let mant = if parts[0].ends_with(".0") { parts[0].replace(".0", "") } else { parts[0].clone() }
+    let neg = parts[1].starts_with("-")
+    let digits = if neg || parts[1].starts_with("+") { parts[1][1..].clone() } else { parts[1].clone() }
+    let pad = if digits.len() < 2 { "0" } else { "" }
+    let sign = if neg { "-" } else { "+" }
+    "${mant}e$sign$pad$digits"
+}
+
+/// Python's `f"{x:g}"`: six digits, no trailing zeros.
+pub fn general(x: f64) -> str {
+    if x == 0.0 { return if x.to_bits() == 0 { "0" } else { "-0" } }
+    if !x.is_finite() { return repr(x) }
+    let a = x.abs()
+    let sign = if x < 0.0 { "-" } else { "" }
+    let e = a.log10().floor().to_i64()
+    // log10 can land one off at a power of ten, and rounding to six digits can carry into a seventh
+    while a >= pow10(e + 1) { e += 1 }
+    while a < pow10(e) { e -= 1 }
+    if e <= 5 && at_least(std.text.fmt_f64_fixed_ties_even(a, (5 - e).to_u64()), e + 1) { e += 1 }
+    if e > 5 || e < -90 {
+        // the fixed form can't reach these, so scale first; only a value within a bit of a tie could round otherwise
+        let six = std.text.fmt_f64_fixed_ties_even(if e > 5 { a / pow10(e - 5) } else { a * 1e200 / pow10(e + 195) }, 0)
+        let digits = trim_zeros("${six[0..1]}.${six[1..]}")
+        return if e > 5 { "$sign${digits}e+${two(e)}" } else { "$sign${digits}e-${two(0 - e)}" }
+    }
+    if e >= -4 { return "$sign${trim_zeros(std.text.fmt_f64_fixed_ties_even(a, (5 - e).to_u64()))}" }
+    let six = std.text.fmt_f64_fixed_ties_even(a, (5 - e).to_u64())
+    let digits = six[six.len() - 6..]
+    "$sign${trim_zeros("${digits[0..1]}.${digits[1..]}")}e-${two(0 - e)}"
+}
+
+priv fn pow10(e: i64) -> f64 { std.num.parse_f64("1e$e") catch { std.Malformed { .. } => 0.0 } }
+
+priv fn at_least(text: str, e: i64) -> bool {
+    (std.num.parse_f64(text) catch { std.Malformed { .. } => 0.0 }) >= pow10(e)
+}
+
+priv fn two(e: i64) -> str { if e < 10 { "0$e" } else { "$e" } }
+
+priv fn trim_zeros(s: str) -> str {
+    if !s.contains(".") { return s.clone() }
+    let n = s.len()
+    while n > 0 && s.byte(n - 1) == '0' { n -= 1 }
+    if n > 0 && s.byte(n - 1) == '.' { n -= 1 }
+    s[0..n]
+}
+
+pub fn Json.new() -> Json { Json { cells: [] } }
+
+priv fn Json.push(mut j: Json, move c: Cell) -> u64 {
+    j.cells.push(c)
+    j.cells.len() - 1
+}
+
+pub fn Json.null(mut j: Json) -> u64 { j.push(Cell { kind: .Null, keys: [], kids: [] }) }
+
+pub fn Json.bool(mut j: Json, b: bool) -> u64 { j.push(Cell { kind: .Bool, i: if b { 1 } else { 0 }, keys: [], kids: [] }) }
+
+pub fn Json.num(mut j: Json, n: N) -> u64 {
+    match n {
+        .I(i) => j.push(Cell { kind: .Int, i, keys: [], kids: [] }),
+        .F(f) => j.push(Cell { kind: .Num, f, keys: [], kids: [] }),
+    }
+}
+
+pub fn Json.float(mut j: Json, f: f64) -> u64 { j.num(.F(f)) }
+
+pub fn Json.str(mut j: Json, s: str) -> u64 { j.push(Cell { kind: .Str, s: s.clone(), keys: [], kids: [] }) }
+
+pub fn Json.list(mut j: Json, items: Vec<u64>) -> u64 { j.push(Cell { kind: .List, keys: [], kids: items.clone() }) }
+
+pub fn Json.obj(mut j: Json) -> u64 { j.push(Cell { kind: .Obj, keys: [], kids: [] }) }
+
+pub fn Json.is_obj(j: Json, v: u64) -> bool { j.cells[v].kind is .Obj }
+
+pub fn Json.is_list(j: Json, v: u64) -> bool { j.cells[v].kind is .List }
+
+pub fn Json.is_str(j: Json, v: u64) -> bool { j.cells[v].kind is .Str }
+
+pub fn Json.is_bool(j: Json, v: u64) -> bool { j.cells[v].kind is .Bool }
+
+/// Python's `isinstance(v, (int, float))`, so true for a bool.
+pub fn Json.is_num(j: Json, v: u64) -> bool { j.cells[v].kind is .Int | .Num | .Bool }
+
+pub fn Json.kids(j: Json, v: u64) -> Vec<u64> { j.cells[v].kids.clone() }
+
+pub fn Json.keys(j: Json, v: u64) -> Vec<str> { j.cells[v].keys.clone() }
+
+/// The number a value holds; a bool is 0 or 1, and anything else is 0.
+pub fn Json.n(j: Json, v: u64) -> N { if j.cells[v].kind is .Num { .F(j.cells[v].f) } else { .I(j.cells[v].i) } }
+
+/// An object's member, or none.
+pub fn Json.get(j: Json, v: u64, key: str) -> Option<u64> {
+    for i in 0..j.cells[v].keys.len() { if j.cells[v].keys[i] == key { return .Some(j.cells[v].kids[i]) } }
+    .None
+}
+
+pub fn Json.has(j: Json, v: u64, key: str) -> bool { j.get(v, key).is_some() }
+
+/// A member's text, or "" when it's missing or isn't text.
+pub fn Json.text(j: Json, v: u64, key: str) -> str {
+    let .Some(x) = j.get(v, key) else { return "" }
+    j.cells[x].s.clone()
+}
+
+/// A member's number, or `fallback` when it's missing.
+pub fn Json.number(j: Json, v: u64, key: str, fallback: N) -> N {
+    let .Some(x) = j.get(v, key) else { return fallback }
+    j.n(x)
+}
+
+/// Python's truth of a member: missing, null, false, 0, "" and empty are all false.
+pub fn Json.truthy(j: Json, v: u64, key: str) -> bool {
+    let .Some(x) = j.get(v, key) else { return false }
+    j.truth(x)
+}
+
+pub fn Json.truth(j: Json, x: u64) -> bool {
+    match j.cells[x].kind {
+        .Null => false,
+        .Bool | .Int => j.cells[x].i != 0,
+        .Num => j.cells[x].f != 0.0,
+        .Str => !j.cells[x].s.is_empty(),
+        .List | .Obj => !j.cells[x].kids.is_empty(),
+    }
+}
+
+pub fn Json.set(mut j: Json, v: u64, key: str, x: u64) {
+    for i in 0..j.cells[v].keys.len() {
+        if j.cells[v].keys[i] == key {
+            j.cells[v].kids[i] = x
+            return
+        }
+    }
+    j.cells[v].keys.push(key.clone())
+    j.cells[v].kids.push(x)
+}
+
+pub fn Json.set_num(mut j: Json, v: u64, key: str, n: N) {
+    let x = j.num(n)
+    j.set(v, key, x)
+}
+
+pub fn Json.set_str(mut j: Json, v: u64, key: str, s: str) {
+    let x = j.str(s)
+    j.set(v, key, x)
+}
+
+pub fn Json.set_bool(mut j: Json, v: u64, key: str, b: bool) {
+    let x = j.bool(b)
+    j.set(v, key, x)
+}
+
+/// A copy of one value's own table entry: its members are still shared (Python's `dict(v)`).
+pub fn Json.shallow(mut j: Json, v: u64) -> u64 {
+    let c = j.cells[v].clone()
+    j.push(move c)
+}
+
+pub fn Json.parse(mut j: Json, text: str) -> u64 fails { std.json.Bad } { j.take(std.json.Value.parse(text)?) }
+
+priv fn Json.take(mut j: Json, v: std.json.Value) -> u64 {
+    match v {
+        .Null => j.null(),
+        .Bool(b) => j.bool(b),
+        .Str(s) => j.str(s),
+        .Number(_) => {
+            let t = v.encode()
+            if t.contains(".") || t.contains("e") || t.contains("E") { return j.float(v.as_f64() ?? 0.0) }
+            match v.as_i64() { .Some(i) => j.num(.I(i)), .None => j.float(v.as_f64() ?? 0.0) }
+        }
+        .List { items } => {
+            let out: Vec<u64> = []
+            for i in 0..items.len() { out.push(j.take(items[i])) }
+            j.list(out)
+        }
+        .Object { keys, values } => {
+            let o = j.obj()
+            for i in 0..keys.len() {
+                let x = j.take(values[i])
+                j.set(o, keys[i], x)
+            }
+            o
+        }
+    }
+}
+
+/// How `json.dumps` is asked to write.
+@derive(Copy)
+pub struct Style { sort_keys: bool = false, indent: u64 = 0 }
+
+pub fn Json.dumps(j: Json, v: u64, style: Style) -> str {
+    let s = ""
+    j.write(mut s, v, style, 0)
+    s
+}
+
+priv fn Json.write(j: Json, mut s: str, v: u64, style: Style, depth: u64) {
+    match j.cells[v].kind {
+        .Null => s.push("null"),
+        .Bool => s.push(if j.cells[v].i != 0 { "true" } else { "false" }),
+        .Int => s.push("${j.cells[v].i}"),
+        .Num => s.push(repr(j.cells[v].f)),
+        .Str => push_quoted(mut s, j.cells[v].s),
+        .List | .Obj => {
+            let is_obj = j.is_obj(v)
+            let n = j.cells[v].kids.len()
+            if n == 0 {
+                s.push(if is_obj { "{}" } else { "[]" })
+                return
+            }
+            let order: Vec<u64> = []
+            for i in 0..n { order.push(i) }
+            if is_obj && style.sort_keys { order.sort_by { a, b => j.cells[v].keys[a].cmp(j.cells[v].keys[b]) } }
+            s.push(if is_obj { "{" } else { "[" })
+            for k in 0..n {
+                if k > 0 { s.push(if style.indent > 0 { "," } else { ", " }) }
+                newline(mut s, style, depth + 1)
+                if is_obj {
+                    push_quoted(mut s, j.cells[v].keys[order[k]])
+                    s.push(": ")
+                }
+                j.write(mut s, j.cells[v].kids[order[k]], style, depth + 1)
+            }
+            newline(mut s, style, depth)
+            s.push(if is_obj { "}" } else { "]" })
+        }
+    }
+}
+
+priv fn newline(mut s: str, style: Style, depth: u64) {
+    if style.indent == 0 { return }
+    s.push("\n")
+    for _ in 0..style.indent * depth { s.push(" ") }
+}
+
+/// A JSON string in ASCII, as `json.dumps` writes it.
+priv fn push_quoted(mut s: str, t: str) {
+    s.push("\"")
+    for c in t.chars() {
+        if c == '"' { s.push("\\\"") }
+        else if c == '\\' { s.push("\\\\") }
+        else if c == '\n' { s.push("\\n") }
+        else if c == '\r' { s.push("\\r") }
+        else if c == '\t' { s.push("\\t") }
+        else if c == 8 { s.push("\\b") }
+        else if c == 12 { s.push("\\f") }
+        else if c >= 32 && c < 127 { push_char(mut s, c) }
+        else if c < 65536 { push_unit(mut s, c) }
+        else {
+            push_unit(mut s, 55296 + ((c - 65536) >> 10))
+            push_unit(mut s, 56320 + ((c - 65536) & 1023))
+        }
+    }
+    s.push("\"")
+}
+
+priv fn push_char(mut s: str, c: u32) {
+    let one: Vec<u8> = [c.to_u8()]
+    s.push(std.text.from_utf8_lossy(one))
+}
+
+const HEX: str = "0123456789abcdef"
+
+priv fn push_unit(mut s: str, c: u32) {
+    s.push("\\u")
+    for k in 0..4u32 {
+        let d = ((c >> (12 - 4 * k)) & 15).to_u64()
+        s.push(HEX[d..d + 1])
+    }
+}
+
+/// Python's `repr` of a value, for a message.
+pub fn Json.py(j: Json, v: u64) -> str {
+    match j.cells[v].kind {
+        .Null => "None",
+        .Bool => if j.cells[v].i != 0 { "True" } else { "False" },
+        .Int | .Num => j.n(v).repr(),
+        .Str => quoted(j.cells[v].s),
+        .List => {
+            let parts: Vec<str> = []
+            for k in j.kids(v) { parts.push(j.py(k)) }
+            "[${std.text.join(parts, ", ")}]"
+        }
+        .Obj => {
+            let parts: Vec<str> = []
+            for i in 0..j.cells[v].kids.len() { parts.push("${quoted(j.cells[v].keys[i])}: ${j.py(j.cells[v].kids[i])}") }
+            "{${std.text.join(parts, ", ")}}"
+        }
+    }
+}
+
+/// Python's `repr` of text: single quotes, or double when it holds only single ones.
+pub fn quoted(s: str) -> str {
+    let body = s.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    if s.contains("'") && !s.contains("\"") { "\"$body\"" } else { "'${body.replace("'", "\\'")}'" }
+}
+
+/// Python's `min(a, b)` and `max(a, b)`: the first of equals, its type kept.
+pub fn least(a: N, b: N) -> N { if b.f() < a.f() { b } else { a } }
+
+pub fn most(a: N, b: N) -> N { if b.f() > a.f() { b } else { a } }
