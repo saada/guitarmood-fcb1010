@@ -82,11 +82,8 @@ priv fn Take.hear(mut t: Take, block: Vec<f64>) -> bool needs { std.sys.Clock, s
 
 priv fn listened(verb: str, from: Vec<str>, mut hand: Hand) -> Vec<f64> needs { std.sys.Host } fails { std.sys.IoError, Deaf } {
     if from.is_empty() { fail Deaf { why: "The guitar's input isn't plugged in" } }
-    let cmd = std.sys.command(from[0])
-    cmd.args = from.slice(1, from.len())
     let t = Take { hushed: verb == "noise", f: rigapp.spectrum.Fourier.new(16384), began: std.sys.Clock.now() }
-    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => fail Deaf { why: "The recorder didn't start" } }
-    child.close_stdin()
+    let child = ear.record(from) catch { _ => fail Deaf { why: "The recorder didn't start" } }
     let held = std.bytes.Bytes.new()
     try {
         let open = true

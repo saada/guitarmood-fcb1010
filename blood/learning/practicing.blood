@@ -413,9 +413,8 @@ pub fn play(rig: Rig, mut m: learning.practice_state.Memory, next: (View) -> Do,
     let s = learning.sections.load(rig.section)?
     let speed = saved_speed(learning.practice_state.load(rig.section), s.key())
     let first = set_up(rig, s, speed, say)?
-    let cmd = std.sys.command(rig.guitar[0])
-    cmd.args = rig.guitar.slice(1, rig.guitar.len())
-    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false }
+    let cmd = learning.mpv.bound(rig.guitar)
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
     let started = try std.sys.spawn_io(cmd, how)
     if move started is .Ok(guitar) {
         let why: Option<str> = .None
@@ -442,7 +441,7 @@ priv fn loops(rig: Rig, s_: learning.sections.Section, first: learning.player.St
         if start.find_beat && ears.beat.is_empty() && !rig.beats.is_empty() {
             say(.Words("Finding the beat in ${s.name} (the first time takes a minute)"))
             ears.beat_said = std.bytes.Bytes.new()
-            ears.beat.push(std.sys.spawn_io(beat_command(rig, s), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false })?)
+            ears.beat.push(std.sys.spawn_io(beat_command(rig, s), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: false })?)
         }
         let now = Now { section: s.clone(), cue: start.playback.cue, first: start.first, end: start.playback.end, loop_bars: start.bars }
         let mpv = learning.mpv.start(start.playback, rig.out, rig.socket, learning.player.STRETCH)?
@@ -477,9 +476,7 @@ pub fn beat_command(rig: Rig, s: learning.sections.Section) -> std.sys.Command n
     let words = rig.beats.clone()
     for a in ["grid", learning.files.stem(s.record), learning.json.float_text(s.cue), learning.json.float_text(s.end)] { words.push(a.clone()) }
     let all = learning.capture.quiet(words, learning.files.is_file("/usr/bin/chrt"))
-    let cmd = std.sys.command(all[0])
-    cmd.args = all.slice(1, all.len())
-    cmd
+    learning.mpv.bound(all)
 }
 
 /// Keeps the beats that were found and says how many bars. True when the loop starts again with them.

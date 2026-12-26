@@ -402,7 +402,7 @@ def own(desk):
         time.sleep(0.5)
         ok("nothing is left after close", not left(c), left(c))
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -477,7 +477,7 @@ def installed(desk):
         good, line, said = install("--python")
         ok("back to the Python launcher with one command", good and line.endswith(f'/uv run --project {repo}/guitarmood guitarmood"'), (line, said))
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -533,7 +533,7 @@ def rig(desk, result):
         time.sleep(0.5)
         ok("and nothing is left", not left(c), left(c))
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -645,9 +645,9 @@ def doctor(desk):
         ok("and the taps end with it", c.wait("no tap is left", lambda: not any("pw-record" in x or " tap " in x for x in left(c)), 5) is not False, left(c))
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -838,9 +838,9 @@ def phone(desk):
         ok("neither the code nor the address is in a log", code[3:] not in words and f":{port}" not in words)
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -924,7 +924,7 @@ def vibe(desk):
         m.p.terminate()
         m.ends(15)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -966,9 +966,9 @@ def taken_back(desk):
         ok("one PR each time, one merge", said().count("gh pr merge") == 1, said())
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1030,9 +1030,9 @@ def published(desk):
         c.wait("and it's finished without it", lambda: (take / "youtube.json").exists() and json.loads((take / "youtube.json").read_text()).get("thumbnail") == "set", 20)
         ok("it's private, and went up once", json.loads((take / "youtube.json").read_text())["privacy"] == "private" and calls().count("piece") == 1, calls())
         ok("the sign-in stayed in its header", ask("/log")["wrong"] == [], ask("/log"))
-        c.wait("nothing is left", lambda: not [x for x in left(c) if "youtube_fake" not in str(x)], 8)
+        c.gone(8, "youtube_fake")
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         if server:
             server.terminate()
@@ -1105,9 +1105,9 @@ def phone_upload(desk):
         ok("one that's up isn't asked about again", "confirm" not in got and "Already uploaded" in got["error"], got)
         m.p.terminate()
         ok("SIGTERM ends the window", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not [x for x in left(c) if "youtube_fake" not in str(x)], 8)
+        c.gone(8, "youtube_fake")
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         if server:
             server.terminate()
@@ -1192,9 +1192,9 @@ def connect(desk):
         ok("nor has a log", not any(x in words for x in (Tone3000.KEY, Tone3000.DEVICE, Tone3000.TOKEN)))
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         server.shutdown()
         c.close()
@@ -1307,9 +1307,9 @@ def section(desk):
         ok("no pitch moved", " pitch " not in c.log())
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1397,7 +1397,7 @@ def clicks(desk):
         m.p.send_signal(signal.SIGTERM)
         ok("SIGTERM ends it", m.ends(12) == 0)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1448,7 +1448,7 @@ def covers(desk):
         m.p.send_signal(signal.SIGTERM)
         ok("SIGTERM ends it", m.ends(12) == 0)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1482,7 +1482,7 @@ def cover_comes(desk):
         m.p.send_signal(signal.SIGTERM)
         ok("SIGTERM ends it", m.ends(12) == 0)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         if sites:
             sites.close()
@@ -1542,9 +1542,9 @@ def pedal_guide(desk):
         ok("nothing more was sent", came() == 2352, came())
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1610,9 +1610,9 @@ def paying(desk):
         c.wait("the video's address goes to the browser", lambda: opened.exists() and opened.read_text() == "https://youtube.com/shorts/made-up\n", 3)
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1671,10 +1671,10 @@ def pitch(desk):
         desk.picture("pitch-deaf")
         m.p.terminate()
         ok("SIGTERM ends that too", m.ends(12) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         ok("the repo's own rigs/ are untouched", whole == {f: f.read_bytes() for f in (BLOOD.parent / "rigs").rglob("*") if f.is_file()})
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1717,9 +1717,9 @@ def guitar(desk):
         ok("the gate is kept", "threshold_db" in json.loads((home / "jp70.json").read_text()).get("gate", {}))
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(12) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 

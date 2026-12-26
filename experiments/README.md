@@ -8455,3 +8455,19 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Conclusion.** The taps stay on. A Take's beginning can cost a cycle now and then: 1 of 6 beginnings here, and one in D146, where the made-up interface's second clock was held to be the
   reason. This one had one clock, so that isn't all of it. It comes before the host records.
 - **Not measured.** A real interface, the desktop's session manager, a load over 3, the Rust rigd.
+
+## D148 — The recorder that outlived GuitarMood: one that nothing is linked to never notices that its reader is gone
+
+- **Question.** The window check failed now and then on "never: nothing is left", also on a quiet laptop. What was left, and would it be left on the owner's laptop too?
+- **Hypotheses.** A program of ours that outlives the window; one that ends late; the check's own stand-in.
+- **Method.** The check now names the scene and each program left, with its parent and age (`life.Case.gone`). That scene alone was looped on the build before and after the fix, 20 times each
+  (d148/loop.csv). Then the same with the real `pw-record` on an audio server of its own (`blood/audio/private.sh`), nothing linked: `guitarmood doctor tap in` ended by TERM and by KILL.
+- **Result.** The scene is `taken-back`, where the rig starts again and the window closes about a second later. 5 of 20 runs failed before (and 5 of 14 in the look for it), 0 of 20 after. One to
+  four programs were left each time, all of them the taps' `pw-record`, up to 7 s old.
+- **Cause.** Ours. When the window closes, each of the doctor's two taps gets a SIGTERM and dies. Its `pw-record` had a process group of its own and only ended when it wrote to the closed pipe, and it
+  writes only once it's linked. A window closed in the moment before that, just after the rig's start, left both running, and so did a restart of the rig. The stand-in did as the real one
+  does: the real `pw-record` still ran 5 s after its tap's end, by TERM and by KILL. Nothing was linked to it, so it heard and kept nothing.
+- **Fix.** `ear.record`: a recorder is killed when the program that started it ends, however that ends (`setpriv --pdeathsig`), and stays in its group, so the runner's last kill reaches it too.
+  The mini-games' ear and the guitar's calibration start theirs the same way, and Practice its recorder and its beat finder. All had the same fault. The 5 s stayed as they were.
+- **Checks.** `blood/golden/app/recorders.py`: the tap, the ear and the calibration, by TERM and by KILL: 6 of 6 wrong before, 0 after. `golden/app/learn.py` closes Practice while it plays, its recorder silent.
+- **Not measured.** The owner's own sound server; `practice.py` and the Python GuitarMood, which weren't looked at.

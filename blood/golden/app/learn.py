@@ -40,9 +40,9 @@ def world(home):
         f = pc._grid_file(s, shorts / "grids")
         f.parent.mkdir(exist_ok=True)
         f.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": s["first_note"], "steady": True}))
-    # a second of silence at a time, as pw-record gives it
+    # a second of silence at a time, as pw-record gives it. With `hush` there it writes nothing more, like one whose link is gone (D148)
     p = home / "bin/pw-record"
-    p.write_text("#!/bin/bash\nexec ffmpeg -loglevel error -re -f lavfi -i anullsrc=r=48000:cl=mono -f f32le -\n")
+    p.write_text(f"#!/bin/bash\nffmpeg -nostdin -loglevel error -re -f lavfi -i anullsrc=r=48000:cl=mono -f f32le - & p=$!\nwhile [ ! -e {home}/hush ]; do sleep 0.1; done\nkill $p\nexec sleep 600\n")
     p.chmod(0o755)
     for name in ("pactl", "aseqdump"):
         p = home / "bin" / name
@@ -356,8 +356,14 @@ def main():
             desk.key("Escape")
             time.sleep(0.6)
             desk.picture("learn-numbers")
+            (c.dir / "hush").touch()
+            time.sleep(0.3)
+            ok("the guitar's recorder still runs, silent", any("sleep 600" in x for x in window.left(c)), window.left(c))
             m.p.terminate()
             m.ends(12)
+            c.gone(1)
+            ok("closed while it plays: the recorder ends too", not c.wrong, c.wrong)
+            (c.dir / "hush").unlink()
             m = Mood(desk, "metronome", "look=forge", "made-up=0", "open=metronome", case=c)
             m.until("rig live", 15)
             time.sleep(1.0)
