@@ -1,0 +1,80 @@
+/// Runs a plugin offline through the hosts here and prints what came out, floats as their bits. golden/compare.sh sets it
+/// beside the same script on rigd's own hosts (blood/host/golden/gen/plugins.rs).
+///
+///     blood run host.plugin.main -- clap FILE.clap | lv2 SLOT_JSON
+namespace host.plugin
+
+/// A made-up signal: two slow triangles with a step in them.
+priv fn tone(at: u64, side: u64) -> f32 {
+    let p = (at * (3 + side) % 200).to_f32() / 100.0
+    (if p < 1.0 { p } else { 2.0 - p }) - 0.5 + (if at % 97 == 0 { 0.25 } else { 0.0 })
+}
+
+priv fn tones(at: u64, n: u64, side: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..n { out.push(tone(at + i, side)) }
+    out
+}
+
+priv fn show(mut o: str, l: Vec<f32>, r: Vec<f32>) {
+    for i in 0..l.len() { o.push("${std.f32.to_bits(l[i])} ${std.f32.to_bits(r[i])}\n") }
+}
+
+priv fn listed(x: Vec<u32>) -> str {
+    let out: Vec<str> = []
+    for v in x { out.push("$v") }
+    "[${std.text.join(out, ", ")}]"
+}
+
+priv fn some(x: Option<i32>) -> str { if x is .Some(v) { "Some($v)" } else { "None" } }
+
+priv fn clap_script(path: str) -> str needs { std.Unsafe, C, At, Call } fails { NoPlugin } {
+    let p = Plugin.load(path, "Test", false)?
+    let o = "ports ${listed(p.inputs)} ${listed(p.outputs)} pitch ${some(p.pitch_st())} ${some(p.pitch_st())}\n"
+    let refused = (try p.load_state("nonsense")).is_err()
+    o.push("refused $refused\n")
+    p.load_state("gain 1.5")?
+    for q in p.params() { o.push("param ${q.id} ${q.name} ${std.f64.to_bits(q.min)} ${std.f64.to_bits(q.max)} ${std.f64.to_bits(q.value)}\n") }
+    p.activate(48000.0, 64)?
+    let _ = C.usleep(5000)
+    p.idle()
+    p.idle()
+    let a = p.processor(64)
+    let at: u64 = 0
+    let sizes: Vec<u64> = [64, 17, 1, 64, 7, 64, 33]
+    for k in 0..sizes.len() {
+        let n = sizes[k]
+        if k == 0 {
+            a.midi(0, [0xC0, 5])
+            a.midi(3, [0xB0, 7, 99])
+            a.set_pitch(-4)
+            a.midi(3, [])
+            a.midi(63, [0xF8])
+        }
+        if k == 1 { for i in 0..520u32 { a.midi(i / 40, [0x90, (i % 128).to_u8(), (i / 128).to_u8(), 9]) } }
+        if k == 2 { for i in 0..5i32 { a.set_pitch(i * 9) } }
+        if k == 4 { a.set_pitch(0) }
+        let ol: Vec<f32> = Vec.filled(n, 0.0)
+        let or: Vec<f32> = Vec.filled(n, 0.0)
+        a.process(tones(at, n, 0), tones(at, n, 1), mut ol, mut or)
+        show(mut o, ol, or)
+        at += n
+    }
+    a.stop()
+    o.push("errors ${a.errors} pitch ${some(p.pitch_st())} restart ${p.restart_requested()}\n")
+    o.push("latency ${p.latency()}\n${std.text.from_utf8_lossy(p.save_state()?)}")
+    a.close()
+    p.close()
+    o
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let out = provide { std.Unsafe } { provide { C, At, Call } {
+        try clap_script(args[1])
+    } }
+    match out {
+        .Ok(text) => { std.sys.Stdio.write_out(text)?; 0 },
+        .Err(e) => { std.sys.Stdio.eprintln(e.why); 1 },
+    }
+}

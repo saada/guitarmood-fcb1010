@@ -1,0 +1,11 @@
+Package {
+    name: "host.plugin"
+    entry: "host.plugin.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "host", caps: [.Fs] }]
+    ffi: Ffi {
+        symbols: ["rigd_*", "@indirect", "calloc", "realloc", "free", "memcpy", "strlen", "strcmp", "write", "poll", "usleep", "clock_gettime",
+            "pthread_self", "pthread_mutex_lock", "pthread_mutex_unlock", "dlopen", "dlsym", "dlclose", "lilv_*"]
+        linux: Link { libs: ["lilv-0"] }
+    }
+}

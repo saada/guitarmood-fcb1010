@@ -386,6 +386,9 @@ fn feeds() -> Vec<Value> {
 
 pub fn run() -> anyhow::Result<()> {
     let out = std::env::args().nth(1).expect("the file to write");
+    if let Some(what) = std::env::args().nth(2) {
+        return if out == "clap" { crate::plugins::clap(&what) } else { crate::plugins::lv2(&what) };
+    }
     let scratch = std::env::current_dir()?.join("scratch");
     std::fs::create_dir_all(&scratch)?;
     let mut r = Rng(0x9E37_79B9_7F4A_7C15);
