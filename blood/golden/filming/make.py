@@ -676,7 +676,7 @@ def make_session():
     pm.section_key = lambda s: "k"
     render.keep = lambda d: None
     threading.Thread = lambda **k: SimpleNamespace(start=lambda: None)
-    for _ in range(30):
+    for _ in range(26):
         n_takes = R.choice([3, 3, 3, 1, 2])
         script = [{"end": R.choice(["done"] * 6 + ["keep", "discard", "stop", "fail", "bad"]), "dropped": R.choice([[], [], ["wide", "neck", "wide"]]),
                    "score": R.choice([None, 71.0, 64.5, 88.2, 88.2]), "clean": R.random() < 0.5, "timing": R.choice([{}, {"within_25ms": 0.75, "abs_ms": 11.5}, {"within_25ms": 0.75}]),
