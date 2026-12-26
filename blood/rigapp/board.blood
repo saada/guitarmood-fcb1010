@@ -1,0 +1,194 @@
+/// What every switch of the pedal says on the board (`board.py`), for banks of songs. Banks that play one song's scenes
+/// aren't here: today's rig has none. The presets are the ones `presets` loads, tone sheet and all.
+namespace rigapp.board
+
+/// A switch as the board draws it. `key` is a song's PC or a toggle's name.
+@derive(Eq, std.Json)
+pub struct Switch { pub sw: u64, pub kind: str, pub key: str, pub label: str, pub detail: str }
+
+pub struct Bank { pub number: u64, pub title: str, pub name: str, pub tagline: str, pub switches: Vec<Switch> }
+
+pub struct Board { pub layout: pedal.Board, pub rigs: Vec<pedal.Json>, pub banks: Vec<Bank> }
+
+/// A label's first clause, at most `limit` characters, an em dash's space and all.
+priv fn short(text: str, limit: u64) -> str { applogic.text.short(text, limit) }
+
+priv fn digits(s: str, at: u64) -> u64 {
+    let n = 0u64
+    while at + n < s.len() && s.byte(at + n) >= '0' && s.byte(at + n) <= '9' { n += 1 }
+    n
+}
+
+priv fn is_word(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b >= 128 }
+
+/// The first year from 1950 to 2049 that stands alone.
+priv fn year_in(s: str) -> Option<str> {
+    for i in 0..s.len() {
+        if i > 0 && is_word(s.byte(i - 1)) { continue }
+        if digits(s, i) != 4 || (i + 4 < s.len() && is_word(s.byte(i + 4))) { continue }
+        let year = s[i..i + 4].clone()
+        if year >= "1950" && year < "2050" { return .Some(year) }
+    }
+    .None
+}
+
+/// A tempo or a key, not a player: it names BPM, major or minor, or starts with a number.
+priv fn not_artist(s: str) -> bool {
+    if s.contains("BPM") || digits(s, if s.starts_with("~") { 1 } else { 0 }) > 0 { return true }
+    for word in ["major", "minor"] {
+        for i in 0..s.len() {
+            if i + word.len() > s.len() { break }
+            let ends = i + word.len() == s.len() || !is_word(s.byte(i + word.len()))
+            if std.bytes.of_str(s)[i..i + word.len()].eq(std.bytes.of_str(word)) && ends && (i == 0 || !is_word(s.byte(i - 1))) { return true }
+        }
+    }
+    false
+}
+
+priv fn until(s: str, marks: Vec<str>) -> str {
+    let end = s.len()
+    for m in marks { end = std.num.min(end, s.find(m) ?? end) }
+    s[0..end].trim().clone()
+}
+
+/// Who and when, for under a song's name: "Crazy Train (138 BPM): Ozzy Osbourne, Blizzard of Ozz (1980)" gives
+/// "Ozzy Osbourne · 1980".
+pub fn song_detail(name: str, reference: str) -> str {
+    let ref_ = reference.trim().clone()
+    let colon = ref_.find(": ") ?? ref_.len()
+    let head = ref_[0..colon].clone()
+    let source = head.clone()
+    let open = head.find("(") ?? head.len()
+    let inside = if open < head.len() { head[open + 1..head.len()].clone() } else { "" }
+    let close = inside.find(")") ?? inside.len()
+    let first = name[0..name.find(" ") ?? name.len()].lower()
+    if close < inside.len() && !not_artist(inside[0..close].clone()) { source = inside[0..close].clone() }
+        else if colon < ref_.len() && head.lower().starts_with(first) { source = ref_[colon + 2..ref_.len()].clone() }
+    let artist = until(source, [", ", " (", " / "])
+    if artist.is_empty() || not_artist(artist) { artist = until(head, [", ", " (", " / "]) }
+    if year_in(ref_) is .Some(year) { if !artist.contains(year) { artist.push(" · $year") } }
+    short(artist, 40)
+}
+
+/// The key in a song's harmony note: "E natural minor (Rime ...)" gives "E minor". Else its harmony scale.
+pub fn key_name(song: pedal.Json) -> str {
+    let note = song.at("harmony_scale_note").as_text()
+    if !note.is_empty() && note.byte(0).to_u32() >= 'A' && (note.byte(0) & 223) <= 'G' && (note.byte(0) & 223) >= 'A' {
+        let at = if note.len() > 1 && (note.byte(1) == '#' || note.byte(1) == 'b' || note.byte(1) == 'B') { 2u64 } else { 1u64 }
+        if at < note.len() && note.byte(at) == ' ' {
+            let rest = note[at + 1..note.len()].lower()
+            if rest.starts_with("natural ") { rest = rest[8..rest.len()].clone() }
+            for mode in ["major", "minor", "dorian", "mixolydian", "phrygian"] { if rest.starts_with(mode) { return "${note[0..at]} $mode" } }
+        }
+    }
+    song.at("harmony_scale").as_text().replace("Major", "major").replace("Minor", "minor")
+}
+
+/// A toggle's name on the board, by the CC the layout gives it.
+priv fn toggle_key(cc: u8) -> str {
+    match cc { 20 => "wah", 21 => "octaver", 25 => "harmony", 92 => "vibe", 22 => "boost", 23 => "drive", 26 => "lead", 24 => "delay", 31 => "mod", _ => "tuner" }
+}
+
+priv fn toggle(sw: u64, cc: u8, song: pedal.Json) -> Switch {
+    let key = toggle_key(cc)
+    let (label, detail) = match key {
+        "wah" => ("Wah", "EXP A sweeps it"),
+        "octaver" => ("Octaver", "an octave down"),
+        "harmony" => ("Harmony", ""),
+        "vibe" => ("Vibe", "Uni-Vibe · the song's rate"),
+        "boost" => ("Boost", ""),
+        "drive" => ("Drive", ""),
+        "lead" => ("Lead", "the solo: louder, mids"),
+        "delay" => ("Delay", ""),
+        "mod" => ("Chorus", "the song's own"),
+        _ => ("Tuner", "mutes the rig"),
+    }
+    let says = if key == "harmony" && song.is_set() { "a 3rd above · ${key_name(song)}" } else { detail.clone() }
+    Switch { sw, kind: "toggle", key, label: label.clone(), detail: says }
+}
+
+pub fn Board.rig(b: Board, pc: u64) -> pedal.Json {
+    for r in b.rigs { if r.at("pc").as_f64() == pc.to_f64() { return r.clone() } }
+    .Null
+}
+
+/// `titles` are the banks' names in the layout, `names` bank_names.json.
+pub fn Board.new(move layout: pedal.Board, move rigs: Vec<pedal.Json>, titles: Vec<str>, names: pedal.Json) -> Board {
+    let b = Board { layout: move layout, rigs: move rigs, banks: [] }
+    for n in b.layout.banks_in_use() {
+        let title = if n < titles.len() { titles[n].clone() } else { "Songs $n" }
+        let songs: Vec<pedal.Song> = [s.clone() for s in b.layout.songs if s.bank == n]
+        let switches: Vec<Switch> = []
+        let song: pedal.Json = .Null
+        for sw in 1..=5u64 {
+            let s = Switch { sw, kind: "empty", key: "", label: "—", detail: "" }
+            for x in songs {
+                if x.switch != sw || s.kind == "song" { continue }
+                s = Switch { sw, kind: "song", key: "${x.pc}", label: x.name.clone(), detail: song_detail(x.name, b.rig(x.pc.to_u64()).at("reference").as_text()) }
+            }
+            switches.push(move s)
+        }
+        for x in songs { if song.is_null() { song = b.rig(x.pc.to_u64()).at("song") } }
+        for t in b.layout.toggles(n) { switches.push(toggle(t.switch, t.cc, song)) }
+        let shown = names.at(title)
+        let tagline = shown.at("tagline").as_text()
+        if tagline.is_empty() { tagline = std.text.join([s.name.clone() for s in songs], " · ") }
+        b.banks.push(Bank { number: n, title: title.clone(), name: if shown.has("name") { shown.at("name").as_text() } else { title }, tagline, switches })
+    }
+    b
+}
+
+pub fn Board.bank(b: Board, number: u64) -> Option<u64> {
+    for i in 0..b.banks.len() { if b.banks[i].number == number { return .Some(i) } }
+    .None
+}
+
+priv fn mod_name(mode: str) -> str { if mode == "flanger" { "Flanger" } else { "Chorus" } }
+
+/// The bank's switches while song `pc` plays: its own effects on SW6 to 10, and what its effects section says of them.
+/// `boost` is whether its lead scene has a pedal of its own.
+pub fn Board.switches(b: Board, bank: u64, pc: u64, boost: bool) -> Vec<Switch> fails { std.json.Bad } {
+    let .Some(at) = b.bank(bank) else { return [] }
+    let out = b.banks[at].switches.clone()
+    if !b.layout.songs.any({ s => s.bank == bank && s.pc.to_u64() == pc }) { return out }
+    let rig = b.rig(pc)
+    let song = rig.at("song")
+    let j = presets.Json.new()
+    let fx = j.parse(rig.at("fx").dumps(0))?
+    let has = rig.at("fx").is_set()
+    let scenes = presets.scenes(mut j, if has { fx } else { j.obj() })
+    let plain = b.layout.toggles(bank)
+    let row = b.layout.song_toggles(bank, pc.to_u8())
+    for k in 0..row.len() {
+        let s = toggle(row[k].switch, row[k].cc, song)
+        let own = row[k].name != plain[k].name || row[k].cc != plain[k].cc
+        if own { s.label = short(row[k].name, 48) }
+        if has {
+            let section = rig.at("fx")
+            match s.key {
+                "mod" => if section.has("mod") {
+                    if !own { s.label = mod_name(j.text(scenes.rhythm, "mod.mode")) }
+                    s.detail = "${presets.general(j.number(scenes.rhythm, "mod.rate_hz", .I(0)).f())} Hz"
+                } else { s.detail = "not on this record" },
+                "delay" => s.detail = if section.has("delay") { "${presets.general(presets.times_ms(j, scenes.rhythm)[0])} ms" } else { "not on this record" },
+                "lead" => {
+                    let db = j.number(scenes.lead, "level.db", .I(0)).f()
+                    s.detail = "${if db < 0.0 { "" } else { "+" }}${presets.general(db)} dB${if boost { " · its pedal" } else { "" }}${if j.truthy(scenes.lead, "delay.on") { " · delay" } else { "" }}"
+                },
+                _ => {},
+            }
+        }
+        for i in 0..out.len() { if out[i].sw == s.sw { out[i] = s.clone() } }
+    }
+    out
+}
+
+/// The block a boost or drive switch moves: its own on or off, or none for an empty slot, and what to call it.
+pub fn Board.block(b: Board, pc: u64, drive: bool) -> (Option<bool>, str) {
+    let rig = b.rig(pc)
+    if rig.is_null() { return (.None, "") }
+    let left = rig.at("left").items()
+    let i: u64 = if drive { 1 } else { 0 }
+    if i >= left.len() || left[i].at("type").is_text("insert") { return (.None, "empty slot") }
+    (.Some(!left[i].has("enabled") || left[i].at("enabled").is_set()), short(left[i].at("label").as_text(), 40))
+}

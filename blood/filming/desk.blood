@@ -1,0 +1,478 @@
+/// The STUDIO screen (`studio_bridge.py`) without its drawing: a song, its waveform and beat grid, its Backings and its
+/// Sections. `on` asks for its files, its player and its programs as `Do` values, whose answers come back as a `Msg`.
+namespace filming.desk
+
+const NO_WAVE: str = "This song's sound can't be read. Add the song again."
+const NO_GUITAR_WAVE: str = "The guitar's part can't be read, so the waveform shows the song alone."
+
+const SNAP_SHARE: f64 = 0.5
+const SNAP_MAX: f64 = 0.3
+const TAB_ENDINGS: [str; 8] = [".gp3", ".gp4", ".gp5", ".gpx", ".gp", ".musicxml", ".xml", ".mxl"]
+
+pub struct Gain { song: str, db: f64 }
+
+pub struct State {
+    songs: Vec<filming.py.Val> = []
+    song: filming.py.Val = .Obj([])
+    wave: filming.py.Val = .Obj([filming.py.pair("id", filming.py.text("")), filming.py.pair("rate", .Int(20)), filming.py.pair("duration", .Int(0)), filming.py.pair("peaks", .List([]))])
+    play: filming.py.Val = .Obj([filming.py.pair("playing", .Bool(false)), filming.py.pair("pos", .Num(0.0)), filming.py.pair("source", filming.py.text("song"))])
+    ask: filming.py.Val = .Obj([])
+    grid: filming.py.Val = .Obj([filming.py.pair("id", filming.py.text("")), filming.py.pair("state", filming.py.text("none"))])
+    message: str = ""
+    polling: bool = false
+    gains: Vec<Gain> = []
+    grids: Vec<str> = []
+}
+
+/// A preset a Section starts on: none, or one the board knows.
+pub enum Sound { Playing { now: filming.py.Val }, Suggested, Whatever }
+
+pub enum Msg {
+    Open
+    Close
+    Poll
+    Listed { songs: filming.py.Val, sections: filming.py.Val, ask: filming.py.Val, error: str }
+    PickFirst
+    Select { song: str }
+    Picked { song: filming.py.Val, sections: filming.py.Val, suggested: filming.py.Val, ask: filming.py.Val, error: str }
+    Waved { song: str, wave: filming.py.Val, alone: bool, failed: bool }
+    Gained { song: str, db: f64 }
+    Gridded { song: str, grid: filming.py.Val, error: str }
+    Drop { url: str, home: str }
+    Added { song: filming.py.Val, error: str }
+    TabRead { ok: bool, out: str, err: str }
+    Queue { song: str }
+    Queued { error: str }
+    Cancel { song: str }
+    Play { from: f64, to: f64 }
+    Playing { from: f64, to: f64, error: str }
+    Toggle
+    Stop
+    At { pos: f64 }
+    Ended
+    Source { name: str }
+    Ask { part: str }
+    Asked { part: str, error: str }
+    AskRead { ask: filming.py.Val }
+    CancelAsk
+    Save { edit: filming.py.Val }
+    Saved { section: filming.py.Val, error: str }
+    SetSound { section: str, sound: Sound }
+    SetPitch { section: str, semitones: Option<i64> }
+    SoundSet { section: str, now: filming.py.Val, error: str }
+    Delete { section: str }
+    Say { text: str }
+}
+
+pub enum Do {
+    List { song: str }
+    PickFirst
+    Select { song: str }
+    ReadSong { song: str }
+    LoadWave { song: str, record: str }
+    LoadGrid { song: str }
+    AddSong { path: str }
+    AddTab { song: str, path: str }
+    QueueBacking { song: str }
+    CancelBacking { song: str }
+    StopPractice
+    StopPlaying
+    /// `remove` is "" for the song itself, else which Backing.
+    Play { record: str, song: str, remove: str, from: f64, to: f64, gain: f64 }
+    Ask { song: str, part: str }
+    CancelAsk { ask: str }
+    ReadAsk { song: str }
+    SaveSection { song: str, edit: filming.py.Val }
+    SetSound { section: str, sound: filming.py.Val }
+    SetPitch { section: str, semitones: Option<i64> }
+    DeleteSection { section: str }
+    TellPractice
+    Say { text: str }
+}
+
+priv fn listed(v: filming.py.Val, key: str) -> Vec<filming.py.Val> { if v.at(key) is .Some(.List(xs)) { xs.clone() } else { [] } }
+
+priv fn or_none(v: Option<filming.py.Val>) -> filming.py.Val { match v { .Some(x) => x.clone(), .None => .Null } }
+
+/// A song in the list: whether its Backings are there, or how their job is going.
+pub fn row(s: filming.py.Val) -> filming.py.Val {
+    let j = s.at("job") ?? .Obj([])
+    let ready = true
+    if s.at("backings") is .Some(b) { for p in filming.py.fields(b) { if !b.truth_at(p.key) { ready = false } } }
+    let now = j.text_at("state")
+    let busy = now == "waiting" || now == "running" || now == "paused" || (now == "failed" && !ready)
+    let state = if busy { now } else if ready { "ready" } else { "none" }
+    let part = filming.py.whole(100.0 * (j.num_at("progress") ?? 0.0))
+    let label = match state {
+        "ready" => "Backing ready",
+        "none" => "no Backing",
+        "failed" => "Backing failed",
+        "waiting" => if j.truth_at("note") { j.text_at("note") } else { "Backing queued" },
+        "running" => "separating $part %",
+        _ => "paused at $part %: the rig is live",
+    }
+    .Obj([
+        filming.py.pair("id", or_none(s.at("id"))), filming.py.pair("title", or_none(s.at("title"))), filming.py.pair("artist", or_none(s.at("artist"))), filming.py.pair("duration", or_none(s.at("duration"))),
+        filming.py.pair("backing", filming.py.text(state)), filming.py.pair("backingText", filming.py.text(label)), filming.py.pair("progress", j.at("progress") ?? .Num(0.0)),
+        filming.py.pair("error", filming.py.text(if state == "failed" { j.text_at("error") } else { "" })),
+    ])
+}
+
+/// A Section as the screen lists it.
+priv fn section(x: filming.py.Val) -> filming.py.Val {
+    let has_pitch = false
+    for p in filming.py.fields(x) { if p.key == "pitch_st" { has_pitch = true } }
+    .Obj([
+        filming.py.pair("id", or_none(x.at("id"))), filming.py.pair("name", or_none(x.at("name"))), filming.py.pair("cue", or_none(x.at("cue"))),
+        filming.py.pair("first_note", x.at("first_note") ?? or_none(x.at("cue"))), filming.py.pair("end", or_none(x.at("end"))), filming.py.pair("remove", filming.py.text(filming.files.section_remove(x))),
+        filming.py.pair("bpm", .Num(x.num_at("bpm") ?? 0.0)), filming.py.pair("sound", x.at("sound") ?? .Obj([])), filming.py.pair("hasPitch", .Bool(has_pitch)), filming.py.pair("pitch_st", .Int(x.int_at("pitch_st") ?? 0)),
+    ])
+}
+
+priv fn song_val(s: filming.py.Val, sections: filming.py.Val, suggested: filming.py.Val) -> filming.py.Val {
+    let ps = filming.py.fields(row(s))
+    let secs: Vec<filming.py.Val> = []
+    if sections is .List(xs) { for x in xs { secs.push(section(x)) } }
+    let have: Vec<filming.py.Pair> = []
+    if s.at("backings") is .Some(b) { for p in filming.py.fields(b) { have.push(filming.py.pair(p.key, .Bool(b.truth_at(p.key)))) } }
+    ps.push(filming.py.pair("record", or_none(s.at("record"))))
+    ps.push(filming.py.pair("sections", .List(secs)))
+    ps.push(filming.py.pair("suggested", if suggested is .Null { .Obj([]) } else { suggested.clone() }))
+    ps.push(filming.py.pair("backings", .Obj(have)))
+    .Obj(ps)
+}
+
+/// What Claude is doing about a part, from its job and its log's last lines.
+pub fn ask_val(job: filming.py.Val, log: Vec<str>) -> filming.py.Val {
+    if job is .Null { return .Obj([]) }
+    .Obj([
+        filming.py.pair("id", or_none(job.at("id"))), filming.py.pair("part", or_none(job.at("part"))), filming.py.pair("state", or_none(job.at("state"))), filming.py.pair("error", or_none(job.at("error"))),
+        filming.py.pair("elapsed", if job.truth_at("elapsed") { or_none(job.at("elapsed")) } else { .Int(0) }), filming.py.pair("result", if job.truth_at("result") { or_none(job.at("result")) } else { .Obj([]) }),
+        filming.py.pair("log", filming.py.texts(log)),
+    ])
+}
+
+// ---------------------------------------------------------------- the beat grid
+
+priv struct Beats { t: Vec<f64>, steady: Vec<bool> }
+
+priv fn beats(grid: filming.py.Val) -> Beats {
+    let out = Beats { t: [], steady: [] }
+    for b in listed(grid, "beats") {
+        if b is .List(xs) && xs.len() == 2 {
+            out.t.push(match xs[0] { .Num(x) => x, .Int(i) => i.to_f64(), _ => 0.0 })
+            out.steady.push(match xs[1] { .Bool(y) => y, .Int(i) => i != 0, .Num(x) => x != 0.0, _ => false })
+        }
+    }
+    out
+}
+
+priv fn first_from(xs: Vec<f64>, t: f64) -> u64 {
+    let i: u64 = 0
+    while i < xs.len() && xs[i] < t { i += 1 }
+    i
+}
+
+/// A marker at `t` on the nearest beat, if that's steady and near; else where it is.
+pub fn State.snap(s: State, t: f64) -> f64 {
+    if s.grid.text_at("state") != "ready" { return t }
+    let b = beats(s.grid)
+    if b.t.is_empty() { return t }
+    let i = first_from(b.t, t)
+    let k = if i == 0 { 0 } else if i == b.t.len() { i - 1 } else if (b.t[i - 1] - t).abs() <= (b.t[i] - t).abs() { i - 1 } else { i }
+    let beat = if k + 1 < b.t.len() { b.t[k + 1] - b.t[k] } else if k > 0 { b.t[k] - b.t[k - 1] } else { 0.0 }
+    if !b.steady[k] || beat <= 0.0 || (b.t[k] - t).abs() > std.f64.min(SNAP_MAX, SNAP_SHARE * beat) { t } else { b.t[k] }
+}
+
+/// "bar" on a bar line, "beat" on a steady beat, else "".
+pub fn State.place(s: State, t: f64) -> str {
+    if s.grid.text_at("state") != "ready" { return "" }
+    for x in listed(s.grid, "bars") { if (match x { .Num(v) => v, .Int(i) => i.to_f64(), _ => 1e300 } - t).abs() <= 0.005 { return "bar" } }
+    let b = beats(s.grid)
+    let i = first_from(b.t, t - 0.005)
+    if i < b.t.len() && (b.t[i] - t).abs() <= 0.005 && b.steady[i] { "beat" } else { "" }
+}
+
+// ---------------------------------------------------------------- a press, or an answer
+
+priv fn State.id(s: State) -> str { s.song.text_at("id") }
+
+priv fn State.list(s: State) -> Do { .List { song: s.id() } }
+
+priv fn State.say(mut s: State, text: str) { s.message = text.clone() }
+
+priv fn State.set_play(mut s: State, key: str, move v: filming.py.Val) {
+    let ps = filming.py.fields(s.play)
+    filming.py.put(mut ps, key, v)
+    s.play = .Obj(ps)
+}
+
+priv fn State.stop(mut s: State) -> Do {
+    if s.play.truth_at("playing") { s.set_play("playing", .Bool(false)) }
+    .StopPlaying
+}
+
+priv fn State.start(mut s: State, from: f64, to: f64) -> Vec<Do> {
+    let id = s.id()
+    if id.is_empty() { return [] }
+    let out: Vec<Do> = [s.stop(), .StopPractice]
+    let long = s.song.num_at("duration") ?? 0.0
+    let a = std.f64.max(0.0, if long != 0.0 { std.f64.min(from, long - 0.1) } else { from })
+    let b = if to > a { to } else if long != 0.0 { long } else { a + 600.0 }
+    let remove = s.play.text_at("source")
+    if remove == "song" { remove = "" }
+    if !remove.is_empty() {
+        let there = match s.song.at("backings") { .Some(v) => v.truth_at(remove), .None => false }
+        if !there {
+            s.say("No Backing yet: playing the song.")
+            remove = ""
+        }
+    }
+    let gain = -10.0
+    for g in s.gains { if g.song == id { gain = g.db } }
+    out.push(.Play { record: s.song.text_at("record"), song: id, remove, from: a, to: b, gain })
+    out
+}
+
+/// A dropped file's path: `file://` URLs have their escapes undone.
+pub fn dropped(url: str, home: str) -> str {
+    let p = url.clone()
+    if url.starts_with("file:") {
+        p = url[5..url.len()].clone()
+        if p.starts_with("//") {
+            p = p[2..p.len()].clone()
+            let i = p.find("/") ?? p.len()
+            p = p[i..p.len()].clone()
+        }
+        for stop in ["#", "?"] {
+            let i = p.find(stop) ?? p.len()
+            p = p[0..i].clone()
+        }
+        let b = std.bytes.of_str(p)
+        let raw: Vec<u8> = []
+        let i: u64 = 0
+        while i < b.len() {
+            let hi: Option<u8> = if i + 2 < b.len() && b[i] == '%' { hex(b[i + 1]) } else { .None }
+            let lo: Option<u8> = if i + 2 < b.len() { hex(b[i + 2]) } else { .None }
+            if hi is .Some(h) && lo is .Some(l) {
+                raw.push(h * 16 + l)
+                i += 3
+            } else {
+                raw.push(b[i])
+                i += 1
+            }
+        }
+        p = std.bytes.Bytes.from_vec(raw).into_str_lossy()
+    }
+    if p == "~" { home.clone() } else if p.starts_with("~/") { "$home${p[1..p.len()]}" } else { p }
+}
+
+priv fn hex(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { .Some(c - '0') } else if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) } else if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None }
+}
+
+priv fn is_tab(name: str) -> bool {
+    let low = filming.py.lower(name)
+    for e in TAB_ENDINGS { if low.ends_with(e) && low.len() > e.len() { return true } }
+    false
+}
+
+/// "song" of a tab kept, from what the reader printed.
+priv fn tab_words(out: str) -> str {
+    let r = filming.py.parse(filming.py.last_line(out.trim())) ?? .Null
+    let on = match r.num_at("error_ms") { .Some(ms) => ", on the record ±${filming.py.fx(ms, 0)} ms", .None => ", at its own tempo (no notes yet)" }
+    "Tab kept: ${r.text_at("track_name")} in ${r.text_at("tuning")}$on. NOTES (N) shows it."
+}
+
+pub fn on(mut s: State, m: Msg) -> Vec<Do> {
+    match m {
+        .Open => {
+            s.polling = true
+            [s.list(), .PickFirst]
+        },
+        .Close => {
+            s.polling = false
+            [s.stop()]
+        },
+        .Poll => [s.list()],
+        .Listed { songs, sections, ask, error } => {
+            if !error.is_empty() { s.say("Studio: $error") }
+            s.songs = []
+            let id = s.id()
+            if songs is .List(xs) {
+                for x in xs {
+                    s.songs.push(row(x))
+                    if !id.is_empty() && x.text_at("id") == id { s.song = song_val(x, sections, s.song.at("suggested") ?? .Null) }
+                }
+            }
+            s.ask = ask.clone()
+            []
+        },
+        .PickFirst => if s.id().is_empty() && !s.songs.is_empty() { [.Select { song: s.songs[0].text_at("id") }] } else { [] },
+        .Select { song } => if song == s.id() { [] } else { [s.stop(), .ReadSong { song: song.clone() }] },
+        .Picked { song, sections, suggested, ask, error } => {
+            if !error.is_empty() {
+                s.say(error)
+                return []
+            }
+            let id = song.text_at("id")
+            s.song = song_val(song, sections, suggested)
+            s.wave = .Obj([filming.py.pair("id", filming.py.text(id)), filming.py.pair("rate", .Int(20)), filming.py.pair("duration", or_none(song.at("duration"))), filming.py.pair("peaks", .List([]))])
+            s.set_play("pos", .Num(0.0))
+            s.ask = ask.clone()
+            s.grid = .Obj([filming.py.pair("id", filming.py.text(id)), filming.py.pair("state", filming.py.text("loading"))])
+            let out: Vec<Do> = [.LoadWave { song: id.clone(), record: song.text_at("record") }]
+            if !s.grids.contains(id) {
+                s.grids.push(id.clone())
+                out.push(.LoadGrid { song: id })
+            }
+            out
+        },
+        .Waved { song, wave, alone, failed } => {
+            if song != s.id() { return [] }
+            let ps: Vec<filming.py.Pair> = [filming.py.pair("id", filming.py.text(song))]
+            if failed {
+                ps.push(filming.py.pair("error", filming.py.text(NO_WAVE)))
+                ps.push(filming.py.pair("peaks", .List([])))
+                ps.push(filming.py.pair("guitar", .List([])))
+                ps.push(filming.py.pair("duration", .Int(0)))
+            } else { for p in filming.py.fields(wave) { ps.push(p.clone()) } }
+            s.wave = .Obj(ps)
+            if alone && !failed { s.say(NO_GUITAR_WAVE) }
+            []
+        },
+        .Gained { song, db } => {
+            s.gains = s.gains.filter { g => g.song != song }
+            s.gains.push(Gain { song: song.clone(), db })
+            []
+        },
+        .Gridded { song, grid, error } => {
+            s.grids = s.grids.filter { g => g != song }
+            if song != s.id() { return [] }
+            let ps: Vec<filming.py.Pair> = [filming.py.pair("id", filming.py.text(song)), filming.py.pair("state", filming.py.text(if error.is_empty() { "ready" } else { "failed" }))]
+            if !error.is_empty() { ps.push(filming.py.pair("error", filming.py.text(filming.py.last_chars(error, 200)))) } else {
+                ps.push(filming.py.pair("beats", grid.at("beats") ?? .List([])))
+                ps.push(filming.py.pair("bars", grid.at("bars") ?? .List([])))
+                ps.push(filming.py.pair("beat", grid.at("beat") ?? .Num(0.0)))
+                ps.push(filming.py.pair("steady_share", grid.at("steady_share") ?? .Num(0.0)))
+            }
+            s.grid = .Obj(ps)
+            []
+        },
+        .Drop { url, home } => {
+            let path = dropped(url, home)
+            let name = std.path.file_name(path) ?? ""
+            if !is_tab(name) {
+                s.say("Adding $name…")
+                return [.AddSong { path }]
+            }
+            let id = s.id()
+            if id.is_empty() {
+                s.say("$name is a tab: pick its song first, then drop it again.")
+                return []
+            }
+            let title = s.song.text_at("title")
+            s.say("Reading the tab $name for ${if title.is_empty() { id.clone() } else { title }}…")
+            [.AddTab { song: id, path }]
+        },
+        .Added { song, error } => {
+            if !error.is_empty() {
+                s.say("Couldn't add it: $error")
+                return []
+            }
+            let more = if song.truth_at("job") { " Its Backing is queued: it's made while the rig is closed." } else { "" }
+            [s.list(), .Select { song: song.text_at("id") }, .Say { text: "Added ${song.text_at("title")}.$more" }]
+        },
+        .TabRead { ok, out, err } => {
+            if ok { s.say(tab_words(out)) } else {
+                let last = ""
+                for l in err.lines() { if !l.trim().is_empty() { last = l.clone() } }
+                if last.starts_with("tabs: ") { last = last[6..last.len()].clone() }
+                s.say("Couldn't read the tab: ${if err.trim().is_empty() { "tabs.py failed" } else { last }}")
+            }
+            []
+        },
+        .Queue { song } => [.QueueBacking { song: song.clone() }],
+        .Queued { error } => {
+            s.say(if error.is_empty() { "Backing queued: Demucs runs while the rig is closed (about 5 minutes a song)." } else { "Couldn't queue it: $error" })
+            [s.list()]
+        },
+        .Cancel { song } => [.CancelBacking { song: song.clone() }, s.list()],
+        .Play { from, to } => s.start(from, to),
+        .Playing { from, to, error } => {
+            if !error.is_empty() {
+                s.say("Preview: $error")
+                return []
+            }
+            s.set_play("playing", .Bool(true))
+            s.set_play("pos", .Num(from))
+            s.set_play("start", .Num(from))
+            s.set_play("end", .Num(to))
+            []
+        },
+        .Toggle => if s.play.truth_at("playing") { [s.stop()] } else { s.start(s.play.num_at("pos") ?? 0.0, 0.0) },
+        .Stop => [s.stop()],
+        .Ended => [s.stop()],
+        .At { pos } => {
+            s.set_play("pos", .Num(pos))
+            []
+        },
+        .Source { name } => {
+            if name != "song" && name != "guitar" && name != "guitar+vocals" { return [] }
+            s.set_play("source", filming.py.text(name))
+            if s.play.truth_at("playing") { s.start(s.play.num_at("pos") ?? 0.0, s.play.num_at("end") ?? 0.0) } else { [] }
+        },
+        .Ask { part } => if s.id().is_empty() { [] } else { [.Ask { song: s.id(), part: part.clone() }] },
+        .Asked { part, error } => {
+            if !error.is_empty() {
+                s.say("Ask Claude: $error")
+                return []
+            }
+            [.ReadAsk { song: s.id() }, .Say { text: "Claude is looking for \"${filming.files.one_space(part)}\": a few minutes." }]
+        },
+        .AskRead { ask } => {
+            s.ask = ask.clone()
+            []
+        },
+        .CancelAsk => if s.ask.truth_at("id") { [.CancelAsk { ask: s.ask.text_at("id") }, .ReadAsk { song: s.id() }] } else { [] },
+        .Save { edit } => if s.id().is_empty() { [] } else { [.SaveSection { song: s.id(), edit: edit.clone() }] },
+        .Saved { section, error } => {
+            if !error.is_empty() {
+                s.say("Not saved: $error")
+                return []
+            }
+            let long = (section.num_at("end") ?? 0.0) - (section.num_at("first_note") ?? 0.0)
+            [s.list(), .TellPractice, .Say { text: "Saved \"${section.text_at("name")}\" (${filming.studio.fmt(long)} from the first note)." }]
+        },
+        .SetSound { section, sound } => {
+            let v: filming.py.Val = match sound {
+                .Playing { now } => {
+                    if now is .Null {
+                        s.say("Nothing playing that the board knows: press a preset switch first.")
+                        return []
+                    }
+                    now.clone()
+                },
+                .Suggested => if s.song.truth_at("suggested") { or_none(s.song.at("suggested")) } else { .Null },
+                .Whatever => .Null,
+            }
+            [.SetSound { section: section.clone(), sound: v }]
+        },
+        .SetPitch { section, semitones } => [.SetPitch { section: section.clone(), semitones: match semitones { .Some(n) => .Some(std.num.clamp(n, -12, 12)), .None => .None } }],
+        .SoundSet { section, now, error } => {
+            if !error.is_empty() {
+                s.say("Not saved: $error")
+                return []
+            }
+            let preset = match now.at("sound") { .Some(v) => v.text_at("name"), .None => "" }
+            let pitch = match now.int_at("pitch_st") { .Some(p) => ", pitch ${if p >= 0 { "+" } else { "" }}$p", .None => "" }
+            let name = if now.at("name") is .None { section.clone() } else { now.text_at("name") }
+            [s.list(), .TellPractice, .Say { text: "\"$name\" starts on ${if preset.is_empty() { "whatever is playing" } else { preset }}$pitch." }]
+        },
+        .Delete { section } => [.DeleteSection { section: section.clone() }, s.list(), .TellPractice, .Say { text: "Section deleted." }],
+        .Say { text } => {
+            s.say(text)
+            []
+        },
+    }
+}

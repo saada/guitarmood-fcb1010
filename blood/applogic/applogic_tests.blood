@@ -1,0 +1,23 @@
+namespace applogic.gig
+
+test "the tenth right note is the first at x2, and a miss starts again" {
+    let t = Tally {}
+    for k in 0..9u64 { let _ = t.add(Judged { t: k.to_f64(), verdict: .Hit }) }
+    let tenth = t.add(Judged { t: 9.0, verdict: .Late })
+    assert tenth.points == 100 && tenth.stepped && tenth.milestone == .Some(10)
+    assert t.add(Judged { t: 10.0, verdict: .Miss }).mult == 1
+    assert t.score == 1000 && t.best_streak == 10
+}
+
+test "equal stretches: the earlier one, without its clean bars" {
+    let bars: Vec<f64> = [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0]
+    let slips: Vec<Judged> = [Judged { t: 1.0, verdict: .Miss }, Judged { t: 11.0, verdict: .Wrong }]
+    let .Some(h) = hardest(slips, bars, .None) else { assert false; return }
+    assert h.first == 1 && h.last == 1 && h.share == 0.5
+    assert hardest([], bars, .None).is_none()
+}
+
+test "a guessed tab's record never meets a real tab's" {
+    assert record_key("a", 3, 90, "file") == "a|L3|90|file"
+    assert record_key("a", 3, 90, "none") == "a|L3|90|auto"
+}

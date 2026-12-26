@@ -1,0 +1,98 @@
+/// The pedal's configuration as text and as CSV. A port of `show_config`, `save` and `load` in `lib/fcb1010.py`, with
+/// their bugs (docs/blood-old-bugs.md): nothing in the rig calls them.
+namespace pedal
+
+const CSV_FIRST: str = "Global,,Program Change 1,,Program Change 2,,Program Change 3,,Program Change 4,,Program Change 5,,Continuous Controller 1,,,Continuous Controller 2,,,Switch 1,Switch 2,Expression Pedal A,,,,Expression Pedal B,,,,Note,"
+const CSV_FIRST_SAVED: str = "Global,,Program Change 1,,Program Change 2,,Program Change 3,,Program Change 4,,Program Change 5,,\"Continuous\nController 1\",,,\"Continuous\nController 2\",,,Switch 1,Switch 2,\"Expression\nPedal A\",,,,\"Expression\nPedal B\",,,,Note,\n"
+const CSV_THIRD: str = "Bank,Preset,Enabled,Program,Enabled,Program,Enabled,Program,Enabled,Program,Enabled,Program,Enabled,Controller,Value,Enabled,Controller,Value,Enabled,Enabled,Enabled,Controller,Minimum,Maximum,Enabled,Controller,Minimum,Maximum,Enabled,Value"
+const CSV_COLUMNS: u64 = 30
+
+priv fn yes(b: bool) -> str { if b { "True" } else { "False" } }
+
+priv fn bit(b: bool) -> str { if b { "1" } else { "0" } }
+
+/// The configuration in words, as `show_config` prints it.
+pub fn Fcb.show_config(f: Fcb) -> str {
+    let out = ""
+    for i in 0..f.presets.len() {
+        let p = f.presets[i]
+        out.push("Preset $i\n  ")
+        for k in 0..5u64 { out.push("PC${k + 1}: ${yes(p.pc[k].on)} ${p.pc[k].program}  ") }
+        out.push("CC1: ${yes(p.cc[0].on)} ${p.cc[0].cc} ${p.cc[0].value}  CC2: ${yes(p.cc[1].on)} ${p.cc[1].cc} ${p.cc[1].value}\n")
+        out.push("  Switch 1: ${yes(p.relay[0])}  Switch 2: ${yes(p.relay[1])}  Expression A: ${expression_words(p.exp_a)}")
+        out.push("  Expression B: ${expression_words(p.exp_b)}  Note: ${yes(p.note_on)} ${p.note}\n")
+    }
+    let c = f.channels
+    out.push("\n  MIDI Channels\n  ")
+    for k in 0..5u64 { out.push("PC${k + 1}: ${c.pc[k]}  ") }
+    out.push("CC1: ${c.cc[0]}  CC2: ${c.cc[1]}  ExpA: ${c.exp_a}  ExpB: ${c.exp_b}  Note: ${c.note}\n")
+    out.push("  Direct select: ${yes(f.direct_select)}  Running status: ${yes(f.running_status)}  Merge: ${yes(f.merge)}")
+    out.push("  Switch 1: ${yes(f.relay[0])}  Switch 2: ${yes(f.relay[1])}")
+    let k = f.calibration
+    out.push("  Exp A calibration ${k[0]} ${k[1]}  Exp B calibration ${k[2]} ${k[3]}\n")
+    out
+}
+
+priv fn expression_words(e: Expression) -> str { "${yes(e.on)} ${e.cc} ${e.min} ${e.max}" }
+
+/// The CSV `save` writes. Its rows are 11 presets off, CC 2's columns hold CC 1, and `load_csv` refuses its first line.
+pub fn Fcb.save_csv(f: Fcb) -> str {
+    let c = f.channels
+    let out = CSV_FIRST_SAVED.clone()
+    out.push("MIDI Channel,,${c.pc[0]},,${c.pc[1]},,${c.pc[2]},,${c.pc[3]},,${c.pc[4]},,${c.cc[0]},,,${c.cc[1]},,,N/A,N/A,${c.exp_a},,,,${c.exp_b},,,,${c.note},\n")
+    out.push(CSV_THIRD)
+    out.push("\n")
+    for bank in 0..10u64 {
+        for switch in 0..10u64 {
+            let p = f.presets[(bank * 10 + switch + 89) % 100]
+            out.push("$bank,$switch")
+            for s in p.pc { out.push(",${bit(s.on)},${s.program}") }
+            for _ in 0..2u64 { out.push(",${bit(p.cc[0].on)},${p.cc[0].cc},${p.cc[0].value}") }
+            out.push(",${bit(p.relay[0])},${bit(p.relay[1])}")
+            for e in [p.exp_a, p.exp_b] { out.push(",${bit(e.on)},${e.cc},${e.min},${e.max}") }
+            out.push(",${bit(p.note_on)},${p.note}\n")
+        }
+    }
+    out
+}
+
+/// A CSV that isn't a configuration, with what `load` prints about it.
+pub struct BadCsv { pub says: str }
+
+priv fn cell_number(cells: Vec<str>, i: u64) -> i64 fails { std.Malformed, std.Overflow } { std.num.parse_i64(stripped(cells[i]))? }
+
+priv fn cell_byte(cells: Vec<str>, i: u64) -> u8 fails { std.Malformed, std.Overflow } { cell_number(cells, i)?.to_u8() }
+
+priv fn cell_on(cells: Vec<str>, i: u64) -> bool fails { std.Malformed, std.Overflow } { cell_number(cells, i)? == 1 }
+
+/// Reads a CSV into the configuration. CC 2's columns land on CC 1, and CC 2 keeps what it had.
+pub fn Fcb.load_csv(mut f: Fcb, text: str) fails { BadCsv, std.Malformed, std.Overflow } {
+    let lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    let count = if lines[lines.len() - 1].is_empty() { lines.len() - 1 } else { lines.len() }
+    if count < 3 { fail BadCsv { says: "CSV has insufficient lines. Should be at least 3\n" } }
+    if lines[0] != CSV_FIRST { fail BadCsv { says: "First line of CSV should contain headers:\n$CSV_FIRST\n" } }
+    if lines[2] != CSV_THIRD { fail BadCsv { says: "Third line of CSV should contain headers:\n$CSV_THIRD\n" } }
+    let ch = lines[1].split(",")
+    if ch.len() != CSV_COLUMNS { fail BadCsv { says: "Insufficient MIDI Channel parameters.\n" } }
+    for k in 0..5u64 { f.channels.pc[k] = cell_byte(ch, 2 + 2 * k)? }
+    f.channels.cc = [cell_byte(ch, 12)?, cell_byte(ch, 15)?]
+    f.channels.exp_a = cell_byte(ch, 20)?
+    f.channels.exp_b = cell_byte(ch, 24)?
+    f.channels.note = cell_byte(ch, 28)?
+    for n in 3..count {
+        let d = lines[n].split(",")
+        if d.len() != CSV_COLUMNS { continue }
+        let bank = cell_number(d, 0)?
+        if bank < 1 || bank > 10 { continue }
+        let switch = cell_number(d, 1)?
+        if switch < 1 || switch > 10 { continue }
+        let i = ((bank - 1) * 10 + switch - 1).to_u64()
+        for k in 0..5u64 { f.presets[i].pc[k] = ProgramSlot { on: cell_on(d, 2 + 2 * k)?, program: cell_byte(d, 3 + 2 * k)? } }
+        for at in [12u64, 15] { f.presets[i].cc[0] = ControlSlot { on: cell_on(d, at)?, cc: cell_byte(d, at + 1)?, value: cell_byte(d, at + 2)? } }
+        f.presets[i].relay = [cell_on(d, 18)?, cell_on(d, 19)?]
+        f.presets[i].exp_a = Expression { on: cell_on(d, 20)?, cc: cell_byte(d, 21)?, min: cell_byte(d, 22)?, max: cell_byte(d, 23)? }
+        f.presets[i].exp_b = Expression { on: cell_on(d, 24)?, cc: cell_byte(d, 25)?, min: cell_byte(d, 26)?, max: cell_byte(d, 27)? }
+        f.presets[i].note_on = cell_on(d, 28)?
+        f.presets[i].note = cell_byte(d, 29)?
+    }
+}

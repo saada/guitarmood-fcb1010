@@ -1,0 +1,134 @@
+/// TODAY'S PLAN from the files beside the Section, and what the card shows of it. A port of `today_plan`,
+/// `_drilled_misses` and `plan_status` in `practice.py`.
+namespace learning.today
+
+priv fn log_of(section_path: str) -> str { learning.files.beside(section_path, "practice-log.jsonl") }
+
+/// Every pass in the log, with the scores of the ones scored again.
+pub fn passes(section_path: str) -> Vec<learning.progress.Pass> needs { std.sys.Fs } {
+    let rows = learning.pass_log.Lines.new(log_of(section_path))
+    let again = learning.pass_log.Lines.new(learning.pass_log.rescore_path(log_of(section_path)))
+    rows.read()
+    again.read()
+    learning.pass_log.passes(rows.rows, again.rows)
+}
+
+/// Today's plan from the library, the log and the main Section's weak spots.
+pub fn plan(section_path: str, day: str, hints: learning.plan.Hints) -> learning.plan.Plan needs { std.sys.Fs } fails { std.Malformed, std.Overflow } {
+    let sections: Vec<learning.plan.Section> = []
+    for x in learning.sections.library(section_path) {
+        sections.push(learning.plan.Section { id: x.id.clone() ?? "", name: x.name.clone(), seconds: .Some(learning.num.round_to(x.end - x.cue, 2)) })
+    }
+    let all = passes(section_path)
+    let current = learning.sections.current_id(section_path)
+    let weak: Option<learning.plan.Weak> = .None
+    if learning.plan.main_of(sections, all, current, hints) is .Some(id) && learning.sections.from_library(id, section_path) is .Some(s) {
+        if learning.grid.cached(s, learning.grid.folder_of(section_path)) is .Some(g) {
+            weak = .Some(weak_of(learning.notes_files.of_section(s, .Some(g.clone()), section_path)))
+        }
+    }
+    learning.plan.build(day, sections, all, current, weak, hints)?
+}
+
+priv fn weak_of(st: learning.notes_files.Status) -> learning.plan.Weak {
+    learning.plan.Weak {
+        drill: st.drill.map({ move d => learning.plan.Drill {
+            loop_bars: learning.progress.LoopBars { first: d.first, last: d.last }, speed: d.speed, clean_at: d.clean_at, played_at: d.played_at
+        } })
+        need: .Some(st.need.to_i64()), passes: st.passes
+    }
+}
+
+/// `2026-03-02T12:00:05` as a pass file is named: `20260302-120005`.
+priv fn file_stamp(t: str) -> str { t.replace("-", "").replace(":", "").replace("T", "-") }
+
+/// The drilled bars' misses before the plan and during it. Within the plan every pass weighs the same, for a drill is
+/// many passes over the same bars.
+pub fn drilled(r: learning.plan.Run, section_path: str) -> Option<learning.plan.Drilled> needs { std.sys.Fs } fails { std.Malformed, std.Overflow } {
+    let .Some(bars) = r.drilled else { return .None }
+    let .Some(id) = r.plan.main else { return .None }
+    let .Some(s) = learning.sections.from_library(id, section_path) else { return .None }
+    let .Some(g) = learning.grid.cached(s, learning.grid.folder_of(section_path)) else { return .None }
+    let from = file_stamp(r.started)
+    let to: Option<str> = .None
+    if r.ended is .Some(e) { to = .Some(file_stamp(learning.plan.later(e, learning.plan.SLACK_S)?)) }
+    let before: Vec<learning.pass_marks.Record> = []
+    let during: Vec<learning.pass_marks.Record> = []
+    for p in learning.notes_files.load(learning.notes_files.folder_of(section_path, s.name)) {
+        if p.pass < from { before.push(p.clone()) } else if (if to is .Some(end) { p.pass <= end } else { true }) { during.push(p.clone()) }
+    }
+    let now = learning.grid.bars_now(s, .Some(g.clone()))
+    let once = learning.weak_spots.Folding { min_passes: 1 }
+    let flat = learning.weak_spots.Folding { half_life: .None, min_passes: 1, recent: 10000 }
+    .Some(learning.plan.Drilled { loop_bars: bars, before: misses(before, now, once, bars), today: misses(during, now, flat, bars) })
+}
+
+priv fn misses(ps: Vec<learning.pass_marks.Record>, now: learning.weak_spots.Bars, how: learning.weak_spots.Folding, over: learning.progress.LoopBars) -> learning.plan.Misses {
+    let notes: u64 = 0
+    let missed: Vec<f64> = []
+    let fewest: Option<u64> = .None
+    for b in learning.weak_spots.aggregate(ps, now, how).bars {
+        if over.first <= b.bar && b.bar <= over.last {
+            notes += b.notes
+            missed.push(b.miss * b.notes.to_f64())
+            fewest = .Some(std.num.min(b.passes, fewest ?? b.passes))
+        }
+    }
+    learning.plan.Misses {
+        miss: if notes == 0 { .None } else { .Some(learning.num.round_to(learning.num.sum(missed) / notes.to_f64(), 3)) }
+        passes: fewest ?? 0
+    }
+}
+
+/// The run Practice has going, and whether it plays right now.
+pub struct Live { run: learning.plan.Run, live: bool, playing: bool }
+
+/// The card. `state` is "setup", "ready", "running", "paused", "done" or how the run ended.
+pub struct Status {
+    state: str
+    plan: learning.plan.Plan
+    /// The step it's on, none when no plan is running.
+    step: Option<u64> = .None
+    states: Vec<str> = []
+    left_s: Option<i64> = .None
+    /// When the step ends at this pace, in epoch seconds, while its time counts.
+    ends_at: Option<f64> = .None
+    counting: bool = false
+    up: bool = false
+    take: Option<str> = .None
+    minutes_played: f64 = 0.0
+    started: Option<str> = .None
+    recap: Option<learning.plan.Recap> = .None
+}
+
+/// Today's plan, as the run being played or saved, else a fresh one. A saved run is paused until it's taken up.
+pub fn status(section_path: str, day: str, now: f64, hints: learning.plan.Hints, playing: Option<Live>) -> Status needs { std.sys.Fs } fails { std.Malformed, std.Overflow } {
+    let run: Option<learning.plan.Run> = .None
+    let live = false
+    let counting = false
+    if playing is .Some(p) {
+        run = .Some(p.run.clone())
+        live = p.live
+        counting = p.live && p.playing
+    } else if learning.plan_file.load(section_path, day) is .Some(saved) {
+        let r = saved.clone()
+        if r.state == "running" { r.resume(now) }
+        run = .Some(move r)
+    }
+    let .Some(r) = run else { return fresh(plan(section_path, day, hints)?) }
+    let running = r.state == "running"
+    let left = r.left(now)
+    Status {
+        state: if !running { r.state.clone() } else if live { "running" } else { "paused" }
+        plan: r.plan.clone(), step: if running { .Some(r.step) } else { .None }, states: r.step_states(), left_s: .Some(learning.num.round_int(left))
+        ends_at: if counting { .Some(learning.num.round_to(now + left, 1)) } else { .None }
+        counting, up: r.up, take: r.take.clone(), minutes_played: learning.num.round_to(learning.num.sum(r.acc) / 60.0, 1), started: .Some(r.started.clone())
+        recap: if running { .None } else { .Some(learning.plan.recap(r, passes(section_path), drilled(r, section_path)?)?) }
+    }
+}
+
+priv fn fresh(p: learning.plan.Plan) -> Status {
+    let states: Vec<str> = []
+    for i in 0..p.steps.len() { states.push(if i == 0 { "next" } else { "todo" }) }
+    Status { state: if p.steps.is_empty() { "setup" } else { "ready" }, plan: p.clone(), states }
+}

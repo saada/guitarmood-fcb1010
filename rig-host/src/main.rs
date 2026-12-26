@@ -22,7 +22,7 @@
 //!       loads run in real time, so offline they land late). delay.db=-12 sets an effects parameter.
 //!   rigd fx render CONFIG IN.wav OUT.wav [--key DI.wav] [MIDI...]
 //!       the effects section alone on an amp's sound that's already a WAV. MIDI as above.
-//!   rigd fx params | check CONFIG | midi NAME=VALUE... | bench [CONFIG]
+//!   rigd fx params | check CONFIG | midi NAME=VALUE... | bench [CONFIG] | pace CONFIG FRAMES SECONDS OUT.csv
 //!       the section's parameter table (JSON), a config's `fx` checked, the CC bytes that set a
 //!       parameter (for aseqsend), and each block's cost per 512-frame cycle.
 //!
@@ -38,6 +38,7 @@
 //!
 //! CONFIG comes from export.py (the rig's own states, tails and session, from qtractor_rig.py).
 
+mod blood;
 mod clap;
 mod detect;
 mod ears;
@@ -49,6 +50,7 @@ mod pitch;
 mod recorder;
 mod rig;
 mod shift;
+mod watch;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -80,7 +82,7 @@ fn main() -> Result<()> {
             let speed = rest.first().map(|s| s.parse()).transpose()?.unwrap_or(1.0);
             let block = rest.get(1).map(|s| s.parse()).transpose()?.unwrap_or(RENDER_BLOCK);
             let t0 = cpu_s();
-            let got = detect::onsets(&x, RATE as f64, speed, block);
+            let got = blood::onsets(&x, RATE as f64, speed, block);
             let cpu = cpu_s() - t0;
             for (o, fed) in got {
                 let mut v = o.json();
@@ -96,7 +98,7 @@ fn main() -> Result<()> {
         }
         ["ears", "tuner", wav] => {
             let x = mono_48k(wav)?;
-            let mut est = pitch::Tuner::new(RATE as f64);
+            let mut est = blood::Tuner::new(RATE as f64);
             let mut out = vec![];
             let t0 = cpu_s();
             for b in x.chunks(RENDER_BLOCK) {
@@ -130,6 +132,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        ["fx", "pace", cfg, frames, seconds, out] => fx::bench::pace(Path::new(cfg), frames.parse()?, seconds.parse()?, Path::new(out)),
         ["fx", "bench", rest @ ..] => fx::bench::run(rest.first().map(Path::new)),
         ["fx", "render", cfg, input, out, rest @ ..] => {
             let (key, midi) = match rest {
@@ -200,7 +203,7 @@ fn shift_wav(di: &str, out: &str, st: i32, block: usize) -> Result<()> {
     anyhow::ensure!((shift::LOWEST..=0).contains(&st), "{st}: rigd's own shifter plays {}..0 semitones", shift::LOWEST);
     anyhow::ensure!((1..=MAX_FRAMES).contains(&block), "block {block}: 1..{MAX_FRAMES} frames");
     let mut x = mono_48k(di)?;
-    let (mut s, mut us) = (shift::Shift::new(), vec![]);
+    let (mut s, mut us) = (blood::Shift::new(), vec![]);
     s.set(st);
     no_denormals();
     for l in x.chunks_mut(block) {
@@ -312,7 +315,7 @@ struct Chain {
     ccs: Ccs,
     pre: Stage,
     /// rigd's own downshift, right before TONE3000 where TONE3000's shifter is (config `downshift`).
-    shift: Option<shift::Shift>,
+    shift: Option<blood::Shift>,
     /// What TONE3000's own shifter must be at while rigd plays the downshifts, and whether to say so again.
     theirs: Arc<Theirs>,
     proc: clap::Processor,
@@ -373,7 +376,7 @@ impl Chain {
 
     /// Take the downshifts over from TONE3000, starting at the shift its state came with.
     fn own_downshift(&mut self, st: i32) {
-        self.shift = Some(shift::Shift::new());
+        self.shift = Some(blood::Shift::new());
         self.midi(0, &[midi::PITCH, (st + 64) as u8]);
     }
 
@@ -480,12 +483,14 @@ struct FrontHandler {
     bus: Arc<midi::Broadcast>,
     midi: midi::Reader,
     block: usize,
+    beat: watch::Beat,
     /// The guitar, for GuitarMood's judge and tuner (D112): written only while someone listens.
     ears: Option<ears::Tap>,
 }
 
 impl jack::ProcessHandler for FrontHandler {
     fn process(&mut self, _: &jack::Client, ps: &jack::ProcessScope) -> jack::Control {
+        let _inside = self.beat.enter();
         no_denormals();
         if let Some(t) = &mut self.ears {
             t.write(self.input.as_slice(ps));
@@ -515,10 +520,12 @@ struct InstanceHandler {
     stopped: Arc<AtomicBool>,
     /// A longer cycle is processed in blocks of this size (no plugin allows more than its maximum).
     block: usize,
+    beat: watch::Beat,
 }
 
 impl jack::ProcessHandler for InstanceHandler {
     fn process(&mut self, _: &jack::Client, ps: &jack::ProcessScope) -> jack::Control {
+        let _inside = self.beat.enter();
         no_denormals();
         if self.quit.load(Ordering::Acquire) {
             if !self.stopped.load(Ordering::Acquire) {
@@ -556,10 +563,12 @@ struct BusHandler {
     midi: midi::Reader,
     tap: recorder::Tap,
     block: usize,
+    beat: watch::Beat,
 }
 
 impl jack::ProcessHandler for BusHandler {
     fn process(&mut self, _: &jack::Client, ps: &jack::ProcessScope) -> jack::Control {
+        let _inside = self.beat.enter();
         no_denormals();
         let (stage, fx) = (&mut self.stage, &mut self.fx);
         self.midi.each(false, |m| {
@@ -676,6 +685,7 @@ impl Status {
 }
 
 fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()> {
+    let trial = watch::Trial::begin(cfg_path);
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGINT, stop.clone())?;
     signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone())?;
@@ -707,6 +717,9 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
     let host = lv2::Host::new(block)?;
 
     let bus_client = client("rigd-bus")?;
+    let beats: Vec<(String, watch::Beat)> = ["rigd-front".into(), "rigd-bus".into()].into_iter()
+        .chain(cfg.instances.iter().map(|i| format!("rigd-{}", i.name))).map(|n| (n, watch::Beat::default())).collect();
+    watch::spawn(beats.clone())?;
     if verbose {
         println!("rigd: rigd-bus");
     }
@@ -731,6 +744,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
         midi: bus_midi.reader(),
         tap,
         block,
+        beat: beats[1].1.clone(),
     };
     let bus = bus_client.activate_async((), handler)?;
     if !silent {
@@ -751,6 +765,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
         bus: bus_midi.clone(),
         midi: bus_midi.reader(),
         block,
+        beat: beats[0].1.clone(),
         ears: ears_tap,
     };
     let front = front_client.activate_async((), handler)?;
@@ -793,8 +808,9 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
             quit: quit.clone(),
             stopped: stopped.clone(),
             block,
+            beat: beats[2 + k].1.clone(),
         };
-        let active = c.activate_async((), handler)?;
+        let active = c.activate_async(blood::Warm, handler)?;
         let c = active.as_client();
         link(c, "rigd-front:out_l", &format!("{me}:in_l"));
         link(c, "rigd-front:out_r", &format!("{me}:in_r"));
@@ -820,6 +836,7 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
             theirs.check(p.pitch_now());
         }
         host.run_workers();
+        blood::report();
         if status.fx.as_ref().is_some_and(|f| f.fell_back.swap(false, Ordering::Relaxed)) {
             println!("rigd: effects: the Blood library trapped; the Rust effects play until the next start");
         }
@@ -828,6 +845,9 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
             status.write();
         }
         std::thread::sleep(Duration::from_millis(10));
+    }
+    if let Some(t) = trial {
+        t.end();
     }
     if rec.writing.load(Ordering::Acquire) {
         let _ = mmc_tx.send(recorder::STOP); // close the take's files before the audio stops
@@ -903,6 +923,7 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose
     let theirs = chain.theirs.clone();
     let (l, r, errors) = std::thread::scope(|s| {
         let worker = s.spawn(|| {
+            blood::warm_up();
             no_denormals();
             let (mut l, mut r) = (vec![0.0f32; input.len()], vec![0.0f32; input.len()]);
             let (mut fl, mut fr) = (vec![0.0f32; RENDER_BLOCK], vec![0.0f32; RENDER_BLOCK]);
@@ -932,6 +953,7 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Event], verbose
         }
         worker.join().expect("render thread")
     });
+    blood::report();
     let peak = write_wav(out, &l, &r)?;
     println!("rendered {} ({:.2} s, peak {:.1} dBFS, {} process errors)", out, l.len() as f32 / RATE as f32, peak, errors);
     Ok(())

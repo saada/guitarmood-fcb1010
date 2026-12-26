@@ -1,0 +1,158 @@
+/// Runs files.json (golden/make_files.py) in an empty folder and prints every mismatch: the same steps must leave the same
+/// files, byte for byte.
+///
+///     cd blood && blood run pedal.golden_files.main -- pedal/golden/files.json /tmp/empty
+namespace pedal.golden_files
+
+@derive(std.Json)
+struct At { local: str, ns: u64, token: str }
+
+@derive(std.Json)
+struct Step { op: str, id: str, text: str, path: str, paths: Vec<str>, value: std.json.Value, at: At, says: str, guitars: str }
+
+@derive(std.Json)
+struct StoreCase { ops: Vec<Step>, files: Map<str, Option<str>> }
+
+@derive(std.Json)
+struct PruneCase { at: At, left: Vec<str>, count: u64 }
+
+@derive(std.Json)
+struct CsvCase { config: str, saved: str, shown: str, text: str, says: str, loaded: str }
+
+@derive(std.Json)
+struct Golden { stores: Vec<StoreCase>, prune: PruneCase, csv: Vec<CsvCase> }
+
+priv fn moment(a: At) -> pedal.Moment { pedal.Moment { local: a.local.clone(), ns: a.ns, token: a.token.clone() } }
+
+/// Does one step and gives what make_files.py's `run` gives.
+priv fn step(f: pedal.Folders, root: str, s: Step) -> str needs { std.sys.Fs }
+    fails { std.sys.IoError, std.json.Bad, pedal.Refused, pedal.BadBands } {
+    let value = pedal.Json.parse(std.json.encode(s.value))?
+    let at = moment(s.at)
+    match s.op {
+        "write" => {
+            let path = "$root/${s.path}"
+            std.sys.Fs.make_dir_all(std.path.parent(path) ?? root)?
+            std.sys.Fs.write(path, std.bytes.of_str(s.text))?
+        },
+        "save" => pedal.save_guitar(f, at, value)?,
+        "delete" => pedal.delete_guitar(f, at, s.id)?,
+        "voice" => pedal.set_voice(f, s.id, s.text)?,
+        "active" => pedal.set_active(f, s.id)?,
+        "active_id" => return pedal.active_id(f)?,
+        "image" => return (pedal.image_for(f, value, root) ?? "none").replace(root, "ROOT"),
+        "record" => {
+            let paths: Vec<str> = []
+            for p in s.paths { paths.push("$root/$p") }
+            let _ = pedal.record(f, at, s.id, s.text, paths, value)
+        },
+        "install" => { let _ = pedal.record_install(f, at, s.text, 7, "abc123", "job é") },
+        "undo" => {
+            let es = pedal.entries(f, 100)
+            let edits: Vec<pedal.Edit> = []
+            for e in es { edits.push(pedal.edit_of(e)) }
+            let hit = if s.id == "redo" { pedal.last_redoable(edits) } else { pedal.last_undoable(edits) }
+            let .Some(i) = hit else { return "nothing" }
+            if !es[i].has("cells") {
+                let _ = pedal.undo_files(f, at, edits[i].id)?
+                return "${es.len()}"
+            }
+            let now: Vec<pedal.Json> = []
+            for c in es[i].at("cells").items() { now.push(pedal.Json.text("${s.text}${c.at("row").as_text()}${c.at("col").as_text()}")) }
+            let rows: Vec<pedal.Json> = []
+            for w in pedal.undo_cells(f, at, edits[i].id, now)? { rows.push(.List([pedal.Json.text(w.path), pedal.Json.text(w.row), w.cells.clone()])) }
+            return pedal.Json.List(move rows).dumps(0)
+        },
+        _ => { let _ = pedal.undo_files(f, at, s.id)? },
+    }
+    ""
+}
+
+/// Every file and folder under `dir`, by its path from the root.
+priv fn tree(root: str, dir: str, mut out: Map<str, Option<str>>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for e in std.sys.Fs.list(dir)? {
+        let path = "$dir/${e.name}"
+        let key = path[root.len() + 1..path.len()].clone()
+        // the port's own lock, which the Python doesn't have
+        if key == "history.lock" { continue }
+        if e.kind is .Dir {
+            out.insert(move key, .None)
+            tree(root, path, mut out)?
+        } else { out.insert(move key, .Some(std.sys.Fs.read_text(path)?.replace(root, "ROOT"))) }
+    }
+}
+
+priv fn run_store(c: StoreCase, k: u64, root: str, mut t: pedal.golden.Tally) needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.sys.Fs.make_dir_all(root)?
+    let f = pedal.Folders { shipped: "$root/shipped", saved: "$root/saved", history: "$root/history" }
+    for i in 0..c.ops.len() {
+        let s = c.ops[i]
+        let says = try { step(f, root, s)? } catch {
+            pedal.Refused { what } => "refused: $what",
+            pedal.BadBands { found } => "refused: eq_db needs 6 bands, got $found",
+            _ => ?,
+        }
+        pedal.golden.check(mut t, says == s.says, "store $k, step $i (${s.op} ${s.id}) says $says, not ${s.says}")?
+        if s.guitars.is_empty() { continue }
+        let seen = pedal.Json.List(pedal.load_guitars(f)).dumps(0)
+        pedal.golden.check(mut t, seen == s.guitars, "store $k, step $i (${s.op} ${s.id}): guitars")?
+    }
+    let found: Map<str, Option<str>> = []
+    tree(root, root, mut found)?
+    pedal.golden.check(mut t, found.len() == c.files.len(), "store $k: ${found.len()} files, not ${c.files.len()}")?
+    for path in c.files.keys_view() {
+        let same = found.lookup(path) == c.files.lookup(path)
+        pedal.golden.check(mut t, same, "store $k: $path")?
+    }
+}
+
+priv fn run_prune(c: PruneCase, root: str, mut t: pedal.golden.Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let f = pedal.Folders { shipped: "", saved: "", history: "$root/history" }
+    for n in 0..302u64 {
+        let nano = "${1000000000 + n}"
+        std.sys.Fs.make_dir_all("${f.history}/19990101-000000-${nano[1..10]}-0000")?
+    }
+    let _ = pedal.record(f, moment(c.at), "tab", "One more", [], .Null)
+    let left = std.sys.Fs.list(f.history)?
+    pedal.golden.check(mut t, left.len() == c.count && left[0].name == c.left[0] && left[1].name == c.left[1], "the oldest entries go")?
+    // a kept copy has the file's own time
+    let path = "$root/timed.txt"
+    std.sys.Fs.write(path, std.bytes.of_str("x"))?
+    std.sys.Fs.set_times(path, .Omit, .At(std.time.Timestamp { ns: 1500000000123456789 }))?
+    let id = pedal.record(f, pedal.Moment { local: "20260101-000000", ns: 1, token: "0000" }, "tab", "Timed", [path.clone()], .Null) ?? ""
+    let same = std.sys.Fs.stat("${f.history}/$id/0.bak")?.modified == std.sys.Fs.stat(path)?.modified
+    pedal.golden.check(mut t, same, "a kept copy's time")?
+}
+
+priv fn run_csv(c: CsvCase, i: u64, mut t: pedal.golden.Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let f = pedal.golden.unflat(pedal.golden.unhex(c.config))
+    if !c.saved.is_empty() { pedal.golden.check(mut t, f.save_csv() == c.saved, "CSV $i: save")? }
+    if !c.shown.is_empty() { pedal.golden.check(mut t, f.show_config() == c.shown, "CSV $i: show_config")? }
+    let g = pedal.Fcb.new()
+    let says = try {
+        g.load_csv(c.text)?
+        ""
+    } catch {
+        pedal.BadCsv { says } => says.clone(),
+        std.Malformed { .. } | std.Overflow { .. } => "ValueError",
+    }
+    pedal.golden.check(mut t, says == c.says, "CSV $i: load says '$says'")?
+    pedal.golden.check(mut t, pedal.golden.hex(pedal.golden.flat(g)) == c.loaded, "CSV $i: load")?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let args = std.os.args()
+    let golden = std.json.decode<Golden>(std.sys.Fs.read_text(args[0])?)?
+    if !std.sys.Fs.list(args[1])?.is_empty() {
+        std.sys.Stdio.write_out("${args[1]} isn't empty\n")?
+        return 2
+    }
+    let root = std.sys.Fs.resolve(args[1])?
+    let t = pedal.golden.Tally {}
+    for k in 0..golden.stores.len() { run_store(golden.stores[k], k, "$root/s$k", mut t)? }
+    run_prune(golden.prune, "$root/prune", mut t)?
+    for i in 0..golden.csv.len() { run_csv(golden.csv[i], i, mut t)? }
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}

@@ -51,9 +51,32 @@ pub fn by_value(a: f64, b: f64) -> Ordering {
     if a < b { .Less } else if a > b { .Greater } else { .Equal }
 }
 
+/// `f"{x:.2f}"` of a number that isn't negative.
+pub fn two_decimals(x: f64) -> str {
+    let k = nearest(x, 100.0).to_u64()
+    let part = "${100 + k % 100}"
+    "${k / 100}.${part[1..]}"
+}
+
 /// `f"{x:.3f}"` of a time that isn't negative.
 pub fn three_decimals(x: f64) -> str {
     let k = nearest(x, 1000.0).to_u64()
     let part = "${1000 + k % 1000}"
     "${k / 1000}.${part[1..]}"
+}
+
+/// `f"{x:g}"`: six significant digits and no trailing zeros, for 0 and sizes from 0.0001 to 999,999.
+pub fn general(x: f64) -> str {
+    let size = x.abs()
+    if size == 0.0 { return if std.f64.copysign(1.0, x) < 0.0 { "-0" } else { "0" } }
+    let digits: u64 = 5
+    while digits > 0 && size >= power(6 - digits) { digits -= 1 }
+    if digits == 5 { while size * power(digits) < 100_000.0 && digits < 9 { digits += 1 } }
+    let k = nearest(size, power(digits)).to_u64()
+    let one = power(digits).to_u64()
+    let part = "${one + k % one}"
+    let end = part.len()
+    while end > 1 && part.byte(end - 1) == '0' { end -= 1 }
+    let sign = if x < 0.0 { "-" } else { "" }
+    if end == 1 { "$sign${k / one}" } else { "$sign${k / one}.${part[1..end]}" }
 }

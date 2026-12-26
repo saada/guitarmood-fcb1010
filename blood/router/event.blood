@@ -1,0 +1,77 @@
+/// The FCB router (`fcb_router.py`): the pedal sends addresses, the router sends what the layout says they mean.
+/// Everything here but the ALSA client (`blood/router/alsa`) is pure: callers pass the time and send what comes back.
+/// `blood/golden/router/` holds the answers both versions must give.
+namespace router
+
+/// MIDI channel 16, counted from 0: the universal flash's addresses.
+pub const ADDRESS_CHANNEL: u64 = 15
+const ADDRESS_CC: u64 = 102
+pub const SCENE_SELECT_CC: u64 = 81
+pub const VOLUME_CC: u64 = 7
+pub const EXP_A_CC: u64 = 27
+
+@derive(Copy, Eq, Show)
+pub enum Job { Lead, Delay, Mod }
+
+/// A message for the rig, a layout's marker (`Fx`), or news for whoever watches the router.
+@derive(Eq, Show)
+pub enum Event {
+    Pc { ch: u64, program: u64 }
+    Cc { ch: u64, cc: u64, value: u64 }
+    /// 14 bits; 8192 is the middle.
+    PitchBend { ch: u64, value: u64 }
+    /// 14 bits as two CCs: `cc`, then `cc + 32`.
+    Cc14 { ch: u64, cc: u64, value: u64 }
+    Fx(Job)
+    Whammy { mode: bool, armed: bool, st: f64, dive: f64, raw: u64 }
+    Volume { raw: u64, db: Option<f64> }
+    /// A practice bank's bottom row: the job pressed.
+    Practice(str)
+    Game(str)
+}
+
+/// Is this one sent to the rig?
+pub fn Event.is_midi(e: Event) -> bool { e is .Pc { .. } | .Cc { .. } | .PitchBend { .. } | .Cc14 { .. } }
+
+@derive(Copy, Eq, Show)
+pub struct Address { bank: u64, sw: u64 }
+
+/// The message the universal flash sends for a bank (0-9) and switch (1-10).
+pub fn Address.message(a: Address) -> Event {
+    if a.sw <= 5 {
+        .Pc { ch: ADDRESS_CHANNEL, program: a.bank * 10 + a.sw - 1 }
+    } else {
+        .Cc { ch: ADDRESS_CHANNEL, cc: ADDRESS_CC + a.sw - 6, value: a.bank }
+    }
+}
+
+/// The bank and switch a message stands for, or none when it isn't an address.
+pub fn decode(e: Event) -> Option<Address> {
+    match e {
+        .Pc { ch, program } if ch == ADDRESS_CHANNEL && program <= 99 && program % 10 < 5 =>
+            .Some(Address { bank: program / 10, sw: program % 10 + 1 }),
+        .Cc { ch, cc, value } if ch == ADDRESS_CHANNEL && cc >= ADDRESS_CC && cc < ADDRESS_CC + 5 && value <= 9 =>
+            .Some(Address { bank: value, sw: cc - ADDRESS_CC + 6 }),
+        _ => .None,
+    }
+}
+
+/// One line of `aseqdump` as a message.
+pub fn parse_aseqdump(line: str) -> Option<Event> {
+    let nums: Vec<u64> = []
+    let words = line.replace("\t", " ").split(" ")
+    for w in words {
+        let end = w.len()
+        while end > 0 && w.byte(end - 1) == ',' { end -= 1 }
+        if (try std.num.parse_u64(w[0..end])).ok() is .Some(n) { nums.push(n) }
+    }
+    let n = nums.len()
+    if !words.contains("change") { return .None }
+    if words.contains("Program") {
+        return if n >= 2 { .Some(.Pc { ch: nums[n - 2], program: nums[n - 1] }) } else { .None }
+    }
+    if words.contains("Control") && n >= 3 {
+        return .Some(.Cc { ch: nums[n - 3], cc: nums[n - 2], value: nums[n - 1] })
+    }
+    .None
+}

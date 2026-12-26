@@ -1,0 +1,106 @@
+/// The bar lines against the record's drums: the pitch model hears a distorted attack late, the drums don't lie.
+namespace tabs
+
+const PEAK: f64 = 2.2 // an average attack this much over its surroundings is a place
+const AGREE: f64 = 0.4 // and this share of the bars has a hit there
+const STRETCH: u64 = 48 // bars read at a time under a tab laid section by section
+
+/// How far the drums hit from the bar lines, in s (negative: before them), or none unless they agree on one place.
+/// `x` is a mono drum stem.
+pub fn drum_lag(x: Vec<f32>, sr: u64, bars: Vec<f64>, reach: f64) -> Option<f64> {
+    let hop = std.num.max(1, sr / 1000)
+    let level: Vec<f64> = []
+    let loudest = 0.0
+    let last = 0.0
+    for i in 0..x.len() / hop {
+        let sum = 0.0
+        for j in i * hop..(i + 1) * hop {
+            let v = x[j].to_f64()
+            sum += (v - last) * (v - last)
+            last = v
+        }
+        let e = (sum / hop.to_f64()).sqrt()
+        loudest = std.f64.max(loudest, e)
+        level.push(e)
+    }
+    if level.len() < 5 { return .None }
+    let floor = 1e-4 * (if loudest == 0.0 { 1.0 } else { loudest })
+    let e = convolve_same(level, Vec.filled<f64>(3, 1.0 / 3.0))
+    for v in mut e { v = std.f64.ln(floor + v) }
+    let rise: Vec<f64> = [] // over 4 ms: rise[i] is centered on i + 2 ms
+    for i in 4..e.len() { rise.push(std.f64.max(0.0, e[i] - e[i - 4])) }
+
+    let w = (reach * 1000.0).to_i64()
+    let wide = (2 * w + 1).to_u64()
+    let rows: Vec<u64> = [] // where each bar's window starts
+    let total = Vec.filled<f64>(wide, 0.0)
+    for t in bars {
+        let c = std.f64.round_ties_even(t * sr.to_f64() / hop.to_f64()).to_i64() - 2
+        if c - w < 0 || c + w + 1 > rise.len().to_i64() { continue }
+        let from = (c - w).to_u64()
+        rows.push(from)
+        for i in 0..wide { total[i] += std.f64.min(rise[from + i], 2.0) }
+    }
+    if rows.len() < 16 { return .None }
+    let prof = convolve_same(total, Vec.filled<f64>(9, 1.0 / 9.0))
+    let k: u64 = 0
+    for i in 1..wide { if prof[i] > prof[k] { k = i } }
+    let agree: u64 = 0 // bars with a hit within 12 ms of there
+    for from in rows {
+        let hit = false
+        for i in (if k > 12 { k - 12 } else { 0 })..std.num.min(wide, k + 13) { hit = hit || rise[from + i] > 0.5 }
+        if hit { agree += 1 }
+    }
+    if prof[k] < PEAK * std.f64.max(median(prof), 1e-9) || agree.to_f64() / rows.len().to_f64() < AGREE { return .None }
+    .Some(((k.to_i64() - w) * hop.to_i64()).to_f64() / sr.to_f64())
+}
+
+/// The lag read stretch by stretch, on the bars and their halves, sliding between the stretches where the drums are
+/// clear. With fewer than three of those the alignment is left alone.
+pub fn sections_onto_drums(al: Alignment, x: Vec<f32>, sr: u64, lag: f64) -> Alignment {
+    let n = al.bars.len()
+    let at: Vec<f64> = []
+    let raw: Vec<f64> = []
+    let a: u64 = 0
+    while a == 0 || a + STRETCH / 2 < n {
+        let lines: Vec<f64> = []
+        for i in a..std.num.min(n, a + STRETCH) {
+            let b = al.bars[i]
+            if b.n == 0 { continue }
+            lines.push(b.t0 + lag + 0.0 * (b.t1 - b.t0))
+            lines.push(b.t0 + lag + 0.5 * (b.t1 - b.t0))
+        }
+        if drum_lag(x, sr, lines, 0.08) is .Some(d) {
+            at.push((a + STRETCH / 2).to_f64())
+            raw.push(d)
+        }
+        a += STRETCH / 2
+    }
+    if raw.len() < 3 { return al.clone() }
+    let ds: Vec<f64> = [] // one odd stretch doesn't pull its bars
+    for i in 0..raw.len() { ds.push(median(raw.slice(if i > 0 { i - 1 } else { 0 }, std.num.min(raw.len(), i + 2)))) }
+    let first = ds[0]
+    let last = ds[ds.len() - 1]
+    let out = al.clone()
+    for i in 0..n {
+        out.bars[i].t0 = round_to(al.bars[i].t0 + interp(i.to_f64(), at, ds, first, last), 4)
+        out.bars[i].t1 = round_to(al.bars[i].t1 + interp((i + 1).to_f64(), at, ds, first, last), 4)
+    }
+    out.offset = out.bars[0].t0
+    out.method = "${al.method}+drums"
+    out.drums_ms = .Some(round_to(median(ds) * 1000.0, 1))
+    out
+}
+
+/// A tab on a steady clock, laid on the record's drums (`lag`: how far the stem runs behind the record).
+pub fn onto_drums(al: Alignment, x: Vec<f32>, sr: u64, lag: f64) -> Alignment {
+    if al.method == "notes+sections" { return sections_onto_drums(al, x, sr, lag) }
+    if al.method != "notes+clock" { return al.clone() }
+    let lines: Vec<f64> = []
+    for b in al.bars { if b.n > 0 { lines.push(b.t0 + lag) } }
+    let .Some(d) = drum_lag(x, sr, lines, 0.08) else { return al.clone() }
+    let out = shift_alignment(al, d)
+    out.method = "${al.method}+drums"
+    out.drums_ms = .Some(round_to(d * 1000.0, 1))
+    out
+}

@@ -1,0 +1,503 @@
+/// What every switch does. A port of `rig.py`: the layout, the two SysEx configurations, their checks and `show`.
+namespace pedal
+
+const RIG_CHANNEL: u8 = 0
+const CLEAN_CHANNEL: u8 = 1
+const HARMONY_CHANNEL: u8 = 2
+const ADDRESS_CHANNEL: u8 = 15
+/// SW6's address CC. SW7 to SW10 follow it.
+const ADDRESS_CC: u8 = 102
+const WAH_SWEEP_CC: u8 = 27
+const VOLUME_CC: u8 = 7
+const DRIVE_CC: u8 = 80
+const SELECT_CC: u8 = 81
+const LEAD_CC: u8 = 26
+const DELAY_CC: u8 = 24
+const MOD_CC: u8 = 31
+const VIBE_CC: u8 = 92
+const UNITY_DRIVE: u8 = 63
+/// The switched effects outside the presets (wah, octaver, vibe, harmony), all turned off by a song change.
+const EFFECT_STATE: [u8; 4] = [105, 106, 107, 116]
+const FILM_BANK: u64 = 8
+const LEARN_BANK: u64 = 9
+
+/// A MIDI message on a 0 based channel, or a job for rigd's effects section.
+@derive(Copy, Eq)
+pub enum Msg { Pc { ch: u8, program: u8 }, Cc { ch: u8, cc: u8, value: u8 }, Fx(Job) }
+
+/// A switch of rigd's effects section.
+@derive(Copy, Eq)
+pub enum Job { Lead, Delay, Mod }
+
+pub fn Job.name(j: Job) -> str {
+    match j {
+        .Lead => "lead",
+        .Delay => "delay",
+        .Mod => "mod",
+    }
+}
+
+/// A CC and its value, on channel 1.
+@derive(Copy, std.Json)
+pub struct CcValue { pub cc: u8, pub value: u8 }
+
+/// A configuration that isn't what it should be.
+pub struct Wrong { pub what: str }
+
+/// What the layout needs to know about a file in `rigs/`.
+@derive(std.Json)
+pub struct RigInfo { pub pc: u8, pub bank: Option<u64>, pub name: str, pub scene: Option<str>, pub instance: Option<str>, pub vibe: bool }
+
+/// A bank whose bottom row plays one song's scenes, each a preset's PC.
+pub struct SceneBank { pub bank: u64, pub heavy: RigInfo, pub clean: RigInfo, pub acoustic: RigInfo, pub harmony: RigInfo }
+
+@derive(Copy)
+priv enum CleanKind { Silent, Clean, Acoustic }
+
+priv struct Scene { name: str, label: str, drive: u8, select: u8, loads: CleanKind }
+
+const SCENES: [Scene; 5] = [
+    Scene { name: "rhythm", label: "RHYTHM", drive: UNITY_DRIVE, select: 0, loads: .Clean },
+    Scene { name: "solo", label: "SOLO", drive: 72, select: 0, loads: .Silent },
+    Scene { name: "clean", label: "CLEAN", drive: UNITY_DRIVE, select: 127, loads: .Clean },
+    Scene { name: "acoustic", label: "ACOUSTIC", drive: UNITY_DRIVE, select: 127, loads: .Acoustic },
+    Scene { name: "crunch", label: "CRUNCH", drive: 48, select: 0, loads: .Silent },
+]
+
+@derive(Copy)
+priv struct Partner { heavy: u8, harmony: u8 }
+
+/// The songs with what `rigs/` says about them.
+pub struct Board {
+    songs: Vec<Song>
+    scenes: Vec<SceneBank>
+    /// The songs that play on the clean TONE3000.
+    clean: Vec<u8>
+    /// The heavy songs that also load a harmony partner.
+    partners: Vec<Partner>
+    vibes: Vec<u8>
+}
+
+priv fn RigInfo.is_scene(r: RigInfo, scene: str) -> bool { r.scene is .Some(s) && s == scene }
+
+/// The last preset of a scene in a bank, as a later file replaces an earlier one.
+priv fn scene_preset(rigs: Vec<RigInfo>, bank: u64, scene: str) -> Option<RigInfo> {
+    let found: Option<RigInfo> = .None
+    for r in rigs { if r.bank == .Some(bank) && r.is_scene(scene) { found = .Some(r.clone()) } }
+    found
+}
+
+/// `scene_banks` are the banks that play scenes; one without all four presets is left out.
+pub fn Board.new(move songs: Vec<Song>, rigs: Vec<RigInfo>, scene_banks: Vec<u64>) -> Board fails { Wrong } {
+    let b = Board { songs: move songs, scenes: [], clean: [], partners: [], vibes: [] }
+    let order = scene_banks.clone()
+    order.sort()
+    for bank in order {
+        if scene_preset(rigs, bank, "heavy") is .Some(heavy) && scene_preset(rigs, bank, "clean") is .Some(clean)
+            && scene_preset(rigs, bank, "acoustic") is .Some(acoustic) && scene_preset(rigs, bank, "harmony") is .Some(harmony) {
+            b.scenes.push(SceneBank { bank, heavy: heavy.clone(), clean: clean.clone(), acoustic: acoustic.clone(), harmony: harmony.clone() })
+        }
+    }
+    for r in rigs {
+        if r.vibe { b.vibes.push(r.pc) }
+        let on_clean = r.instance is .Some(i) && i == "clean"
+        if on_clean || ((r.is_scene("clean") || r.is_scene("acoustic")) && b.songs.any({ s => s.pc == r.pc })) { b.clean.push(r.pc) }
+        if r.is_scene("heavy") {
+            let harmony: Option<u8> = .None
+            for h in rigs { if harmony.is_none() && h.bank == r.bank && h.is_scene("harmony") { harmony = .Some(h.pc) } }
+            let .Some(pc) = harmony else { fail Wrong { what: "${r.name}: no harmony partner" } }
+            b.partners.push(Partner { heavy: r.pc, harmony: pc })
+        }
+    }
+    b
+}
+
+priv fn Board.partner(b: Board, pc: u8) -> Option<u8> {
+    for p in b.partners { if p.heavy == pc { return .Some(p.harmony) } }
+    .None
+}
+
+priv fn Board.is_scene_bank(b: Board, bank: u64) -> bool { b.scenes.any({ s => s.bank == bank }) }
+
+pub fn Board.banks_in_use(b: Board) -> Vec<u64> {
+    let banks: Vec<u64> = []
+    for n in 0..10u64 { if b.is_scene_bank(n) || b.songs.any({ s => s.bank == n }) { banks.push(n) } }
+    banks
+}
+
+/// A bank's top row.
+pub fn Board.toggles(b: Board, bank: u64) -> [Toggle; 5] {
+    if b.is_scene_bank(bank) { return SCENE_TOGGLES }
+    match bank {
+        0 => DT_TOGGLES,
+        1 => MAIDEN_TOGGLES,
+        2 | 3 | 6 => EIGHTIES_TOGGLES,
+        7 => LEGENDS_TOGGLES,
+        _ => TOGGLES,
+    }
+}
+
+/// A bank's top row while song `pc` plays.
+pub fn Board.song_toggles(b: Board, bank: u64, pc: u8) -> Vec<Toggle> {
+    let row: Vec<Toggle> = []
+    for t in b.toggles(bank) {
+        let own = t.clone()
+        for s in SONG_TOGGLES { if s.pc == pc && s.switch == t.switch { own = Toggle { switch: t.switch, cc: s.cc, name: s.name.clone() } } }
+        row.push(own)
+    }
+    row
+}
+
+priv fn fx_job(cc: u8) -> Option<Job> {
+    match cc {
+        LEAD_CC => .Some(.Lead),
+        DELAY_CC => .Some(.Delay),
+        MOD_CC => .Some(.Mod),
+        _ => .None,
+    }
+}
+
+/// What the router plays for a top-row switch.
+pub fn press_message(cc: u8) -> Msg { if fx_job(cc) is .Some(job) { .Fx(job) } else { .Cc { ch: RIG_CHANNEL, cc, value: 127 } } }
+
+priv fn preset_index(bank: u64, switch: u64) -> u64 { bank * 10 + switch - 1 }
+
+/// The message the universal flash sends for a switch: its address, as the router reads it (router/event.blood).
+pub fn address(bank: u64, switch: u64) -> Msg {
+    match (router.Address { bank, sw: switch }).message() {
+        .Cc { ch, cc, value } => .Cc { ch: ch.to_u8(), cc: cc.to_u8(), value: value.to_u8() },
+        .Pc { ch, program } => .Pc { ch: ch.to_u8(), program: program.to_u8() },
+        _ => .Pc { ch: ADDRESS_CHANNEL, program: 0 },
+    }
+}
+
+/// The bank and switch an address names.
+pub fn address_of(m: Msg) -> Option<(u64, u64)> {
+    let e: router.Event = match m {
+        .Pc { ch, program } => .Pc { ch: ch.to_u64(), program: program.to_u64() },
+        .Cc { ch, cc, value } => .Cc { ch: ch.to_u64(), cc: cc.to_u64(), value: value.to_u64() },
+        .Fx(_) => return .None,
+    }
+    let .Some(at) = router.decode(e) else { return .None }
+    .Some((at.bank, at.sw))
+}
+
+priv fn program(on: u8) -> ProgramSlot { ProgramSlot { on: true, program: on } }
+
+priv fn control(cc: u8, value: u8) -> ControlSlot { ControlSlot { on: true, cc, value } }
+
+/// The two CCs a bottom-row switch sends: the heavy rig's drive, and which rig plays.
+priv fn scene_ccs(drive: u8, select: u8) -> [ControlSlot; 2] { [control(DRIVE_CC, drive), control(SELECT_CC, select)] }
+
+/// The old per-layout configuration, which the layout is read from.
+pub fn Board.build(b: Board) -> Fcb {
+    let f = Fcb.new()
+    f.channels.pc[1] = CLEAN_CHANNEL
+    f.channels.pc[2] = HARMONY_CHANNEL
+    for p in mut f.presets { p.pc[0].on = false }
+    for s in b.songs {
+        let i = preset_index(s.bank, s.switch)
+        let clean = b.clean.contains(s.pc)
+        f.presets[i].pc[0] = program(s.pc)
+        if clean { f.presets[i].pc[1] = program(s.pc) }
+        if b.partner(s.pc) is .Some(pc) { f.presets[i].pc[2] = program(pc) }
+        f.presets[i].cc = scene_ccs(UNITY_DRIVE, if clean { 127 } else { 0 })
+    }
+    for bank in b.scenes {
+        for k in 0..SCENES.len() {
+            let scene = SCENES[k]
+            let i = preset_index(bank.bank, k + 1)
+            f.presets[i].pc[0].on = false
+            if bank.clean_pc(scene.loads) is .Some(pc) {
+                f.presets[i].pc[0] = program(bank.heavy.pc)
+                f.presets[i].pc[1] = program(pc)
+                f.presets[i].pc[2] = program(bank.harmony.pc)
+            }
+            f.presets[i].cc = scene_ccs(scene.drive, scene.select)
+        }
+    }
+    for bank in b.banks_in_use() {
+        for t in b.toggles(bank) { f.presets[preset_index(bank, t.switch)].cc[0] = control(t.cc, 127) }
+    }
+    f
+}
+
+/// The preset a scene loads on the clean TONE3000. A scene without one sends no Program Change.
+priv fn SceneBank.clean_pc(s: SceneBank, kind: CleanKind) -> Option<u8> {
+    match kind {
+        .Silent => .None,
+        .Clean => .Some(s.clean.pc),
+        .Acoustic => .Some(s.acoustic.pc),
+    }
+}
+
+/// What a switch sends, in the pedal's order: Program Changes, then CCs.
+pub fn messages(f: Fcb, bank: u64, switch: u64) -> Vec<Msg> {
+    let p = f.presets[preset_index(bank, switch)]
+    let out: Vec<Msg> = []
+    for k in 0..5u64 { if p.pc[k].on { out.push(.Pc { ch: f.channels.pc[k], program: p.pc[k].program }) } }
+    for k in 0..2u64 { if p.cc[k].on { out.push(.Cc { ch: f.channels.cc[k], cc: p.cc[k].cc, value: p.cc[k].value }) } }
+    out
+}
+
+/// What the DAW needs after one instance's Program Change, from `qtractor_rig.py`.
+@derive(std.Json)
+pub struct AfterPc {
+    pub ch: u8
+    pub pc: u8
+    /// The song's own chorus and vibe settings. Channel 1 only.
+    pub song: Vec<CcValue> = []
+    /// The echo and reverb tails, each on its own channel.
+    pub tail_ch: u8 = 0
+    pub tails: Vec<CcValue> = []
+    pub high_cut: Vec<CcValue> = []
+    /// The clean instance's chorus. Channel 2 only.
+    pub clean_chorus: Vec<CcValue> = []
+}
+
+pub struct SwitchMessages { pub bank: u64, pub switch: u64, pub messages: Vec<Msg> }
+
+priv fn push_ccs(mut out: Vec<Msg>, ch: u8, ccs: Vec<CcValue>) { for c in ccs { out.push(.Cc { ch, cc: c.cc, value: c.value }) } }
+
+priv fn after_pc(after: Vec<AfterPc>, ch: u8, pc: u8) -> Option<view AfterPc> {
+    for i in 0..after.len() { if after[i].ch == ch && after[i].pc == pc { return after.get_view(i) } }
+    .None
+}
+
+/// What a song change sends so nothing of the last song's plays on (D121).
+priv fn effects_off() -> Vec<Msg> { [Msg.Cc { ch: RIG_CHANNEL, cc, value: 0 } for cc in EFFECT_STATE] }
+
+/// Each switched effect is turned off exactly once.
+priv fn turns_off_every_effect(ms: Vec<Msg>) -> bool {
+    for want in EFFECT_STATE {
+        let n = 0u64
+        for m in ms { if m is .Cc { cc, value, .. } && cc == want { n += if value == 0 { 1 } else { 2 } } }
+        if n != 1 { return false }
+    }
+    true
+}
+
+/// Every switch that sends something, with what the router turns its address into.
+pub fn Board.layout(b: Board, after: Vec<AfterPc>) -> Vec<SwitchMessages> {
+    let f = b.build()
+    let out: Vec<SwitchMessages> = []
+    for bank in 0..10u64 {
+        for switch in 1..=10u64 {
+            let own = messages(f, bank, switch)
+            if own.is_empty() { continue }
+            if switch > 5 {
+                out.push(SwitchMessages { bank, switch, messages: [press_message(f.presets[preset_index(bank, switch)].cc[0].cc)] })
+                continue
+            }
+            let all = own.clone()
+            for m in own {
+                if m is .Pc { ch, program } && ch == RIG_CHANNEL {
+                    if after_pc(after, ch, program) is .Some(a) { push_ccs(mut all, RIG_CHANNEL, a.song) }
+                    for m in effects_off() { all.push(m) }
+                }
+            }
+            for m in own {
+                if m is .Pc { ch, program } && after_pc(after, ch, program) is .Some(a) { push_ccs(mut all, a.tail_ch, a.tails) }
+            }
+            for m in own {
+                if m is .Pc { ch, program } && after_pc(after, ch, program) is .Some(a) { push_ccs(mut all, RIG_CHANNEL, a.high_cut) }
+            }
+            for m in own {
+                if m is .Pc { ch, program } && ch == CLEAN_CHANNEL && after_pc(after, ch, program) is .Some(a) {
+                    push_ccs(mut all, RIG_CHANNEL, a.clean_chorus)
+                }
+            }
+            out.push(SwitchMessages { bank, switch, messages: move all })
+        }
+    }
+    out
+}
+
+priv fn Msg.to_json(m: Msg) -> str {
+    match m {
+        .Pc { ch, program } => "[\"pc\", $ch, $program]",
+        .Cc { ch, cc, value } => "[\"cc\", $ch, $cc, $value]",
+        .Fx(job) => "[\"fx\", \"${job.name()}\"]",
+    }
+}
+
+/// The layout as `rig.py layout` writes it.
+pub fn layout_json(rows: Vec<SwitchMessages>) -> str {
+    let parts: Vec<str> = []
+    for r in rows {
+        let ms: Vec<str> = []
+        for m in r.messages { ms.push(m.to_json()) }
+        parts.push("[${r.bank}, ${r.switch}, [${std.text.join(ms, ", ")}]]")
+    }
+    "[${std.text.join(parts, ", ")}]"
+}
+
+/// The songs' own switches as `rig.py layout` writes them.
+pub fn song_toggles_json() -> str {
+    let parts: Vec<str> = []
+    for s in SONG_TOGGLES { parts.push("[${s.pc}, ${s.switch}, [${press_message(s.cc).to_json()}]]") }
+    "[${std.text.join(parts, ", ")}]"
+}
+
+/// The one-time flash: every switch sends only its own address, and the pedals keep their CCs.
+pub fn universal() -> Fcb {
+    let f = Fcb.new()
+    let a = ADDRESS_CHANNEL
+    f.channels = Channels { pc: [a, a, a, a, a], cc: [a, a], exp_a: RIG_CHANNEL, exp_b: RIG_CHANNEL, note: a }
+    for bank in 0..10u64 {
+        for switch in 1..=10u64 {
+            let i = preset_index(bank, switch)
+            f.presets[i].pc[0].on = false
+            match address(bank, switch) {
+                .Pc { program: pc, .. } => { f.presets[i].pc[0] = program(pc) }
+                .Cc { cc, value, .. } => { f.presets[i].cc[0] = control(cc, value) }
+                .Fx(_) => {}
+            }
+        }
+    }
+    f
+}
+
+priv fn expect(ok: bool, what: str) fails { Wrong } { if !ok { fail Wrong { what: what.clone() } } }
+
+priv fn Preset.pedals_ok(p: Preset) -> bool {
+    p.exp_a.on && p.exp_a.cc == WAH_SWEEP_CC && p.exp_b.on && p.exp_b.cc == VOLUME_CC
+}
+
+priv fn repr(ms: Vec<Msg>) -> str {
+    let parts: Vec<str> = []
+    for m in ms {
+        parts.push(match m {
+            .Pc { ch, program } => "('pc', $ch, $program)",
+            .Cc { ch, cc, value } => "('cc', $ch, $cc, $value)",
+            .Fx(job) => "('fx', '${job.name()}')",
+        })
+    }
+    "[${std.text.join(parts, ", ")}]"
+}
+
+/// The universal map's dump, once it reads back as every switch sending exactly its address.
+pub fn verify_universal(f: Fcb) -> Vec<u8> fails { Wrong } {
+    let data = f.to_sysex()
+    let .Some(p) = Fcb.from_sysex(data) else { fail Wrong { what: "generated sysex failed to parse" } }
+    let c = p.channels
+    expect(!p.direct_select, "direct select would make UP/DOWN-free bank changes")?
+    expect(c.pc[0] == ADDRESS_CHANNEL && c.cc[0] == ADDRESS_CHANNEL, "address channel")?
+    expect(c.exp_a == RIG_CHANNEL && c.exp_b == RIG_CHANNEL, "EXP pedals on the rig channel")?
+    for bank in 0..10u64 {
+        for switch in 1..=10u64 {
+            let sent = messages(p, bank, switch)
+            let want = address(bank, switch)
+            expect(sent.len() == 1 && sent[0] == want, "bank $bank SW$switch: sends ${repr(sent)}")?
+            expect(address_of(want) == .Some((bank, switch)), "bank $bank SW$switch: does not decode")?
+            let q = p.presets[preset_index(bank, switch)]
+            expect(!q.note_on, "bank $bank SW$switch: stray note")?
+            expect(q.pedals_ok(), "bank $bank SW$switch: EXP A/B")?
+        }
+    }
+    data
+}
+
+/// The per-layout configuration's dump, once it reads back as what the board says.
+pub fn Board.verify(b: Board, f: Fcb) -> Vec<u8> fails { Wrong } {
+    let data = f.to_sysex()
+    let .Some(parsed) = Fcb.from_sysex(data) else { fail Wrong { what: "generated sysex failed to parse" } }
+    for s in b.songs {
+        let p = parsed.presets[preset_index(s.bank, s.switch)]
+        let clean = b.clean.contains(s.pc)
+        expect(p.pc[0] == program(s.pc), "${s.name}: PC mismatch")?
+        let want = scene_ccs(UNITY_DRIVE, if clean { 127 } else { 0 })
+        expect(p.cc[0] == want[0] && p.cc[1] == want[1], "${s.name}: scene reset CCs")?
+        expect(p.pc[1].on == clean && (!clean || p.pc[1].program == s.pc), "${s.name}: clean-instance PC")?
+        let partner_ok = if b.partner(s.pc) is .Some(pc) { p.pc[2] == program(pc) } else { !p.pc[2].on }
+        expect(partner_ok, "${s.name}: harmony partner PC")?
+        expect(!p.pc[3].on && !p.pc[4].on && !p.note_on, "${s.name}: stray messages")?
+        expect(p.exp_a.on && p.exp_a.cc == WAH_SWEEP_CC, "${s.name}: EXP A")?
+        expect(p.exp_b.on && p.exp_b.cc == VOLUME_CC, "${s.name}: EXP B")?
+    }
+    let banks = b.banks_in_use()
+    for bank in banks {
+        for t in b.toggles(bank) {
+            let p = parsed.presets[preset_index(bank, t.switch)]
+            expect(p.cc[0] == control(t.cc, 127), "bank $bank ${t.name}: CC mismatch")?
+            for slot in p.pc { expect(!slot.on, "bank $bank ${t.name}: stray PC")? }
+        }
+    }
+    for s in b.songs {
+        expect(turns_off_every_effect(effects_off()), "${s.name}: effect state")?
+        for t in b.song_toggles(s.bank, s.pc) {
+            expect(t.cc != VIBE_CC || b.vibes.contains(s.pc), "${s.name}: SW${t.switch} ${t.name}, but the preset has no `vibe`")?
+        }
+    }
+    expect(!banks.contains(FILM_BANK) && !banks.contains(LEARN_BANK),
+        "banks 8 (FILM) and 9 (LEARN) are Practice's: the router gives their bottom rows to practice.py")?
+    expect(parsed.channels.pc[1] == CLEAN_CHANNEL, "PC 2 must go out on the clean channel")?
+    expect(parsed.channels.pc[2] == HARMONY_CHANNEL, "PC 3 must go out on the harmony channel")?
+    for bank in b.scenes {
+        for k in 0..SCENES.len() {
+            let scene = SCENES[k]
+            let p = parsed.presets[preset_index(bank.bank, k + 1)]
+            let at = "bank ${bank.bank} ${scene.name}"
+            if bank.clean_pc(scene.loads) is .Some(pc) {
+                expect(p.pc[0] == program(bank.heavy.pc) && p.pc[1] == program(pc) && p.pc[2] == program(bank.harmony.pc), "$at: PCs")?
+            } else {
+                expect(!p.pc[0].on && !p.pc[1].on && !p.pc[2].on, "$at: must not send PCs")?
+            }
+            let want = scene_ccs(scene.drive, scene.select)
+            expect(p.cc[0].cc == want[0].cc && p.cc[0].value == want[0].value && p.cc[1].cc == want[1].cc
+                && p.cc[1].value == want[1].value, "$at: CCs")?
+        }
+    }
+    data
+}
+
+/// `s` filled with spaces to `width` characters.
+priv fn padded(s: str, width: u64) -> str {
+    let n = 0u64
+    for _ in s.chars() { n += 1 }
+    let out = s.clone()
+    while n < width {
+        out.push(" ")
+        n += 1
+    }
+    out
+}
+
+priv fn show_practice(mut out: str, bank: u64, title: str, row: [PracticeSwitch; 5]) {
+    out.push("BANK 0$bank  $title (fcb_router + practice.py, D100: the preset keeps playing)\n")
+    for k in 0..row.len() {
+        out.push("  SW${padded("${k + 1}", 2)} -> ${padded("${row[k].label}", 13)} ${row[k].detail}  [${row[k].action}]\n")
+    }
+    out.push("  SW6-10 -> the top row of the bank the playing preset came from\n\n")
+}
+
+/// The board as text, as `rig.py show` prints it.
+pub fn Board.show(b: Board) -> str {
+    let out = "MIDI channel 1 (PC 2: channel 2).  EXP A = wah sweep (CC 27), EXP B = volume (CC 7)\n\n"
+    for bank in b.banks_in_use() {
+        out.push("BANK 0$bank\n")
+        for s in b.songs { if s.bank == bank { out.push("  SW${padded("${s.switch}", 2)} -> PC ${padded("${s.pc}", 3)} ${s.name}\n") } }
+        for sb in b.scenes {
+            if sb.bank != bank { continue }
+            out.push("  ${sb.heavy.name} / ${sb.clean.name} / ${sb.acoustic.name} / ${sb.harmony.name}\n")
+            for k in 0..SCENES.len() {
+                let scene = SCENES[k]
+                let pcs = if sb.clean_pc(scene.loads) is .Some(pc) { "PC ${sb.heavy.pc} + $pc (ch2) + ${sb.harmony.pc} (ch3)" } else { "no PC" }
+                out.push("  SW${padded("${k + 1}", 2)} -> ${padded("${scene.label}", 9)} ${padded(pcs, 32)} CC $DRIVE_CC=${scene.drive} CC $SELECT_CC=${scene.select}\n")
+            }
+        }
+        for t in b.toggles(bank) {
+            let does = if fx_job(t.cc) is .Some(job) { "fx ${job.name()}" } else { "CC ${t.cc} (127)" }
+            out.push("  SW${padded("${t.switch}", 2)} -> ${padded(does, 12)}  ${t.name}\n")
+            for s in b.songs {
+                for own in SONG_TOGGLES {
+                    if s.bank == bank && own.pc == s.pc && own.switch == t.switch { out.push("          ${s.name}: ${own.name}\n") }
+                }
+            }
+        }
+        out.push("\n")
+    }
+    show_practice(mut out, FILM_BANK, "FILM", FILM_ROW)
+    show_practice(mut out, LEARN_BANK, "LEARN", LEARN_ROW)
+    out
+}

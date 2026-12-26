@@ -1,0 +1,572 @@
+/// GIG's screen without the drawing: pick a song, the count-in, the song, the score. gig_bridge.py's logic: a message
+/// goes in, the state moves, and what the app must do comes back as effects. Players, threads, files and the judge are
+/// the host's. It answers an effect with the message named beside it.
+namespace applogic.gig_screen
+
+@derive(Copy, Eq)
+pub enum Phase { List, Loading, CountIn, Playing, Paused, Done }
+
+pub fn Phase.name(p: Phase) -> str {
+    match p { .List => "list", .Loading => "loading", .CountIn => "countin", .Playing => "playing", .Paused => "paused", .Done => "done" }
+}
+
+/// A song's card. `tab` is "file", "auto" or "none".
+@derive(Eq, std.Json)
+pub struct Song { id: str, title: str, artist: str = "", tab: str = "none" }
+
+/// A song made ready to play: its tab, its clock, and how many notes the chosen level asks for.
+@derive(std.Json)
+pub struct Loaded {
+    song: str
+    title: str = ""
+    artist: str = ""
+    tab: bool = true
+    source: str = "auto"
+    backing: bool = true
+    status: str = ""
+    beats: Vec<f64> = []
+    bars: Vec<f64> = []
+    first_note: f64 = 0.0
+    end: f64
+    to: Option<f64> = .None
+    required: i64 = 0
+    sound: str = ""
+    pitch_st: Option<i64> = .None
+}
+
+@derive(Eq, std.Json)
+pub struct Track { index: i64, name: str = "", notes: i64 = 0 }
+
+/// A tab file with several guitar tracks, waiting for the player's pick.
+@derive(Eq, std.Json)
+pub struct Picker { song: str, file: str, title: str, tracks: Vec<Track>, pick: i64 }
+
+/// The multiplier step that just happened, for the pop on screen.
+@derive(Copy, Eq, std.Json)
+pub struct Step { mult: i64, at: f64, streak: i64 }
+
+pub enum Msg {
+    Shown(bool)
+    Songs(Vec<Song>)
+    SongsFailed(str)
+    Refresh
+    Select(str)
+    NextSong
+    PrevSong
+    Level(i64)
+    Speed(i64)
+    NudgeSpeed(i64)
+    CycleSpeed
+    /// A job by name, "gig:" in front or not: the pedal's or the foot strip's.
+    Job(str)
+    Start
+    Ready(Loaded)
+    LoadFailed(str)
+    PlayerReady
+    PlayerFailed(str)
+    /// One beat of the count-in.
+    Count
+    Judged { note: applogic.gig.Judged, now: f64 }
+    PassEnded(applogic.gig.PassStats)
+    /// The record reached its end.
+    SongEnded
+    /// The judge had its last moment. `stamp` is the local time for the records.
+    Settled { stamp: str }
+    Pause
+    Resume
+    TogglePause
+    Restart
+    Quit
+    Back
+    Practice
+    SectionReady(str)
+    SectionFailed(str)
+    ImportTab(str)
+    TabRead { song: str, title: str, tracks: Vec<Track>, pick: i64 }
+    TabFailed(str)
+    ChooseTrack(i64)
+    CancelImport
+    TabImported { song: str, track_name: str, track: i64, tuning: str, played: i64 }
+    Say(str)
+}
+
+/// What the host does. The cues and the count's sound stay silent when the player switched cues off.
+pub enum Effect {
+    /// Answer with Songs or SongsFailed.
+    ReadSongs { speed: i64 }
+    SavePrefs { level: i64, speed: i64 }
+    SaveRecords
+    /// LEARN's loop stops: one record at a time.
+    StopLearn
+    /// Answer with Ready or LoadFailed.
+    Load { song: str, speed: f64, level: i64 }
+    /// The record, paused at 0. Answer with PlayerReady or PlayerFailed.
+    OpenPlayer { speed: f64 }
+    ClosePlayer
+    Play
+    PausePlayer
+    SetSpeed(f64)
+    /// The song's preset and pitch shift.
+    Sound { sound: str, pitch_st: Option<i64> }
+    /// The judge and GIG's highway take this run, and LEARN's highway lets go of the judge.
+    Attach { level: i64 }
+    Detach
+    /// Holds the judge's clock.
+    Hold(bool)
+    CountSound { period: f64 }
+    /// Send Count every `ms`.
+    StartCount { ms: i64 }
+    StopCount
+    /// Watch the player, and send SongEnded near `end`.
+    Watch { end: f64 }
+    StopWatch
+    /// Judge every open note, then answer PassEnded, and Settled after SETTLE_MS.
+    FinishPass
+    Cue(str)
+    /// Find or save a Section. Answer with SectionReady or SectionFailed.
+    MakeSection { song: str, name: str, t0: f64, t1: f64, bpm: f64 }
+    OpenSection(str)
+    /// Answer with TabRead or TabFailed.
+    ReadTab { song: str, file: str }
+    /// Answer with TabImported or TabFailed.
+    LayTab { song: str, file: str, track: i64 }
+    KeepTabInHistory(str)
+}
+
+pub const SETTLE_MS: i64 = 150
+const SPEED_MIN: i64 = 50
+const SPEED_TOP: i64 = 120
+const SPEED_STEP: i64 = 5
+const COUNT_IN: i64 = 4
+
+pub struct State {
+    phase: Phase = .List
+    shown: bool = false
+    songs: Vec<Song> = []
+    songs_read: bool = false
+    song: str = ""
+    level: i64 = 3
+    speed: i64 = 100
+    /// The slowest speed of this run: what its record counts as.
+    slowest: i64 = 100
+    status: str = ""
+    view: Option<Loaded> = .None
+    /// The notes asked for on GIG's highway, which keeps the last song that started.
+    asked: i64 = 0
+    tally: applogic.gig.Tally = applogic.gig.Tally {}
+    stats: applogic.gig.PassStats = applogic.gig.PassStats {}
+    result: Option<applogic.gig.EndResult> = .None
+    records: applogic.gig.Records
+    count: i64 = 0
+    beat: f64 = 0.5
+    ending: bool = false
+    watching: bool = false
+    run: u64 = 0
+    step: Option<Step> = .None
+    picker: Option<Picker> = .None
+    tab_file: str = ""
+    tab_busy: bool = false
+}
+
+/// GIG as the app starts, with the saved records, level and speed.
+pub fn State.new(move records: applogic.gig.Records, level: i64, speed: i64) -> State { State { records, level, speed, slowest: speed } }
+
+pub fn State.running(s: State) -> bool { s.phase is .CountIn | .Playing | .Paused }
+
+/// A song is on, or about to be: the settings hold still.
+pub fn State.busy(s: State) -> bool { s.running() || s.phase is .Loading }
+
+/// GIG has LEARN's bank of the pedal.
+pub fn State.armed(s: State) -> bool { s.shown || s.busy() }
+
+pub fn State.card(s: State) -> Option<Song> {
+    for c in s.songs { if c.id == s.song { return .Some(c.clone()) } }
+    .None
+}
+
+priv fn State.index(s: State) -> Option<u64> {
+    for i in 0..s.songs.len() { if s.songs[i].id == s.song { return .Some(i) } }
+    .None
+}
+
+/// "file" for a real tab, "auto" for a guessed one.
+pub fn State.source(s: State) -> str {
+    let real = if s.view is .Some(v) && v.song == s.song { v.source == "file" } else if s.card() is .Some(c) { c.tab == "file" } else { false }
+    if real { "file" } else { "auto" }
+}
+
+pub fn State.record(s: State) -> Option<applogic.gig.Record> {
+    if s.song == "" { return .None }
+    let key = applogic.gig.record_key(s.song, s.level, s.speed, s.source())
+    if s.records.records.lookup(key) is .Some(r) { .Some(r.clone()) } else { .None }
+}
+
+/// The notes this run asks for, 0 before one loads.
+pub fn State.required(s: State) -> i64 { if s.view.is_some() { s.asked } else { 0 } }
+
+/// The phase the pedal plays: loading keeps the list's jobs.
+pub fn State.pedal_phase(s: State) -> str { if s.phase is .Loading { "list" } else { s.phase.name() } }
+
+/// What the foot strip needs, or none when GIG hasn't the pedal.
+pub fn State.foot(s: State) -> Option<applogic.rig.GigFoot> {
+    if !s.armed() { return .None }
+    .Some(applogic.rig.GigFoot { phase: s.pedal_phase(), speed: s.speed, next_speed: applogic.gig.next_speed(s.speed), level: s.level })
+}
+
+/// A press on LEARN's bank while GIG may have it. `said` is what the router shows, and `job` goes back in as Msg.Job.
+pub struct Press { said: str, job: str = "" }
+
+/// None when the press is Practice's.
+pub fn State.pedal(s: State, action: str) -> Option<Press> {
+    let ours = match action { "play" => true, "slower" => true, "faster" => true, "drill-cycle" => true, "next" => true, _ => false }
+    if !ours || !s.armed() { return .None }
+    let job = applogic.gig.job_of(s.pedal_phase(), action)
+    if job == "" { return .Some(Press { said: "GIG: that switch rests while the song plays" }) }
+    let label = if job == "speed" { "SPEED" } else { applogic.gig.job_words(job, applogic.gig.FootState {}).label }
+    .Some(Press { said: "GIG: $label", job })
+}
+
+/// Moves the state by one message.
+pub fn on(mut s: State, move m: Msg) -> Vec<Effect> {
+    match m {
+        .Shown(yes) => {
+            s.shown = yes
+            if yes && !s.songs_read { read_songs(mut s) } else { [] }
+        },
+        .Refresh => read_songs(mut s),
+        .Songs(list) => {
+            s.songs = list
+            if s.index().is_none() && !s.songs.is_empty() { s.song = s.songs[0].id.clone() }
+            []
+        },
+        .SongsFailed(why) => {
+            s.songs = []
+            s.status = "Couldn't read the songs: $why"
+            []
+        },
+        .Select(id) => {
+            if s.busy() { return [] }
+            for c in s.songs {
+                if c.id == id {
+                    s.song = id
+                    if s.phase is .Done { to_list(mut s) }
+                    break
+                }
+            }
+            []
+        },
+        .NextSong => step_song(mut s, 1),
+        .PrevSong => step_song(mut s, -1),
+        .Level(n) => set_level(mut s, n),
+        .Speed(pct) => set_speed(mut s, pct),
+        .NudgeSpeed(steps) => {
+            let to = s.speed + steps * SPEED_STEP
+            set_speed(mut s, to)
+        },
+        .CycleSpeed => {
+            let to = applogic.gig.next_speed(s.speed)
+            set_speed(mut s, to)
+        },
+        .Job(name) => job(mut s, name),
+        .Start => start(mut s),
+        .Ready(v) => {
+            if !(s.phase is .Loading) { return [] } // quit while it loaded
+            if !v.tab {
+                s.phase = .List
+                s.status = if v.status == "" { "No tab for this song yet" } else { v.status }
+                return []
+            }
+            s.view = .Some(v)
+            [.OpenPlayer { speed: s.rate() }]
+        },
+        .LoadFailed(why) => failed(mut s, "Couldn't start: $why"),
+        .PlayerFailed(why) => failed(mut s, "The record didn't start: $why"),
+        .PlayerReady => begin(mut s),
+        .Count => count(mut s),
+        .Judged { note, now } => {
+            if !s.running() { return [] }
+            let got = s.tally.add(note)
+            if got.stepped { s.step = .Some(Step { mult: got.mult, at: applogic.num.round_to(now, 3), streak: got.streak }) }
+            if got.milestone.is_some() { [.Cue("gig-streak")] } else { [] }
+        },
+        .PassEnded(stats) => {
+            if s.running() { s.stats = stats }
+            []
+        },
+        .SongEnded => {
+            if !(s.phase is .Playing | .Paused) || s.ending { return [] }
+            s.ending = true
+            [.FinishPass]
+        },
+        .Settled { stamp } => finish(mut s, stamp),
+        .Pause => pause(mut s),
+        .Resume => if s.phase is .Paused { count_in(mut s) } else { [] },
+        .TogglePause => if s.phase is .Paused { count_in(mut s) } else { pause(mut s) },
+        .Restart => {
+            if !s.running() { return [] }
+            let out = tear_down(mut s)
+            s.phase = .List
+            out.append_move(start(mut s))
+            out
+        },
+        .Quit => {
+            let out: Vec<Effect> = if s.running() { tear_down(mut s) } else { [] }
+            to_list(mut s)
+            out
+        },
+        .Back => {
+            if s.phase is .Done { to_list(mut s) }
+            []
+        },
+        .Practice => practice(s),
+        .SectionReady(id) => [.OpenSection(id)],
+        .SectionFailed(why) => {
+            s.status = "Couldn't make the Section: $why"
+            []
+        },
+        .ImportTab(path) => import_tab(mut s, path),
+        .TabRead { song, title, tracks, pick } => tab_read(mut s, song, title, tracks, pick),
+        .TabFailed(why) => {
+            s.tab_busy = false
+            s.status = "The tab didn't load: $why"
+            []
+        },
+        .ChooseTrack(i) => choose_track(mut s, i),
+        .CancelImport => {
+            s.picker = .None
+            s.status = ""
+            []
+        },
+        .TabImported { song, track_name, track, tuning, played } => {
+            s.tab_busy = false
+            let name = if track_name == "" { "track ${track + 1}" } else { track_name }
+            s.status = "Real tab in: $name, $tuning, $played bars"
+            if s.view is .Some(v) && v.song == song { s.view = .None }
+            let out: Vec<Effect> = [.KeepTabInHistory(song)]
+            out.append_move(read_songs(mut s))
+            out
+        },
+        .Say(text) => {
+            s.status = text
+            []
+        },
+    }
+}
+
+priv fn State.rate(s: State) -> f64 { s.speed.to_f64() / 100.0 }
+
+priv fn read_songs(mut s: State) -> Vec<Effect> {
+    s.songs_read = true
+    [.ReadSongs { speed: s.speed }]
+}
+
+priv fn to_list(mut s: State) {
+    s.phase = .List
+    s.result = .None
+}
+
+priv fn failed(mut s: State, why: str) -> Vec<Effect> {
+    if s.phase is .Loading {
+        s.phase = .List
+        s.status = why.clone()
+    }
+    []
+}
+
+priv fn step_song(mut s: State, by: i64) -> Vec<Effect> {
+    if s.songs.is_empty() || s.busy() { return [] }
+    let n = s.songs.len().to_i64()
+    let at = if s.index() is .Some(i) { i.to_i64() } else { -1 }
+    s.song = s.songs[((at + by + n) % n).to_u64()].id.clone()
+    to_list(mut s)
+    []
+}
+
+/// The difficulty, 1 to 5. It holds still while a song plays.
+priv fn set_level(mut s: State, n: i64) -> Vec<Effect> {
+    if s.busy() { return [] }
+    s.level = std.num.max(1, std.num.min(applogic.gig.LEVELS, n))
+    [.SavePrefs { level: s.level, speed: s.speed }]
+}
+
+/// The speed, also while the song plays (experiments D116).
+priv fn set_speed(mut s: State, pct: i64) -> Vec<Effect> {
+    if s.phase is .Loading { return [] }
+    let to = std.num.max(SPEED_MIN, std.num.min(SPEED_TOP, applogic.num.whole(pct.to_f64() / SPEED_STEP.to_f64()) * SPEED_STEP))
+    if to == s.speed { return [] }
+    s.speed = to
+    let out: Vec<Effect> = [.SavePrefs { level: s.level, speed: to }]
+    if s.running() {
+        s.slowest = std.num.min(s.slowest, to)
+        out.push(.SetSpeed(s.rate()))
+    } else { out.append_move(read_songs(mut s)) }
+    out
+}
+
+priv fn job(mut s: State, name: str) -> Vec<Effect> {
+    let key = if name.starts_with("gig:") { name[4..] } else { name[..] }
+    let msg: Msg = match key {
+        "start" => .Start, "again" => .Start, "easier" => .Level(s.level - 1), "harder" => .Level(s.level + 1),
+        "speed" => .CycleSpeed, "next-song" => .NextSong, "pause" => .Pause, "resume" => .Resume, "restart" => .Restart,
+        "quit" => .Quit, "practise" => .Practice,
+        _ => return [],
+    }
+    on(mut s, msg)
+}
+
+priv fn start(mut s: State) -> Vec<Effect> {
+    if s.busy() || s.song == "" { return [] }
+    s.phase = .Loading
+    s.result = .None
+    s.status = ""
+    s.tally = applogic.gig.Tally {}
+    s.stats = applogic.gig.PassStats {}
+    s.step = .None
+    s.slowest = s.speed
+    [.StopLearn, .Load { song: s.song.clone(), speed: s.rate(), level: s.level }]
+}
+
+/// The player holds at 0: the judge and the highway take the run, and the count-in starts.
+priv fn begin(mut s: State) -> Vec<Effect> {
+    if !(s.phase is .Loading) { return [.ClosePlayer] }
+    let .Some(v) = s.view else { return [] }
+    let out: Vec<Effect> = []
+    if !v.backing { s.status = "No Backing yet: the record plays with its own guitar (STUDIO makes one)" }
+    if v.sound != "" || v.pitch_st.is_some() { out.push(.Sound { sound: v.sound.clone(), pitch_st: v.pitch_st }) }
+    s.beat = applogic.gig.beat_period(v.beats, v.first_note)
+    s.run += 1
+    s.asked = v.required
+    out.push(.Attach { level: s.level })
+    out.append_move(count_in(mut s))
+    out
+}
+
+/// Four beats at the song's tempo, before the song and before it plays on.
+priv fn count_in(mut s: State) -> Vec<Effect> {
+    s.count = COUNT_IN
+    s.phase = .CountIn
+    let ms = std.num.max(150, applogic.num.whole(1000.0 * s.beat / s.rate()))
+    [.CountSound { period: s.beat / s.rate() }, .StartCount { ms }]
+}
+
+priv fn count(mut s: State) -> Vec<Effect> {
+    if !(s.phase is .CountIn) { return [.StopCount] }
+    s.count -= 1
+    if s.count > 0 { return [] }
+    s.phase = .Playing
+    let out: Vec<Effect> = [.StopCount, .Play, .Hold(false)]
+    if !s.watching {
+        s.watching = true
+        s.ending = false
+        out.push(.Watch { end: if s.view is .Some(v) { v.end } else { 0.0 } })
+    }
+    out
+}
+
+priv fn pause(mut s: State) -> Vec<Effect> {
+    let out: Vec<Effect> = match s.phase { .CountIn => [.StopCount], .Playing => [.PausePlayer, .Hold(true)], _ => return [] }
+    s.phase = .Paused
+    out
+}
+
+priv fn tear_down(mut s: State) -> Vec<Effect> {
+    s.watching = false
+    [.StopCount, .StopWatch, .Detach, .ClosePlayer]
+}
+
+/// The end screen: the run scored at its slowest speed, and kept.
+priv fn finish(mut s: State, stamp: str) -> Vec<Effect> {
+    if !(s.phase is .Playing | .Paused) { return [] }
+    let .Some(v) = s.view else { return [] }
+    let out = tear_down(mut s)
+    let source = if v.source == "file" { "file" } else { "auto" }
+    let key = applogic.gig.record_key(s.song, s.level, s.slowest, source)
+    let before: Option<i64> = if s.records.records.lookup(key) is .Some(r) { .Some(r.score) } else { .None }
+    let card = s.card()
+    let played = applogic.gig.Played {
+        song: s.song.clone(), title: if card is .Some(c) { c.title.clone() } else { v.title.clone() },
+        artist: if card is .Some(c) { c.artist.clone() } else { v.artist.clone() }, level: s.level, speed: s.slowest, source,
+        notes: if s.asked == 0 { .None } else { .Some(s.asked) },
+    }
+    let result = applogic.gig.end_result(s.tally, s.stats, before, played, v.bars, v.to)
+    let _ = s.records.offer(result, stamp)
+    out.push(.SaveRecords)
+    if result.new_record { out.push(.Cue("gig-record")) }
+    s.result = .Some(result)
+    s.phase = .Done
+    if s.songs_read { out.push(.ReadSongs { speed: s.speed }) }
+    out
+}
+
+/// The hardest stretch as a Section for LEARN.
+priv fn practice(s: State) -> Vec<Effect> {
+    if !(s.phase is .Done) { return [] }
+    let .Some(r) = s.result else { return [] }
+    let .Some(h) = r.hardest else { return [] }
+    let title = if s.card() is .Some(c) && c.title != "" { c.title } else { s.song.clone() }
+    let bars = applogic.text.lower(applogic.gig.bars_words(h))
+    [.MakeSection { song: s.song.clone(), name: "$title $bars (gig)", t0: h.t0, t1: h.t1, bpm: 60.0 / s.beat }]
+}
+
+/// A Section already in the library.
+@derive(std.Json)
+pub struct Section { id: str, first_note: f64, end: f64 }
+
+/// The saved Section that holds the stretch and isn't much longer, for the host's answer to MakeSection.
+pub fn section_covering(list: Vec<Section>, t0: f64, t1: f64) -> Option<str> {
+    for x in list {
+        if x.first_note <= t0 + 0.05 && x.end >= t1 - 0.05 && x.end - x.first_note <= 3.0 * (t1 - t0) + 1.0 { return .Some(x.id.clone()) }
+    }
+    .None
+}
+
+/// A path's last part.
+priv fn file_name(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn stem(path: str) -> str {
+    let name = file_name(path)
+    let at = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' { at = i } }
+    name[..at].clone()
+}
+
+priv fn import_tab(mut s: State, path: str) -> Vec<Effect> {
+    if s.song == "" || s.tab_busy || s.busy() { return [] }
+    let known = false
+    for ext in [".gp", ".gp3", ".gp4", ".gp5", ".gpx", ".musicxml", ".mxl", ".xml"] { if applogic.text.lower(path).ends_with(ext) { known = true } }
+    if !known {
+        s.status = "${file_name(path)} isn't a Guitar Pro or MusicXML file"
+        return []
+    }
+    s.picker = .None
+    s.status = "Reading ${file_name(path)}…"
+    s.tab_file = path.clone()
+    s.tab_busy = true
+    [.ReadTab { song: s.song.clone(), file: path.clone() }]
+}
+
+priv fn tab_read(mut s: State, song: str, title: str, tracks: Vec<Track>, pick: i64) -> Vec<Effect> {
+    s.tab_busy = false
+    let playable: Vec<Track> = []
+    for t in tracks { if t.notes > 0 { playable.push(t.clone()) } }
+    if playable.is_empty() {
+        s.status = "No track in that file has notes"
+        return []
+    }
+    let only = if playable.len() == 1 { playable[0].index } else { -1 }
+    s.picker = .Some(Picker { song: song.clone(), file: s.tab_file.clone(), title: if title == "" { stem(s.tab_file) } else { title.clone() }, tracks: playable, pick })
+    if only >= 0 { return choose_track(mut s, only) }
+    s.status = ""
+    []
+}
+
+priv fn choose_track(mut s: State, index: i64) -> Vec<Effect> {
+    if index < 0 || s.tab_busy { return [] }
+    let .Some(p) = s.picker.take() else { return [] }
+    s.status = "Laying ${file_name(p.file)} on the record…"
+    s.tab_busy = true
+    [.LayTab { song: p.song, file: p.file, track: index }]
+}

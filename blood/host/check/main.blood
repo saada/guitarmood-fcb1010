@@ -1,0 +1,392 @@
+/// Runs the golden cases (blood/host/golden/gen/ makes them from rigd's own code) through the port and prints every
+/// mismatch. Floats are compared by their bits.
+///
+///     cd blood && blood run host.check.main -- host/golden/cases.json
+namespace host.check
+
+@derive(std.Json)
+struct ConfigCase { text: str, want: str }
+
+@derive(std.Json)
+struct ControlStep { msg: Vec<u8>, forward: bool, tail: Vec<u64>, mix: Vec<u64>, state: Vec<bool>, open: Vec<bool> }
+
+@derive(std.Json)
+struct ControlCase { state_cc: Option<u8>, channel: u8, tail_channel: u8, steps: Vec<ControlStep> }
+
+@derive(std.Json)
+struct RampStep { target: u32, x: Vec<u32>, y: Vec<u32>, value: u32 }
+
+@derive(std.Json)
+struct RampCase { start: u32, steps: Vec<RampStep> }
+
+@derive(std.Json)
+struct TailStep { op: u64, v: u32, on: bool, gains: Vec<u32> }
+
+@derive(std.Json)
+struct TailCase { mix: u32, start_on: bool, gains: Vec<u32>, steps: Vec<TailStep> }
+
+@derive(std.Json)
+struct SplitCase { bytes: Vec<u8>, want: Vec<Vec<u8>> }
+
+@derive(std.Json)
+struct SysexCase { bytes: Vec<u8>, pitch: Option<i32>, mmc: Option<u8> }
+
+@derive(std.Json)
+struct BusOp { op: str, n: u64, msg: Vec<u8>, seen: u64, sum: u64 }
+
+@derive(std.Json)
+struct BusCase { ops: Vec<BusOp> }
+
+@derive(std.Json)
+struct LineCase { line: str, want: str }
+
+@derive(std.Json)
+struct ClickCmd { op: str, plain: Vec<u32>, accent: Vec<u32>, t: u64, kind: u8, gain: u32, old: u8 }
+
+@derive(std.Json)
+struct ClickStep { cmds: Vec<ClickCmd>, t0: u64, out: Vec<u32> }
+
+@derive(std.Json)
+struct ClickCase { sr: f64, steps: Vec<ClickStep> }
+
+@derive(std.Json)
+struct TakeStep { cmd: u8, frames: u64, block: bool, armed: bool, rolling: bool, writing: bool, lost: u64 }
+
+@derive(std.Json)
+struct TakeFile { name: str, bytes: Vec<u8> }
+
+@derive(std.Json)
+struct TakeCase { rate: u32, exist: Vec<str>, steps: Vec<TakeStep>, files: Vec<TakeFile> }
+
+@derive(std.Json)
+struct WavCase { bytes: Vec<u8>, rate: u32, chans: Vec<Vec<u32>> }
+
+@derive(std.Json)
+struct Heard { judge: bool, speed: u64, dead: bool }
+
+@derive(std.Json)
+struct ListenerCase { first: str, chunks: Vec<Vec<u8>>, hang_up: bool, want: Vec<Heard> }
+
+@derive(std.Json)
+struct Cycle { end: u64, n: u64, t_ns: u64, sent: Vec<str> }
+
+@derive(std.Json)
+struct FeedCase { judge: bool, dropped: u64, cycles: Vec<Cycle> }
+
+@derive(std.Json)
+struct RoundCase { x: u64, want: u64 }
+
+@derive(std.Json)
+struct Golden {
+    configs: Vec<ConfigCase>
+    controls: Vec<ControlCase>
+    ramps: Vec<RampCase>
+    tails: Vec<TailCase>
+    splits: Vec<SplitCase>
+    sysex: Vec<SysexCase>
+    broadcasts: Vec<BusCase>
+    lines: Vec<LineCase>
+    clicks: Vec<ClickCase>
+    takes: Vec<TakeCase>
+    wavs: Vec<WavCase>
+    listeners: Vec<ListenerCase>
+    feeds: Vec<FeedCase>
+    rounds: Vec<RoundCase>
+}
+
+/// A judge's line, read back for the numbers only a clock and the detector know.
+@derive(std.Json)
+struct OnsetIn { i: i64, midi: Option<f64>, db: f64, env: f64 }
+
+@derive(std.Json)
+struct JudgeIn { p: i64, cpu: f64, t: f64, drop: u64, o: Vec<OnsetIn> = [] }
+
+@derive(std.Json)
+struct TunerIn { hz: f64, db: f64 }
+
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+priv fn check(mut t: Tally, same: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if !same {
+        t.wrong += 1
+        std.sys.Stdio.write_out("MISMATCH $what\n")?
+    }
+}
+
+priv fn floats(x: Vec<u32>) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for b in x { out.push(std.f32.from_bits(b)) }
+    out
+}
+
+priv fn bits(x: Vec<f32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for v in x { out.push(std.f32.to_bits(v)) }
+    out
+}
+
+// ---------------------------------------------------------------- the config, written as golden.rs writes it
+
+priv fn quoted(xs: Vec<str>) -> str {
+    let q: Vec<str> = []
+    for x in xs { q.push(host.quote(x)) }
+    std.text.join(q, ",")
+}
+
+priv fn slots(xs: Vec<host.SlotCfg>) -> str {
+    let out = ""
+    for s in xs {
+        let p: Vec<str> = []
+        for x in s.params { p.push("${host.quote(x.port)}=${std.f32.to_bits(x.value)}") }
+        let b: Vec<str> = []
+        for x in s.bindings {
+            b.push("(${x.port.text()} ${host.quote(x.kind)} ${x.channel} ${x.cc} ${x.log} ${x.invert} ${x.hook} ${x.latch})")
+        }
+        out.push("<${host.quote(s.uri)} ${host.quote(s.label)} ${s.activated} {${std.text.join(p, ",")}} [${std.text.join(b, ",")}]>")
+    }
+    out
+}
+
+priv fn dump(c: host.Config) -> str {
+    let o = "${host.quote(c.plugin)} ${host.quote(c.guitar_port)} [${quoted(c.guitar_ports)}] ${host.quote(c.out_ports[0])} ${host.quote(c.out_ports[1])} ${host.quote(c.seq_client)} "
+    o.push(if c.record_dir is .Some(d) { host.quote(d) } else { "none" })
+    let k = c.ccs
+    let state = if k.harmony_state is .Some(v) { "$v" } else { "none" }
+    o.push(" ${k.control_channel} ${k.select} ${k.tuner_mute} ${k.harmony} $state front${slots(c.front)}")
+    for i in c.instances {
+        let role = match i.role { .Heavy => "Heavy", .Clean => "Clean", .Harmony => "Harmony" }
+        o.push(" inst ${host.quote(i.name)} $role ${i.channel} ${i.tail_channel} ${host.quote(i.state)}")
+        for t in i.tails { o.push(" tail ${host.quote(t.file)} ${std.f32.to_bits(t.mix)} ${t.enabled}") }
+        o.push(" pre${slots(i.pre)} post${slots(i.post)}")
+    }
+    let fx = if c.fx is .Some(v) { v.text() } else { "none" }
+    let down = match c.downshift { .Tone3000 => "Tone3000", .Rigd => "Rigd" }
+    o.push(" $down bus${slots(c.bus)} fx $fx guitar ${quoted(c.guitar_candidates())}")
+    o
+}
+
+priv fn config_text(json: str) -> str {
+    try { dump(host.Config.parse(json)?) } catch { e => "error: ${e.text()}" }
+}
+
+// ---------------------------------------------------------------- the cases
+
+priv fn controls(c: ControlCase, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let ccs = host.Ccs { control_channel: 0, select: 81, tuner_mute: 29, harmony: 25, harmony_state: c.state_cc }
+    let k = host.Controls {}
+    for s in c.steps {
+        let e = k.handle(s.msg, ccs, c.channel, c.tail_channel)
+        let tail: Vec<u64> = if e.tail is .Some(x) { [x.index, if x.on { 1 } else { 0 }] } else { [] }
+        let mix: Vec<u64> = if e.tail_mix is .Some(x) { [x.index, std.f32.to_bits(x.mix).to_u64()] } else { [] }
+        let open = [k.input_open(.Heavy), k.input_open(.Clean), k.input_open(.Harmony)]
+        let same = e.forward == s.forward && tail == s.tail && mix == s.mix
+            && s.state[0] == k.selector && s.state[1] == k.tuner && s.state[2] == k.harmony
+            && s.open[0] == open[0] && s.open[1] == open[1] && s.open[2] == open[2]
+        check(mut t, same, "controls on channel ${c.channel}")?
+    }
+}
+
+priv fn gains(g: host.TailGains) -> Vec<u32> { bits([g.dry, g.wet, g.to_dry, g.to_wet]) }
+
+priv fn tails(c: TailCase, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let g = host.TailGains.new(std.f32.from_bits(c.mix), c.start_on)
+    check(mut t, gains(g) == c.gains, "a tail's first gains")?
+    for s in c.steps {
+        let v = std.f32.from_bits(s.v)
+        if s.op == 0 { g.set_mix(v) } else if s.op == 1 { let _ = g.set(v > 0.5) } else {
+            let l: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+            let r: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+            let wet: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+            g.blend(mut l, mut r, wet, wet)
+        }
+        check(mut t, g.on == s.on && gains(g) == s.gains, "a tail after op ${s.op}")?
+    }
+}
+
+priv fn broadcast(c: BusCase, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bus = host.Broadcast.new()
+    let readers: Vec<host.Reader> = [bus.reader()]
+    for o in c.ops {
+        if o.op == "push" {
+            for i in 0..o.n {
+                let m = o.msg.clone()
+                let last = m.len()
+                if last > 0 { m[last - 1] = ((m[last - 1].to_u64() + i) % 256).to_u8() }
+                bus.push(m)
+            }
+        } else if o.op == "mark" { bus.set_mark() } else if o.op == "reader" { readers.push(bus.reader()) } else {
+            let seen: u64 = 0
+            let sum: u64 = 7
+            readers[o.n].each(bus, o.op == "live") { m =>
+                seen += 1
+                sum = (sum * 31 + m.len()) % 1_000_000_007
+                for b in m { sum = (sum * 257 + b.to_u64()) % 1_000_000_007 }
+            }
+            check(mut t, seen == o.seen && sum == o.sum, "broadcast ${o.op}: $seen messages, not ${o.seen}")?
+        }
+    }
+}
+
+priv fn line_text(line: str) -> str {
+    try {
+        match host.parse_line(line)? {
+            .Sound { .. } => "sound",
+            .Hit { t, kind, gain } => "hit ${if std.f64.is_nan(t) { 0 } else { std.f64.to_bits(t) }} $kind ${if std.f32.is_nan(gain) { 0 } else { std.f32.to_bits(gain) }}",
+            .Clear => "clear",
+            .Quit => "quit",
+        }
+    } catch { e => "error: ${e.why}" }
+}
+
+priv fn clicks(c: ClickCase, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let k = host.Clicker.new()
+    for s in c.steps {
+        for m in s.cmds {
+            if m.op == "sounds" {
+                let old = k.set_sounds(host.Sounds { plain: floats(m.plain), accent: floats(m.accent) })
+                check(mut t, old.is_some() == (m.old == 1), "the sounds handed back")?
+            } else if m.op == "hit" { k.hit(std.f64.from_bits(m.t), m.kind, std.f32.from_bits(m.gain)) } else { k.clear() }
+        }
+        let out: Vec<f32> = Vec.filled(s.out.len(), 9.0)
+        k.process(std.f64.from_bits(s.t0), c.sr, mut out)
+        check(mut t, bits(out) == s.out, "a metronome cycle at ${c.sr} Hz")?
+    }
+}
+
+priv fn keep(mut r: host.Recorder, paths: Vec<str>, mut got: Vec<TakeFile>) {
+    let files = r.finish()
+    for i in 0..files.len() { got.push(TakeFile { name: paths[i].replace("/takes/", ""), bytes: files[i].view_of().to_vec() }) }
+}
+
+/// A take, with files in memory. The old recorder took frames only while rolling, and so does this one.
+priv fn takes(c: TakeCase, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let got: Vec<TakeFile> = []
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/takes")?
+        for f in c.exist { std.sys.Fs.write("/takes/$f", [])? }
+        let r = host.Recorder.new(c.rate)
+        let paths: Vec<str> = []
+        let frame: u64 = 0
+        for s in c.steps {
+            if s.block {
+                let x: Vec<Vec<f32>> = []
+                for ch in 0..host.CHANNELS {
+                    let one: Vec<f32> = []
+                    for f in 0..s.frames { one.push((frame + f).to_f32() + ch.to_f32() / 8.0) }
+                    x.push(one)
+                }
+                r.write(x, 0)
+                frame += s.frames
+            } else {
+                match r.command(s.cmd) {
+                    .Open => {
+                        paths = host.take_paths("/takes")?
+                        for p in paths { std.sys.Fs.write(p, [])? }
+                        r.begin()
+                    },
+                    .Close => {
+                        keep(mut r, paths, mut got)
+                    },
+                    .Nothing => {},
+                }
+            }
+            let same = r.armed == s.armed && r.rolling == s.rolling && r.lost == s.lost && !r.data.is_empty() == s.writing
+            check(mut t, same, "the recorder after command ${s.cmd}, ${s.frames} frames: lost ${r.lost}")?
+        }
+        keep(mut r, paths, mut got) // rigd ends: an open take is closed as it goes
+    }
+    check(mut t, got.len() == c.files.len(), "${got.len()} take files, not ${c.files.len()}")?
+    for want in c.files {
+        let found = false
+        for g in got { if g.name == want.name { found = g.bytes == want.bytes } }
+        check(mut t, found, "take file ${want.name}")?
+    }
+}
+
+priv fn wavs(c: WavCase, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let same = try {
+        let w = host.read_wav(c.bytes)?
+        let all = w.rate == c.rate && w.channels.len() == c.chans.len()
+        for i in 0..w.channels.len() { if bits(w.channels[i]) != c.chans[i] { all = false } }
+        all
+    } catch { host.NoWav { .. } => false }
+    check(mut t, same, "a WAV of ${c.bytes.len()} bytes")?
+}
+
+priv fn listener(c: ListenerCase, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let made = host.Listener.new(c.first)
+    let .Some(l) = move made else { return check(mut t, c.want.is_empty(), "first line ${host.quote(c.first)}")? }
+    check(mut t, !c.want.is_empty(), "first line ${host.quote(c.first)} is refused")?
+    for i in 0..c.want.len() {
+        if i > 0 { if i <= c.chunks.len() { l.hear(c.chunks[i - 1]) } else { l.hung_up() } }
+        let w = c.want[i]
+        let speed = if l.judge { std.f64.to_bits(l.speed) } else { 0 }
+        check(mut t, l.judge == w.judge && l.dead == w.dead && speed == w.speed, "listener ${host.quote(c.first)} after $i chunks")?
+    }
+}
+
+priv fn feed(c: FeedCase, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let l = host.Listener { judge: c.judge }
+    for y in c.cycles {
+        let at = host.Stamp { end: y.end, t_ns: y.t_ns }
+        if !c.judge {
+            for s in y.sent {
+                let r = std.json.decode<TunerIn>("{${s[s.find("\"db\"") ?? 0..s.len()]}")?
+                check(mut t, host.tuner_line(r.hz, r.db, at) == s, "tuner line $s")?
+            }
+            continue
+        }
+        let onsets: Vec<host.Onset> = []
+        let j = JudgeIn { p: 0, cpu: 0.0, t: 0.0, drop: 0 }
+        if y.sent.len() == 1 {
+            let s = y.sent[0]
+            j = std.json.decode<JudgeIn>("{${s[s.find("\"cpu\"") ?? 0..s.len()]}")?
+            for o in j.o { onsets.push(host.Onset { i: o.i, midi: o.midi, db: o.db, env: o.env }) }
+        }
+        let due = l.due(y.n, onsets.len())
+        check(mut t, due == (y.sent.len() == 1), "a judge's line at ${y.end}")?
+        if due && y.sent.len() == 1 {
+            let line = host.judge_line(j.p, j.cpu, j.t, at, c.dropped, onsets)
+            check(mut t, line == y.sent[0], "judge line $line for ${y.sent[0]}")?
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let g = std.json.decode<Golden>(std.sys.Fs.read_text(std.os.args()[0])?)?
+    let t = Tally {}
+    for c in g.configs {
+        let got = config_text(c.text)
+        check(mut t, got == c.want, "config ${host.quote(c.text)}\n     got $got\n    want ${c.want}")?
+    }
+    for c in g.controls { controls(c, mut t)? }
+    for c in g.ramps {
+        let r = host.Ramp { value: std.f32.from_bits(c.start) }
+        for s in c.steps {
+            let x = floats(s.x)
+            r.apply(std.f32.from_bits(s.target), mut x)
+            check(mut t, bits(x) == s.y && std.f32.to_bits(r.value) == s.value, "a ramp of ${s.x.len()}")?
+        }
+    }
+    for c in g.tails { tails(c, mut t)? }
+    for c in g.splits {
+        let got: Vec<Vec<u8>> = []
+        for p in host.split(c.bytes) { got.push(c.bytes.slice(p.from, p.to)) }
+        check(mut t, got == c.want, "split of ${c.bytes.len()} bytes")?
+    }
+    for c in g.sysex { check(mut t, host.pitch(c.bytes) == c.pitch && host.mmc(c.bytes) == c.mmc, "sysex of ${c.bytes.len()} bytes")? }
+    for c in g.broadcasts { broadcast(c, mut t)? }
+    for c in g.lines {
+        let got = line_text(c.line)
+        check(mut t, got == c.want, "line ${host.quote(c.line)}: $got, not ${c.want}")?
+    }
+    for c in g.clicks { clicks(c, mut t)? }
+    for c in g.takes { takes(c, mut t)? }
+    for c in g.wavs { wavs(c, mut t)? }
+    for c in g.listeners { listener(c, mut t)? }
+    for c in g.feeds { feed(c, mut t)? }
+    for c in g.rounds { check(mut t, std.f64.to_bits(host.round4(std.f64.from_bits(c.x))) == c.want, "a rounding")? }
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}

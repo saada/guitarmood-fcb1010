@@ -1,0 +1,247 @@
+/// A complex Fourier transform of 1024 or 8192 points, real and imaginary parts apart (Stockham's order, four at a time, so
+/// nothing is reversed afterwards). Two real signals go through one transform, as its real and imaginary parts.
+namespace rigfx
+
+/// Room for a transform and its twin: each stage reads one pair and writes the other.
+@repr(C)
+pub struct Work { ar: [f32; 8192], ai: [f32; 8192], br: [f32; 8192], bi: [f32; 8192] }
+
+/// The turns of the first stage, n / 4 each: cos and -sin of p, 2p and 3p. Later stages take every 4th, 16th and so on.
+priv fn turns(mut w: [f32], n: u64) {
+    let q = n / 4
+    for k in 0..3u64 {
+        for p in 0..q {
+            let a = 6.283185307179586 * ((k + 1) * p).to_f64() / n.to_f64()
+            w[2 * k * q + p] = std.f64.cos(a).to_f32()
+            w[(2 * k + 1) * q + p] = (-std.f64.sin(a)).to_f32()
+        }
+    }
+}
+
+/// `a` in, `b` out, `a` is spent. Every slice is n long.
+priv fn fft(w: [f32], mut ar: [f32], mut ai: [f32], mut br: [f32], mut bi: [f32]) {
+    let n = ar.len()
+    assert (n == 1024 || n == 8192) && ai.len() == n && br.len() == n && bi.len() == n && w.len() == n / 4 * 6
+    first(w, ar, ai, mut br, mut bi)
+    second(w, br, bi, mut ar, mut ai)
+    later(w, 16, ar, ai, mut br, mut bi)
+    later(w, 64, br, bi, mut ar, mut ai)
+    later(w, 256, ar, ai, mut br, mut bi)
+    if n == 8192 {
+        later(w, 1024, br, bi, mut ar, mut ai)
+        last(ar, ai, mut br, mut bi)
+    }
+}
+
+@overflow(wrap)
+priv fn first(w: [f32], xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32]) {
+    let q = xr.len() / 4
+    let ar = xr[0..q]
+    let br = xr[q..2 * q]
+    let cr = xr[2 * q..3 * q]
+    let dr = xr[3 * q..4 * q]
+    let ai = xi[0..q]
+    let bi = xi[q..2 * q]
+    let ci = xi[2 * q..3 * q]
+    let di = xi[3 * q..4 * q]
+    let c1 = w[0..q]
+    let s1 = w[q..2 * q]
+    let c2 = w[2 * q..3 * q]
+    let s2 = w[3 * q..4 * q]
+    let c3 = w[4 * q..5 * q]
+    let s3 = w[5 * q..6 * q]
+    for p in 0..q {
+        let pr = ar[p] + cr[p]
+        let pi = ai[p] + ci[p]
+        let mr = ar[p] - cr[p]
+        let mi = ai[p] - ci[p]
+        let tr = br[p] + dr[p]
+        let ti = bi[p] + di[p]
+        let ur = bi[p] - di[p]
+        let ui = dr[p] - br[p]
+        let r1 = mr + ur
+        let i1 = mi + ui
+        let r2 = pr - tr
+        let i2 = pi - ti
+        let r3 = mr - ur
+        let i3 = mi - ui
+        yr[4 * p] = pr + tr
+        yi[4 * p] = pi + ti
+        yr[4 * p + 1] = r1 * c1[p] - i1 * s1[p]
+        yi[4 * p + 1] = r1 * s1[p] + i1 * c1[p]
+        yr[4 * p + 2] = r2 * c2[p] - i2 * s2[p]
+        yi[4 * p + 2] = r2 * s2[p] + i2 * c2[p]
+        yr[4 * p + 3] = r3 * c3[p] - i3 * s3[p]
+        yi[4 * p + 3] = r3 * s3[p] + i3 * c3[p]
+    }
+}
+
+/// `later` for runs of 4.
+@overflow(wrap)
+priv fn second(w: [f32], xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32]) {
+    let q = xr.len() / 4
+    let at: u64 = 0
+    while at + 4 <= q {
+        let ar = std.simd.f32x4.load_slice(xr, at)
+        let ai = std.simd.f32x4.load_slice(xi, at)
+        let br = std.simd.f32x4.load_slice(xr, at + q)
+        let bi = std.simd.f32x4.load_slice(xi, at + q)
+        let cr = std.simd.f32x4.load_slice(xr, at + 2 * q)
+        let ci = std.simd.f32x4.load_slice(xi, at + 2 * q)
+        let dr = std.simd.f32x4.load_slice(xr, at + 3 * q)
+        let di = std.simd.f32x4.load_slice(xi, at + 3 * q)
+        let c1 = std.simd.f32x4.splat(w[at])
+        let s1 = std.simd.f32x4.splat(w[at + q])
+        let c2 = std.simd.f32x4.splat(w[at + 2 * q])
+        let s2 = std.simd.f32x4.splat(w[at + 3 * q])
+        let c3 = std.simd.f32x4.splat(w[at + 4 * q])
+        let s3 = std.simd.f32x4.splat(w[at + 5 * q])
+        let pr = ar + cr
+        let pi = ai + ci
+        let mr = ar - cr
+        let mi = ai - ci
+        let tr = br + dr
+        let ti = bi + di
+        let ur = bi - di
+        let ui = dr - br
+        let r1 = mr + ur
+        let i1 = mi + ui
+        let r2 = pr - tr
+        let i2 = pi - ti
+        let r3 = mr - ur
+        let i3 = mi - ui
+        let to = 4 * at
+        std.simd.f32x4.store_slice(pr + tr, mut yr, to)
+        std.simd.f32x4.store_slice(pi + ti, mut yi, to)
+        std.simd.f32x4.store_slice(r1 * c1 - i1 * s1, mut yr, to + 4)
+        std.simd.f32x4.store_slice(r1 * s1 + i1 * c1, mut yi, to + 4)
+        std.simd.f32x4.store_slice(r2 * c2 - i2 * s2, mut yr, to + 8)
+        std.simd.f32x4.store_slice(r2 * s2 + i2 * c2, mut yi, to + 8)
+        std.simd.f32x4.store_slice(r3 * c3 - i3 * s3, mut yr, to + 12)
+        std.simd.f32x4.store_slice(r3 * s3 + i3 * c3, mut yi, to + 12)
+        at += 4
+    }
+}
+
+/// A stage of runs of `s`, a multiple of 8.
+@overflow(wrap)
+priv fn later(w: [f32], s: u64, xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32]) {
+    let q = xr.len() / 4
+    let at: u64 = 0
+    while at + s <= q {
+        let c1 = std.simd.f32x8.splat(w[at])
+        let s1 = std.simd.f32x8.splat(w[at + q])
+        let c2 = std.simd.f32x8.splat(w[at + 2 * q])
+        let s2 = std.simd.f32x8.splat(w[at + 3 * q])
+        let c3 = std.simd.f32x8.splat(w[at + 4 * q])
+        let s3 = std.simd.f32x8.splat(w[at + 5 * q])
+        let k = at
+        let to = 4 * at
+        while k + 8 <= at + s {
+            let ar = std.simd.f32x8.load_slice(xr, k)
+            let ai = std.simd.f32x8.load_slice(xi, k)
+            let br = std.simd.f32x8.load_slice(xr, k + q)
+            let bi = std.simd.f32x8.load_slice(xi, k + q)
+            let cr = std.simd.f32x8.load_slice(xr, k + 2 * q)
+            let ci = std.simd.f32x8.load_slice(xi, k + 2 * q)
+            let dr = std.simd.f32x8.load_slice(xr, k + 3 * q)
+            let di = std.simd.f32x8.load_slice(xi, k + 3 * q)
+            let pr = ar + cr
+            let pi = ai + ci
+            let mr = ar - cr
+            let mi = ai - ci
+            let tr = br + dr
+            let ti = bi + di
+            let ur = bi - di
+            let ui = dr - br
+            let r1 = mr + ur
+            let i1 = mi + ui
+            let r2 = pr - tr
+            let i2 = pi - ti
+            let r3 = mr - ur
+            let i3 = mi - ui
+            std.simd.f32x8.store_slice(pr + tr, mut yr, to)
+            std.simd.f32x8.store_slice(pi + ti, mut yi, to)
+            std.simd.f32x8.store_slice(r1 * c1 - i1 * s1, mut yr, to + s)
+            std.simd.f32x8.store_slice(r1 * s1 + i1 * c1, mut yi, to + s)
+            std.simd.f32x8.store_slice(r2 * c2 - i2 * s2, mut yr, to + 2 * s)
+            std.simd.f32x8.store_slice(r2 * s2 + i2 * c2, mut yi, to + 2 * s)
+            std.simd.f32x8.store_slice(r3 * c3 - i3 * s3, mut yr, to + 3 * s)
+            std.simd.f32x8.store_slice(r3 * s3 + i3 * c3, mut yi, to + 3 * s)
+            k += 8
+            to += 8
+        }
+        at += s
+    }
+}
+
+/// 8192 is 4 six times and 2 once.
+@overflow(wrap)
+priv fn last(xr: [f32], xi: [f32], mut yr: [f32], mut yi: [f32]) {
+    let h = xr.len() / 2
+    let k: u64 = 0
+    while k + 8 <= h {
+        let ar = std.simd.f32x8.load_slice(xr, k)
+        let ai = std.simd.f32x8.load_slice(xi, k)
+        let br = std.simd.f32x8.load_slice(xr, k + h)
+        let bi = std.simd.f32x8.load_slice(xi, k + h)
+        std.simd.f32x8.store_slice(ar + br, mut yr, k)
+        std.simd.f32x8.store_slice(ai + bi, mut yi, k)
+        std.simd.f32x8.store_slice(ar - br, mut yr, k + h)
+        std.simd.f32x8.store_slice(ai - bi, mut yi, k + h)
+        k += 8
+    }
+}
+
+/// The spectra of the two real signals that went in as one. Each is n / 2 + 1 points, real part first, both padded to `pad`.
+@overflow(wrap)
+priv fn split(zr: [f32], zi: [f32], pad: u64, mut l: [f32], mut r: [f32]) {
+    let n = zr.len()
+    let h = n / 2
+    l[0] = zr[0]
+    l[pad] = 0.0
+    r[0] = zi[0]
+    r[pad] = 0.0
+    for k in 1..h + 1 { l[k] = 0.5 * (zr[k] + zr[n - k]) }
+    for k in 1..h + 1 { l[pad + k] = 0.5 * (zi[k] - zi[n - k]) }
+    for k in 1..h + 1 { r[k] = 0.5 * (zi[k] + zi[n - k]) }
+    for k in 1..h + 1 { r[pad + k] = 0.5 * (zr[n - k] - zr[k]) }
+}
+
+/// The way back: two spectra into one, real and imaginary parts swapped, because that turns the transform round. Afterwards
+/// the left signal is the imaginary part and the right one the real part.
+@overflow(wrap)
+priv fn join(l: [f32], r: [f32], pad: u64, mut zi: [f32], mut zr: [f32]) {
+    let n = zr.len()
+    let h = n / 2
+    let lr = l[0..h + 1]
+    let li = l[pad..pad + h + 1]
+    let rr = r[0..h + 1]
+    let ri = r[pad..pad + h + 1]
+    for k in 0..h + 1 {
+        zr[k] = lr[k] - ri[k]
+        zi[k] = li[k] + rr[k]
+    }
+    for k in 1..h {
+        zr[n - k] = lr[k] + ri[k]
+        zi[n - k] = rr[k] - li[k]
+    }
+}
+
+/// sum += a * b, for spectra of `pad` points, a multiple of 8.
+@overflow(wrap)
+priv fn blend(mut sum: [f32], a: [f32], b: [f32], pad: u64) {
+    assert sum.len() == 2 * pad && a.len() == 2 * pad && b.len() == 2 * pad
+    let i: u64 = 0
+    while i + 8 <= pad {
+        let ar = std.simd.f32x8.load_slice(a, i)
+        let ai = std.simd.f32x8.load_slice(a, i + pad)
+        let br = std.simd.f32x8.load_slice(b, i)
+        let bi = std.simd.f32x8.load_slice(b, i + pad)
+        let re = std.simd.f32x8.load_slice(sum, i)
+        let im = std.simd.f32x8.load_slice(sum, i + pad)
+        std.simd.f32x8.store_slice(std.simd.f32x8.fma(-ai, bi, std.simd.f32x8.fma(ar, br, re)), mut sum, i)
+        std.simd.f32x8.store_slice(std.simd.f32x8.fma(ai, br, std.simd.f32x8.fma(ar, bi, im)), mut sum, i + pad)
+        i += 8
+    }
+}

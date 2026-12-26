@@ -1,0 +1,85 @@
+/// Album covers for the presets (`covers.py`): which are missing, where to look, and what to keep. The caller makes the
+/// requests, at most one a second, and writes the files. The covers are copyrighted, so they stay on this machine.
+namespace rigapp.covers
+
+/// The record a preset is after, from rigs/albums/index.json.
+@derive(Eq, std.Json)
+pub struct Record { pub artist: str, pub album: str, pub year: str = "", pub single: bool = false }
+
+/// Letters and digits in lower case, with one dash for everything between them.
+pub fn dashed(s: str) -> str {
+    let out = ""
+    let gap = false
+    for ch in s.lower().chars() {
+        let c: u32 = ch
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            if gap && !out.is_empty() { out.push("-") }
+            gap = false
+            std.text.push_scalar(mut out, c)
+        } else { gap = true }
+    }
+    out
+}
+
+pub fn slug(r: Record) -> str { dashed("${r.artist} ${r.album}") }
+
+/// Each record once whose cover isn't among the folder's files.
+pub fn missing(records: Vec<Record>, files: Vec<str>) -> Vec<Record> {
+    let seen: Vec<str> = []
+    let out: Vec<Record> = []
+    for r in records {
+        let s = slug(r)
+        if seen.contains(s) || files.contains("$s.jpg") || files.contains("$s.png") { continue }
+        seen.push(s)
+        out.push(r.clone())
+    }
+    out
+}
+
+/// A URL's text: everything but letters, digits and `_.-~` and `keep` as bytes in hex.
+priv fn quoted(s: str, keep: u8, space: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(s) {
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-' || b == '~' || b == keep
+        if plain { std.text.push_scalar(mut out, b.to_u32()) } else if b == ' ' { out.push(space) } else {
+            out.push("%")
+            std.text.push_scalar(mut out, std.enc.hex_digit_upper(b.to_u64() >> 4).to_u32())
+            std.text.push_scalar(mut out, std.enc.hex_digit_upper(b.to_u64() & 15).to_u32())
+        }
+    }
+    out
+}
+
+pub fn file_uri(path: str) -> str { "file://${quoted(path, '/', "%20")}" }
+
+/// The MusicBrainz search for a record.
+pub fn search_url(r: Record) -> str {
+    let kind = if r.single { "single" } else { "album" }
+    let q = "releasegroup:\"${r.album}\" AND artist:\"${r.artist}\" AND primarytype:$kind"
+    "https://musicbrainz.org/ws/2/release-group/?query=${quoted(q, '_', "+")}&fmt=json&limit=10"
+}
+
+/// The best release group in MusicBrainz's answer: the first from the record's year, or the first.
+pub fn release_group(answer: pedal.Json, r: Record) -> Option<str> {
+    let groups = answer.at("release-groups").items()
+    for g in groups { if g.at("first-release-date").as_text().starts_with(r.year) { return .Some(g.at("id").as_text()) } }
+    if groups.is_empty() { .None } else { .Some(groups[0].at("id").as_text()) }
+}
+
+pub fn cover_url(group: str) -> str { "https://coverartarchive.org/release-group/$group/front-500" }
+
+/// The file to keep a downloaded cover in, or none when it isn't an image.
+pub fn file_for(r: Record, kind: str, size: u64) -> Option<str> {
+    if !kind.starts_with("image/") || size < 1000 { return .None }
+    .Some("${slug(r)}${if kind == "image/png" { ".png" } else { ".jpg" }}")
+}
+
+/// Seconds to wait before another try after an error answer, or none to give up.
+pub fn wait_after(code: u64, attempt: u64) -> Option<f64> {
+    if (code != 429 && code != 503) || attempt >= 4 { .None } else { .Some(2.0 * (attempt + 1).to_f64()) }
+}
+
+/// The command that takes a song's own cover out of its file, small and at idle priority.
+pub fn extract_command(song: str, to: str) -> Vec<str> {
+    ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", song.clone(), "-an", "-frames:v", "1", "-vf", "scale=320:-2", to.clone()]
+}

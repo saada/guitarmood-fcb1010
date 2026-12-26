@@ -1,0 +1,189 @@
+/// The guide that sets up a new FCB1010, once (`fcb_setup.py`): find its port, put it in receive mode, send it the
+/// universal address map, save it on the pedal, and test every switch. `on` changes the state and says what must happen
+/// outside. Nothing here reaches the pedal.
+namespace rigapp.setup
+
+const HEEL: u64 = 3
+const TOE: u64 = 124
+const EXP_A: u64 = 27
+const EXP_B: u64 = 7
+const STEPS: [str; 7] = ["port", "receive", "send", "save", "calibrate", "test", "done"]
+const NO_PORT: str = "No MIDI interface found. Plug the FCB1010's MIDI OUT and MIDI IN into your USB MIDI interface, plug it in, then LOOK AGAIN."
+const NO_FLASH: str = "Nothing reached the pedal. Check the cable runs from the interface's MIDI OUT to the FCB1010's MIDI IN, and that the right port is picked (BACK), then put it in receive mode again."
+
+/// The lowest and highest value a pedal has sent.
+@derive(Copy, Eq)
+pub struct Travel { pub low: u64, pub high: u64 }
+
+@derive(Eq)
+pub struct State {
+    pub done: bool = false
+    pub step: str = "port"
+    pub ports: Vec<str> = []
+    pub port: str = ""
+    pub busy: str = ""
+    pub message: str = ""
+    /// The switches pressed in the test, as "bank-switch".
+    pub pressed: Vec<str> = []
+    pub exp_a: Option<Travel> = .None
+    pub exp_b: Option<Travel> = .None
+    pub foreign: str = ""
+    pub passed: bool = false
+}
+
+/// What the pedal sent during the test: one of the map's switches, or a message as it came.
+@derive(Copy, Eq)
+pub enum Heard { Switch { bank: u64, sw: u64 }, Program { ch: u64, number: u64 }, Control { ch: u64, cc: u64, value: u64 } }
+
+@derive(Eq)
+pub enum Msg {
+    Open
+    Close
+    Goto(str)
+    Scan
+    GotPorts { ports: Vec<str>, error: str }
+    SetPort(str)
+    Send
+    Sent(str)
+    NoFlash
+    Heard(Heard)
+    ListenFailed(str)
+    MarkDone
+    /// The router decoded one of the map's addresses. It counts when the pedal itself is what it reads.
+    PressedLive { live: bool }
+}
+
+/// What the program must do outside. `Send` is the only one that would write to the pedal.
+@derive(Eq)
+pub enum Effect { ListPorts, Send { port: str, bytes: Vec<u8> }, Listen(str), StopListening, Save { how: str, port: str } }
+
+/// The FCB's interface among the MIDI ports: hardware first, USB before the rest.
+pub fn pick_port(ports: Vec<str>) -> str {
+    let hardware: Vec<str> = []
+    for p in ports {
+        let name = p.lower()
+        let software = false
+        for s in ["midi through", "fcb router", "qtractor", "rigd", "tone3000", "rtmidi", "guitarmood"] { software = software || name.contains(s) }
+        if !software { hardware.push(p.clone()) }
+    }
+    for p in hardware { if p.lower().contains("usb") || p.lower().contains("fcb") { return p.clone() } }
+    if hardware.is_empty() { "" } else { hardware[0].clone() }
+}
+
+/// The part of a port's name that stays the same: the client, without its numbers.
+pub fn stable_name(port: str) -> str { port[0..port.find(":") ?? port.len()].clone() }
+
+/// Every switch of the test: bank 0's ten, then bank 1's first.
+priv fn all_pressed(pressed: Vec<str>) -> bool {
+    for sw in 1..=10u64 { if !pressed.contains("0-$sw") { return false } }
+    pressed.contains("1-1")
+}
+
+priv fn swept(t: Option<Travel>) -> bool { if t is .Some(x) { x.low <= HEEL && x.high >= TOE } else { false } }
+
+priv fn widened(t: Option<Travel>, value: u64) -> Option<Travel> {
+    if t is .Some(x) { .Some(Travel { low: std.num.min(x.low, value), high: std.num.max(x.high, value) }) } else { .Some(Travel { low: value, high: value }) }
+}
+
+priv fn not_ours(what: str) -> str {
+    "The pedal sent $what: that isn't GuitarMood's layout, so the upload didn't take. Go back to step 2 and send it again (and hold DOWN to save it)."
+}
+
+priv fn hear(mut s: State, h: Heard) {
+    match h {
+        .Switch { bank, sw } => {
+            let key = "$bank-$sw"
+            if !s.pressed.contains(key) {
+                s.pressed.push(key)
+                s.foreign = ""
+            }
+        },
+        .Control { ch: 1, cc: EXP_A, value } => s.exp_a = widened(s.exp_a, value),
+        .Control { ch: 1, cc: EXP_B, value } => s.exp_b = widened(s.exp_b, value),
+        .Control { ch, cc, value } => s.foreign = not_ours("CC $cc = $value on channel $ch"),
+        .Program { ch, number } => s.foreign = not_ours("Program Change $number on channel $ch"),
+    }
+    if all_pressed(s.pressed) && swept(s.exp_a) && swept(s.exp_b) { s.passed = true }
+}
+
+priv fn known(step: str) -> bool {
+    for s in STEPS { if s == step { return true } }
+    false
+}
+
+priv fn goto(mut s: State, step: str) -> Vec<Effect> {
+    if !known(step) { return [] }
+    let out: Vec<Effect> = []
+    if step != "test" { out.push(.StopListening) }
+    s.step = step.clone()
+    s.message = ""
+    s.busy = ""
+    if step == "test" {
+        s.pressed = []
+        s.exp_a = .None
+        s.exp_b = .None
+        s.foreign = ""
+        s.passed = false
+        if s.port.is_empty() { s.message = "Pick the pedal's MIDI port first" } else { out.push(.Listen(stable_name(s.port))) }
+    }
+    if step == "done" {
+        out.push(.Save { how: "guide", port: s.port.clone() })
+        s.done = true
+    }
+    out
+}
+
+priv fn scan(mut s: State) -> Vec<Effect> {
+    s.busy = "Looking for the pedal…"
+    [.ListPorts]
+}
+
+pub fn State.on(mut s: State, m: Msg) -> Vec<Effect> {
+    match m {
+        .Open => {
+            s.step = "port"
+            s.message = ""
+            return scan(mut s)
+        },
+        .Close => return [.StopListening],
+        .Goto(step) => return goto(mut s, step),
+        .Scan => return scan(mut s),
+        .GotPorts { ports, error } => {
+            s.ports = [p.clone() for p in ports if !p.lower().contains("midi through")]
+            if !s.ports.contains(s.port) { s.port = pick_port(s.ports) }
+            s.busy = ""
+            s.message = if !error.is_empty() { error.clone() } else if s.port.is_empty() { NO_PORT.clone() } else { "" }
+        },
+        .SetPort(name) => s.port = name.clone(),
+        .Send => {
+            if s.port.is_empty() || !s.busy.is_empty() { return [] }
+            s.busy = "Sending…"
+            s.message = ""
+            return [.Send { port: stable_name(s.port), bytes: pedal.universal().to_sysex() }]
+        },
+        .Sent(error) => {
+            s.busy = ""
+            if error.is_empty() {
+                s.step = "save"
+                s.message = ""
+            } else { s.message = "Couldn't send: $error" }
+        },
+        .NoFlash => {
+            s.step = "receive"
+            s.busy = ""
+            s.message = NO_FLASH.clone()
+        },
+        .Heard(h) => hear(mut s, h),
+        .ListenFailed(error) => s.message = "Couldn't listen to the pedal: $error",
+        .MarkDone => {
+            s.done = true
+            return [.Save { how: "owner", port: s.port.clone() }]
+        },
+        .PressedLive { live } => {
+            if s.done || !live { return [] }
+            s.done = true
+            return [.Save { how: "pressed", port: "" }]
+        },
+    }
+    []
+}

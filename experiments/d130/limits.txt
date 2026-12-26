@@ -1,0 +1,15 @@
+D130 paced realtime run of all effects. Written before any run.
+
+One thread at SCHED_FIFO 83 (what PipeWire's data loop has by its config; not read from a running rigd), no CPU pinning,
+flush-to-zero on. Every period it plays one block through the Blood effects and the same block through the Rust ones, in
+random order. The owner's exported presets and rooms, a new preset every 0.5 s (the lead scene every other time), a random
+knob every 0.1 s, the tuner for 0.3 s every 7 s. The MIDI counts as part of the call that follows it, as in rigd.
+60 s at 1024 frames, 60 s at 128, once each, no reruns for a better number. No TONE3000, no JACK, no rig.
+The first 2 s are warm-up.
+
+slow = a call over 10 % of the period. PASS needs all of these, at each size:
+  1. heap   0 heap or memory-map calls on the thread after warm-up, by either language (counted by heap.c, preloaded)
+  2. late   0 calls of Blood that alone take longer than the period
+  3. p99.9  Blood's at most 1.5 times Rust's
+  4. slow   at 128: the upper end of the 95 % Newcombe interval of Blood's rate minus Rust's is at most 0.03 % of calls.
+            At 1024 there are only about 2,700 calls, too few for that, so: Blood has no more slow calls than Rust.

@@ -1,0 +1,214 @@
+/// The CAMERAS screen (`cameras_bridge.py`) without its drawing: the Angles of angles.json, edited and saved, each with a
+/// picture every few seconds while the screen is open.
+namespace filming.cameras
+
+const FIRST_PORT: i64 = 9001
+
+/// How an Angle's last picture went.
+pub struct Look { name: filming.py.Val, ok: bool, why: str, thumb: str }
+
+pub struct State {
+    specs: Vec<filming.py.Val> = []
+    looks: Vec<Look> = []
+    devices: Vec<filming.py.Val> = []
+    lan: Vec<str> = []
+    message: str = ""
+    dirty: bool = false
+    open: bool = false
+}
+
+pub enum Msg {
+    /// `specs` is angles.json as it is now.
+    Open { specs: Vec<filming.py.Val> }
+    Close
+    Found { devices: Vec<filming.py.Val>, lan: Vec<str> }
+    /// `thumb` is the picture's URL, or "" when there's no file.
+    Shot { name: str, ok: bool, why: str, thumb: str }
+    AddPhone
+    AddUsb { device: str }
+    SetField { i: i64, key: str, value: filming.py.Val }
+    Turn { i: i64 }
+    Remove { i: i64 }
+    Save
+    Saved { specs: Vec<filming.py.Val>, error: str }
+}
+
+pub enum Do {
+    FindCameras
+    /// A picture of every Angle, now and every few seconds, until `StopPictures`.
+    StartPictures
+    StopPictures
+    WriteAngles { specs: Vec<filming.py.Val> }
+    ReloadPractice
+}
+
+/// Why there's no picture, in words the owner can act on.
+pub fn plain_why(why: str) -> str {
+    if why.contains("already in use") { return "another app is using this phone's port: close it, or remove this camera and add it again" }
+    for w in ["error", "invalid", "input/output", "conversion failed", "could not"] { if why.contains(w) { return "no picture: reconnect it, then wait a few seconds" } }
+    why.clone()
+}
+
+priv fn same(a: filming.py.Val, b: filming.py.Val) -> bool { filming.py.dumps(a) == filming.py.dumps(b) }
+
+priv fn name_of(spec: filming.py.Val) -> filming.py.Val { spec.at("name") ?? .Null }
+
+priv fn whole(v: filming.py.Val, key: str) -> i64 { if v.truth_at(key) { filming.py.whole_of(v.at(key) ?? .Null) catch { filming.py.NotWhole { .. } => 0 } } else { 0 } }
+
+priv fn role_of(spec: filming.py.Val) -> str {
+    filming.angles.role_of(filming.angles.Spec { role: if spec.at("role") is .Some(.Str(r)) { .Some(r.clone()) } else { .None }, name: if spec.at("name") is .Some(.Str(n)) { .Some(n.clone()) } else { .None } })
+}
+
+/// The address a phone streams to.
+priv fn State.address(s: State, port: i64) -> str { "srt://${if s.lan.is_empty() { "<this laptop's IP>" } else { s.lan[0].clone() }}:$port" }
+
+/// What the screen shows.
+pub fn State.shown(s: State) -> filming.py.Val {
+    let rows: Vec<filming.py.Val> = []
+    let used: Vec<filming.py.Val> = []
+    for spec in s.specs {
+        used.push(spec.at("device") ?? .Null)
+        let ps = filming.py.fields(spec)
+        filming.py.put(mut ps, "role", filming.py.text(role_of(spec)))
+        filming.py.put(mut ps, "rotate", .Int(whole(spec, "rotate")))
+        filming.py.put(mut ps, "crop", if spec.truth_at("crop") { spec.at("crop") ?? .Null } else { filming.py.text("center") })
+        filming.py.put(mut ps, "url", filming.py.text(if spec.text_at("kind") == "srt" && spec.truth_at("port") { s.address(whole(spec, "port")) } else { "" }))
+        let look = Look { name: .Null, ok: false, why: "checking…", thumb: "" }
+        for l in s.looks { if same(l.name, name_of(spec)) { look = l.clone() } }
+        filming.py.put(mut ps, "thumb", filming.py.text(look.thumb))
+        filming.py.put(mut ps, "ok", .Bool(look.ok))
+        filming.py.put(mut ps, "why", filming.py.text(look.why))
+        rows.push(.Obj(ps))
+    }
+    let free = s.devices.filter { d => !used.any { u => same(u, d.at("device") ?? .Null) } }
+    .Obj([
+        filming.py.pair("angles", .List(rows)), filming.py.pair("devices", .List(free)), filming.py.pair("lan", filming.py.texts(s.lan)),
+        filming.py.pair("dirty", .Bool(s.dirty)), filming.py.pair("message", filming.py.text(s.message)),
+    ])
+}
+
+priv fn State.unique(s: State, base: str) -> str {
+    let names: Vec<str> = []
+    for x in s.specs { if name_of(x) is .Str(n) { names.push(n.clone()) } }
+    let out = base.clone()
+    let n: u64 = 2
+    while names.contains(out) {
+        out = "$base-$n"
+        n += 1
+    }
+    out
+}
+
+priv fn State.set(mut s: State, at: i64, key: str, value: filming.py.Val) {
+    if at < 0 || at >= s.specs.len().to_i64() || !(key == "name" || key == "role" || key == "rotate" || key == "crop" || key == "port") { return }
+    let i = at.to_u64()
+    let old = name_of(s.specs[i])
+    let ps = filming.py.fields(s.specs[i])
+    filming.py.put(mut ps, key, value.clone())
+    s.specs[i] = .Obj(ps)
+    if key == "name" {
+        let moved: Option<Look> = .None
+        for l in s.looks { if same(l.name, old) { moved = .Some(l.clone()) } }
+        if moved is .Some(l) {
+            s.looks = s.looks.filter { x => !same(x.name, old) && !same(x.name, value) }
+            s.looks.push(Look { name: value.clone(), ok: l.ok, why: l.why.clone(), thumb: l.thumb.clone() })
+        }
+    }
+    s.dirty = true
+}
+
+pub fn on(mut s: State, m: Msg) -> Vec<Do> {
+    match m {
+        .Open { specs } => {
+            if s.open { return [] }
+            s.specs = specs.clone()
+            s.dirty = false
+            s.open = true
+            s.message = ""
+            [.FindCameras, .StartPictures]
+        },
+        .Close => {
+            s.open = false
+            [.StopPictures]
+        },
+        .Found { devices, lan } => {
+            s.devices = devices.clone()
+            s.lan = lan.clone()
+            []
+        },
+        .Shot { name, ok, why, thumb } => {
+            if !s.open { return [] }
+            let me: filming.py.Val = filming.py.text(name)
+            let before = ""
+            for l in s.looks { if same(l.name, me) { before = l.thumb.clone() } }
+            s.looks = s.looks.filter { l => !same(l.name, me) }
+            s.looks.push(Look { name: me, ok, why: plain_why(why), thumb: if ok && !thumb.is_empty() { thumb.clone() } else { before } })
+            []
+        },
+        .AddPhone => {
+            let roles = s.specs.map { x => role_of(x) }
+            let role = if !roles.contains("fretboard") { "fretboard" } else { "picking" }
+            let port = FIRST_PORT
+            while (s.specs.any { x => x.truth_at("port") && whole(x, "port") == port }) { port += 1 }
+            s.specs.push(.Obj([filming.py.pair("name", filming.py.text(s.unique(role))), filming.py.pair("kind", filming.py.text("srt")), filming.py.pair("port", .Int(port)), filming.py.pair("role", filming.py.text(role))]))
+            s.dirty = true
+            s.message = "In Moblin on the phone: Settings → Streams → URL ${s.address(port)}"
+            []
+        },
+        .AddUsb { device } => {
+            for d in s.devices {
+                if d.text_at("device") != device { continue }
+                let modes: Vec<str> = []
+                if d.at("modes") is .Some(.List(xs)) { for x in xs { if x is .Str(t) { modes.push(t.clone()) } } }
+                if modes.is_empty() { return [] }
+                let mode = modes[0].clone()
+                for t in modes {
+                    if t.starts_with("1920x1080") {
+                        mode = t.clone()
+                        break
+                    }
+                }
+                let at = mode.find("@") ?? mode.len()
+                let fps = if at + 1 < mode.len() { std.num.parse_i64(mode[at + 1..mode.len()]) ?? 30 } else { 30 }
+                let ps: Vec<filming.py.Pair> = [
+                    filming.py.pair("name", filming.py.text(s.unique("wide"))), filming.py.pair("kind", filming.py.text("v4l2")), filming.py.pair("device", filming.py.text(device)),
+                    filming.py.pair("size", filming.py.text(mode[0..at].clone())), filming.py.pair("fps", .Int(fps)), filming.py.pair("role", filming.py.text("wide")),
+                ]
+                if d.truth_at("audio") { ps.push(filming.py.pair("audio", d.at("audio") ?? .Null)) }
+                s.specs.push(.Obj(ps))
+                s.dirty = true
+                s.message = "${d.text_at("label")} added${if d.truth_at("audio") { "" } else { ": it has no microphone, so it syncs less exactly" }}"
+                return []
+            }
+            []
+        },
+        .SetField { i, key, value } => {
+            s.set(i, key, value)
+            []
+        },
+        .Turn { i } => {
+            if i >= 0 && i < s.specs.len().to_i64() { s.set(i, "rotate", .Int((((whole(s.specs[i.to_u64()], "rotate") + 90) % 360) + 360) % 360)) }
+            []
+        },
+        .Remove { i } => {
+            if i < 0 || i >= s.specs.len().to_i64() { return [] }
+            let left: Vec<filming.py.Val> = []
+            for k in 0..s.specs.len() { if k.to_i64() != i { left.push(s.specs[k].clone()) } }
+            s.specs = left
+            s.dirty = true
+            []
+        },
+        .Save => [.WriteAngles { specs: s.specs.clone() }],
+        .Saved { specs, error } => {
+            if !error.is_empty() {
+                s.message = "Not saved: $error"
+                return []
+            }
+            s.specs = specs.clone()
+            let names = std.text.join(specs.map { x => x.text_at("name") }, ", ")
+            s.dirty = false
+            s.message = "Saved ${specs.len()} camera${filming.py.plural(specs.len())}: the next Take records ${if names.is_empty() { "audio only" } else { names }}"
+            [.ReloadPractice]
+        },
+    }
+}

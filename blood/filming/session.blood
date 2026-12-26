@@ -1,0 +1,271 @@
+/// A FILM IT session (`filming.py`'s `Session`) as a state machine: what each press, Take and score does to it and what
+/// it says. Whoever runs it records, waits and renders as `next` asks.
+namespace filming.session
+
+/// A Take of the session.
+pub struct Taken {
+    n: u64
+    state: str
+    dir: str
+    take: u64
+    dropped: Vec<str> = []
+    score: Option<f64> = .None
+    clean: Option<bool> = .None
+    timing: Option<filming.preflight.Timing> = .None
+}
+
+pub struct Session {
+    section: str
+    name: str
+    of: u64 = 3
+    pause: f64 = 8.0
+    state: str = "armed"
+    takes: Vec<Taken> = []
+    keeper: Option<u64> = .None
+    message: str = ""
+    started: Option<str> = .None
+    decided: Option<str> = .None
+    wait_until: Option<f64> = .None
+    stopping: bool = false
+}
+
+/// What the session does next.
+@derive(Copy)
+pub enum Step {
+    Take { n: u64 }
+    Between { n: u64 }
+    Decide
+}
+
+/// What a press asks of whoever runs the session.
+@derive(Copy, Eq, Show)
+pub enum Ask { Nothing, Start, StopTake, DiscardTake, Go, Remove, PassOn }
+
+pub struct Reply { text: str, ask: Ask }
+
+priv fn reply(text: str, ask: Ask) -> Reply { Reply { text: text.clone(), ask } }
+
+pub fn Session.say(mut s: Session, text: str) { s.message = text.clone() }
+
+/// Takes that count toward the session's number.
+pub fn Session.counted(s: Session) -> u64 {
+    let n: u64 = 0
+    for t in s.takes { if t.state == "done" || t.state == "stopped" { n += 1 } }
+    n
+}
+
+pub fn arm_words(s: Session) -> str { "FILM IT armed · ${s.name} · SW1 in bank 8 starts ${s.of} Takes (or START)" }
+
+pub fn Session.start(mut s: Session, now: str) -> Reply {
+    if s.state != "armed" { return reply("FILM IT is ${s.state}", .Nothing) }
+    s.state = "starting"
+    s.started = .Some(now.clone())
+    reply("FILM IT · ${s.name} · ${s.of} Takes at 100 %", .Start)
+}
+
+/// A switch, while a Take records or not.
+pub fn Session.press(mut s: Session, action: str, recording: bool, now: str) -> Reply {
+    if s.state == "done" || s.state == "stopped" || s.state == "failed" { return reply("", .PassOn) }
+    if s.state == "armed" { return if action == "record" { s.start(now) } else { reply("", .PassOn) } }
+    if action == "practice" || action == "play" {
+        if s.state == "deciding" { return reply("FILM IT is deciding", .Nothing) }
+        s.stopping = true
+        return reply("FILM IT stopping: the best whole Take so far is kept", if recording { .StopTake } else { .Go })
+    }
+    if action == "record" {
+        if recording { return reply("", .StopTake) }
+        if s.state != "between" { return reply("FILM IT: the next Take starts on its own", .Nothing) }
+        return reply("Next Take: now", .Go)
+    }
+    if action == "discard" {
+        if recording { return reply("", .DiscardTake) }
+        if s.state == "between" {
+            let i = s.takes.len()
+            while i > 0 {
+                i -= 1
+                if s.takes[i].state == "done" || s.takes[i].state == "stopped" {
+                    s.takes[i].state = "discarded"
+                    return reply("Take ${s.takes[i].n} discarded · it goes again", .Remove)
+                }
+            }
+        }
+        return reply("No Take to discard", .Nothing)
+    }
+    reply("FILM IT is filming ${s.name}: SW1 stops it", .Nothing)
+}
+
+/// After the last Take, a pause or the decision; after a pause, the next Take.
+pub fn Session.next(s: Session, paused: bool) -> Step {
+    let n = s.counted()
+    if s.stopping || n >= s.of { return .Decide }
+    if s.takes.is_empty() || paused { .Take { n: n + 1 } } else { .Between { n: n + 1 } }
+}
+
+/// "take-2", the cue before a Take, or none in a session of another length.
+pub fn Session.cue(s: Session, n: u64) -> str { if s.of == 3 && n >= 1 && n <= 3 { "take-$n" } else { "" } }
+
+pub fn Session.take_started(mut s: Session, n: u64, dir: str, take: u64) {
+    s.takes.push(Taken { n, state: "recording", dir: dir.clone(), take })
+    s.state = "recording"
+    s.wait_until = .None
+    s.say("FILM IT · take $n of ${s.of} · recording")
+}
+
+/// The Take couldn't start; `why` is Practice's answer.
+pub fn Session.not_started(mut s: Session, n: u64, why: str) {
+    s.state = "failed"
+    s.say("FILM IT: take $n didn't start ($why)")
+}
+
+/// The last Take never got going.
+pub fn Session.not_recorded(mut s: Session) {
+    let i = s.takes.len() - 1
+    s.takes[i].state = "failed"
+    s.state = "failed"
+    s.say("FILM IT: take ${s.takes[i].n} didn't record (is the rig up?)")
+}
+
+/// The newest Take in `dir` ended. `then` is "keep" or "discard" for a press, "" when it ran out.
+pub fn Session.take_done(mut s: Session, dir: str, dropped: Vec<str>, reached_end: bool, then: str) {
+    let i = s.takes.len()
+    while i > 0 {
+        i -= 1
+        if s.takes[i].dir != dir { continue }
+        let names: Vec<str> = []
+        for d in dropped { if !names.contains(d) { names.push(d.clone()) } }
+        names.sort()
+        s.takes[i].dropped = names
+        s.takes[i].state = if then == "discard" { "discarded" } else if reached_end && then.is_empty() { "done" } else { "stopped" }
+        return
+    }
+}
+
+/// Says how the last Take ended. True when it's to be scored.
+pub fn Session.took(mut s: Session) -> bool {
+    let t = s.takes[s.takes.len() - 1].clone()
+    if t.state == "discarded" { s.say("Take ${t.n} discarded · it goes again") }
+    if t.state == "stopped" { s.say("Take ${t.n} stopped before the end: kept in TAKES, never the keeper") }
+    if t.state == "done" { s.state = "scoring" }
+    t.state == "done"
+}
+
+/// Why the last Take has no score: "scorer" (none here), "di" (no sound to score), else what went wrong.
+pub fn Session.unscored(mut s: Session, why: str) {
+    let n = s.takes[s.takes.len() - 1].n
+    s.say(if why == "scorer" { "Take $n of ${s.of} · unscored (no scorer here)" } else if why == "di" { "Take $n: no DI to score" } else { "Take $n: couldn't score it ($why)" })
+}
+
+priv fn merit(t: Taken) -> str {
+    let score = match t.score { .Some(x) => "score ${filming.py.fx(x, 0)}", .None => "unscored" }
+    if t.clean ?? false { "$score, clean" } else { score }
+}
+
+/// `best` is what the score beats, or "".
+pub fn Session.scored(mut s: Session, score: Option<f64>, clean: bool, timing: filming.preflight.Timing, best: str) {
+    let i = s.takes.len() - 1
+    s.takes[i].score = score
+    s.takes[i].clean = .Some(clean)
+    s.takes[i].timing = .Some(timing)
+    let t = s.takes[i].clone()
+    s.say("Take ${t.n} of ${s.of} · ${merit(t)}${if best.is_empty() { "" } else { " · $best" }}")
+}
+
+pub fn Session.between(mut s: Session, n: u64, now: f64) {
+    s.state = "between"
+    s.wait_until = .Some(now + s.pause)
+    s.say("Take $n of ${s.of} in ${filming.py.fx(s.pause, 0)} s · SW1 stops · SW2 redoes the last")
+}
+
+/// The keeper's index, or none when no Take ran to the end.
+pub fn Session.choose(mut s: Session) -> Option<u64> {
+    s.state = "deciding"
+    let all: Vec<filming.preflight.Take> = []
+    for t in s.takes { all.push(filming.preflight.Take { n: t.n, state: t.state.clone(), dropped: t.dropped.clone(), clean: t.clean ?? false, score: t.score, timing: t.timing }) }
+    let best = filming.preflight.best_take(all)
+    if best is .None {
+        let n: u64 = 0
+        for t in s.takes { if t.state == "stopped" { n += 1 } }
+        s.state = "stopped"
+        s.say("FILM IT stopped: no whole Take, nothing kept${if n > 0 { " ($n in TAKES, undecided)" } else { "" }}")
+    }
+    best
+}
+
+/// The keeper is kept. `trouble` is why its render didn't queue, or "".
+pub fn Session.kept(mut s: Session, i: u64, now: str, trouble: str) {
+    s.keeper = .Some(i)
+    s.decided = .Some(now.clone())
+    s.state = "done"
+    let t = s.takes[i].clone()
+    s.say("Kept take ${t.n} (${merit(t)}) · ${if trouble.is_empty() { "rendering" } else { "the render didn't queue ($trouble): RENDER in TAKES" }}")
+}
+
+priv fn score_val(t: Taken) -> filming.py.Val { filming.py.opt_num(t.score) }
+
+priv fn clean_val(t: Taken) -> filming.py.Val { match t.clean { .Some(c) => .Bool(c), .None => .Null } }
+
+priv fn timing_val(t: Taken) -> filming.py.Val {
+    let .Some(tm) = t.timing else { return .Null }
+    let out: Vec<filming.py.Pair> = []
+    if tm.within_25ms is .Some(x) { out.push(filming.py.pair("within_25ms", .Num(x))) }
+    if tm.abs_ms is .Some(x) { out.push(filming.py.pair("abs_ms", .Num(x))) }
+    .Obj(out)
+}
+
+priv fn text_or(s: Option<str>) -> filming.py.Val { match s { .Some(x) => filming.py.text(x), .None => .Null } }
+
+/// The session file.
+pub fn Session.record(s: Session) -> str {
+    let keeper = match s.keeper { .Some(i) => s.takes[i].dir.clone(), .None => "" }
+    let others: Vec<str> = []
+    let takes: Vec<filming.py.Val> = []
+    for t in s.takes {
+        if (t.state == "done" || t.state == "stopped") && t.dir != keeper { others.push(t.dir.clone()) }
+        takes.push(.Obj([
+            filming.py.pair("n", .Int(t.n.to_i64())), filming.py.pair("state", filming.py.text(t.state)), filming.py.pair("dir", filming.py.text(t.dir)),
+            filming.py.pair("take", .Int(t.take.to_i64())), filming.py.pair("score", score_val(t)), filming.py.pair("clean", clean_val(t)),
+            filming.py.pair("dropped", filming.py.texts(t.dropped)), filming.py.pair("timing", timing_val(t)),
+        ]))
+    }
+    let all: filming.py.Val = .Obj([
+        filming.py.pair("v", .Int(1)), filming.py.pair("started", text_or(s.started)), filming.py.pair("decided", text_or(s.decided)),
+        filming.py.pair("section", filming.py.text(s.section)), filming.py.pair("name", filming.py.text(s.name)), filming.py.pair("of", .Int(s.of.to_i64())),
+        filming.py.pair("state", filming.py.text(if s.state == "done" { "rendering" } else { s.state.clone() })),
+        filming.py.pair("keeper", if s.keeper is .None { .Null } else { filming.py.text(keeper) }),
+        filming.py.pair("others", filming.py.texts(others)), filming.py.pair("takes", .List(takes)),
+    ])
+    "${filming.py.pretty(all)}\n"
+}
+
+/// What the panel and the phone show, but for the keeper's render job.
+pub fn Session.status(s: Session, now: f64) -> filming.py.Val {
+    let takes: Vec<filming.py.Val> = []
+    let current: u64 = 0
+    for t in s.takes {
+        if t.state == "recording" { current = t.n }
+        let within = match t.timing { .Some(tm) => filming.py.opt_num(tm.within_25ms), .None => filming.py.Val.Null }
+        takes.push(.Obj([
+            filming.py.pair("n", .Int(t.n.to_i64())), filming.py.pair("state", filming.py.text(t.state)), filming.py.pair("score", score_val(t)),
+            filming.py.pair("clean", clean_val(t)), filming.py.pair("dropped", filming.py.texts(t.dropped)), filming.py.pair("dir", filming.py.text(t.dir)),
+            filming.py.pair("take", .Int(t.take.to_i64())), filming.py.pair("within_25ms", within),
+        ]))
+    }
+    if current == 0 && s.state == "scoring" && !s.takes.is_empty() { current = s.takes[s.takes.len() - 1].n }
+    let n = if current > 0 { current } else { std.num.min(s.of, s.counted() + 1) }
+    let left: filming.py.Val = if s.state == "between" && s.wait_until is .Some(w) { .Num(filming.py.round_to(std.f64.max(0.0, w - now), 1)) } else { .Null }
+    let keeper: filming.py.Val = match s.keeper {
+        .Some(i) => {
+            let t = s.takes[i].clone()
+            .Obj([
+                filming.py.pair("n", .Int(t.n.to_i64())), filming.py.pair("dir", filming.py.text(t.dir)), filming.py.pair("score", score_val(t)),
+                filming.py.pair("clean", clean_val(t)), filming.py.pair("dropped", filming.py.texts(t.dropped)), filming.py.pair("take", .Int(t.take.to_i64())),
+            ])
+        },
+        .None => .Null,
+    }
+    .Obj([
+        filming.py.pair("state", filming.py.text(s.state)), filming.py.pair("section", filming.py.text(s.section)), filming.py.pair("name", filming.py.text(s.name)),
+        filming.py.pair("of", .Int(s.of.to_i64())), filming.py.pair("n", .Int(n.to_i64())), filming.py.pair("takes", .List(takes)), filming.py.pair("left_s", left),
+        filming.py.pair("keeper", keeper), filming.py.pair("message", filming.py.text(s.message)), filming.py.pair("started", text_or(s.started)), filming.py.pair("live", .Bool(true)),
+    ])
+}

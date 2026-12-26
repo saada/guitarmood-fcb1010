@@ -29,3 +29,16 @@ pub fn short(text: str, limit: u64) -> str {
     }
     if n <= limit { clause } else { "${std.text.trim_end(kept)}…" }
 }
+
+/// Every word with a capital and the rest small, as Python's `title` does ASCII: "fx-lead" gives "Fx-Lead".
+pub fn title(s: str) -> str {
+    let out = ""
+    let inside = false
+    for c in s.chars() {
+        let big = c >= 'A' && c <= 'Z'
+        let small = c >= 'a' && c <= 'z'
+        std.text.push_scalar(mut out, if small && !inside { c - 32 } else if big && inside { c + 32 } else { c })
+        inside = big || small
+    }
+    out
+}

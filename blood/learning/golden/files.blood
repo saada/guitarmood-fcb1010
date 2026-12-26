@@ -1,0 +1,347 @@
+/// The golden cases of the files, the latency search and the worker's messages (blood/golden/learning/make_files.py).
+/// Files and words compare byte for byte, with the scratch folder written ROOT. Two exceptions, set beforehand:
+/// "can't read" messages compare up to their reason, which is ours on purpose, and the estimated latency may differ by a
+/// nanosecond, because the Python correlates with an FFT and this sums the products. A level may differ by 1e-9 dB: the two
+/// take the logarithm with different libraries.
+namespace learning.golden
+
+const LATENCY_TOLERANCE: f64 = 1e-9
+const LEVEL_TOLERANCE: f64 = 1e-9
+
+@derive(std.Json)
+struct FileStep { op: str, args: Vec<str>, out: str, changed: Map<str, str>, files: u64 }
+
+@derive(std.Json)
+struct FileCase { files: Map<str, str>, steps: Vec<FileStep> }
+
+@derive(std.Json)
+struct EstimateCase { tab: Vec<NoteIn>, shift: i64, onsets: Vec<OnsetIn>, latency: Option<f64>, fit: f64 }
+
+@derive(std.Json)
+struct HeardIn { i: i64, midi: Option<f64>, db: f64, env: f64 }
+
+@derive(std.Json)
+struct Block { speed: Option<f64> = .None, start: i64 = 0, samples: u64 = 0, sum: f64 = 0.0, onsets: Vec<HeardIn> = [] }
+
+@derive(std.Json)
+struct WorkerCase { hex: str, blocks: Vec<Block>, out: str, code: u64 }
+
+@derive(std.Json)
+struct Cut { from: f64, to: f64, got: Vec<f64> }
+
+@derive(std.Json)
+struct Poll { now: f64, pos: Option<f64>, speed: Option<f64>, wrapped: bool, passed: Option<Vec<f64>> }
+
+@derive(std.Json)
+struct CaptureCase { x: Vec<f64>, cuts: Vec<Cut>, wav: str, level: f64, polls: Vec<Poll> }
+
+@derive(std.Json)
+struct FilesGolden { files: Vec<FileCase>, latency: Vec<EstimateCase>, worker: Vec<WorkerCase>, capture: Vec<CaptureCase> }
+
+/// What lives through a case: Practice's memory and the log's readers.
+struct Session { root: str, memory: learning.practice_state.Memory, log: learning.pass_log.Lines, again: learning.pass_log.Lines }
+
+priv fn count_files(dir: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n: u64 = 0
+    for e in std.sys.Fs.list(dir)? { n += if e.kind == .Dir { count_files(std.path.join(dir, e.name))? } else { 1 } }
+    n
+}
+
+priv fn put(root: str, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(root, name)
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, text.replace("ROOT", root))?
+}
+
+priv fn section_words(r: Result<learning.sections.Section, learning.sections.SectionError>) -> str {
+    match r { .Ok(s) => s.to_json().dumps(), .Err(e) => "error: ${e.message}" }
+}
+
+priv fn mix_words(l: learning.practice.Levels) -> str {
+    "{\"guitar\": ${l.guitar}, \"drums\": ${l.drums}, \"bass\": ${l.bass}, \"vocals\": ${l.vocals}}"
+}
+
+priv fn bars_of(text: str) -> Option<learning.progress.LoopBars> fails { std.json.Bad } { learning.json.parse(text)?.pair() }
+
+/// One scored pass, as Practice handles it: logged, counted and said.
+priv fn play_pass(mut s: Session, path: str, args: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, learning.sections.SectionError } {
+    let section = learning.sections.load(path)?
+    let speed = std.num.parse_f64(args[2])?
+    let result = learning.json.parse(args[3])?
+    let now = learning.practice_state.Now { key: args[0].clone(), loop_bars: bars_of(args[1])?, speed, live: true }
+    let id = learning.sections.id_of(section, path)
+    let line = learning.pass_log.entry("2026-03-02T12:00:00", id, args[5], section.name, now, result, args[4])
+    let best = learning.pass_log.log_pass(s.log.path, move line)?
+    let state = learning.practice_state.load(path)
+    let next = learning.practice_state.after_pass(mut s.memory, mut state, now, result, args[4])
+    if next.saved { learning.practice_state.save(path, state)? }
+    let cues: Vec<learning.json.Value> = []
+    for c in next.cues { cues.push(.Str(c.clone())) }
+    if !best.is_empty() { cues.push(.Str("new-best")) }
+    let tail = if best.is_empty() { "" } else { " · $best" }
+    let out: Vec<learning.json.Value> = [.Str("Pass · ${next.said}$tail"), .Str(best), .List(cues), .Float(next.speed ?? speed)]
+    learning.json.Value.List(out).dumps()
+}
+
+/// The made-up scorer: every fourth call fails, the others answer by their number.
+priv fn made_up_score(n: i64) -> Result<learning.json.Value, str> {
+    if n % 4 == 0 { return .Err("no score $n") }
+    let r = learning.json.dict()
+    r.set("rule", learning.json.int_of(3))
+    r.set("score", .Float(50.5 + n.to_f64()))
+    r.set("clean", .Bool(n % 2 == 0))
+    r.set("expected", learning.json.int_of(9))
+    r.set("hit", learning.json.int_of(8))
+    let timing = learning.json.dict()
+    timing.set("within_25ms", .Float(0.5))
+    r.set("timing", move timing)
+    r.set("pitch_ok", .Float(0.45 + 0.1 * (n % 3).to_f64()))
+    r.set("latency_ms", .Float(40.0 + n.to_f64() * 1.25))
+    .Ok(r)
+}
+
+priv fn rescore(path: str, log: str, stop: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let polls: u64 = 0
+    let calls: Vec<learning.json.Value> = [.Null]
+    let n = learning.pass_log.rescore(log, path, "2026-03-02T12:00:00", { =>
+        polls += 1
+        polls > stop
+    }, { wav, s, speed, hint =>
+        calls.push(.List([.Str(wav.clone()), s.clone(), .Float(speed), learning.json.float_or_null(hint)]))
+        made_up_score(calls.len().to_i64() - 1)
+    })?
+    calls[0] = learning.json.int_of(n.to_i64())
+    learning.json.Value.List(calls).dumps()
+}
+
+/// Does one step and gives back its words.
+priv fn act(mut s: Session, op: str, args: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, learning.sections.SectionError } {
+    let path = std.path.join(s.root, "section.json")
+    if look(path, op, args)? is .Some(words) { return words.clone() }
+    if op == "load" { return section_words(try learning.sections.load(std.path.join(s.root, args[0]))) }
+    if op == "library" {
+        let all: Vec<learning.json.Value> = []
+        for x in learning.sections.library(path) { all.push(x.to_json()) }
+        return learning.json.Value.List(all).dumps()
+    }
+    if op == "current" { return learning.json.text_or_null(learning.sections.current_id(path)).dumps() }
+    if op == "select" {
+        let r = learning.sections.select(args[0], path) catch {
+            learning.sections.SectionError { message } => return "error: $message",
+            _ => ?,
+        }
+        return r.to_json().dumps()
+    }
+    if op == "sound" { return learning.sections.sound(learning.sections.load(path)?, path).dumps() }
+    if op == "pass" { return play_pass(mut s, path, args)? }
+    if op == "save_run" || op == "advance" || op == "load_run" { return run_step(path, op, args)? }
+    if op == "pending" {
+        s.log.read()
+        s.again.read()
+        let all: Vec<learning.json.Value> = []
+        for p in learning.pass_log.pending(s.log.rows, s.again.rows, std.path.join(s.root, "passes")) { all.push(.Str(p.wav.clone())) }
+        return learning.json.Value.List(all).dumps()
+    }
+    if op == "rescore" { return rescore(path, s.log.path, std.num.parse_u64(args[0])?)? }
+    if op == "grow" {
+        learning.files.append(s.log.path, args[0])?
+        return ""
+    }
+    if op == "unlink" {
+        std.sys.Fs.remove(s.log.path)?
+        return ""
+    }
+    let state = learning.practice_state.load(path)
+    if op == "pedal" {
+        return learning.json.Value.List([.Str(learning.practice_state.drill_mode(state, args[0])), .Str(learning.practice_state.hearing(state))]).dumps()
+    }
+    let out = change(mut s, mut state, op, args, learning.sections.load(path)?)?
+    // a latency that wasn't learned leaves the file alone
+    if out != "false" && out != "unsaved" { learning.practice_state.save(path, state)? }
+    if out == "unsaved" { "" } else { out }
+}
+
+/// The steps that change what Practice remembers.
+priv fn change(mut s: Session, mut state: learning.json.Value, op: str, args: Vec<str>, section: learning.sections.Section) -> str fails { std.Malformed, std.Overflow, std.json.Bad } {
+    if op == "speed" || op == "loop" {
+        learning.practice_state.remember(mut state, "${op}s", args[0], learning.json.parse(args[1])?)
+        return ""
+    }
+    if op == "value" {
+        state.set(args[0], learning.json.parse(args[1])?)
+        return if args[0] == "hear" { learning.practice_state.hearing(state) } else { "" }
+    }
+    if op == "mix" {
+        learning.practice_state.set_mix(mut state, section, args[0], std.num.parse_i64(args[1])?)
+        return mix_words(learning.practice_state.mix_levels(state, section))
+    }
+    if op == "whole" {
+        learning.practice_state.whole(mut state, args[0])
+        return ""
+    }
+    if op == "latency" || op == "hint" {
+        let r = learning.json.parse(args[0])?
+        if op == "latency" { return "${learning.practice_state.learn_latency(mut s.memory, mut state, r)}" }
+        return if learning.practice_state.learn_hint(mut state, r) { "" } else { "unsaved" }
+    }
+    s.memory.clean_run = 0
+    if op == "chain" {
+        learning.practice_state.start_chain(mut state, args[0], std.num.parse_i64(args[1])?)
+    } else {
+        let d = learning.weak_spots.Drill {
+            first: std.num.parse_i64(args[1])?, last: std.num.parse_i64(args[2])?, speed: 0.7, clean_at: .None, played_at: .Some(0.8)
+        }
+        learning.practice_state.start_drill(mut state, args[0], d)
+    }
+    learning.practice_state.drill_mode(state, args[0])
+}
+
+priv fn run_step(path: str, op: str, args: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let day = if op == "save_run" { "2026-03-01" } else { args[0].clone() }
+    if op == "save_run" { std.sys.write_text(learning.plan_file.path_of(path), args[0])? }
+    let .Some(saved) = learning.plan_file.load(path, day) else { return "null" }
+    if op == "load_run" { return learning.plan_file.run_json(saved).dumps() }
+    let run = saved.clone()
+    if op == "advance" {
+        let _ = run.count(true, std.num.parse_f64(args[1])?)
+        run.advance(std.num.parse_f64(args[2])?, "next", args[3])
+    }
+    learning.plan_file.save(run, path)?
+    ""
+}
+
+/// Whether the words are the Python's. A file that can't be read is refused for the same path, and the reason is ours: a
+/// deliberate difference, for the owner is told what to do about it instead of the system's own words.
+priv fn same_words(got: str, want: str) -> bool {
+    if got == want { return true }
+    let cut = got.find(": it") ?? 0
+    let theirs = want.find(": Expecting") ?? (want.find(": [Errno") ?? 0)
+    got.starts_with("error: can't read ") && cut > 0 && theirs == cut && got[0..cut] == want[0..cut]
+}
+
+priv fn run_files(c: FileCase, name: str, root: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, learning.sections.SectionError } {
+    std.sys.Fs.make_dir_all(root)?
+    for f in c.files.keys_view() { put(root, f, c.files.lookup(f) ?? "")? }
+    let log = std.path.join(root, "practice-log.jsonl")
+    let s = Session {
+        root: root.clone(), memory: learning.practice_state.Memory {}, log: learning.pass_log.Lines.new(log)
+        again: learning.pass_log.Lines.new(learning.pass_log.rescore_path(log))
+    }
+    for i in 0..c.steps.len() {
+        let step = c.steps[i]
+        let what = "$name step $i (${step.op})"
+        let args: Vec<str> = []
+        for a in step.args { args.push(a.replace("ROOT", root)) }
+        if step.op == "passes" {
+            s.log.read()
+            s.again.read()
+            let got = learning.pass_log.passes(s.log.rows, s.again.rows)
+            let want = std.json.decode<Vec<learning.progress.Pass>>(step.out)?
+            check(mut t, got.len() == want.len(), "$what: ${got.len()} passes, not ${want.len()}")?
+            for k in 0..std.num.min(got.len(), want.len()) {
+                check(mut t, got[k] == want[k], "$what: ${std.json.encode(got[k])} NOT ${std.json.encode(want[k])}")?
+            }
+        } else if step.op == "recap" {
+            let got = day_status(std.path.join(root, "section.json"), args)?.recap
+            check(mut t, got == std.json.decode<Option<learning.plan.Recap>>(step.out)?, "$what: ${std.json.encode(got)} NOT ${step.out}")?
+        } else {
+            let got = act(mut s, step.op, args)?.replace(root, "ROOT")
+            check(mut t, same_words(got, step.out), "$what: $got NOT ${step.out}")?
+        }
+        for f in step.changed.keys_view() {
+            let got = (std.sys.Fs.read_text(std.path.join(root, f)) ?? "(no file)").replace(root, "ROOT")
+            let want = step.changed.lookup(f) ?? ""
+            check(mut t, got == want, "$what: $f is $got NOT $want")?
+        }
+        check(mut t, count_files(root)? == step.files, "$what: number of files")?
+    }
+    std.sys.Fs.remove_tree(root)?
+}
+
+priv fn run_estimate(c: EstimateCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let onsets: Vec<learning.live_judge.Onset> = []
+    for o in c.onsets { onsets.push(learning.live_judge.Onset { song_t: o.t, midi: o.midi, at: 0.0 }) }
+    let got = learning.live_judge.estimate_latency(tab_of(c.tab), onsets, c.shift)
+    if got is .Some(g) && c.latency is .Some(want) {
+        check(mut t, (g.0 - want).abs() <= LATENCY_TOLERANCE && g.1 == c.fit, "$name: ${g.0} fits ${g.1}, not $want fits ${c.fit}")?
+    } else {
+        check(mut t, got.is_none() && c.latency.is_none(), "$name: found or not")?
+    }
+}
+
+priv fn run_worker(c: WorkerCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let inbox = learning.worker.Inbox.new()
+    let beat = learning.worker.Beat {}
+    let sent = std.bytes.Bytes.new()
+    let out = ""
+    let block: u64 = 0
+    let code: u64 = 0
+    let nibble: fn(u8) -> u8 = { c => if c >= 'a' { c - 'a' + 10 } else { c - '0' } }
+    for i in 0..c.hex.len() / 2 {
+        // a byte at a time: every cut there is
+        inbox.add([nibble(c.hex.byte(2 * i)) * 16 + nibble(c.hex.byte(2 * i + 1))])
+        while inbox.next() is .Some(m) {
+            match m {
+                .Audio { start, samples } => {
+                    let b = c.blocks[block]
+                    block += 1
+                    let sum = 0.0
+                    for x in samples { sum += x.to_f64() }
+                    check(mut t, start == b.start && samples.len() == b.samples && sum == b.sum, "$name: block $block")?
+                    sent.push_bytes(learning.worker.audio_frame(start, samples).view_of())
+                    let heard: Vec<learning.worker.Heard> = []
+                    for o in b.onsets { heard.push(learning.worker.Heard { i: o.i, midi: o.midi, db: o.db, env: o.env }) }
+                    out.push(beat.lines(samples.len(), heard, start + samples.len().to_i64(), 1.23456, 99.87654321))
+                },
+                .Speed(v) => {
+                    check(mut t, c.blocks[block].speed == .Some(v), "$name: speed")?
+                    block += 1
+                    sent.push_bytes(learning.worker.speed_frame(v).view_of())
+                },
+                .Quit => {},
+                .Unknown => { code = 1 },
+            }
+        }
+    }
+    check(mut t, block == c.blocks.len() && out == c.out && code == c.code, "$name: $out NOT ${c.out}")?
+    let same = 2 * sent.len() <= c.hex.len()
+    for i in 0..sent.len() {
+        same = same && sent.view_of()[i] == nibble(c.hex.byte(2 * i)) * 16 + nibble(c.hex.byte(2 * i + 1))
+    }
+    check(mut t, same, "$name: frames packed again")?
+}
+
+priv fn run_capture(c: CaptureCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let x: Vec<f32> = []
+    for v in c.x { x.push(v.to_f32()) }
+    for i in 0..c.cuts.len() {
+        let got: Vec<f64> = []
+        if learning.capture.between(x.len(), 50.25, c.cuts[i].from, c.cuts[i].to) is .Some(r) { got = c.x.slice(r.0, r.1) }
+        check(mut t, got == c.cuts[i].got, "$name: cut $i")?
+    }
+    let wav = learning.capture.wav(x)
+    let hex = "0123456789abcdef"
+    let same = 2 * wav.len() == c.wav.len()
+    for i in 0..wav.len() {
+        let byte = wav.view_of()[i].to_u64()
+        same = same && c.wav.byte(2 * i) == hex.byte(byte / 16) && c.wav.byte(2 * i + 1) == hex.byte(byte % 16)
+    }
+    check(mut t, same, "$name: WAV")?
+    check(mut t, (learning.capture.level_dbfs(x) - c.level).abs() <= LEVEL_TOLERANCE, "$name: level")?
+    let watch = learning.capture.Passes.new(5.0, 0.75)
+    for i in 0..c.polls.len() {
+        let p = c.polls[i]
+        if p.speed is .Some(s) { watch.speed_changed(s) }
+        let got = watch.poll(p.now, p.pos)
+        let passed: Vec<f64> = if got.1 is .Some(d) { [d.began, d.ended, d.speed] } else { [] }
+        check(mut t, got.0 == p.wrapped && passed == (p.passed.clone() ?? []), "$name: poll $i")?
+    }
+}
+
+fn run_files_file(text: str, scratch: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, learning.sections.SectionError } {
+    let golden = std.json.decode<FilesGolden>(text)?
+    for i in 0..golden.latency.len() { run_estimate(golden.latency[i], "estimate $i", mut t)? }
+    for i in 0..golden.worker.len() { run_worker(golden.worker[i], "worker $i", mut t)? }
+    for i in 0..golden.capture.len() { run_capture(golden.capture[i], "capture $i", mut t)? }
+    for i in 0..golden.files.len() { run_files(golden.files[i], "files $i", std.path.join(scratch, "case$i"), mut t)? }
+}

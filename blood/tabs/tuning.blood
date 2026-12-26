@@ -1,0 +1,266 @@
+/// A record's tuning: its name, the strings, and how the owner's guitar plays it.
+namespace tabs
+
+const NAMES: [str; 12] = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+
+pub fn note_name(midi: i64) -> str { NAMES[pitch_class(midi)].clone() }
+
+/// String names, string 1 first: the high string lower-case when its letter repeats (e B G D A E).
+pub fn labels(tuning: Vec<i64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in tuning { out.push(note_name(m)) }
+    let again = false
+    for i in 1..out.len() { again = again || out[i] == out[0] }
+    if again { out[0] = lower(out[0]) }
+    out
+}
+
+/// "E standard", "B standard (7)", "Drop D", or the notes low to high.
+pub fn tuning_name(t: Vec<i64>) -> str {
+    let n = t.len()
+    if n == 6 || n == 7 {
+        let base = if n == 7 { owner() } else { standard() }
+        let extra = if n == 7 { " (7)" } else { "" }
+        let k = t[0] - base[0]
+        let same = true // every string but the lowest moved alike
+        for i in 0..n - 1 { same = same && t[i] - base[i] == k }
+        let low = t[n - 1] - base[n - 1]
+        if same && low == k { return "${note_name(t[n - 1])} standard$extra" }
+        if same && low == k - 2 { return "Drop ${note_name(t[n - 1])}$extra" }
+    }
+    let names: Vec<str> = []
+    for i in 0..n { names.push(note_name(t[n - 1 - i])) }
+    std.text.join(names, " ")
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c >= 9 && c <= 13 || c >= 28 && c <= 31 }
+priv fn is_letter(c: u8) -> bool { c >= 'a' && c <= 'g' || c >= 'A' && c <= 'G' }
+priv fn is_accidental(c: u8) -> bool { c == '#' || c == 'b' || c == 'B' }
+
+/// A name's pitch class from its letter and accidental. Only a small b is a flat.
+priv fn class_of(letter: u8, accidental: u8) -> i64 {
+    let c = if letter >= 'a' { letter - 32 } else { letter }
+    let k: i64 = match c { 'C' => 0, 'D' => 2, 'E' => 4, 'F' => 5, 'G' => 7, 'A' => 9, _ => 11 }
+    (k + (if accidental == '#' { 1 } else if accidental == 'b' { -1 } else { 0 }) + 12) % 12
+}
+
+/// Python's \b: a word character on one side only.
+priv fn edge(s: str, at: u64) -> bool {
+    let before = at > 0 && is_word_byte(s.byte(at - 1))
+    let after = at < s.len() && is_word_byte(s.byte(at))
+    before != after
+}
+priv fn is_word_byte(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c >= 128 }
+
+priv fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..=s.len() {
+        if i == s.len() || is_space(s.byte(i)) {
+            if i > from { out.push(s[from..i].clone()) }
+            from = i + 1
+        }
+    }
+    out
+}
+
+priv fn skip_space(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && is_space(s.byte(i)) { i += 1 }
+    i
+}
+
+/// Where " standard" ends after `at`, or none.
+priv fn after_standard(low: str, at: u64) -> Option<u64> {
+    let i = skip_space(low, at)
+    if i > at && starts_at(low, i, "standard") { .Some(i + 8) } else { .None }
+}
+
+struct Named { class: i64, standard: bool }
+
+/// A letter, an accidental and " standard", each taken if the rest still ends on a word's edge.
+priv fn leading_name(s: str) -> Option<Named> {
+    if s.is_empty() || !is_letter(s.byte(0)) { return .None }
+    let low = lower(s)
+    if s.len() > 1 && is_accidental(s.byte(1)) {
+        let class = class_of(s.byte(0), s.byte(1))
+        if after_standard(low, 2) is .Some(e) && edge(s, e) { return .Some(Named { class, standard: true }) }
+        if edge(s, 2) { return .Some(Named { class, standard: false }) }
+    }
+    let class = class_of(s.byte(0), ' ')
+    if after_standard(low, 1) is .Some(e) && edge(s, e) { return .Some(Named { class, standard: true }) }
+    if edge(s, 1) { .Some(Named { class, standard: false }) } else { .None }
+}
+
+/// A tuning from its name ("C standard", "B standard (7)", "Eb", "Drop D", "D A D G B E").
+pub fn named(name: str) -> Option<Vec<i64>> {
+    let s = trimmed(name)
+    if s.is_empty() { return .None }
+    let low = lower(s)
+    let seven = low.contains("seven")
+    for i in 0..s.len() { seven = seven || s.byte(i) == '7' && edge(s, i) && edge(s, i + 1) }
+    let base = if seven { owner() } else { standard() }
+    let lowest = base[base.len() - 1]
+    if starts_at(low, 0, "drop") {
+        let i = skip_space(s, 4)
+        if i > 4 && i < s.len() && is_letter(s.byte(i)) {
+            let k = class_of(s.byte(i), if i + 1 < s.len() { s.byte(i + 1) } else { ' ' })
+            let l = lowest + pitch_class(k - lowest).to_i64()
+            if l > lowest { l -= 12 }
+            let out: Vec<i64> = []
+            for j in 0..base.len() - 1 { out.push(base[j] + l + 2 - lowest) }
+            out.push(l)
+            return .Some(out)
+        }
+    }
+    if leading_name(s) is .Some(m) && (m.standard || words(s).len() <= 3) {
+        let l = lowest + pitch_class(m.class - lowest).to_i64()
+        if l > lowest + 1 { l -= 12 }
+        let out: Vec<i64> = []
+        for b in base { out.push(b + l - lowest) }
+        return .Some(out)
+    }
+    let notes = words(s.replace(",", " "))
+    if notes.len() < 4 || notes.len() > 8 { return .None }
+    let out: Vec<i64> = []
+    for x in notes {
+        if x.len() > 2 || !is_letter(x.byte(0)) || x.len() == 2 && x.byte(1) != '#' && x.byte(1) != 'b' { return .None }
+        let class = class_of(x.byte(0), if x.len() == 2 { x.byte(1) } else { ' ' })
+        let v = class + 36
+        if out.is_empty() {
+            v = 28 + pitch_class(class - 4).to_i64() // the low string sits between E1 and Eb2
+        } else {
+            while v <= out[out.len() - 1] { v += 12 }
+        }
+        out.push(v)
+    }
+    out.reverse()
+    .Some(out)
+}
+
+pub fn trimmed(s: str) -> str {
+    let a = skip_space(s, 0)
+    let b = s.len()
+    while b > a && is_space(s.byte(b - 1)) { b -= 1 }
+    s[a..b].clone()
+}
+
+@derive(std.Json)
+pub struct Retune { string: u64, from_midi: i64, to_midi: i64 }
+
+/// The record's string i on the owner's string i + `offset`, the rig shifting by `shift` semitones.
+@derive(std.Json)
+pub struct Plan { offset: u64, shift: i64, retune: Vec<Retune>, unused: Vec<u64> }
+
+/// How the owner plays the record's shapes on their own guitar: the fewest retunes, then the smallest shift.
+/// None when the record has more strings than the owner.
+pub fn as_recorded(record: Vec<i64>, mine: Vec<i64>) -> Option<Plan> {
+    let n = record.len()
+    if n > mine.len() { return .None }
+    let best: Option<Plan> = .None
+    for k in 0..=mine.len() - n {
+        let diffs: Vec<i64> = []
+        for i in 0..n { diffs.push(record[i] - mine[i + k]) }
+        let shift: i64 = 0
+        let votes: u64 = 0
+        for d in python_set(diffs) {
+            let c: u64 = 0
+            for x in diffs { if x == d { c += 1 } }
+            if c > votes || c == votes && d.abs() < shift.abs() {
+                votes = c
+                shift = d
+            }
+        }
+        let retune: Vec<Retune> = []
+        for i in 0..n {
+            if diffs[i] != shift {
+                retune.push(Retune { string: i + 1 + k, from_midi: mine[i + k], to_midi: mine[i + k] + diffs[i] - shift })
+            }
+        }
+        let better = if best is .Some(b) {
+            retune.len() < b.retune.len() || retune.len() == b.retune.len() && shift.abs() < b.shift.abs()
+        } else { true }
+        if better {
+            let unused: Vec<u64> = []
+            for s in 1..=mine.len() { if s <= k || s > k + n { unused.push(s) } }
+            best = .Some(Plan { offset: k, shift, retune, unused })
+        }
+    }
+    best
+}
+
+/// The distinct values in the order CPython's `set` gives them. As many strings a semitone up as down is a tie the
+/// Python settles by that order, so the port has to know it.
+@overflow(wrap)
+priv fn python_set(xs: Vec<i64>) -> Vec<i64> {
+    let table = Vec.filled<Option<i64>>(8, .None)
+    let used: u64 = 0
+    for x in xs {
+        if table.contains(.Some(x)) { continue }
+        set_slot(mut table, x)
+        used += 1
+        if used * 5 >= (table.len() - 1) * 3 {
+            let size: u64 = 8
+            while size <= used * 4 { size *= 2 }
+            let old = std.mem.replace(mut table, Vec.filled<Option<i64>>(size, .None))
+            for e in old { if e is .Some(v) { set_slot(mut table, v) } }
+        }
+    }
+    let out: Vec<i64> = []
+    for e in table { if e is .Some(v) { out.push(v) } }
+    out
+}
+
+@overflow(wrap)
+priv fn set_slot(mut table: Vec<Option<i64>>, x: i64) {
+    let mask = table.len() - 1
+    let hash = if x == -1 { std.u64.MAX - 1 } else if x < 0 { std.u64.MAX - (-(x + 1)).to_u64() } else { x.to_u64() }
+    let perturb = hash
+    let i = hash & mask
+    loop {
+        let probes: u64 = if i + 9 <= mask { 9 } else { 0 }
+        for j in i..=i + probes { if table[j].is_none() {
+            table[j] = .Some(x)
+            return
+        } }
+        perturb = perturb >> 5
+        i = (i * 5 + 1 + perturb) & mask
+    }
+}
+
+/// The owner's string whose open note is nearest a record string's (C2 is on the low B), from 1.
+pub fn nearest_string(open_midi: i64, mine: Vec<i64>) -> u64 {
+    let best: u64 = 0
+    for i in 1..mine.len() {
+        let d = (mine[i] - open_midi).abs()
+        let b = (mine[best] - open_midi).abs()
+        if d < b || d == b && mine[i] <= open_midi && mine[best] > open_midi { best = i }
+    }
+    best + 1
+}
+
+/// A row of rigs/songs.csv, as far as a tuning needs it.
+@derive(std.Json)
+pub struct SongRow { song: str, tuning: str, record_st: i64 }
+
+@derive(std.Json)
+pub struct SongTuning { strings: Vec<i64>, name: str, labels: Vec<str>, source: str }
+
+priv fn tuned(t: Vec<i64>, source: str) -> SongTuning {
+    SongTuning { strings: t.clone(), name: tuning_name(t), labels: labels(t), source: source.clone() }
+}
+
+/// The record's tuning: the tab's, else the owner's word, else rigs/songs.csv, else E standard assumed.
+pub fn song_tuning(tab: Option<Vec<i64>>, by_owner: str, row: Option<SongRow>) -> SongTuning {
+    if tab is .Some(t) { return tuned(t, "file") }
+    if named(by_owner) is .Some(t) { return tuned(t, "owner") }
+    if row is .Some(r) {
+        if named(r.tuning) is .Some(t) { return tuned(t, "songs.csv") }
+        if r.record_st != 0 {
+            let t: Vec<i64> = []
+            for m in standard() { t.push(m + r.record_st) }
+            return tuned(t, "songs.csv")
+        }
+    }
+    tuned(standard(), "assumed")
+}
