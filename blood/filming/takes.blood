@@ -1,0 +1,483 @@
+/// The TAKES screen (`takes_bridge.py`) without its drawing: what each press and each answer does to it, and what it asks
+/// for next. `on` never touches a file or a process: whoever runs it does each `Do` and sends the answer back as a `Msg`.
+namespace filming.takes
+
+/// Whether YouTube is signed in here.
+pub struct Account { signed_in: bool, channel: str, client_secret: bool, detail: str }
+
+/// A Take's Short as the preview shows it: `view` is all of it, the rest is what the presses look at.
+pub struct Short {
+    view: filming.py.Val
+    checking: bool = false
+    uploading: str = ""
+}
+
+/// What's happening to a Take ("check:" and its folder for a check).
+pub struct Busy { key: str, what: str }
+
+pub struct State {
+    takes: filming.py.Val = .List([])
+    section: str = ""
+    playing: str = ""
+    busy: Vec<Busy> = []
+    message: str = ""
+    youtube: Option<Account> = .None
+    confirm: str = ""
+    short: Option<Short> = .None
+    upload_confirm: str = ""
+    short_dir: str = ""
+    polling: bool = false
+}
+
+/// A change to a Take's render settings.
+pub enum Change {
+    Options { set: Vec<filming.py.Pair> }
+    Angle { name: str, without: bool }
+}
+
+/// A press, or the answer to a `Do`. `error` is "" when it went well.
+pub enum Msg {
+    Open { section: str }
+    Close
+    Show { section: str }
+    Poll
+    Listed { takes: filming.py.Val, error: str }
+    Say { text: str }
+    Hear { dir: str }
+    Mixed { dir: str, wav: str, error: str }
+    Watch { dir: str, file: str }
+    WatchFile { path: str, there: bool }
+    Playing { what: str, error: str, clear: bool }
+    Stop
+    Keep { dir: str }
+    Kept { error: str }
+    Remove { dir: str }
+    Removed { error: str }
+    CancelConfirm
+    Render { dir: str }
+    Queued { error: str }
+    OpenShort { dir: str, is_take: bool }
+    CloseShort
+    ShortRead { view: filming.py.Val, error: str }
+    SetMeta { key: str, value: str }
+    ResetMeta
+    Upload { dir: str, anyway: bool }
+    UploadRead { view: filming.py.Val, anyway: bool, error: str }
+    CancelUpload
+    Recheck { dir: str }
+    Checked { dir: str, out: str, err: str }
+    Alter { dir: str, change: Change }
+    TakeRead { dir: str, change: Change, info: filming.py.Val, error: str }
+    TakeWritten { dir: str, then: str, error: str }
+    YoutubeSaid { out: str, err: str, secret: bool }
+    SignIn
+    SignedIn { ok: bool, out: str, err: str }
+    PublishNow { dir: str }
+    Uploading { dir: str, line: str }
+    Uploaded { dir: str, ok: bool, last: str, err: str }
+}
+
+/// What the screen asks for. `Say` comes back as `Msg.Say` once what's before it is done.
+pub enum Do {
+    List { section: str }
+    ReadShort { dir: str }
+    Say { text: str }
+    ShowTakes
+    StopPractice
+    StopPlaying
+    Mix { dir: str }
+    Play { dir: str, wav: str }
+    Film { what: str, file: str, title: str }
+    KeepTake { dir: str }
+    DeleteTake { dir: str }
+    QueueRender { dir: str }
+    ReadTake { dir: str, change: Change }
+    WriteTake { dir: str, info: filming.py.Val, then: str }
+    WriteMeta { dir: str, key: str, value: str }
+    ForgetMeta { dir: str }
+    ReadUpload { dir: str, anyway: bool }
+    Check { dir: str }
+    AskYoutube
+    OpenSignIn
+    Publish { dir: str }
+}
+
+priv fn State.say(mut s: State, text: str) { s.message = text.clone() }
+
+priv fn State.list(s: State) -> Do { .List { section: s.section.clone() } }
+
+priv fn State.busy_with(s: State, key: str) -> str {
+    for b in s.busy { if b.key == key { return b.what.clone() } }
+    ""
+}
+
+/// Starts or changes what's happening to a Take; the preview shows it too.
+priv fn State.work(mut s: State, key: str, what: str) -> Vec<Do> {
+    let found = false
+    for b in mut s.busy {
+        if b.key == key {
+            b.what = what.clone()
+            found = true
+        }
+    }
+    if !found { s.busy.push(Busy { key: key.clone(), what: what.clone() }) }
+    s.preview()
+}
+
+/// It's over: the list is read again.
+priv fn State.rest(mut s: State, key: str) -> Vec<Do> {
+    s.busy = s.busy.filter { b => b.key != key }
+    [s.list()]
+}
+
+priv fn State.preview(s: State) -> Vec<Do> { if s.short_dir.is_empty() { [] } else { [.ReadShort { dir: s.short_dir.clone() }] } }
+
+priv fn State.stop(mut s: State) -> Vec<Do> {
+    s.playing = ""
+    [.StopPlaying]
+}
+
+priv fn State.close_short(mut s: State) {
+    s.short_dir = ""
+    s.short = .None
+    s.upload_confirm = ""
+}
+
+/// UPLOAD asks again unless the Short was checked for this render and nothing failed.
+pub fn needs_confirm(view: filming.py.Val) -> bool {
+    match view.at("qc") { .Some(q) => q.truth_at("stale") || !q.truth_at("ok"), .None => true }
+}
+
+/// A Take's own list of names, as take.json keeps it.
+priv fn names(info: filming.py.Val, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if info.at(key) is .Some(.List(xs)) { for x in xs { if x is .Str(s) { out.push(s.clone()) } } }
+    out
+}
+
+/// take.json with a change to its render settings; none when that would leave no camera.
+pub fn altered(info: filming.py.Val, change: Change) -> Option<filming.py.Val> {
+    let ps = filming.py.fields(info)
+    match change {
+        .Options { set } => {
+            let short = match info.at("short") { .Some(v) => filming.py.fields(v), .None => [] }
+            for p in set { filming.py.put(mut short, p.key, p.val.clone()) }
+            filming.py.put(mut ps, "short", .Obj(short))
+        },
+        .Angle { name, without } => {
+            let skip = names(info, "skip").filter { a => a != name }
+            if without && !name.is_empty() { skip.push(name.clone()) }
+            let dropped = names(info, "dropped")
+            let left = false
+            if info.at("angles") is .Some(v) { for p in filming.py.fields(v) { if v.truth_at(p.key) && !skip.contains(p.key) && !dropped.contains(p.key) { left = true } } }
+            if !left { return .None }
+            filming.py.put(mut ps, "skip", filming.py.texts(skip))
+        },
+    }
+    .Some(.Obj(ps))
+}
+
+/// What a change is called once it's rendering.
+pub fn change_words(change: Change) -> str {
+    match change {
+        .Options { set } => {
+            let said: Vec<str> = []
+            let all: filming.py.Val = .Obj(set.clone())
+            for p in set {
+                match p.key {
+                    "cut" => said.push(if all.text_at("cut") == "hook" { "hook first" } else { "straight" }),
+                    "tab" => said.push(if all.text_at("tab") == "off" || p.val is .Bool(false) { "without the tab" } else { "with the tab" }),
+                    "hook_rank" => said.push("on hook ${(all.int_at("hook_rank") ?? 0) + 1}"),
+                    "cuts" => said.push(if all.truth_at("cuts") { "with the three test cuts" } else { "without the test cuts" }),
+                    _ => {},
+                }
+            }
+            let words = std.text.join(said, ", ")
+            "Rendering again${if words.is_empty() { "" } else { " $words" }} (while the rig is closed); it's checked again when it's done"
+        },
+        .Angle { name, without } => if name.is_empty() { "" } else {
+            "Rendering again ${if without { "without" } else { "with" }} the ${filming.py.title(name)} camera (while the rig is closed); it's checked again when it's done"
+        },
+    }
+}
+
+/// The last line that isn't blank, or what's said when there's none.
+priv fn last_line(text: str, otherwise: str) -> str {
+    let t = text.trim().clone()
+    if t.is_empty() { otherwise.clone() } else { filming.py.last_line(t) }
+}
+
+pub fn on(mut s: State, m: Msg) -> Vec<Do> {
+    match m {
+        .Open { section } => {
+            s.section = section.clone()
+            s.confirm = ""
+            s.message = ""
+            s.polling = true
+            let out: Vec<Do> = [s.list()]
+            if s.youtube is .None { out.push(.AskYoutube) }
+            out
+        },
+        .Close => {
+            s.polling = false
+            let out = s.stop()
+            s.close_short()
+            out
+        },
+        .Show { section } => {
+            s.section = section.clone()
+            s.confirm = ""
+            [s.list()]
+        },
+        .Poll => [s.list()],
+        .Listed { takes, error } => {
+            s.takes = if error.is_empty() { takes.clone() } else { .List([]) }
+            if !error.is_empty() { s.say("Takes: $error") }
+            s.preview()
+        },
+        .Say { text } => {
+            s.say(text)
+            []
+        },
+        .Hear { dir } => {
+            let out = s.stop()
+            out.push(.StopPractice)
+            for d in s.work(dir, "mixing…") { out.push(d.clone()) }
+            out.push(.Mix { dir: dir.clone() })
+            out
+        },
+        .Mixed { dir, wav, error } => {
+            let out = s.rest(dir)
+            if wav.is_empty() { out.push(.Say { text: "Couldn't mix it: ${last_line(error, "render.py failed")}" }) } else { out.push(.Play { dir: dir.clone(), wav: wav.clone() }) }
+            out
+        },
+        .Watch { dir, file } => {
+            if file.is_empty() {
+                s.say("No Short yet: RENDER makes it")
+                return []
+            }
+            let out = s.stop()
+            out.push(.StopPractice)
+            out.push(.Film { what: dir.clone(), file: file.clone(), title: "GuitarMood · Short" })
+            out
+        },
+        .WatchFile { path, there } => {
+            let name = std.path.file_name(path) ?? ""
+            if !there || filming.files.stem(name) == name || !name.ends_with(".mp4") || (std.path.file_name(std.path.parent(path) ?? "") ?? "") != "cuts" {
+                s.say("No such cut")
+                return []
+            }
+            let out = s.stop()
+            out.push(.StopPractice)
+            out.push(.Film { what: path.clone(), file: path.clone(), title: "GuitarMood · ${filming.files.stem(name)} cut" })
+            out
+        },
+        .Playing { what, error, clear } => {
+            if !error.is_empty() { s.say("Couldn't play it: $error") } else {
+                s.playing = what.clone()
+                if clear { s.message = "" }
+            }
+            []
+        },
+        .Stop => s.stop(),
+        .Keep { dir } => [.KeepTake { dir: dir.clone() }],
+        .Kept { error } => {
+            if !error.is_empty() {
+                s.say("Keep: $error")
+                return []
+            }
+            s.say("Kept: this Take is the Section's keeper")
+            [s.list()]
+        },
+        .Remove { dir } => {
+            if s.confirm != dir {
+                s.confirm = dir.clone()
+                s.say("Press Delete again to delete this Take for good (its Short too)")
+                return []
+            }
+            let out: Vec<Do> = if s.playing == dir { s.stop() } else { [] }
+            out.push(.DeleteTake { dir: dir.clone() })
+            out
+        },
+        .Removed { error } => {
+            s.confirm = ""
+            if !error.is_empty() {
+                s.say("Delete: $error")
+                return []
+            }
+            s.say("Deleted")
+            [s.list()]
+        },
+        .CancelConfirm => {
+            if !s.confirm.is_empty() {
+                s.confirm = ""
+                s.message = ""
+            }
+            []
+        },
+        .Render { dir } => [.QueueRender { dir: dir.clone() }],
+        .Queued { error } => {
+            if !error.is_empty() {
+                s.say("Render: $error")
+                return []
+            }
+            s.say("Rendering: it runs while the rig is closed (it pauses whenever the rig starts)")
+            [s.list()]
+        },
+        .OpenShort { dir, is_take } => {
+            if !is_take {
+                s.say("Not a Take: $dir")
+                return []
+            }
+            s.short_dir = dir.clone()
+            s.upload_confirm = ""
+            s.message = ""
+            s.polling = true
+            [.ReadShort { dir: dir.clone() }, .ShowTakes]
+        },
+        .CloseShort => {
+            s.close_short()
+            []
+        },
+        .ShortRead { view, error } => {
+            if !error.is_empty() {
+                s.short_dir = ""
+                s.short = .None
+                s.say("Short: $error")
+                return []
+            }
+            s.short = .Some(Short { view: view.clone(), checking: !s.busy_with("check:${s.short_dir}").is_empty(), uploading: s.busy_with(s.short_dir) })
+            []
+        },
+        .SetMeta { key, value } => {
+            if s.short_dir.is_empty() || (key != "title" && key != "description" && key != "tags") { return [] }
+            if s.short is .Some(v) && v.view.at("meta") is .Some(meta) && meta.at(key) is .Some(.Str(now)) && now == value { return [] }
+            [.WriteMeta { dir: s.short_dir.clone(), key: key.clone(), value: value.clone() }, .ReadShort { dir: s.short_dir.clone() }]
+        },
+        .ResetMeta => if s.short_dir.is_empty() { [] } else { [.ForgetMeta { dir: s.short_dir.clone() }, .ReadShort { dir: s.short_dir.clone() }] },
+        .Upload { dir, anyway } => [.ReadUpload { dir: dir.clone(), anyway }],
+        .UploadRead { view, anyway, error } => s.upload(view, anyway, error),
+        .CancelUpload => {
+            if !s.upload_confirm.is_empty() {
+                s.upload_confirm = ""
+                s.message = ""
+            }
+            []
+        },
+        .Recheck { dir } => {
+            if !s.busy_with("check:$dir").is_empty() { return [] }
+            let out = s.work("check:$dir", "checking…")
+            out.push(.Check { dir: dir.clone() })
+            out
+        },
+        .Checked { dir, out, err } => {
+            let told = ""
+            for line in out.lines() { if line.starts_with("OK") || line.starts_with("NOT OK") { told = line.clone() } }
+            let next = s.rest("check:$dir")
+            next.push(.Say { text: if told.is_empty() { "Check: ${last_line(err, "qc.py failed")}" } else { "Checked: $told" } })
+            next
+        },
+        .Alter { dir, change } => [.ReadTake { dir: dir.clone(), change: change.clone() }],
+        .TakeRead { dir, change, info, error } => {
+            if !error.is_empty() {
+                s.say("Render: $error")
+                return []
+            }
+            match altered(info, change) {
+                .Some(now) => [.WriteTake { dir: dir.clone(), info: now, then: change_words(change) }],
+                .None => {
+                    if change is .Angle { name, .. } { s.say("Can't leave out the ${filming.py.title(name)} camera: no other camera would be left") }
+                    []
+                },
+            }
+        },
+        .TakeWritten { dir, then, error } => {
+            if !error.is_empty() {
+                s.say("Render: $error")
+                return []
+            }
+            let out: Vec<Do> = [.QueueRender { dir: dir.clone() }]
+            if !then.is_empty() { out.push(.Say { text: then.clone() }) }
+            out
+        },
+        .YoutubeSaid { out, err, secret } => {
+            let told = out.trim().clone()
+            let signed_in = told.starts_with("Signed in:")
+            s.youtube = .Some(Account {
+                signed_in, client_secret: secret, channel: if signed_in { told["Signed in:".len()..told.len()].trim().clone() } else { "" },
+                detail: if told.is_empty() { filming.py.last_chars(err.trim(), 200) } else { told },
+            })
+            []
+        },
+        .SignIn => {
+            let out = s.work("youtube", "signing in…")
+            out.push(.OpenSignIn)
+            out
+        },
+        .SignedIn { ok, out, err } => {
+            let next = s.rest("youtube")
+            next.push(.Say { text: last_line(if ok { out } else { err }, "") })
+            next.push(.AskYoutube)
+            next
+        },
+        .PublishNow { dir } => s.publish(dir),
+        .Uploading { dir, line } => {
+            let w = line.trim().clone()
+            for step in ["upload", "playlist", "comment", "thumbnail", "processing"] { if w == step || w.starts_with("$step ") { return s.work(dir, w) } }
+            []
+        },
+        .Uploaded { dir, ok, last, err } => {
+            let next = s.rest(dir)
+            next.push(.Say { text: if ok { "Uploaded (private): pin the comment and make it public in the YouTube app" } else { "Publish: ${last_line(err, if last.is_empty() { "youtube.py failed" } else { last })}" } })
+            next
+        },
+    }
+}
+
+/// UPLOAD, always private. A Short that failed its check, or has none for this render, asks first.
+priv fn State.upload(mut s: State, view: filming.py.Val, anyway: bool, error: str) -> Vec<Do> {
+    if !error.is_empty() {
+        s.say("Upload: $error")
+        return []
+    }
+    let dir = view.text_at("dir")
+    if !view.truth_at("short") {
+        s.say("No Short yet: it's still rendering")
+        return []
+    }
+    if view.at("youtube") is .Some(y) {
+        s.say("Already uploaded: ${y.text_at("url")}")
+        return []
+    }
+    if view.truth_at("meta_error") {
+        s.say("Fix the title, description or tags first: ${view.text_at("meta_error")}")
+        return []
+    }
+    if needs_confirm(view) && !anyway {
+        let why = match view.at("qc") {
+            .None => "it wasn't checked",
+            .Some(q) => if q.truth_at("stale") { "it was checked before the last render" } else {
+                let found = names(q, "problems")
+                "The check found ${found.len()} problem${filming.py.plural(found.len())}: ${std.text.join(found, "; ")}"
+            },
+        }
+        s.upload_confirm = dir
+        s.say("Upload anyway? $why. It goes up private either way.")
+        return []
+    }
+    s.upload_confirm = ""
+    s.publish(dir)
+}
+
+/// youtube.py's upload, private: signed in, and not already going up.
+priv fn State.publish(mut s: State, dir: str) -> Vec<Do> {
+    let signed_in = match s.youtube { .Some(a) => a.signed_in, .None => false }
+    if !signed_in {
+        s.say("Sign in to YouTube first")
+        return []
+    }
+    if !s.busy_with(dir).is_empty() { return [] }
+    let out = s.work(dir, "uploading…")
+    out.push(.Publish { dir: dir.clone() })
+    out
+}
