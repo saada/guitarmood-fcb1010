@@ -39,8 +39,8 @@ pub struct Packet {
 
 priv struct Named { title: str, artist: str, row: Option<tabs.SongRow>, seconds: f64 }
 
-/// The first artist beside this song in rigs/songs.csv.
-priv fn artist_in(csv: str, song: str) -> str {
+/// The first artist beside this song in rigs/songs.csv, or another column.
+priv fn artist_in(csv: str, song: str, column: str = "artist") -> str {
     let heads: Vec<str> = []
     for l in csv.lines() {
         let cells: Vec<str> = [""]
@@ -56,11 +56,18 @@ priv fn artist_in(csv: str, song: str) -> str {
         let same = false
         for i in 0..std.num.min(heads.len(), cells.len()) {
             if heads[i] == "song" { same = cells[i].trim() == song }
-            if heads[i] == "artist" { found = cells[i].trim() }
+            if heads[i] == column { found = cells[i].trim() }
         }
         if same { return found }
     }
     ""
+}
+
+/// The artist and the preset rigs/songs.csv has for a song in the Studio, or "": its record's cover can stand for the song's.
+pub fn whose(p: Place, song: str) -> (str, str) needs { std.sys.Fs } {
+    let csv = read(p.csv)
+    let .Ok(.Some(row)) = try tabs.songs_row(csv, song) else { return ("", "") }
+    (artist_in(csv, row.song), artist_in(csv, row.song, "preset"))
 }
 
 priv fn plain_artist(a: str) -> str {

@@ -13,6 +13,31 @@ pub struct GuitarsRoom {
     verb: str = ""
     listening: bool = false
     open: bool = false
+    /// The guitars' pictures, and the guitars they were made for.
+    stream: SleeveStream = SleeveStream {}
+    pics: Vec<(str, kit.Pic)> = []
+    drawn: str = "", draws: u64 = 0
+}
+
+priv fn GuitarsRoom.pictures(r: GuitarsRoom) -> str { "pictures${r.draws}" }
+/// The picture of the guitar in the hand.
+pub fn GuitarsRoom.held(r: GuitarsRoom) -> kit.Pic {
+    let .Some(x) = r.page else { return kit.Pic {} }
+    screens.rig.pic_of(r.pics, x.active())
+}
+
+/// Other guitars than the last time, or another picture of one: `guitarmood guitar pictures` makes them.
+priv fn GuitarsRoom.draw_them(mut r: GuitarsRoom, here: Here) -> Vec<Act> {
+    let .Some(x) = r.page else { return [] }
+    let now = ""
+    for g in x.view.at("items").items() { now.push("${g.at("id").as_text()} ${g.at("image").as_text()} ${g.at("look").to_text(0)}\n") }
+    if now == r.drawn || here.repo == "" || here.me == "" { return [] }
+    let out: Vec<Act> = if r.draws > 0 { [.End { key: r.pictures() }] } else { [] }
+    r.drawn = move now
+    r.draws += 1
+    r.stream = SleeveStream {}
+    out.push(.Keep { key: r.pictures(), argv: [here.me.clone(), "guitar", "pictures", here.home.clone(), here.repo.clone()], how: runner.How { raw: true, quiet: true } })
+    out
 }
 
 /// `rigwork` beside the window. The answer is one line of JSON, for `work_said`.
@@ -42,6 +67,17 @@ priv fn GuitarsRoom.ear(r: GuitarsRoom) -> str { "ear${r.turn}" }
 pub fn GuitarsRoom.hear(mut r: GuitarsRoom, h: Heard, here: Here) -> Vec<Act> {
     if r.page.is_some() && !r.live { return [] }
     match h {
+        .Bytes { key, bytes } => return if key == r.pictures() { r.stream.bytes(bytes) } else { [] },
+        .Pictured { key, image } => {
+            r.pics.retain { p => p.0 != key }
+            r.pics.push((key.clone(), image))
+            let held = std.mem.replace(mut r.page, .None)
+            if move held is .Some(x) {
+                x.pics = r.pics.clone()
+                r.page = .Some(move x)
+            }
+            return []
+        }
         .Shown(true) => return [rig_work(here, "guitars", [])],
         // nobody can stop it or see it now
         .Shown(false) => return if r.listening { r.cancelled(here) } else { [] },
@@ -65,7 +101,9 @@ pub fn GuitarsRoom.hear(mut r: GuitarsRoom, h: Heard, here: Here) -> Vec<Act> {
         return [.Say("Guitars: ${a.error}")]
     }
     r.shows(pyjson.Json.read(a.text) ?? pyjson.Json.of_object())
-    if a.verb == "guitars" { [] } else { r.follow(here) }
+    let out = r.draw_them(here)
+    if a.verb != "guitars" { for x in r.follow(here) { out.push(x.clone()) } }
+    out
 }
 
 /// The guitars as they are on disk now.
@@ -76,7 +114,7 @@ priv fn GuitarsRoom.shows(mut r: GuitarsRoom, view: pyjson.Json) {
     if move held is .Some(x) {
         x.view = view.clone()
         r.page = .Some(move x)
-    } else { r.page = .Some(screens.rig.Guitars { view: view.clone() }) }
+    } else { r.page = .Some(screens.rig.Guitars { view: view.clone(), pics: r.pics.clone() }) }
 }
 
 /// The rig follows the guitar in the hand at once: its match and gate, and the pedal's EXP A.
@@ -143,7 +181,7 @@ fn GuitarsRoom.in_hand(r: GuitarsRoom, listening: bool) -> Option<screens.rig.In
         if g.at("id") != x.view.at("active") { continue }
         let voice = ""
         if g.at("voices").items().len() > 1 { for v in g.at("voices").items() { if v.at("id") == g.at("voice") { voice = v.at("name").as_text() } } }
-        return .Some(screens.rig.InHand { name: g.at("name").as_text(), voice, matched: g.at("reference").is_set() || g.at("gain").is_set(), listening })
+        return .Some(screens.rig.InHand { name: g.at("name").as_text(), voice, matched: g.at("reference").is_set() || g.at("gain").is_set(), listening, pic: r.held() })
     }
     .None
 }

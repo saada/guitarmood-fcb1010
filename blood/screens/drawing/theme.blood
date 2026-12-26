@@ -124,7 +124,12 @@ pub enum Skin { Plain, Forge }
 pub struct Motion { on: bool, tap: f64, swap: f64, fade: f64, kick: f64 }
 
 @derive(Copy)
-pub struct Theme { skin: Skin, ui: Tokens, c: Palette, m: Motion }
+pub struct Theme {
+    skin: Skin, ui: Tokens, c: Palette, m: Motion
+    /// The window's pixels to one of `ui`'s: 1.6 on the owner's screen. Only pictures need it.
+    dots: f64 = 1.0
+}
+pub fn Theme.at(t: Theme, dots: f64) -> Theme { Theme { dots: if dots > 0.0 { dots } else { 1.0 }, ..t } }
 
 pub fn Theme.new(skin: Skin, w: f64, h: f64, still: bool = false) -> Theme {
     let t = Tokens.new(w, h)

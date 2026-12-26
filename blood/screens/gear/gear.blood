@@ -7,10 +7,12 @@ namespace screens.gear
 pub struct Piece { face: applogic.gear.Face, on: Option<bool> = .Some(true), sw: u64 = 0, exp: Option<f64> = .None, readout: str = "", reached: bool = true, turned: Option<(str, f64)> = .None
     /// The second amp's side of a stereo rig.
     right: bool = false
+    /// The guitar's picture, for the piece the chain starts from.
+    pic: kit.Pic = kit.Pic {}
 }
 
 pub fn Piece.lit(p: Piece) -> bool { p.on == .Some(true) }
-pub fn Piece.shape(p: Piece) -> drawing.Shape { drawing.gear_shape(p.face.kind, p.face.brand, p.face.model, p.face.meter) }
+pub fn Piece.shape(p: Piece) -> drawing.Shape { if p.face.kind == "jack" && !p.pic.is_none() { .Guitar } else { drawing.gear_shape(p.face.kind, p.face.brand, p.face.model, p.face.meter) } }
 /// What knob `i` turns, by `applogic.turns`' name.
 pub fn Piece.knob(p: Piece, i: u64) -> str { if p.face.knobs[i].live is .Some(l) { l.knob.clone() } else { "" } }
 priv fn Piece.at(p: Piece, l: applogic.turns.Live) -> f64 { if p.turned is .Some(x) && x.0 == l.knob { x.1 } else { l.v } }
@@ -29,12 +31,12 @@ priv fn Piece.longest(p: Piece, k: applogic.gear.Knob) -> u64 {
 pub fn Piece.places(p: Piece, s: f64) -> drawing.GearPlaces {
     let widest = 0u64
     for k in p.face.knobs { widest = std.num.max(widest, p.longest(k)) }
-    drawing.gear_places(p.shape(), p.face.knobs.len(), std.num.min(widest, 7), kit.chars(p.face.model), s, kit.ADVANCE)
+    drawing.gear_places(p.shape(), p.face.knobs.len(), std.num.min(widest, 7), kit.chars(p.face.model) + (if p.right { 2 } else { 0 }), s, kit.ADVANCE)
 }
 
 priv const NONE: drawing.Rgba = drawing.Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 priv const BLACK: drawing.Rgba = drawing.Rgba { r: 0.02, g: 0.02, b: 0.025 }
-priv fn tint(s: str, other: u32) -> drawing.Rgba { drawing.hex(s) ?? drawing.rgb(other) }
+priv fn tint(s: str, other: u32) -> drawing.Rgba { drawing.hue_of(s) ?? drawing.rgb(other) }
 
 /// The colors of a piece as it stands: awake, or dark when it's off.
 priv struct Coat { body: drawing.Rgba, ink: drawing.Rgba, panel: drawing.Rgba, panel_ink: drawing.Rgba, logo: drawing.Rgba, glow: drawing.Rgba, lit: bool }
@@ -129,8 +131,8 @@ pub fn draw<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: drawing.Theme
     layer(mut v, "shade", q.w, h) { mut v =>
         // its shadow on the board, and the light it throws while it's in the sound
         kit.halo(mut v, kit.at(body.x, body.y + 3.0 * s, body.w, body.h), radius, 6.0 * s, BLACK.alpha(0.55))
-        if on && p.reached && shape != .Jack { kit.halo(mut v, body, radius, 9.0 * s, c.glow.alpha(0.46)) }
-        if shape == .Jack { kit.shaded(mut v, body, radius, metal(0xc3c7cf, steel), metal(0x7d818b, steel)) } else { kit.shaded(mut v, body, radius, drawing.paler(c.body, 0.16), drawing.darker(c.body, 0.26)) }
+        if on && p.reached && shape != .Jack && shape != .Guitar { kit.halo(mut v, body, radius, 9.0 * s, c.glow.alpha(0.46)) }
+        if shape == .Guitar { kit.shaded(mut v, body, radius, t.c.foreground.alpha(0.2).on(t.c.background), t.c.foreground.alpha(0.1).on(t.c.background)) } else if shape == .Jack { kit.shaded(mut v, body, radius, metal(0xc3c7cf, steel), metal(0x7d818b, steel)) } else { kit.shaded(mut v, body, radius, drawing.paler(c.body, 0.16), drawing.darker(c.body, 0.26)) }
         match shape {
             .Amp => {
                 let top = kit.at(foot.x, q.body.y + 6.0 * s, foot.w, q.foot.y - q.body.y - 10.0 * s)
@@ -146,6 +148,7 @@ pub fn draw<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: drawing.Theme
                     disc(mut v, m, r.w * 0.15, drawing.darker(c.body, 0.15), drawing.darker(c.body, 0.8), drawing.darker(c.body, 0.4))
                 }
             }
+            .Guitar => {}
             .Jack => {
                 disc(mut v, mid(foot), foot.w / 2.0, metal(0x9a9ea8, steel), metal(0x4a4c54, steel), metal(0xf2f4f8, steel))
                 disc(mut v, mid(foot), foot.w * 0.33, metal(0x30323a, steel), metal(0x1a1b20, steel), metal(0x8a8d97, steel))
@@ -166,7 +169,7 @@ pub fn draw<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: drawing.Theme
                 disc(mut v, m, foot.w * 0.36, metal(0xd3d6dd, steel), metal(0x7b7f89, steel), metal(0xffffff, steel))
             }
         }
-        if on { kit.halo(mut v, led, led.w / 2.0, led.w * 0.9, drawing.rgb(0xff3b30).alpha(0.75)) }
+        if on && led.w > 0.0 { kit.halo(mut v, led, led.w / 2.0, led.w * 0.9, drawing.rgb(0xff3b30).alpha(0.75)) }
         for i in 0..q.knobs.len() {
             let m = mid(q.knobs[i])
             kit.halo(mut v, round_box(drawing.Point { x: m.x, y: m.y + 1.5 * s }, q.cap * 0.45), q.cap * 0.45, q.cap * 0.22, BLACK.alpha(0.6))
@@ -175,9 +178,10 @@ pub fn draw<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: drawing.Theme
         }
     }
 
+    if shape == .Guitar { kit.guitar(mut v, t, "guitar", foot, p.pic) }
     layer(mut v, "marks", q.w, h) { mut v =>
         let dark = drawing.darker(if shape == .Jack { drawing.rgb(0x7d818b) } else { c.body }, 0.55)
-        edge(mut v, body, radius, (if on { 1.6 } else { 1.1 }) * s, if on && shape != .Jack { drawing.blend(c.glow, c.body, 0.15) } else if c.lit { dark } else { drawing.paler(c.body, 0.16) })
+        edge(mut v, body, radius, (if on && shape != .Guitar { 1.6 } else { 1.1 }) * s, if shape == .Guitar { t.c.selection } else if on && shape != .Jack { drawing.blend(c.glow, c.body, 0.15) } else if c.lit { dark } else { drawing.paler(c.body, 0.16) })
         match shape {
             .Amp => {
                 edge(mut v, kit.at(foot.x, q.body.y + 6.0 * s, foot.w, q.foot.y - q.body.y - 10.0 * s), 3.0 * s, 1.0 * s, c.logo.alpha(0.55))
@@ -193,6 +197,7 @@ pub fn draw<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: drawing.Theme
                 fitted(mut v, "${if p.right { "R " } else { "" }}${p.face.model}", kit.at(r.x, r.y, r.w, if two { r.h / 2.0 } else { r.h }), drawing.gear_px(s, 10.0), kit.Ink { px: 0.0, color: ink, bold: true, align: .Center })
                 if two { fitted(mut v, whole(p.face.sub), kit.at(r.x, r.y + r.h / 2.0, r.w, r.h / 2.0), drawing.gear_px(s, 9.0), kit.Ink { px: 0.0, color: ink, align: .Center }) }
             }
+            .Guitar => fitted(mut v, p.face.model, q.name, drawing.gear_px(s, 13.0), kit.Ink { px: 0.0, color: t.c.bright, bold: true, align: .Center }),
             .Jack => {
                 edge(mut v, foot, foot.w / 2.0, 1.0 * s, metal(0x4a4c54, steel))
                 fitted(mut v, p.face.model, q.name, drawing.gear_px(s, 12.0), kit.Ink { px: 0.0, color: drawing.rgb(0x101014), bold: true, align: .Center })

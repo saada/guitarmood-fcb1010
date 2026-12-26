@@ -5,6 +5,8 @@ namespace screens.pages
 /// `since` is the time since the last press, in seconds; `unset` shows the offer to set up the pedal.
 /// `record` is `applogic.rig.Rig.record`'s. `turned` is the knob in the hand: keep it from the `Turn` asks until the snapshot has it.
 pub struct Board { snap: applogic.rig.Snapshot, since: f64 = 1.0e9, unset: bool = false, covers: Vec<Cover> = [], record: Option<applogic.rig.Record> = .None, turned: Option<(str, f64)> = .None
+    /// The guitar in the hand, where the chain starts.
+    guitar: kit.Pic = kit.Pic {}
     /// SW1 and SW4 are the metronome's, and whether it goes.
     click: Option<bool> = .None
     /// How many pieces of the chain the hand has moved past, and the piece that must be in sight.
@@ -12,12 +14,12 @@ pub struct Board { snap: applogic.rig.Snapshot, since: f64 = 1.0e9, unset: bool 
 }
 
 /// A loaded picture, by the path the snapshot has.
-pub struct Cover { name: str, image: ui.ImageId }
+pub struct Cover { name: str, image: kit.Pic }
 
 pub fn Board.with(b: Board, art: Vec<Cover>) -> Board { Board { covers: art.clone(), ..b.clone() } }
-priv fn Board.art(b: Board, name: str) -> ui.ImageId {
+priv fn Board.art(b: Board, name: str) -> kit.Pic {
     if name != "" { for c in b.covers { if c.name == name { return c.image } } }
-    ui.ImageId.none()
+    kit.Pic {}
 }
 
 /// What a switch does when it's clicked: what the foot's press does, or a song for an empty one.
@@ -37,6 +39,20 @@ pub fn playing(s: applogic.rig.Snapshot) -> Option<applogic.rig.Cell> {
 
 /// The biggest words on the board.
 priv fn title_of(s: applogic.rig.Snapshot) -> str { if s.tuning { "Tuner" } else if playing(s) is .Some(x) { x.label.clone() } else { "Press a switch" } }
+
+/// Whose record it is, for the line under the name: never the name again. "Night Lead: Example Band, Sample Album (1984, Sample Studios)"
+/// under Night Lead is "Example Band, Sample Album (1984)". A preset that tells its story another way has its switch's "Example Band, 1984".
+pub fn record_of(s: applogic.rig.Snapshot) -> str {
+    let sound = title_of(s)
+    let said = if playing(s) is .Some(x) { x.detail.clone() } else { "" }
+    if s.tuning || !s.reference.starts_with("$sound: ") { return if said != sound { said } else { "" } }
+    let by = s.reference[sound.len() + 2..s.reference.len()].clone()
+    let open = by.find(" (") ?? return by
+    let year = by[open + 2..by.len()].clone()
+    let n = 0u64
+    while n < year.len() && n < 5 && year.byte(n) >= '0' && year.byte(n) <= '9' { n += 1 }
+    if n == 4 { "${by[..open]} (${year[..4]})" } else { by[..open].clone() }
+}
 
 /// "■ STOP" is a drawn shape and "Stop"; the shape's name is "play", "stop", "record" or "".
 pub fn job_mark(label: str) -> (str, str) {
@@ -91,8 +107,7 @@ pub fn Board.draw(b: Board, t: drawing.Theme, mut v: ui.View<Ask>) {
         let title = if s.bank.name != "" { s.bank.name.clone() } else { s.bank.title.clone() }
         small(t, mut v, if s.foot.mode == .Play { title } else { "$title, and the pedal is on bank ${s.foot.bank}" }, kit.at(r.head.x + from, r.head.y, r.head.w - from - list, r.head.h), u.title, c.foreground, .Left, true)
         stage_words(t, mut v, sound, r.name, 260.0, if s.tuning { c.yellow } else if now is .Some(_) { c.bright } else { c.foreground }, .Left)
-        let by = if s.reference.starts_with("$sound: ") { s.reference[sound.len() + 2..s.reference.len()].clone() } else { s.reference.clone() }
-        small(t, mut v, by, r.by, u.title, c.light, .Left, false)
+        small(t, mut v, record_of(s), r.by, u.title, c.light, .Left, false)
         if r.record.h > 0.0 && b.record is .Some(x) { on_record(x, t, mut v, r.record) }
         if r.chain.h > 0.0 { wire(b, t, mut v, r.chain) }
         // groups from here on: what this one paints after a child opens never shows
@@ -176,8 +191,9 @@ fn Board.laid(b: Board, t: drawing.Theme, r: drawing.Rect) -> Path {
         if g.role == "tuner" && snap.tuning { out.mute = i }
         let treads = g.gear.kind == "wah"
         let piece = screens.gear.Piece { face: g.gear.clone(), on: g.on, sw: g.sw, exp: if treads { snap.exp_a.value } else { .None }, readout: if treads && g.on == .Some(true) { snap.exp_a.readout.clone() } else { "" },
-            reached: i <= out.mute, turned: b.turned.clone(), right: g.side == "R" }
-        let q = piece.places(s)
+            reached: i <= out.mute, turned: b.turned.clone(), right: g.side == "R", pic: if g.gear.kind == "jack" { b.guitar } else { kit.Pic {} } }
+        // the guitar's picture is as wide as its place allows; a narrow window needs the room for the gear
+        let q = if piece.shape() == .Guitar { drawing.guitar_places(std.f64.min(160.0 * s, std.f64.max(84.0 * s, r.w * 0.26)), s) } else { piece.places(s) }
         out.w.push(q.w)
         out.places.push(q)
         out.through.push(g.on != .Some(false))
@@ -211,7 +227,7 @@ priv fn path(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
                 let g = b.snap.chain[i]
                 let stomp: Option<Ask> = if g.sw > 0 && (!b.snap.tuning || g.role == "tuner") { .Some(.Press { sw: g.sw }) } else { .None }
                 kit.place(mut v, "gear$i", kit.at(x, 0.0, p.w[i], r.h), false) { mut v =>
-                    screens.gear.draw(mut v, t, p.pieces[i], p.places[i], p.s, drawing.GEAR_TOP * p.s, .Some(Ask.Open { panel: "gear" }), stomp) { k, x, done => .Turn { knob: p.pieces[i].knob(k), v: x, done: done } }
+                    screens.gear.draw(mut v, t, p.pieces[i], p.places[i], p.s, drawing.GEAR_TOP * p.s, .Some(Ask.Open { panel: if g.gear.kind == "jack" { "guitars" } else { "gear" } }), stomp) { k, x, done => .Turn { knob: p.pieces[i].knob(k), v: x, done: done } }
                 }
             }
             if row.first > 0 { further(t, mut v, "back", kit.at(0.0, drawing.GEAR_TOP * p.s, more_width(t), drawing.GEAR_HIGH * p.s), row.first, true, .Along { to: (row.first - std.num.min(row.first, std.num.max(1, row.n - 1))).to_f64() }) }
@@ -366,8 +382,12 @@ priv fn bank_step(s: applogic.rig.Snapshot, t: drawing.Theme, mut v: ui.View<Ask
         let line = u.label * kit.LINE
         kit.text(mut v, if up { "Bank up" } else { "Bank down" }, kit.at(u.gap_s, u.gap_xs, r.w - 2.0 * u.gap_s, line), kit.Ink { px: u.label, color: c.quiet, bold: true })
         let h = r.h - 2.0 * line - 2.0 * u.gap_xs
-        stage_words(t, mut v, if to is .Some(n) { "$n" } else { "End" }, kit.at(u.gap_s, u.gap_xs + line, r.w - 2.0 * u.gap_s, h), u.stage, if to is .Some(_) { c.bright } else { c.quiet }, .Left)
+        // an arrow before the number, as on the pedal, where there's room for both
+        let arrow = std.f64.min(h * 0.45, u.stage * 0.6)
+        let from = if to.is_some() && r.w > arrow * 3.4 { arrow + u.gap_s } else { 0.0 }
+        stage_words(t, mut v, if to is .Some(n) { "$n" } else { "End" }, kit.at(u.gap_s + from, u.gap_xs + line, r.w - 2.0 * u.gap_s - from, h), u.stage, if to is .Some(_) { c.bright } else { c.quiet }, .Left)
         small(t, mut v, title, kit.at(u.gap_s, r.h - line - u.gap_xs, r.w - 2.0 * u.gap_s, line), u.label, c.light, .Left, false)
+        if from > 0.0 { kit.icon_at(mut v, "arrow", if up { .Up } else { .Down }, u.gap_s, u.gap_xs + line + (h - arrow) / 2.0, arrow, c.accent) }
         if to is .Some(n) { kit.over(mut v, t, "${if up { "Bank up" } else { "Bank down" }}, $title", r.w, r.h, u.radius_m, .Bank { number: n }) }
     }
 }

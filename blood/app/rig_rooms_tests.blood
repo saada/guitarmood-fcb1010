@@ -37,7 +37,7 @@ test "guitars: a pick and a voice go to its files, and the rig's match and tread
     let r = GuitarsRoom {}
     assert asks(r.hear(.Shown(true), h)) == "run guitars: rigwork /h /r guitars"
     assert r.missing() == "Reading your guitars"
-    assert asks(r.hear(line("guitars", "{\"active\": \"a\", \"items\": [{\"id\": \"a\"}, {\"id\": \"b\", \"whammy\": true}]}"), h)) == ""
+    assert asks(r.hear(line("guitars", "{\"active\": \"a\", \"items\": [{\"id\": \"a\"}, {\"id\": \"b\", \"whammy\": true}]}"), h)) == "keep pictures1: guitar pictures /h /r"
     assert r.missing() == ""
     assert asks(r.on(.Do(.Select("b")), h)) == "run guitar: rigwork /h /r guitar b"
     assert asks(r.on(.Do(.Voice { guitar: "b", voice: "v2" }), h)) == "run voice: rigwork /h /r voice b v2"
@@ -47,8 +47,8 @@ test "guitars: a pick and a voice go to its files, and the rig's match and tread
     assert asks(r.hear(line("send", "{\"error\": \"\"}"), h)) == ""
     assert asks(r.hear(line("send", "{\"error\": \"the rig isn't there\"}"), h)) == "say The rig keeps its last match: the rig isn't there"
     assert r.page is .Some(x) && x.active() == "b"
-    // without the rig nothing is said to its router
-    assert asks(r.hear(line("guitar", "{\"active\": \"a\", \"items\": [{\"id\": \"a\"}]}"), here(false))) == ""
+    // without the rig nothing is said to its router; a new list of guitars has its pictures read again
+    assert asks(r.hear(line("guitar", "{\"active\": \"a\", \"items\": [{\"id\": \"a\"}]}"), here(false))) == "end pictures1; keep pictures2: guitar pictures /h /r"
     // a mistake leaves the page as it was
     assert asks(r.hear(line("guitar", "{\"error\": \"no guitar 'z'\"}"), h)) == "say Guitars: no guitar 'z'"
     assert r.page is .Some(x) && x.active() == "a"
@@ -163,7 +163,7 @@ test "find reads the board's sounds, keeps what's typed, and presses the one pic
     let _ = r.hear(line("sounds", two), h)
     assert asks(r.on(.GoPicked, h)) == "press 3 4"
     assert asks(r.hear(line("sounds", "no"), h)).starts_with("say ")
-    assert r.page is .Some(x) && x.all.len() == 2
+    assert r.page is .Some(x) && x.all.len() == 2 && x.all[0].cover == "cover:${x.all[0].preset}"
 }
 
 priv fn mixed(level: i64) -> str { "{\"ok\": true, \"on\": true, \"custom\": true, \"parts\": [{\"part\": \"drums\", \"label\": \"Drums\", \"level\": $level}]}" }
@@ -244,6 +244,16 @@ test "the pitch shift: the rig first, then the files, and the page says how it w
     assert asks(r.hear(.Text { key: "state", text: "{\"pitch\": -1}", error: "" }, h)) == "run tuning: rigwork /h /r tuning 4"
     let _ = r.hear(line("tuning", "{\"st\": 4, \"presets\": 3}"), h)
     assert r.page is .Some(c) && c.error == "The rig didn't take it (it's at -1): it comes with the next start"
+    // no shift is an answer like any other: the page doesn't say the rig was silent
+    let _ = r.set(0, h)
+    let _ = r.hear(.Text { key: "clients", text: "Client 129 : \"Stand-in\" [User Legacy]\n", error: "" }, h)
+    assert asks(r.hear(.Text { key: "state", text: "{\"pitch\": 0}", error: "" }, h)) == "run tuning: rigwork /h /r tuning 0"
+    let _ = r.hear(line("tuning", "{\"st\": 0, \"presets\": 3}"), h)
+    assert r.st == 0 && r.page is .Some(z) && z.error == ""
+    let _ = r.set(4, h)
+    let _ = r.hear(.Text { key: "clients", text: "Client 129 : \"Stand-in\" [User Legacy]\n", error: "" }, h)
+    let _ = r.hear(.Text { key: "state", text: "{\"pitch\": 4}", error: "" }, h)
+    let _ = r.hear(line("tuning", "{\"st\": 4, \"presets\": 3}"), h)
     // files that can't be written, no rig, another program's name: nothing has changed
     let _ = r.set(0, h)
     let _ = r.hear(.Text { key: "clients", text: "Client 129 : \"Somebody else\" [User Legacy]\n", error: "" }, h)
@@ -303,7 +313,7 @@ test "the covers come as a line and then pictures, in any pieces, and a record's
         at = to
     }
     assert keys == ["a", "b"]
-    let _ = r.hear(.Pictured { key: "a", image: ui.ImageId.none() }, Here {})
+    let _ = r.hear(.Pictured { key: "a", image: kit.Pic {} }, Here {})
     assert [c.name.clone() for c in r.covers] == ["cover:One", "cover:Two"]
 }
 

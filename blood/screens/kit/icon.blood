@@ -1,0 +1,212 @@
+/// The app's icons: icons.js's drawings on the same 24 x 24 grid, 2 wide with round ends, as lines the graphics card draws. So they are
+/// sharp at any size and scale, and all of one weight.
+namespace kit
+
+@derive(Copy, Eq)
+pub enum Icon {
+    Guitar, Note, Camera, Sliders, Mic
+    Search, Gear, Bolt, Clock, Menu, Phone, Pedal, Lock, Metronome, Trophy, Flame
+    Play, Pause, Stop, Record, Restart, Close, Check, Warn, Plus, Minus, ZoomIn, ZoomOut
+    Back, Left, Right, Up, Down
+}
+
+/// The icon a button has in front of its words, as today's app has it, or none. A row of buttons is laid out by `button_width`, which
+/// looks here too.
+pub fn icon_for(label: str) -> Option<Icon> {
+    // "Start filming (SW1)": the key isn't part of what it does
+    let words = if label.ends_with(")") { label[0..label.find(" (") ?? label.len()].clone() } else { label.clone() }
+    let all: [(str, Icon); 42] = [
+        ("Play", .Play), ("Resume", .Play), ("Start", .Play), ("Practice", .Play), ("Practice it", .Play), ("Play the song", .Play), ("Play again", .Restart), ("Again", .Restart), ("Restart", .Restart),
+        ("Check again", .Restart), ("Look again", .Restart), ("Stop", .Stop), ("Pause", .Pause), ("Film it", .Record), ("Start filming", .Record), ("Film again", .Record), ("Stop filming", .Stop),
+        ("Next step", .Right), ("Next game", .Right), ("Back", .Back), ("Home", .Back), ("Cameras", .Camera), ("Add a phone", .Phone), ("Phone remote", .Phone), ("Find", .Search), ("Setup", .Gear),
+        ("Setlist", .Menu), ("Keys", .Menu), ("History", .Clock), ("Doctor", .Bolt), ("Open the doctor", .Bolt), ("Pitch shift", .Note), ("Metronome", .Metronome), ("Zoom in", .ZoomIn), ("Zoom out", .ZoomOut),
+        ("New Section", .Plus), ("Add a song", .Plus), ("Add a line", .Plus), ("Mini-games", .Trophy), ("Watch", .Play), ("Hear its sound", .Play), ("Setup is done", .Check),
+    ]
+    for x in all { if x.0 == words { return .Some(x.1) } }
+    if words.starts_with("Watch ") { return .Some(.Play) }
+    if words.starts_with("Stop ") { return .Some(.Stop) }
+    .None
+}
+
+/// What draws one: the grid's units, and the lines' look.
+priv struct Pen { k: f64, st: ui.canvas.StrokeStyle }
+
+priv fn Pen.pt(p: Pen, x: f64, y: f64) -> ui.canvas.Pt { ui.canvas.Pt.new((x * p.k).to_f32(), (y * p.k).to_f32()) }
+priv fn Pen.line(p: Pen, mut g: ui.canvas.Ctx, x: f64, y: f64, a: f64, b: f64) { g.line(p.pt(x, y), p.pt(a, b), p.st) }
+/// Lines from point to point, and back to the first one when `shut`.
+priv fn Pen.path(p: Pen, mut g: ui.canvas.Ctx, at: [(f64, f64)], shut: bool) {
+    for i in 1..at.len() { p.line(mut g, at[i - 1].0, at[i - 1].1, at[i].0, at[i].1) }
+    if shut { p.line(mut g, at[at.len() - 1].0, at[at.len() - 1].1, at[0].0, at[0].1) }
+}
+/// Part of a circle, in half turns from the right, clockwise.
+priv fn Pen.arc(p: Pen, mut g: ui.canvas.Ctx, x: f64, y: f64, r: f64, from: f64, to: f64) {
+    g.arc(p.pt(x, y), (r * p.k).to_f32(), (from * std.f64.PI).to_f32(), (to * std.f64.PI).to_f32(), p.st)
+}
+priv fn Pen.circle(p: Pen, mut g: ui.canvas.Ctx, x: f64, y: f64, r: f64) { p.arc(mut g, x, y, r, 0.0, 2.0) }
+priv fn Pen.curve(p: Pen, mut g: ui.canvas.Ctx, a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) { g.cubic_bezier(p.pt(a.0, a.1), p.pt(b.0, b.1), p.pt(c.0, c.1), p.pt(d.0, d.1), p.st) }
+/// A filled circle: a ring as wide as its own radius, so its edge is as smooth as a line's.
+priv fn Pen.dot(p: Pen, mut g: ui.canvas.Ctx, x: f64, y: f64, r: f64) {
+    g.arc(p.pt(x, y), (r * p.k / 2.0).to_f32(), 0.0, (2.0 * std.f64.PI).to_f32(), ui.canvas.StrokeStyle { width: (r * p.k).to_f32(), ..p.st })
+}
+/// A filled shape round its first point. Its outline is drawn too, which rounds the corners and smooths the edges.
+priv fn Pen.solid(p: Pen, mut g: ui.canvas.Ctx, at: [(f64, f64)]) {
+    for i in 2..at.len() { g.tri_solid(p.pt(at[0].0, at[0].1), p.pt(at[i - 1].0, at[i - 1].1), p.pt(at[i].0, at[i].1), p.st.ink, 0) }
+    p.path(mut g, at, true)
+}
+
+/// An icon, `size` high and wide. It says nothing by itself: put words beside it or give its button a name.
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, what: Icon, size: f64, ink: drawing.Rgba) {
+    let p = Pen { k: size / 24.0, st: ui.canvas.StrokeStyle { width: (size / 12.0).to_f32(), ink: color(ink), caps: ui.CAP_ROUND } }
+    v.canvas(key, ui.Size { w: size.to_f32(), h: size.to_f32() }) { mut g, _t => p.draw(mut g, what) }
+    v.decorative()
+}
+/// The same at a place of the open group.
+pub fn icon_at<Msg>(mut v: ui.View<Msg>, key: str, what: Icon, x: f64, y: f64, size: f64, ink: drawing.Rgba) {
+    place(mut v, key, at(x, y, size, size), false) { mut v => icon(mut v, "icon", what, size, ink) }
+}
+
+priv fn Pen.draw(p: Pen, mut g: ui.canvas.Ctx, what: Icon) {
+    match what {
+        .Guitar => {
+            let body: [((f64, f64), (f64, f64), (f64, f64), (f64, f64)); 8] = [
+                ((12.6, 10.1), (10.9, 8.3), (8.7, 8.7), (8.2, 10.7)), ((8.2, 10.7), (7.8, 12.3), (6.2, 12.0), (4.6, 13.4)), ((4.6, 13.4), (2.3, 15.4), (2.4, 18.4), (4.0, 20.0)), ((4.0, 20.0), (5.6, 21.6), (8.6, 21.7), (10.6, 19.4)),
+                ((10.6, 19.4), (12.0, 17.8), (11.7, 16.2), (13.3, 15.8)), ((13.3, 15.8), (15.3, 15.3), (15.7, 13.1), (13.9, 11.4)), ((13.9, 11.4), (13.7, 11.2), (13.5, 10.9), (13.3, 10.7)), ((12.6, 10.1), (12.8, 10.3), (13.1, 10.5), (13.3, 10.7))]
+            for b in body { p.curve(mut g, b.0, b.1, b.2, b.3) }
+            p.line(mut g, 13.3, 10.7, 19.2, 4.8)
+            p.line(mut g, 17.6, 3.2, 20.8, 6.4)
+            p.dot(mut g, 8.8, 15.2, 1.5)
+        },
+        .Note => {
+            p.path(mut g, [(9.2, 17.5), (9.2, 5.8), (19.0, 3.8), (19.0, 15.5)], false)
+            p.dot(mut g, 6.7, 17.6, 2.9)
+            p.dot(mut g, 16.5, 15.6, 2.9)
+        },
+        .Camera => {
+            p.path(mut g, [(3.0, 8.0), (7.0, 8.0), (9.0, 5.0), (15.0, 5.0), (17.0, 8.0), (21.0, 8.0), (21.0, 19.0), (3.0, 19.0)], true)
+            p.circle(mut g, 12.0, 13.3, 3.4)
+        },
+        .Sliders => {
+            for x in [(6.0f64, 11.7f64), (12.0, 14.9), (18.0, 8.3)] {
+                p.circle(mut g, x.0, x.1, 2.4)
+                p.line(mut g, x.0, 4.0, x.0, x.1 - 2.4)
+                p.line(mut g, x.0, x.1 + 2.4, x.0, 20.0)
+            }
+        },
+        .Mic => {
+            p.arc(mut g, 12.0, 6.0, 3.0, 1.0, 2.0)
+            p.arc(mut g, 12.0, 11.0, 3.0, 0.0, 1.0)
+            p.line(mut g, 9.0, 6.0, 9.0, 11.0)
+            p.line(mut g, 15.0, 6.0, 15.0, 11.0)
+            p.arc(mut g, 12.0, 11.0, 6.2, 0.0, 1.0)
+            p.line(mut g, 12.0, 17.3, 12.0, 21.0)
+            p.line(mut g, 8.5, 21.0, 15.5, 21.0)
+        },
+        .Search | .ZoomIn | .ZoomOut => {
+            p.circle(mut g, 10.5, 10.5, 6.5)
+            p.line(mut g, 15.4, 15.4, 20.5, 20.5)
+            if what != .Search { p.line(mut g, 7.8, 10.5, 13.2, 10.5) }
+            if what == .ZoomIn { p.line(mut g, 10.5, 7.8, 10.5, 13.2) }
+        },
+        .Gear => {
+            let at: Vec<(f64, f64)> = []
+            for i in 0..8u64 { for q in [(7.1f64, -0.27f64), (9.6, -0.17), (9.6, 0.17), (7.1, 0.27)] {
+                let a = i.to_f64() * std.f64.PI / 4.0 + q.1
+                at.push((12.0 + q.0 * std.f64.cos(a), 12.0 + q.0 * std.f64.sin(a)))
+            } }
+            p.path(mut g, at, true)
+            p.circle(mut g, 12.0, 12.0, 2.9)
+        },
+        .Bolt => {
+            // two shapes that fill it: it isn't round any one point
+            let at: [(f64, f64); 6] = [(13.5, 3.0), (5.5, 13.4), (11.0, 13.4), (10.3, 21.0), (18.5, 10.4), (13.0, 10.4)]
+            for three in [[0u64, 1, 2], [0, 2, 5], [2, 3, 4], [2, 4, 5]] { g.tri_solid(p.pt(at[three[0]].0, at[three[0]].1), p.pt(at[three[1]].0, at[three[1]].1), p.pt(at[three[2]].0, at[three[2]].1), p.st.ink, 0) }
+            p.path(mut g, at, true)
+        },
+        .Clock => {
+            p.circle(mut g, 12.0, 12.0, 8.5)
+            p.path(mut g, [(12.0, 7.2), (12.0, 12.0), (15.4, 14.0)], false)
+        },
+        .Menu => for y in [6.5f64, 12.0, 17.5] { p.line(mut g, 4.0, y, 20.0, y) },
+        .Phone => {
+            p.path(mut g, [(7.0, 3.0), (17.0, 3.0), (17.0, 21.0), (7.0, 21.0)], true)
+            p.line(mut g, 11.0, 17.8, 13.0, 17.8)
+        },
+        .Pedal => {
+            p.path(mut g, [(6.0, 3.0), (18.0, 3.0), (18.0, 21.0), (6.0, 21.0)], true)
+            p.circle(mut g, 12.0, 15.6, 2.3)
+            p.dot(mut g, 9.4, 7.6, 1.5)
+            p.dot(mut g, 14.6, 7.6, 1.5)
+        },
+        .Lock => {
+            p.path(mut g, [(5.5, 11.0), (18.5, 11.0), (18.5, 20.5), (5.5, 20.5)], true)
+            p.arc(mut g, 12.0, 7.7, 3.7, 1.0, 2.0)
+            p.line(mut g, 8.3, 7.7, 8.3, 11.0)
+            p.line(mut g, 15.7, 7.7, 15.7, 11.0)
+            p.line(mut g, 12.0, 14.8, 12.0, 16.7)
+        },
+        .Metronome => {
+            p.path(mut g, [(9.2, 3.8), (14.8, 3.8), (18.8, 20.2), (5.2, 20.2)], true)
+            p.line(mut g, 6.5, 15.2, 17.5, 15.2)
+            p.line(mut g, 12.0, 15.2, 18.0, 6.8)
+        },
+        .Trophy => {
+            p.path(mut g, [(7.0, 10.0), (7.0, 4.0), (17.0, 4.0), (17.0, 10.0)], false)
+            p.arc(mut g, 12.0, 10.0, 5.0, 0.0, 1.0)
+            p.path(mut g, [(7.0, 6.0), (3.6, 6.0), (3.6, 7.2)], false)
+            p.arc(mut g, 7.2, 7.2, 3.6, 1.0, 0.5)
+            p.path(mut g, [(17.0, 6.0), (20.4, 6.0), (20.4, 7.2)], false)
+            p.arc(mut g, 16.8, 7.2, 3.6, 0.0, 0.5)
+            p.line(mut g, 12.0, 15.0, 12.0, 20.0)
+            p.line(mut g, 8.0, 20.3, 16.0, 20.3)
+        },
+        .Flame => {
+            p.curve(mut g, (12.0, 2.8), (12.8, 6.6), (18.2, 8.7), (18.2, 14.4))
+            p.arc(mut g, 12.0, 14.4, 6.2, 0.0, 1.0)
+            p.curve(mut g, (5.8, 14.4), (5.8, 11.8), (7.0, 10.2), (8.3, 8.7))
+            p.curve(mut g, (8.3, 8.7), (8.7, 10.4), (9.5, 11.1), (10.4, 11.3))
+            p.curve(mut g, (10.4, 11.3), (11.4, 8.8), (10.7, 5.6), (12.0, 2.8))
+        },
+        .Play => p.solid(mut g, [(7.5, 5.0), (19.0, 12.0), (7.5, 19.0)]),
+        // its bars are lines, 4 wide
+        .Pause => for x in [8.0f64, 16.0] { g.line(p.pt(x, 5.0), p.pt(x, 19.0), ui.canvas.StrokeStyle { width: (4.0 * p.k).to_f32(), caps: 0, ..p.st }) },
+        .Stop => p.solid(mut g, [(6.5, 6.5), (17.5, 6.5), (17.5, 17.5), (6.5, 17.5)]),
+        .Record => p.dot(mut g, 12.0, 12.0, 7.0),
+        .Restart => {
+            p.arc(mut g, 12.0, 12.0, 7.6, 0.042, 1.744)
+            p.line(mut g, 17.2, 6.6, 19.8, 9.2)
+            p.path(mut g, [(19.8, 4.2), (19.8, 9.2), (14.8, 9.2)], false)
+        },
+        .Close => {
+            p.line(mut g, 5.5, 5.5, 18.5, 18.5)
+            p.line(mut g, 18.5, 5.5, 5.5, 18.5)
+        },
+        .Check => p.path(mut g, [(4.0, 12.8), (9.5, 18.2), (20.0, 6.5)], false),
+        .Warn => {
+            p.path(mut g, [(12.0, 3.8), (21.5, 20.0), (2.5, 20.0)], true)
+            p.line(mut g, 12.0, 10.0, 12.0, 14.0)
+            p.line(mut g, 12.0, 16.9, 12.0, 17.0)
+        },
+        .Plus => {
+            p.line(mut g, 12.0, 5.0, 12.0, 19.0)
+            p.line(mut g, 5.0, 12.0, 19.0, 12.0)
+        },
+        .Minus => p.line(mut g, 5.0, 12.0, 19.0, 12.0),
+        .Back => p.path(mut g, [(15.0, 5.0), (8.0, 12.0), (15.0, 19.0)], false),
+        .Left => {
+            p.line(mut g, 20.0, 12.0, 4.5, 12.0)
+            p.path(mut g, [(11.0, 5.5), (4.5, 12.0), (11.0, 18.5)], false)
+        },
+        .Right => {
+            p.line(mut g, 4.0, 12.0, 19.5, 12.0)
+            p.path(mut g, [(13.0, 5.5), (19.5, 12.0), (13.0, 18.5)], false)
+        },
+        .Up => {
+            p.line(mut g, 12.0, 20.0, 12.0, 4.5)
+            p.path(mut g, [(5.5, 11.0), (12.0, 4.5), (18.5, 11.0)], false)
+        },
+        .Down => {
+            p.line(mut g, 12.0, 4.0, 12.0, 19.5)
+            p.path(mut g, [(5.5, 13.0), (12.0, 19.5), (18.5, 13.0)], false)
+        },
+    }
+}

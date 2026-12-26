@@ -46,6 +46,8 @@ pub struct Screen {
     pub highway: Option<screens.highway.State> = .None
     pub song_error: str = ""
     pub board: Option<screens.pages.Board> = .None
+    /// The window's pixels to one of `ui`'s, for the pictures.
+    dots: f64 = 1.0
     pub start: screens.pages.Start = screens.pages.Start { data: onboarding.Shown {} }
     pub doctor: Option<screens.pages.Doctor> = .None
     /// The live screens, which of them is on the window, and what they may look at.
@@ -90,14 +92,13 @@ pub fn Screen.new(skin: drawing.Skin, w: f64, h: f64, store: str, song: str, fac
     Screen { skin, w, h, nav: shell.nav.Nav.new(facts), store: store.clone(), song: song.clone() }
 }
 
-fn Screen.theme(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h, s.still) }
+fn Screen.theme(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h, s.still).at(s.dots) }
 
 /// A picture on its way to the window.
 pub struct Due { room: Room, key: str, wide: u64, high: u64, rgba: Vec<u8> }
 
-/// The bar over the pages: its height, and the look of what's under it.
-fn Screen.bar(s: Screen) -> f64 { drawing.Tokens.new(s.w, s.h).touch + 2.0 * drawing.Tokens.new(s.w, s.h).gap_xs }
-fn Screen.under(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h - s.bar(), s.still) }
+/// The look of what's under the bar.
+fn Screen.under(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h - s.bar(), s.still).at(s.dots) }
 
 /// The pedal's strip under the page. Sheets, the doctor and the history have the whole window.
 fn Screen.strip(s: Screen) -> drawing.Strip {
@@ -284,7 +285,7 @@ priv fn Screen.play(mut s: Screen, m: screens.highway.Msg) {
 /// A live screen hears `h`, and what it asks for is on its way.
 fn Screen.tell(mut s: Screen, room: Room, h: Heard) -> Vec<Work> {
     // the page as it's drawn: the pedal's strip takes its height
-    s.here.theme = .Some(drawing.Theme.new(s.skin, s.w, s.room_h(), s.still))
+    s.here.theme = .Some(drawing.Theme.new(s.skin, s.w, s.room_h(), s.still).at(s.dots))
     s.here.lights = s.lights
     let acts = s.rooms.hear(room, h, s.here)
     if room == .Pitch { s.tuned() }
@@ -308,6 +309,7 @@ priv fn owner(room: Room) -> Room { if room == .Plan || room == .Day || room == 
 /// Practice's part of what the shell knows: does it play, and is the end of the day up?
 priv fn Screen.learned(mut s: Screen) -> Vec<Work> {
     let out: Vec<Work> = s.act(.Practice, s.rooms.learn.engine_is(s.engine, s.detail, s.here))
+    for w in s.act(.Pitch, s.rooms.pitch.engine_is(s.engine, s.here)) { out.push(w.clone()) }
     let filming = if s.rooms.filming.page is .Some(p) { p.sign().recording } else { false }
     for w in s.act(.Progress, s.rooms.progress.beside(s.rooms.learn.on || s.rooms.gig.has_pedal() || filming, s.here)) { out.push(w.clone()) }
     let f = s.nav.facts.clone()
@@ -464,6 +466,7 @@ fn Screen.kept(mut s: Screen, id: str, make: (str) -> Heard) -> Vec<Work> {
 
 /// The live screen on the window now, if any.
 priv fn Screen.room_now(s: Screen) -> Option<Room> {
+    if s.nav.shows(.Pitch) && s.nav.facts.recap != "arming" { return .Some(.Pitch) }
     if s.nav.facts.recap != "idle" { return .Some(.Day) }
     if s.nav.doctor || s.nav.shows(.History) { return .None }
     for x in [(shell.nav.Sheet.Guitars, Room.Guitars), (.Search, .Find), (.Pitch, .Pitch), (.Setlist, .Setlist), (.Phone, .Phone)] { if s.nav.shows(x.0) { return .Some(x.1) } }
@@ -511,8 +514,11 @@ pub fn Screen.tick(mut s: Screen, dt: f64, mut out: Vec<Work>) -> bool {
 
 // ---- the board
 
-/// The records' covers have come: the board has them from now on.
-fn Screen.covered(mut s: Screen) { if s.board is .Some(b) { s.board = .Some(b.with(s.rooms.setlist.covers)) } }
+/// Pictures have come, the records' covers or the guitars': the screens that show them have them from now on.
+fn Screen.covered(mut s: Screen) {
+    s.rooms.find.covers = [screens.rig.Cover { name: c.name.clone(), image: c.image } for c in s.rooms.setlist.covers]
+    if s.board is .Some(b) { s.board = .Some(screens.pages.Board { guitar: s.rooms.guitars.held(), ..b.with(s.rooms.setlist.covers) }) }
+}
 
 /// The snapshot again, after the pedal or the setlist moved.
 fn Screen.look(mut s: Screen) {
@@ -525,7 +531,7 @@ fn Screen.look(mut s: Screen) {
             s.nav.facts.down = if snap.down is .Some(n) { n.to_i64() } else { -1 }
             if d.peek is .Some(b) && rigapp.peek.peek(d.rig, b, d.board, mut d.rigs, d.roots, on_desk)? is .Some(other) { snap = other.clone() }
             s.here.snap = .Some(snap.clone())
-            let next = screens.pages.Board { snap: move snap, covers: s.rooms.setlist.covers.clone() }
+            let next = screens.pages.Board { snap: move snap, covers: s.rooms.setlist.covers.clone(), guitar: s.rooms.guitars.held() }
             s.board = .Some(if s.board is .Some(was) { next.after(was) } else { next })
         } catch { pedal.BadBands { .. } => {} }
         s.here.desk = .Some(move d)
@@ -731,7 +737,14 @@ priv fn turn(mut s: Screen, move m: Msg) -> Vec<Work> {
             let by_bar = msg is .PickMode { .. }
             let shown = s.nav.shows(.History)
             let setup = s.nav.page() == "setup"
+            let tuning = s.nav.shows(.Pitch)
             for d in shell.nav.on(mut s.nav, msg) { for w in s.did(d) { out.push(w.clone()) } }
+            // one press opens it, whatever was up: nothing stays over it, and a countdown to the end of the day stops as for any press
+            if !tuning && s.nav.shows(.Pitch) {
+                s.nav.doctor = false
+                for i in 0..7u64 { s.nav.sheets[i] = i == 2 }
+                if s.nav.facts.recap == "arming" { for w in s.did(.RecapCancel) { out.push(w.clone()) } }
+            }
             if s.nav.mode != mode && !by_bar { s.picked += 1 }
             if !shown && s.nav.shows(.History) { out.push(s.ask_history(.Look)) }
             if !setup && s.nav.page() == "setup" { out.push(.Setup { id: s.id(), skip: .None, dismiss: .None }) }
@@ -774,10 +787,10 @@ priv fn title(place: str) -> str {
     }
 }
 
-priv fn engine_words(s: Screen) -> str { if s.engine == "live" { if s.router_up { "Rig live" } else { "Rig live, no pedal" } } else if s.engine == "display" { "Display only" } else { drawing.cut(if s.detail == "" { s.engine } else { s.detail.replace("PLAY AGAIN or any switch", "Any switch") }, if s.w < 1100.0 { 40 } else { 60 }) } }
+fn engine_words(s: Screen) -> str { if s.engine == "live" { if s.router_up { "Rig live" } else { "Rig live, no pedal" } } else if s.engine == "display" { "Display only" } else { drawing.cut(if s.detail == "" { s.engine } else { s.detail.replace("PLAY AGAIN or any switch", "Any switch") }, if s.w < 1100.0 { 40 } else { 60 }) } }
 
 /// The guitar in the hands, as its file has it.
-priv fn in_hand(s: Screen) -> screens.rig.InHand {
+fn in_hand(s: Screen) -> screens.rig.InHand {
     if s.rooms.guitars.in_hand(s.nav.facts.listening) is .Some(g) { return g }
     let .Some(d) = s.here.desk else { return screens.rig.InHand { name: "" } }
     let g = d.guitar
@@ -785,7 +798,12 @@ priv fn in_hand(s: Screen) -> screens.rig.InHand {
     if g.voices.len() > 1 { for x in g.voices { if g.voice == .Some(x.id) { voice = x.name.clone() } } }
     screens.rig.InHand { name: g.name.clone(), voice, matched: g.id == "jp70" || g.match_.is_some(), listening: s.nav.facts.listening }
 }
-priv fn light(s: Screen) -> screens.rig.Light {
+/// The bar's Pitch button says where the rig is, everywhere: the owner plays in standard tuning and shifts the rig instead.
+pub fn Screen.pitch_label(s: Screen) -> str {
+    let st = s.nav.facts.pitch
+    if st == 0 { "Pitch" } else { "Pitch ${if st > 0 { "+" } else { "" }}$st" }
+}
+fn light(s: Screen) -> screens.rig.Light {
     let l = screens.rig.Light { open: s.nav.doctor }
     // no rig was asked for, so nothing is wrong with it
     if s.here.rig && s.doctor is .Some(d) {
@@ -793,46 +811,6 @@ priv fn light(s: Screen) -> screens.rig.Light {
         l.headline = d.verdict.top.headline.clone()
     }
     l
-}
-
-priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
-    let small = kit.narrow(t)
-    let edge = v.style(ui.Style { bg: .Some(kit.color(t.c.lighter)) })
-    v.row("bar", ui.Box { w: .Fill, h: kit.pt(s.bar()), gap: t.ui.gap_xs.to_f32(), align: .Center, pad: kit.pad(t.ui.gap_s, 0.0), style: edge }) { mut v =>
-        for m in s.nav.modes() {
-            let name = match m { "play" => "Play", "learn" => "Learn", "film" => "Film", "tone" => "Tone", _ => "Gig" }
-            kit.button(mut v, t, "$m${s.picked}", name, kit.Btn { small: true, on: s.nav.mode == m }, .Mode { mode: m.clone() })
-        }
-        // what the mode buttons leave: the doctor's light first, then the guitar, then the rest
-        let gap = t.ui.gap_xs
-        let free = s.w - 2.0 * t.ui.gap_s
-        for m in ["Play", "Learn", "Film", "Tone", "Gig"] { free -= kit.button_width(t, m, true) + gap }
-        let l = light(s)
-        let g = in_hand(s)
-        if !small { for m in ["History", "Setup"] { free -= kit.button_width(t, m, true) + gap } }
-        let engine_w = t.ui.label + 4.0 * gap + kit.ink_width(engine_words(s), t.ui.label) + 4.0
-        let engine = !small && s.engine != "" && free - engine_w >= l.width(t, 0.0) + 2.0 * gap
-        if engine { free -= engine_w }
-        let light_w = l.width(t, free - gap)
-        free -= light_w + 2.0 * gap
-        let guitar_w = g.width(t, free - gap)
-        if small {
-            v.spacer("gap", .Fill, kit.pt(1.0))
-            g.draw<Msg>(t, guitar_w, mut v, .Nav { msg: .Key { key: "G" } })
-            if free >= -gap { l.draw<Msg>(t, light_w, mut v, .Nav { msg: .Key { key: "D" } }) }
-            return
-        }
-        if engine {
-            v.spacer("gap", .Fill, kit.pt(1.0))
-            kit.mark(mut v, t, "mark", if s.engine == "live" { .Good } else if s.engine == "error" { .Bad } else { .Warn }, t.ui.label)
-            kit.word(mut v, t, "engine", engine_words(s), .Label, t.c.foreground)
-        }
-        v.spacer("gap2", .Fill, kit.pt(1.0))
-        g.draw<Msg>(t, guitar_w, mut v, .Nav { msg: .Key { key: "G" } })
-        l.draw<Msg>(t, light_w, mut v, .Nav { msg: .Key { key: "D" } })
-        kit.button(mut v, t, "history", "History", kit.Btn { small: true, on: s.nav.shows(.History) }, .Nav { msg: .Key { key: "H" } })
-        kit.button(mut v, t, "setup", "Setup", kit.Btn { small: true, on: s.nav.page() == "setup" }, .Nav { msg: .Key { key: "?" } })
-    }
 }
 
 priv fn wrap_page(move a: screens.pages.Ask) -> Msg { .Page { ask: move a } }
@@ -908,8 +886,8 @@ pub fn draw(s: Screen, mut v: ui.View<Msg>) {
     let high = std.f64.min(s.room_h(), s.h - s.bar() - note)
     let back = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
     v.stack("app", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
-        kit.place(mut v, "top", kit.at(0.0, 0.0, s.w, s.bar()), true) { mut v => modes(s, t, mut v) }
-        kit.place(mut v, "page", kit.at(0.0, s.bar(), s.w, high), true) { mut v => body(s, drawing.Theme.new(s.skin, s.w, high, s.still), mut v) }
+        kit.place(mut v, "top", kit.at(0.0, 0.0, s.w, s.bar()), true) { mut v => s.draw_bar(t, mut v) }
+        kit.place(mut v, "page", kit.at(0.0, s.bar(), s.w, high), true) { mut v => body(s, drawing.Theme.new(s.skin, s.w, high, s.still).at(s.dots), mut v) }
         if s.below.len() > 0 { kit.place(mut v, "more", kit.at(0.0, 0.0, s.w, s.h), false) { mut v => for r in s.below { kit.more_below(mut v, t, r) } } }
         let strip = s.strip()
         if strip != .No && s.board is .Some(b) { kit.place(mut v, "strip", kit.at(0.0, s.bar() + s.room_h(), s.w, strip.high(t.ui)), true) { mut v => v.scope("foot", wrap_page) { mut v => screens.pages.Board { click: if s.room == .Some(.Metronome) { s.rooms.learn.under_foot() } else { .None }, ..b.clone() }.draw_strip(strip, t, mut v) } } }
@@ -930,7 +908,7 @@ pub fn draw(s: Screen, mut v: ui.View<Msg>) {
         } else if words != "" {
             kit.place(mut v, "toast", kit.at(0.0, s.bar(), s.w, s.room_h()), false) { mut v => kit.toast(mut v, t, "toast", words, .Warn) }
         }
-        for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") }, .Nav { msg: .Key { key: k.1.clone() } }) }
+        for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") || k.1 == "?" }, .Nav { msg: .Key { key: k.1.clone() } }) }
     }
 }
 

@@ -99,7 +99,7 @@ pub enum Heard {
     Fired { key: str }
     /// History put a preset's tone.csv cells back: a "knob" entry's knobs, or a "tone" entry. Only Gear and Tone hear it.
     Undone { kind: str, stem: str, knobs: Vec<str> }
-    Pictured { key: str, image: ui.ImageId }
+    Pictured { key: str, image: kit.Pic }
     /// SW10 turned the tuner on or off, whatever is on the screen: three times ends the day. Only Filming hears it.
     TunerSwitch
     /// A line of the router's news. Every screen hears these, shown or not.

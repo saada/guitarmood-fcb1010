@@ -1,0 +1,88 @@
+/// Pictures: the records' covers, the owner's guitars, and what stands in for one that isn't there.
+namespace kit
+
+/// A picture in the window, in several sizes, so a small one is as smooth as a large one (drawing/picture.blood).
+@derive(Copy)
+pub struct Pic { image: [ui.ImageId; 4] = [ui.ImageId.none(); 4], wide: [f64; 4] = [0.0; 4] }
+
+pub fn Pic.is_none(p: Pic) -> bool { p.image[0].is_none() }
+/// One size only: a camera's picture, which is another one a moment later.
+pub fn Pic.one(image: ui.ImageId) -> Pic {
+    let p = Pic {}
+    p.image[0] = image
+    p.wide[0] = 1.0
+    p
+}
+pub fn Pic.whole(p: Pic) -> ui.ImageId { p.image[0] }
+
+/// Raw RGBA into the window, in the place of `was`.
+pub fn Pic.new(mut sh: ui.Window, rgba: Vec<u8>, w: u64, h: u64, was: Pic = Pic {}) -> Pic needs { ui.WindowHost } {
+    let out = Pic {}
+    let widths = drawing.picture_widths(w)
+    let now = drawing.Pixels { w, h, px: rgba.clone() }.bled()
+    for i in 0..widths.len() {
+        if i > 0 { now = now.smaller(widths[i], std.num.max(1, drawing.round(h.to_f64() * widths[i].to_f64() / w.to_f64()).to_u64())).bled() }
+        // the window holds 256: one that doesn't get a place is drawn from the size before it
+        let image = if was.image[i].is_none() { sh.upload_image(now.px, now.w, now.h) } else { sh.replace_image(was.image[i], now.px, now.w, now.h) }
+        if image.is_none() { return out }
+        out.image[i] = image
+        out.wide[i] = widths[i].to_f64()
+    }
+    out
+}
+
+/// The one to draw `w` wide in a window with this look.
+pub fn Pic.at(p: Pic, t: drawing.Theme, w: f64) -> ui.ImageId { p.image[drawing.picture_size(p.wide, w * t.dots)] }
+
+/// A picture that fills `r` (an album cover), or a quiet square in its place until there is one.
+pub fn picture<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, r: drawing.Rect, pic: Pic) {
+    if pic.is_none() {
+        framed(mut v, r, t.c.lighter, t.ui.radius_s, 1.0, t.c.selection)
+        return
+    }
+    let st = v.style(ui.Style { radius: t.ui.radius_s.to_f32() })
+    place(mut v, key, r, false) { mut v => v.image_styled("image", ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }, pic.at(t, r.w), st) }
+}
+
+/// A guitar's picture has these measures, body left (`guitarmood guitar pictures`).
+pub const GUITAR_W: u64 = 1000
+pub const GUITAR_H: u64 = 400
+
+/// The guitar, on its side, as large as `r` takes and in its middle. **The one way to draw it:** its picture is the owner's own cut-out, or a
+/// drawing of its shape in its finish. Nothing in the moment before it's there.
+pub fn guitar<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, r: drawing.Rect, pic: Pic) {
+    if pic.is_none() { return }
+    let k = std.f64.min(r.w / GUITAR_W.to_f64(), r.h / GUITAR_H.to_f64())
+    let w = GUITAR_W.to_f64() * k
+    let h = GUITAR_H.to_f64() * k
+    place(mut v, key, at(r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0, w, h), false) { mut v => v.image("image", ui.Size { w: w.to_f32(), h: h.to_f32() }, pic.at(t, w)) }
+}
+
+/// One of `n`, always the same for one song.
+priv fn pick(seed: u64, i: u64, n: u64) -> f64 { ((seed * (i + 3) * 7919) % 10007 * n / 10007).to_f64() }
+
+/// A song's picture (GigArt.qml): its record's cover, or a poster drawn from its name: a lamp, seven strings and a run of notes, always the
+/// same for the same song.
+pub fn poster<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, r: drawing.Rect, name: str, pic: Pic) {
+    if !pic.is_none() {
+        picture(mut v, t, key, r, pic)
+        return
+    }
+    let seed: u64 = 7
+    for b in std.bytes.of_str(name) { seed = (seed * 31 + b.to_u64()) % 99991 }
+    let c = t.c
+    let hues: [drawing.Rgba; 7] = [drawing.blend(c.red, c.yellow, 0.5), c.cyan, c.magenta, c.green, c.accent, c.red, c.yellow]
+    let hue = hues[seed % 7]
+    let back = hue.alpha(0.30).on(c.darker)
+    place(mut v, key, r, true) { mut v =>
+        fill(mut v, at(0.0, 0.0, r.w, r.h), back, t.ui.radius_s)
+        // the lamp hangs over the top edge: only what's inside is drawn, for `ui` has no negative places
+        let d = r.w * 0.62
+        fill(mut v, at(r.w * (0.10 + 0.09 * pick(seed, 1, 4)), r.h * 0.05, d, d), hue.alpha(0.75).on(back), d / 2.0)
+        for i in 0..7u64 { fill(mut v, at(0.0, r.h * (0.42 + 0.08 * i.to_f64()), r.w, std.f64.max(1.0, r.h * (0.004 + 0.0022 * i.to_f64()))), c.background) }
+        for i in 0..6u64 {
+            let h = r.h * 0.066
+            fill(mut v, at(r.w * (0.07 + 0.15 * i.to_f64()), r.h * (0.42 + 0.08 * pick(seed, i + 2, 7)) - h / 2.0, r.w * 0.105, h), c.bright, h * 0.35)
+        }
+    }
+}

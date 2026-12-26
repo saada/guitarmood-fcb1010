@@ -25,6 +25,12 @@
    **Paint first, then open children:** what a group paints after one of its children never shows. `kit.faults` finds it.
 9. **Mix see-through colors yourself:** `c.alpha(0.3).on(behind)`. `ui` blends in linear light and Qt in sRGB.
 10. **Call `kit.fonts(mut sh)` once** after opening the window.
+11. **Icons are drawn, never letters:** `kit.icon` and `kit.icon_at`, from one set with one stroke (`icon.blood`). A button's icon comes from
+   its words, in `icon_for`: add the word there.
+12. **A picture is a `kit.Pic`,** drawn with `kit.picture`. `ui` has no mipmaps, so a `Pic` holds up to four sizes and draws the one nearest
+   to what the screen needs (`Theme.at(dots)` knows the scale). `kit.guitar(v, t, key, r, pic)` draws the owner's guitar anywhere;
+   the board has it in `Board.guitar`. Without a photo, `drawing.guitar_picture` draws one: a headless shape or a headed one.
+   Covers and guitar photos are read from the owner's own folder and never go in the repo.
 
 ## Build, look, time
 From `blood/`, with `BLOOD_CC` set to the `clang-wgpu` wrapper beside wgpu-native (its flags stay on):

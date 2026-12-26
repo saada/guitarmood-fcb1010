@@ -78,7 +78,7 @@ test "words" {
 
 // ---- every page, in both looks, small and large: nothing cut, and the keyboard's place always shows
 
-priv fn fake_art() -> Vec<Cover> { [Cover { name: "a", image: ui.ImageId.external(ui.ExternalSlot { raw: 1 }) }, Cover { name: "b", image: ui.ImageId.external(ui.ExternalSlot { raw: 2 }) }] }
+priv fn fake_art() -> Vec<Cover> { [Cover { name: "a", image: kit.Pic.one(ui.ImageId.external(ui.ExternalSlot { raw: 1 })) }, Cover { name: "b", image: kit.Pic.one(ui.ImageId.external(ui.ExternalSlot { raw: 2 })) }] }
 
 priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
     let out: Vec<str> = []
@@ -538,4 +538,14 @@ test "Setup knows a pedal that's connected, and a press ends its step" {
     assert pedal_open(d)
     pedal_done(mut d)
     assert !pedal_open(d) && d.done == 1 && !d.steps[0].next && d.steps[1].next
+}
+
+test "under the song's name goes whose record it is, never the name again" {
+    let s = made_board("").snap
+    assert record_of(s) == "Example Band, Sample Album (1984)"
+    s.reference = "Night Lead: Example Band (1978, Sample Studios, recorded Sep 8 1977 in two"
+    assert record_of(s) == "Example Band (1978)"
+    s.reference = "Night Lead (Example Band, 1992, Sample Studios): the solo"
+    let .Some(x) = playing(s) else { assert false; return }
+    assert record_of(s) == x.detail && x.detail != "" && !x.detail.contains("Night Lead")
 }

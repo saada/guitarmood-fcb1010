@@ -47,8 +47,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
             else if name == "start-list" { shoot<Start, StartMsg>(o, t, made_start(true)) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name == "doctor" { shoot<Doctor, Ask>(o, t, made_doctor()) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("strip") { shoot<Board, Ask>(o, t, made_board(if name == "strip-row" { "job" } else { "" })) { x, mut v => x.s.draw_strip(if x.s.snap.foot.mode == .Learn { .Row } else { .Both }, drawing.Theme.new(x.t.skin, x.t.ui.w, 664.0, true), mut v) } }
-            else if name.starts_with("board-far") { shoot<Board, Ask>(o, t, made_far_board(name == "board-far-off")) { x, mut v => x.s.with(x.art).draw(x.t, mut v) } }
-            else if name.starts_with("board") { shoot<Board, Ask>(o, t, made_board(name.replace("board-", ""))) { x, mut v => x.s.with(x.art).draw(x.t, mut v) } }
+            else if name.starts_with("board-far") { shoot<Board, Ask>(o, t, made_far_board(name == "board-far-off")) { x, mut v => Board { guitar: x.art[2].image, ..x.s.with(x.art) }.draw(x.t, mut v) } }
+            else if name.starts_with("board") { shoot<Board, Ask>(o, t, made_board(name.replace("board-", ""))) { x, mut v => Board { guitar: x.art[2].image, ..x.s.with(x.art) }.draw(x.t, mut v) } }
             else if name.starts_with("tuner") { shoot<Tuner, Ask>(o, t, made_tuner(name)) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("metronome") { shoot<Metronome, Ask>(o, t, made_metronome(name)) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("tone") { shoot<applogic.tone_screen.State, Ask>(o, t, made_tone(name)) { x, mut v => draw_tone(x.s, x.t, mut v) } }

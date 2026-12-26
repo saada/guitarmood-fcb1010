@@ -102,16 +102,6 @@ pub fn big<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, w: 
     v.text_box(key, drawing.joined(words), .Fill, .Hug, st)
 }
 
-/// A picture that fills `r` (an album cover), or a quiet square in its place until there is one.
-pub fn picture<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, r: drawing.Rect, image: ui.ImageId) {
-    if image.is_none() {
-        framed(mut v, r, t.c.lighter, t.ui.radius_s, 1.0, t.c.selection)
-        return
-    }
-    let st = v.style(ui.Style { radius: t.ui.radius_s.to_f32() })
-    place(mut v, key, r, false) { mut v => v.image_styled("image", ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }, image, st) }
-}
-
 /// Where a file goes in: paste its path (a file copied in the file manager pastes as one), or the button for the file picker. `ui` can't take
 /// a dropped file yet: its Linux window refuses every drag.
 pub fn file_box<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, value: str, choose: str, w: f64, typed: (move str) -> Msg, move pick: Msg) {

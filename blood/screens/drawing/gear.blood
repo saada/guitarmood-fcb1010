@@ -18,7 +18,7 @@ pub fn gear_unit(h: f64) -> f64 { h / GEAR_SPAN }
 pub fn gear_px(s: f64, n: f64) -> f64 { max(MIN_FONT, round(n * s)) }
 
 /// "#3c8d4f" as a color.
-pub fn hex(s: str) -> Option<Rgba> {
+pub fn hue_of(s: str) -> Option<Rgba> {
     if s.len() != 7 || s.byte(0) != '#' { return .None }
     let n: u32 = 0
     for i in 1..7u64 {
@@ -32,8 +32,9 @@ pub fn hex(s: str) -> Option<Rgba> {
 // ---- the shapes
 
 /// What stands on the board. A `Box` has a round footswitch, a `Pad` a wide rubber one, a `Plate` a steel one, and a `Meter` the tuner's lights.
+/// A `Jack` is the guitar's place without a picture of it.
 @derive(Eq, Copy)
-pub enum Shape { Jack, Box, Pad, Plate, Meter, Treadle, Amp, Cab }
+pub enum Shape { Jack, Guitar, Box, Pad, Plate, Meter, Treadle, Amp, Cab }
 
 /// By the gear's kind, and for a pedal by who made the real one.
 pub fn gear_shape(kind: str, brand: str, model: str, meter: bool) -> Shape {
@@ -81,6 +82,8 @@ pub fn gear_places(shape: Shape, n: u64, widest: u64, letters_: u64, s: f64, adv
     let zone = 27.0 * s
     let cap = (if n <= 4 { 20.0 } else { 18.0 }) * s
     let name_px = gear_px(s, 12.0)
+    // every name shows whole: a long one is smaller, and one that's still too long makes its piece wider
+    let name_w = letters_.to_f64() * MIN_FONT * advance + 12.0 * s
     if shape == .Amp {
         let w = max(196.0 * s, count * column + 34.0 * s)
         let body = Rect { x: 0.0, y: 7.0 * s, w: w, h: h - 11.0 * s }
@@ -95,21 +98,21 @@ pub fn gear_places(shape: Shape, n: u64, widest: u64, letters_: u64, s: f64, adv
             led: Rect { x: panel.x + panel.w - 16.0 * s, y: panel.y + (panel.h - 10.0 * s) / 2.0, w: 10.0 * s, h: 10.0 * s },
             name: Rect { x: 13.0 * s, y: top, w: w * 0.48 - 13.0 * s, h: room }, sub: Rect { x: w * 0.5, y: top, w: w * 0.5 - 13.0 * s, h: room }, foot: panel }
     }
+    if shape == .Guitar { return guitar_places(160.0 * s, s) }
     if shape == .Cab {
-        let w = 100.0 * s
+        let w = max(100.0 * s, name_w + 4.0 * s)
         let words = 2.0 * gear_px(s, 9.0) * GEAR_LINE
         let grille = Rect { x: 7.0 * s, y: 7.0 * s, w: w - 14.0 * s, h: h - 14.0 * s - words }
         return GearPlaces { w: w, body: Rect { x: 0.0, y: 0.0, w: w, h: h }, foot: grille, name: Rect { x: 6.0 * s, y: grille.y + grille.h + 2.5 * s, w: w - 12.0 * s, h: words } }
     }
-    let name_w = letters_.to_f64() * MIN_FONT * advance + 10.0 * s
     if shape == .Jack {
-        let w = max(62.0 * s, min(name_w, 100.0 * s))
+        let w = max(62.0 * s, name_w)
         let words = name_px * GEAR_LINE
         return GearPlaces { w: w, body: Rect { x: 0.0, y: 24.0 * s, w: w, h: h - 48.0 * s }, foot: Rect { x: (w - 34.0 * s) / 2.0, y: h / 2.0 - 25.0 * s, w: 34.0 * s, h: 34.0 * s },
             name: Rect { x: 4.0 * s, y: h - 24.0 * s - words - 4.0 * s, w: w - 8.0 * s, h: words } }
     }
     if shape == .Treadle {
-        let w = max(76.0 * s, min(name_w, 100.0 * s) + 14.0 * s)
+        let w = max(76.0 * s, name_w + 22.0 * s)
         let words = name_px * GEAR_LINE
         let line2 = gear_px(s, 9.0) * GEAR_LINE
         let foot = Rect { x: 8.0 * s, y: 9.0 * s, w: w - 16.0 * s, h: h - 17.0 * s - words - line2 }
@@ -118,7 +121,7 @@ pub fn gear_places(shape: Shape, n: u64, widest: u64, letters_: u64, s: f64, adv
             sub: Rect { x: 7.0 * s, y: y + words, w: w - 26.0 * s, h: line2 }, led: Rect { x: w - 17.0 * s, y: y + (words + line2 - 10.0 * s) / 2.0, w: 10.0 * s, h: 10.0 * s } }
     }
     // a stompbox: its knobs, its light, its name, and what the foot steps on
-    let w = max(90.0 * s, count * column + 10.0 * s)
+    let w = max(max(90.0 * s, count * column + 10.0 * s), name_w)
     let knobs: Vec<Rect> = []
     let from = (w - count * column) / 2.0
     let top = 8.0 * s
@@ -141,6 +144,13 @@ pub fn gear_places(shape: Shape, n: u64, widest: u64, letters_: u64, s: f64, adv
     let name = Rect { x: 5.0 * s, y: y + led_d + 1.5 * s, w: w - 10.0 * s, h: words }
     GearPlaces { w: w, body: Rect { x: 0.0, y: 0.0, w: w, h: h }, knobs: knobs, cap: cap, names: top + zone, values: if valued { top + zone + line } else { 0.0 }, label: label,
         led: Rect { x: (w - led_d) / 2.0, y: y, w: led_d, h: led_d }, name: name, sub: if sub { Rect { x: name.x, y: name.y + words, w: name.w, h: sub_h } } else { Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }, foot: foot }
+}
+
+/// The guitar's own place, `w` wide: its picture in `foot`, and its name under it.
+pub fn guitar_places(w: f64, s: f64) -> GearPlaces {
+    let h = GEAR_HIGH * s
+    let words = gear_px(s, 13.0) * GEAR_LINE
+    GearPlaces { w: w, body: Rect { x: 0.0, y: 0.0, w: w, h: h }, foot: Rect { x: 5.0 * s, y: 8.0 * s, w: w - 10.0 * s, h: h - words - 20.0 * s }, name: Rect { x: 8.0 * s, y: h - words - 7.0 * s, w: w - 16.0 * s, h: words } }
 }
 
 /// The largest unit at which a piece is no wider than `w` and no higher than `h`. `wide` is its width at a unit.

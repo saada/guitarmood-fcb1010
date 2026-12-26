@@ -396,10 +396,12 @@ test "lines of bars show whole" {
 }
 
 test "a piece's parts stay inside it and never touch, whatever is on it, and a finger finds every knob" {
-    let shapes: [Shape; 8] = [.Jack, .Box, .Pad, .Plate, .Meter, .Treadle, .Amp, .Cab]
+    let shapes: [Shape; 9] = [.Jack, .Guitar, .Box, .Pad, .Plate, .Meter, .Treadle, .Amp, .Cab]
     for s in [0.875f64, 1.0, 1.15, 1.6, 2.1, 2.55] { for shape in shapes { for n in 0..6u64 { for widest in [3u64, 7] {
         if n > 0 && !(shape == .Amp || shape == .Box || shape == .Pad || shape == .Plate) { continue }
         let q = gear_places(shape, n, widest, 14, s, 0.6)
+        // a name of 14 letters is whole, at the smallest size or larger
+        if shape != .Amp && shape != .Guitar { assert 14.0 * MIN_FONT * 0.6 <= q.name.w }
         let all: Vec<Rect> = []
         if shape != .Amp { all.push(q.foot) }
         for r in [q.led, q.name, q.sub] { if r.w > 0.0 { all.push(r) } }
@@ -466,13 +468,45 @@ test "words on gear read on its own color, on and off" {
     let bodies = ["#3c8d4f", "#e5c32f", "#e46d2a", "#e9e9e4", "#262626", "#cfcfcf", "#b8292d", "#e2c93b", "#8b8b86", "#2f4f7f", "#5f3a86", "#c9a04a", "#7c3b22", "#4b9ec4", "#8c8f94", "#c9c2a8"]
     let inks = ["#f2f2e6", "#1d1d1d", "#b3262c", "#d8b25a", "#ffffff"]
     for b in bodies { for i in inks { for back in [Palette.night().background, Palette.forge().background] {
-        let .Some(face) = hex(b) else { assert false; return }
-        let .Some(ink) = hex(i) else { assert false; return }
+        let .Some(face) = hue_of(b) else { assert false; return }
+        let .Some(ink) = hue_of(i) else { assert false; return }
         for f in [face, asleep(face, back)] { assert contrast(ink_over(ink, f), f) >= 4.0 }
         assert asleep(face, back).luminance() < face.luminance() + 0.01
     } } }
-    assert hex("#3c8d4f") is .Some(c) && (c.g - 141.0 / 255.0).abs() < 1.0e-9
-    assert hex("") is .None && hex("#12345g") is .None && hex("3c8d4f0") is .None
+    assert hue_of("#3c8d4f") is .Some(c) && (c.g - 141.0 / 255.0).abs() < 1.0e-9
+    assert hue_of("") is .None && hue_of("#12345g") is .None && hue_of("3c8d4f0") is .None
     assert treadle_ends(1.0).0 < treadle_ends(1.0).1 && treadle_ends(0.0).0 > treadle_ends(0.0).1
     assert streak(0.625) > 0.99 && streak(0.375) < 0.4
+}
+
+test "a small picture is the mean of the large one, with no dark edge round a cut-out" {
+    // half white, half see-through black
+    let px: Vec<u8> = []
+    for _ in 0..8u64 { for x in 0..8u64 { for c in 0..4u64 { px.push(if x < 4 { 255u8 } else { 0 }) } } }
+    let p = Pixels { w: 8, h: 8, px }
+    let s = p.smaller(3, 3)
+    assert s.w == 3 && s.px.len() == 36
+    assert s.px[0] == 255 && s.px[3] == 255 && s.px[11] == 0
+    // the middle one is half there, and as white as the rest
+    assert s.px[4] == 255 && s.px[7] > 120 && s.px[7] < 136
+    let b = p.bled()
+    assert b.px[4 * 4] == 255 && b.px[4 * 4 + 3] == 0 && b.px[6 * 4] == 0
+    assert picture_widths(448) == [448, 204, 93] && picture_widths(1000) == [1000, 455, 207, 94]
+    let kept: [f64; 4] = [448.0, 204.0, 93.0, 0.0]
+    assert picture_size(kept, 390.0) == 0 && picture_size(kept, 200.0) == 1 && picture_size(kept, 74.0) == 2 && picture_size(kept, 900.0) == 0
+}
+
+test "the two drawn guitars are two shapes, inside their picture and see-through round it" {
+    let finish: [Rgba; 3] = [rgb(0x5a7f99), rgb(0x27455c), rgb(0x101c26)]
+    let sums: Vec<u64> = []
+    for headless in [false, true] {
+        let p = guitar_picture(headless, finish, rgb(0xc9ccd1), 250, 100)
+        assert p.px.len() == 100000
+        let n: u64 = 0
+        for i in 0..25000u64 { if p.px[i * 4 + 3] > 127 { n += 1 } }
+        // a guitar is a third of its box, and the corners have nothing
+        assert n > 4000 && n < 12000 && p.px[3] == 0 && p.px[99999] == 0
+        sums.push(n)
+    }
+    assert sums[0] != sums[1]
 }
