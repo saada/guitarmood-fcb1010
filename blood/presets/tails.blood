@@ -1,0 +1,139 @@
+/// Which of a preset's IRs play after TONE3000 instead of in it: tone3000.py's `daw_tail_plan`. Its engine runs an IR
+/// over a second in bursts, so the long echoes and rooms at a chain's end move out, unless a footswitch works them.
+namespace presets
+
+/// What the pedal's layout says: each bank's toggle controllers, and which bank each song is on.
+pub struct Board { banks: Vec<BankRow>, songs: Vec<SongSpot> }
+
+pub struct BankRow { bank: i64, ccs: Vec<i64> }
+
+@derive(Copy)
+pub struct SongSpot { bank: i64, pc: i64 }
+
+/// TONE3000's MIDI map: what each controller works.
+const MIDI_MAP: str = "gateEnabled=20 spreadEnabled=21 block1Power=22 block2Power=23 block5Power=24 rightBlock3Power=24 block6Power=30 rightBlock4Power=30 block1Power=26 block5Power=26 rightBlock3Power=26 toneTreble=27"
+
+pub fn Board.ccs(b: Board, bank: i64) -> Vec<i64> {
+    for r in b.banks { if r.bank == bank { return r.ccs.clone() } }
+    []
+}
+
+/// The TONE3000 targets a footswitch can work while this preset is loaded.
+pub fn footswitch_targets(j: Json, rig: u64, board: Board) -> Vec<str> {
+    let scene = j.text(rig, "scene")
+    let out: Vec<str> = []
+    if scene == "clean" || scene == "acoustic" || scene == "harmony" { return out }
+    let banks: Vec<i64> = []
+    for s in board.songs { if s.pc == pc_of(j, rig) { banks.push(s.bank) } }
+    if scene == "heavy" { banks.push(j.number(rig, "bank", .I(-1)).f().to_i64()) }
+    let ccs: Vec<i64> = []
+    for b in banks { for c in board.ccs(b) { ccs.push(c) } }
+    for pair in MIDI_MAP.split(" ") {
+        let kv = pair.split("=")
+        if banks.is_empty() || ccs.contains(limit(kv[1]).f().to_i64()) { out.push(kv[0].clone()) }
+    }
+    out
+}
+
+/// Two IRs, left and right, that play after TONE3000 at one wet share.
+pub struct Stage { mix: f64, left: Vec<f64>, right: Vec<f64>, labels: Vec<str> }
+
+/// A block whose slot empties.
+@derive(Copy)
+pub struct Moved { right: bool, at: u64 }
+
+pub struct TailPlan { moved: Vec<Moved>, stages: Vec<Stage> }
+
+priv struct Tail { at: u64, mix: f64, ir: Vec<f64>, label: str }
+
+/// Python's `sum` over floats.
+pub fn sum_of(xs: Vec<f64>) -> f64 {
+    let f = 0.0
+    let lost = 0.0
+    for v in xs {
+        let t = f + v
+        lost += if f.abs() >= v.abs() { (f - t) + v } else { (v - t) + f }
+        f = t
+    }
+    f + lost
+}
+
+/// What TONE3000 convolves for an IR: the quiet ends cut off, and unit energy, turned down only.
+pub fn tone3000_ir(x: Vec<f64>) -> Vec<f64> {
+    let squares = Vec.with_capacity<f64>(x.len())
+    for v in x { squares.push(v * v) }
+    let l2 = sum_of(squares).sqrt()
+    let g = if l2 <= 0.0 { 1.0 } else { std.f64.min(1.0, std.f64.max(std.f64.pow(10.0, -48.0 / 20.0), 1.0 / l2)) }
+    let quiet = std.f64.pow(10.0, -80.0 / 20.0)
+    let from = x.len()
+    let to: u64 = 0
+    for i in 0..x.len() {
+        if x[i].abs() < quiet { continue }
+        if from == x.len() { from = i }
+        to = i + 1
+    }
+    let out: Vec<f64> = []
+    for i in from..std.num.max(from, to) { out.push(x[i] * g) }
+    out
+}
+
+/// A built block's IR, when it's mono at 48 kHz.
+priv fn block_ir(n: Node) -> Option<Vec<f64>> {
+    if n.children.len() < 2 || n.children[1].children.is_empty() { return .None }
+    let .Some(.Bin(raw)) = n.children[1].children[0].find("data") else { return .None }
+    let w = try { wav_read(raw)? } catch { NoBuild { .. } => return .None }
+    if w.channels.len() == 1 && w.rate == RATE { .Some(w.channels[0].clone()) } else { .None }
+}
+
+/// The long tails at the end of a chain, last first. An amp stops the search: nothing moves past what isn't linear.
+priv fn tails_of(j: Json, specs: Vec<u64>, nodes: Vec<Node>, targets: Vec<str>, power: str, first: u64) -> Vec<Tail> {
+    let out: Vec<Tail> = []
+    let i = specs.len()
+    while i > first {
+        i -= 1
+        let s = specs[i]
+        let kind = j.text(s, "type")
+        if kind == "insert" { continue }
+        if kind != "ir" && kind != "echo" { break }
+        let role = j.text(s, "role")
+        let on = !j.has(s, "enabled") || j.truthy(s, "enabled")
+        let shaped = j.truthy(s, "eq") || j.truthy(s, "eq_pre") || j.truthy(s, "in_db") || j.truthy(s, "out_db")
+        if !(role == "echo" || role == "echo2" || role == "ambience") || !on || shaped || targets.contains("$power${i + 1}Power") { continue }
+        let .Some(raw) = block_ir(nodes[i]) else { continue }
+        let ir = tone3000_ir(raw)
+        if ir.len() <= RATE { continue }
+        out.push(Tail { at: i, mix: j.number(s, "mix", .F(1.0)).f(), ir, label: if j.has(s, "label") { j.text(s, "label") } else { role } })
+    }
+    out
+}
+
+pub fn tail_plan(mut j: Json, rig: u64, left: Vec<Node>, right: Vec<Node>, board: Board) -> TailPlan fails { NoBuild } {
+    let targets = footswitch_targets(j, rig, board)
+    let params = preset_params(mut j, rig)
+    let split = if j.truthy(rig, "right") { j.number(rig, "split_after", .I(0)).f().to_u64() } else { 0 }
+    let lanes = tails_of(j, chain_of(j, rig, "left"), left, targets, "block", split)
+    let rights: Vec<Tail> = []
+    let k = lanes.len()
+    if split > 0 {
+        rights = tails_of(j, chain_of(j, rig, "right"), right, targets, "rightBlock", 0)
+        let hard = j.number(params, "chainPanLeft", .I(1)).is_zero() && j.number(params, "chainPanRight", .I(0)).f() == 1.0 && !j.truthy(params, "spreadEnabled")
+        // both lanes share a stage: the same mix, and either lanes panned hard or the same IR
+        k = 0
+        while k < std.num.min(lanes.len(), rights.len()) && lanes[k].mix == rights[k].mix && (hard || lanes[k].ir == rights[k].ir) { k += 1 }
+    }
+    let plan = TailPlan { moved: [], stages: [] }
+    while k > 0 {
+        k -= 1
+        let l = lanes[k].clone()
+        plan.moved.push(Moved { right: false, at: l.at })
+        let labels: Vec<str> = [l.label.clone()]
+        let other = l.ir.clone()
+        if split > 0 {
+            plan.moved.push(Moved { right: true, at: rights[k].at })
+            labels.push(rights[k].label.clone())
+            other = rights[k].ir.clone()
+        }
+        plan.stages.push(Stage { mix: l.mix, left: l.ir.clone(), right: other, labels })
+    }
+    plan
+}

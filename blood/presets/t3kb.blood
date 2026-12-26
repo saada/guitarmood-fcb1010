@@ -1,0 +1,287 @@
+/// TONE3000's preset bytes (a JUCE ValueTree), read and written: `load_t3kb`, `dump_t3kb` and `dump_preset` of
+/// tone3000.py, byte for byte. A malformed file fails with `BadPreset`; the Python raises whatever its slice does.
+namespace presets
+
+/// One JUCE `var`.
+pub enum Var { Void, Undef, Int(i32), Int64(i64), Bool(bool), Double(f64), Str(str), Bin(Vec<u8>) }
+
+pub struct Prop { name: str, value: Var }
+
+/// A tree node: a type name, its properties in order, its children.
+pub struct Node { kind: str, props: Vec<Prop>, children: Vec<Node> }
+
+/// Where in the bytes the reading stopped, and why.
+pub struct BadPreset { at: u64, why: str }
+
+pub fn Node.new(kind: str) -> Node { Node { kind: kind.clone(), props: [], children: [] } }
+
+/// Sets a property. A name already there keeps its place, as in a Python dict.
+pub fn Node.set(mut n: Node, name: str, move value: Var) {
+    for i in 0..n.props.len() {
+        if n.props[i].name == name {
+            n.props[i].value = value
+            return
+        }
+    }
+    n.props.push(Prop { name: name.clone(), value })
+}
+
+pub fn Node.find(n: Node, name: str) -> Option<Var> {
+    for p in n.props { if p.name == name { return .Some(p.value.clone()) } }
+    .None
+}
+
+/// A text property, or "" when it's missing or isn't text.
+pub fn Node.text(n: Node, name: str) -> str {
+    match n.find(name) { .Some(.Str(s)) => s, _ => "" }
+}
+
+@derive(Copy)
+priv struct CInt { value: i64, next: u64 }
+
+priv fn need(b: [u8], at: u64, n: u64) fails { BadPreset } {
+    if at > b.len() || n > b.len() - at { fail BadPreset { at, why: "the bytes end early" } }
+}
+
+/// JUCE's compressed integer: a length byte (bit 7 is the sign), then the magnitude, little-endian.
+priv fn read_cint(b: [u8], at: u64) -> CInt fails { BadPreset } {
+    need(b, at, 1)?
+    let n = (b[at] & 127).to_u64()
+    if n > 7 { fail BadPreset { at, why: "an integer over 7 bytes" } }
+    need(b, at + 1, n)?
+    let v = le(b, at + 1, n).to_i64()
+    CInt { value: if b[at] >= 128 { 0 - v } else { v }, next: at + 1 + n }
+}
+
+priv fn le(b: [u8], at: u64, n: u64) -> u64 {
+    let v: u64 = 0
+    for k in 0..n { v |= b[at + k].to_u64() << (8 * k) }
+    v
+}
+
+priv fn write_cint(mut out: Vec<u8>, v: i64) {
+    let m = if v < 0 { (0 - v).to_u64() } else { v.to_u64() }
+    let n: u64 = 0
+    while n < 8 && (m >> (8 * n)) > 0 { n += 1 }
+    out.push(n.to_u8() | (if v < 0 { 128u8 } else { 0u8 }))
+    push_le(mut out, m, n)
+}
+
+/// One compressed integer's bytes, and the integer some bytes begin with.
+pub fn cint_bytes(v: i64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    write_cint(mut out, v)
+    out
+}
+
+pub fn cint_of(b: [u8]) -> i64 fails { BadPreset } { read_cint(b, 0)?.value }
+
+priv fn push_le(mut out: Vec<u8>, v: u64, n: u64) {
+    for k in 0..n { out.push(((v >> (8 * k)) & 255).to_u8()) }
+}
+
+priv fn push_all(mut out: Vec<u8>, b: [u8]) { for x in b { out.push(x) } }
+
+/// The text up to the next zero byte.
+priv fn read_name(b: [u8], mut at: u64) -> str fails { BadPreset } {
+    let from = at
+    while at < b.len() && b[at] != 0 { at += 1 }
+    if at >= b.len() { fail BadPreset { at: from, why: "a name with no end" } }
+    let s = text_of(b, from, at)?
+    at += 1
+    s
+}
+
+priv fn text_of(b: [u8], from: u64, to: u64) -> str fails { BadPreset } {
+    std.text.from_utf8_slice(b[from..to]) catch { std.Malformed { .. } => fail BadPreset { at: from, why: "text that isn't UTF-8" } }
+}
+
+priv fn read_var(b: [u8], mut at: u64) -> Var fails { BadPreset } {
+    let n = read_cint(b, at)?
+    at = n.next
+    if n.value <= 0 { return .Void }
+    let size = n.value.to_u64()
+    need(b, at, size)?
+    let kind = b[at]
+    let from = at + 1
+    let to = at + size
+    at = to
+    let want: u64 = match kind { 1 => 4, 4 => 8, 6 => 8, _ => size - 1 }
+    if to - from != want { fail BadPreset { at: from, why: "a number of the wrong size" } }
+    match kind {
+        1 => .Int(le(b, from, 4).to_u32().to_i32()),
+        2 => .Bool(true),
+        3 => .Bool(false),
+        4 => .Double(std.f64.from_bits(le(b, from, 8))),
+        5 => .Str(text_of(b, from, if to > from { to - 1 } else { from })?),
+        6 => .Int64(le(b, from, 8).to_i64()),
+        8 => .Bin(b[from..to].to_vec()),
+        9 => .Undef,
+        _ => fail BadPreset { at: from - 1, why: "an unknown value type" },
+    }
+}
+
+priv fn write_var(mut out: Vec<u8>, v: Var) {
+    let body: Vec<u8> = []
+    match v {
+        .Void => {}
+        .Undef => body.push(9),
+        .Int(x) => {
+            body.push(1)
+            push_le(mut body, x.to_u32().to_u64(), 4)
+        }
+        .Int64(x) => {
+            body.push(6)
+            push_le(mut body, x.to_u64(), 8)
+        }
+        .Bool(x) => body.push(if x { 2 } else { 3 }),
+        .Double(x) => {
+            body.push(4)
+            push_le(mut body, x.to_bits(), 8)
+        }
+        .Str(s) => {
+            body.push(5)
+            push_all(mut body, std.bytes.of_str(s))
+            body.push(0)
+        }
+        .Bin(b) => {
+            body.push(8)
+            push_all(mut body, b)
+        }
+    }
+    write_cint(mut out, body.len().to_i64())
+    push_all(mut out, body)
+}
+
+/// How many of something follow. A negative count reads as none, as Python's `range` does.
+priv fn read_count(b: [u8], mut at: u64) -> u64 fails { BadPreset } {
+    let n = read_cint(b, at)?
+    at = n.next
+    if n.value < 0 { 0 } else { n.value.to_u64() }
+}
+
+pub fn read_tree(b: [u8], mut at: u64) -> Node fails { BadPreset } {
+    let node = Node { kind: read_name(b, mut at)?, props: [], children: [] }
+    for _ in 0..read_count(b, mut at)? {
+        let name = read_name(b, mut at)?
+        let value = read_var(b, mut at)?
+        node.set(name, move value)
+    }
+    for _ in 0..read_count(b, mut at)? { node.children.push(read_tree(b, mut at)?) }
+    node
+}
+
+pub fn write_tree(mut out: Vec<u8>, node: Node) {
+    push_all(mut out, std.bytes.of_str(node.kind))
+    out.push(0)
+    write_cint(mut out, node.props.len().to_i64())
+    for p in node.props {
+        push_all(mut out, std.bytes.of_str(p.name))
+        out.push(0)
+        write_var(mut out, p.value)
+    }
+    write_cint(mut out, node.children.len().to_i64())
+    for c in node.children { write_tree(mut out, c) }
+}
+
+/// Plugin state and v0.0.9 presets ("T3KB", then the tree), or the framing since 0.0.10 ("T3KH", the header's size,
+/// a header tree, the body tree). Returns the body.
+pub fn load_t3kb(b: [u8]) -> Node fails { BadPreset } {
+    need(b, 0, 4)?
+    let at: u64 = 4
+    if b[0..4].eq(b"T3KH") {
+        need(b, 4, 4)?
+        at = 8 + le(b, 4, 4)
+    } else if !b[0..4].eq(b"T3KB") { fail BadPreset { at: 0, why: "not a TONE3000 file" } }
+    let node = read_tree(b, mut at)?
+    if at != b.len() { fail BadPreset { at, why: "bytes after the tree" } }
+    node
+}
+
+pub fn dump_t3kb(node: Node) -> Vec<u8> {
+    let out: Vec<u8> = []
+    push_all(mut out, b"T3KB")
+    write_tree(mut out, node)
+    out
+}
+
+/// A .t3kpreset: a small header tree (id, name) before the body, so a browser reads only that.
+pub fn dump_preset(node: Node) -> Vec<u8> {
+    let head = Node.new("T3KPresetHeader")
+    head.set("id", .Str(node.text("id")))
+    head.set("name", .Str(node.text("name")))
+    let header: Vec<u8> = []
+    write_tree(mut header, head)
+    let out: Vec<u8> = []
+    push_all(mut out, b"T3KH")
+    push_le(mut out, header.len(), 4)
+    push_all(mut out, header)
+    write_tree(mut out, node)
+    out
+}
+
+/// A preset file as TONE3000 lists it.
+pub struct Listed { id: str, name: str }
+
+/// Reads only the header, where there is one. A file with no id or name goes by its own (`stem`).
+pub fn preset_header(b: [u8], stem: str) -> Listed fails { BadPreset } {
+    need(b, 0, 4)?
+    let head = Node.new("")
+    if b[0..4].eq(b"T3KH") {
+        need(b, 4, 4)?
+        let at: u64 = 8
+        head = read_tree(b, mut at)?
+        need(b, 8, le(b, 4, 4))?
+    } else { head = load_t3kb(b)? }
+    let id = head.text("id")
+    let name = head.text("name")
+    Listed { id: if id.is_empty() { stem.clone() } else { id }, name: if name.is_empty() { stem.clone() } else { name } }
+}
+
+/// JUCE's MemoryBlock base64: "<size>.<characters>", six bits a character, the lowest first.
+const B64: str = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
+
+pub fn juce_b64encode(b: [u8]) -> str {
+    let alphabet = std.bytes.of_str(B64)
+    let out = std.bytes.of_str("${b.len()}.")
+    let bits: u32 = 0
+    let n: u32 = 0
+    for x in b {
+        bits |= x.to_u32() << n
+        n += 8
+        while n >= 6 {
+            out.push(alphabet[(bits & 63).to_u64()])
+            bits >>= 6
+            n -= 6
+        }
+    }
+    if n > 0 { out.push(alphabet[(bits & 63).to_u64()]) }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The bytes back, cut or padded with zeros to the size it names. A character outside the alphabet counts as zero.
+pub fn juce_b64decode(s: str) -> Vec<u8> fails { std.Malformed, std.Overflow } {
+    let dot = s.find(".") catch { NotFound { .. } => s.len() }
+    let size = std.num.parse_u64(s[0..dot])?
+    let values = Vec.filled<u32>(256, 0)
+    let alphabet = std.bytes.of_str(B64)
+    for i in 0..64u64 { values[alphabet[i].to_u64()] = i.to_u32() }
+    let out: Vec<u8> = []
+    let bits: u32 = 0
+    let n: u32 = 0
+    let text = std.bytes.of_str(s)
+    for i in dot + 1..text.len() {
+        if out.len() >= size { break }
+        bits |= values[text[i].to_u64()] << n
+        n += 6
+        if n >= 8 {
+            out.push((bits & 255).to_u8())
+            bits >>= 8
+            n -= 8
+        }
+    }
+    // Python fills the last four characters up with zeros, so a part of a byte counts
+    if n > 0 && out.len() < size { out.push((bits & 255).to_u8()) }
+    while out.len() < size { out.push(0) }
+    out
+}

@@ -1,0 +1,182 @@
+/// Tuning by words: tone3000.py's vocabulary and `tune`. A word moves a few columns by a step each, in the `*` row, a
+/// `@tag` row or a preset's own.
+namespace presets
+
+@derive(Copy)
+pub struct Move { col: u64, step: f64 }
+
+pub struct Word { name: str, moves: Vec<Move>, why: str }
+
+pub struct Vocab { words: Vec<Word>, errors: Vec<str> }
+
+/// Why a tune can't be made.
+pub struct TuneError { why: str }
+
+/// Reads vocab.csv: a word, its moves ("eq_250 +1.5; eq_100 +1"), and why.
+pub fn read_vocab(text: str, name: str) -> Vocab {
+    let out = Vocab { words: [], errors: [] }
+    let records = csv_records(split_lines(text, false))
+    if records.is_empty() { return out }
+    let cols = columns()
+    let n: u64 = 1
+    for r in 1..records.len() {
+        if records[r].is_empty() { continue }
+        n += 1
+        let word = named_cell(records[0], records[r], "word")
+        if word.is_empty() || word.starts_with("#") { continue }
+        let at = "$name line $n ($word)"
+        let moves: Vec<Move> = []
+        for raw in named_cell(records[0], records[r], "moves").split(";") {
+            let part = raw.trim()
+            let gap = part.find(" ") catch { NotFound { .. } => part.len() }
+            let step: Option<N> = try { parse_number(part[gap..])? } catch { std.Malformed { .. } => .None }
+            let .Some(s) = step else {
+                out.errors.push("$at: '$part' is not '<column> <step>'")
+                continue
+            }
+            if column_at(cols, part[0..gap]) is .Some(c) { moves.push(Move { col: c, step: s.f() }) }
+            else { out.errors.push("$at: unknown column ${part[0..gap]}") }
+        }
+        let new = Word { name: word.clone(), moves, why: named_cell(records[0], records[r], "why") }
+        let known: Option<u64> = .None
+        for i in 0..out.words.len() { if out.words[i].name == word { known = .Some(i) } }
+        if known is .Some(i) {
+            out.errors.push("$at: duplicate word")
+            out.words[i] = new
+        } else { out.words.push(new) }
+    }
+    out
+}
+
+priv fn named_cell(header: Vec<str>, cells: Vec<str>, name: str) -> str {
+    let out = ""
+    for i in 0..std.num.min(header.len(), cells.len()) { if header[i] == name { out = cells[i].trim() } }
+    out
+}
+
+/// A word as said ("less_fizz", "Less-Fizz"), found in the vocabulary.
+pub fn vocab_word(word: str, vocab: Vocab) -> u64 fails { TuneError } {
+    let names: Vec<str> = []
+    for i in 0..vocab.words.len() {
+        if vocab.words[i].name == word { return i }
+        names.push(vocab.words[i].name.clone())
+    }
+    let said = word.trim().lower().replace("_", " ")
+    for i in 0..names.len() {
+        let spaced = names[i].replace("-", " ")
+        if said == names[i] || said == spaced || said.replace("-", " ") == spaced { return i }
+    }
+    fail TuneError { why: "unknown word ${quoted(word)}; known: ${std.text.join(names, ", ")}" }
+}
+
+/// The row a target names: `*`, a tag some preset carries, or a preset's stem.
+priv fn tune_row_key(j: Json, target: str, sheet: Sheet, rigs: Vec<u64>) -> str fails { TuneError } {
+    if target == "*" { return "*" }
+    if target.starts_with("@") {
+        let tags: Vec<str> = []
+        for r in sheet.rows { for t in r.tags { if !tags.contains(t) { tags.push(t.clone()) } } }
+        if tags.contains(target[1..]) { return target.clone() }
+        tags.sort()
+        fail TuneError { why: "no preset carries the tag '${target[1..]}' (tags: ${std.text.join(tags, ", ")})" }
+    }
+    if find_rig(j, rigs, target) is .Some(r) { if rig_stem(j, r) is .Some(stem) { return stem.clone() } }
+    fail TuneError { why: "no preset ${quoted(target)}: give @tag, * or a rigs/*.json stem, name or PC" }
+}
+
+/// What a word writes: the row, its new cells, the presets in reach, and the columns skipped.
+pub struct Tuned { key: str, cells: Vec<CellEdit>, names: Vec<str>, notes: Vec<str> }
+
+/// Works a word out without writing it. An empty cell of an "add" column starts from the preset's JSON value, and one of a "set"
+/// column from what every preset in reach plays today, if they agree.
+pub fn tune_cells(target: str, word: str, times: i64, text: str, files: Vec<RigFile>, vocab: Vocab, echo_scale: (Json, u64, f64) -> Option<f64>) -> Tuned fails { TuneError, ToneError, std.json.Bad, std.Malformed } {
+    if !vocab.errors.is_empty() { fail TuneError { why: std.text.join(vocab.errors, "\n") } }
+    let w = vocab_word(word, vocab)?
+    let stems: Vec<str> = []
+    for f in files { stems.push(stem_of(f.name)) }
+    let sheet = tone_sheet(text, stems, "tone.csv")
+    if !sheet.errors.is_empty() { fail TuneError { why: std.text.join(sheet.errors, "\n") } }
+    let j = Json.new()
+    let rigs = load_rigs(mut j, files, sheet, echo_scale)?
+    let key = tune_row_key(j, target, sheet, rigs)?
+    let names = affected(j, rigs, sheet, key)
+    let now: Vec<u64> = []
+    for r in rigs { if names.contains(j.text(r, "name")) { now.push(tone_settings(mut j, r)) } }
+    let shared = key == "*" || key.starts_with("@")
+    let own: Vec<u64> = []
+    for f in files {
+        if shared || stem_of(f.name) != key { continue }
+        let rig = j.parse(f.text)?
+        j.set_str(rig, "_file", f.name)
+        apply_tone(mut j, rig, Sheet.empty(), echo_scale)?
+        own.push(tone_settings(mut j, rig))
+    }
+    let cols = columns()
+    let header: Vec<str> = []
+    for h in csv_records(split_lines(text, false))[0] { header.push(h.trim()) }
+    let out = Tuned { key: key.clone(), cells: [], names, notes: [] }
+    for m in vocab.words[w].moves {
+        let c = cols[m.col].clone()
+        if !header.contains(c.name) { fail TuneError { why: "tone.csv has no column ${c.name}; add it to the header" } }
+        let cell = parse_number(cell_text(text, key, c.name))?
+        let base = 0.0
+        if cell is .Some(v) { base = v.f() }
+        else if !(c.add && (shared || c.name == "out_db" || c.name == "verb_db")) {
+            let vals: Vec<Option<u64>> = []
+            for s in if c.add { own.clone() } else { now.clone() } { vals.push(j.get(s, c.name)) }
+            let first: Option<f64> = .None
+            let same = true
+            for i in 0..vals.len() {
+                let x = vals[i] ?? 0
+                if !j.is_num(x) { same = false }
+                else if first is .Some(f) { same = same && f == j.n(x).f() }
+                else { first = .Some(j.n(x).f()) }
+            }
+            if !same {
+                out.notes.push("skip ${c.name}: the presets differ (or lack the block) there; tune them one by one")
+                continue
+            }
+            base = first ?? 0.0
+        }
+        let new = N.F(round_to(base + m.step * times.to_f64(), 2))
+        if !c.add { new = most(c.lo, least(c.hi, new)) }
+        let blank = new.is_zero() && c.add && key.starts_with("@")
+        let edit = CellEdit { col: c.name.clone(), text: if blank { "" } else { format_number(new) } }
+        let again: Option<u64> = .None
+        for i in 0..out.cells.len() { if out.cells[i].col == edit.col { again = .Some(i) } }
+        if again is .Some(i) { out.cells[i] = edit } else { out.cells.push(edit) }
+    }
+    out
+}
+
+/// The csv's text with a tune's cells written. A new `@tag` row goes after the shared rows, a preset's at the end.
+pub fn tuned_text(text: str, t: Tuned) -> str {
+    let lines = csv_records(split_lines(text, false))
+    let at: Option<u64> = .None
+    let shared: u64 = 0
+    for i in 0..lines.len() {
+        if lines[i].is_empty() { continue }
+        let first = lines[i][0].clone()
+        if at.is_none() && first.trim() == t.key { at = .Some(i) }
+        if first.trim() == "*" || first.starts_with("@") || first.starts_with("#") { shared = i }
+    }
+    let rows: Vec<Vec<str>> = []
+    let place = at ?? if t.key.starts_with("@") { shared + 1 } else { lines.len() }
+    for i in 0..=lines.len() {
+        if i == place {
+            let row: Vec<str> = if at.is_some() { lines[i].clone() } else { [t.key.clone()] }
+            while row.len() < lines[0].len() { row.push("") }
+            for e in t.cells { for k in 0..lines[0].len() {
+                if lines[0][k].trim() == e.col {
+                    row[k] = e.text.clone()
+                    break
+                }
+            } }
+            rows.push(row)
+            if at.is_some() { continue }
+        }
+        if i < lines.len() { rows.push(lines[i].clone()) }
+    }
+    let out = ""
+    for r in rows { out.push(csv_line(r, "\n")) }
+    out
+}
