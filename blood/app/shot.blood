@@ -1,0 +1,75 @@
+/// `guitarmood shot OUT.png [option=value ...]`: the window's own state, loop and drawing, into a picture. No window is opened.
+namespace app
+
+struct Shot { out: str, keys: Vec<str>, at: f64, screen: Screen, saved: bool = false, why: str = "" }
+
+const FRAME_MS: u64 = 8
+
+priv fn frame(mut w: ui.Scene<Msg>, mut sh: ui.Window, s: Screen) needs { ui.WindowHost } {
+    w.invalidate()
+    let kind = w.step_host_with(s, mut sh) { s, mut v => draw(s, mut v) }
+    let _ = sh.present(mut w, kind, false)
+}
+
+fn shot(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost } {
+    if args.is_empty() || args[0].contains("=") { return usage() }
+    let theme: drawing.Theme = .Plain
+    let w: f64 = 1200.0
+    let h: f64 = 700.0
+    let at: f64 = 0.0
+    let (keys, history, song) = ("", "", "")
+    let still = false
+    for a in args.slice(1, args.len()) {
+        let cut = a.split_once("=") ?? return usage()
+        let value = cut.after.clone()
+        match cut.before {
+            "look" => { theme = drawing.Theme.named(value) ?? return usage() }
+            "width" => { w = std.num.parse_f64(value) ?? return usage() }
+            "height" => { h = std.num.parse_f64(value) ?? return usage() }
+            "at" => { at = std.num.parse_f64(value) ?? return usage() }
+            "keys" => { keys = value }
+            "history" => { history = value }
+            "song" => { song = value }
+            "still" => { still = value == "1" }
+            _ => return usage(),
+        }
+    }
+    let facts = shell.nav.Facts { pedal: "learn", practicing: song != "" }
+    let screen = Screen.new(theme, w, h, history, song, facts)
+    screen.still = still
+    let s = Shot { out: args[0].clone(), keys: [], at, screen }
+    for k in keys.split(" ") { if !k.is_empty() { s.keys.push(k.clone()) } }
+    let sh = ui.Window.open(w.to_f32(), h.to_f32(), "guitarmood", .Dark, .Headless { scale: .Scale1x })
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("no renderer")
+        return 2
+    }
+    defer sh.close()
+    if !kit.fonts(mut sh) { std.sys.Stdio.eprintln("JetBrainsMono Nerd Font isn't installed") }
+    let scene = ui.Scene.new<Msg>(w.to_f32(), h.to_f32())
+    // each key waits for the work the one before it asked for
+    let code = run(mut s) { mut s, move a =>
+        let out: Vec<Work> = if a is .Start { s.screen.start() } else { on(mut s.screen, .Came { answer: a.clone() }) }
+        while s.screen.waits.is_empty() && !s.keys.is_empty() {
+            let k = s.keys[0].clone()
+            s.keys = s.keys.slice(1, s.keys.len())
+            for x in on(mut s.screen, .Nav { msg: .Key { key: k } }) { out.push(x.clone()) }
+        }
+        if s.screen.waits.is_empty() && out.is_empty() {
+            let _ = on(mut s.screen, .SongAt { t: s.at })
+            for _ in 0..3 { frame(mut scene, mut sh, s.screen) }
+            s.saved = sh.screenshot(s.out)
+            out.push(.Quit { code: if s.saved { 0 } else { 1 } })
+        }
+        out
+    }
+    for d in s.screen.missed { std.sys.Stdio.eprintln("nothing does this yet: $d") }
+    if s.screen.song_error != "" { std.sys.Stdio.eprintln(s.screen.song_error) }
+    std.sys.Stdio.eprintln(if s.saved { "saved ${s.out}" } else { "couldn't save ${s.out}" })
+    code
+}
+
+priv fn usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("guitarmood shot OUT.png [look=plain|forge] [song=VIEW.json] [at=SECONDS] [history=FOLDER] [keys=\"H Ctrl+Z\"] [width=1200] [height=700] [still=1]")
+    2
+}

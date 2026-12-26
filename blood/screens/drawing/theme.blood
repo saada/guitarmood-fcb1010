@@ -1,0 +1,20 @@
+/// The looks the owner can choose from. A look is its palette, and which of a screen's drawings it uses: `app.Screen.theme` holds the
+/// choice, and nothing else does.
+namespace drawing
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Theme { Plain, Forge }
+
+/// The look of that name.
+pub fn Theme.named(name: str) -> Option<Theme> { match name { "plain" => .Some(.Plain), "forge" => .Some(.Forge), _ => .None } }
+
+pub fn Theme.palette(t: Theme) -> Palette {
+    match t {
+        .Plain => Palette.night(),
+        // steel on black iron, lit by hot metal. The strings and verdicts keep their colors, so a color means the same in both looks.
+        .Forge => Palette {
+            accent: metal(0.72), background: rgb(0x09090b), darker: rgb(0x050506), lighter: rgb(0x1d1d23), selection: rgb(0x2c2c34),
+            foreground: rgb(0xa2a7b0), dim: rgb(0x777c86), light: rgb(0xb6bbc5), bright: rgb(0xf1f3f6), ..Palette.night()
+        },
+    }
+}

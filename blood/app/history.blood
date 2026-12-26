@@ -1,0 +1,181 @@
+/// History: every edit GuitarMood made, newest first, each one undoable (HistoryPanel.qml). The files are read and put back by the
+/// loop's file lane; the panel only draws what came.
+namespace app
+
+/// An edit as its row shows it.
+@derive(Eq)
+pub struct Edit {
+    pub id: str
+    pub kind: str
+    pub title: str
+    /// "Fri 18:45, 3 h ago"
+    pub when: str = ""
+    pub undone: bool = false
+    pub is_undo: bool = false
+    /// "Undo", "Redo" or "".
+    pub action: str = ""
+    /// Undoing it also restarts the rig.
+    pub restarts: bool = false
+}
+
+pub struct History {
+    pub folder: str
+    pub edits: Vec<Edit> = []
+    /// What Ctrl+Z and Ctrl+Shift+Z take.
+    pub undo: Option<str> = .None
+    pub redo: Option<str> = .None
+    pub busy: bool = false
+    pub message: str = ""
+    pub failed: bool = false
+}
+
+const SHOWN: u64 = 100
+
+priv fn folders(history: str) -> pedal.Folders { pedal.Folders { shipped: "", saved: "", history: history.clone() } }
+
+priv fn ago(s: i64) -> str { if s < 60 { "just now" } else if s < 3600 { "${s / 60} min ago" } else if s < 86400 { "${s / 3600} h ago" } else { "${s / 86400} d ago" } }
+
+fn read_edits(folder: str) -> Vec<Edit> needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns
+    let out: Vec<Edit> = []
+    for m in pedal.entries(folders(folder), SHOWN) {
+        let e = pedal.edit_of(m)
+        let t = (m.at("t").as_f64() * 1.0e9).to_i64()
+        let stamp = std.time.Timestamp { ns: t }
+        let there = std.time.local(stamp) ?? std.time.utc(stamp)
+        let iso = "$there"
+        let undone = e.undone_by.is_some()
+        out.push(Edit {
+            id: e.id.clone(), kind: e.kind.clone(), title: e.title.clone(), undone: undone, is_undo: e.is_undo, restarts: !e.is_cell_or_file()
+            when: "${std.time.weekday_short(std.time.weekday(there.date))} ${iso[11..16]}, ${ago((now - t) / 1_000_000_000)}"
+            action: if undone { "" } else if e.is_undo { "Redo" } else { "Undo" }
+        })
+    }
+    out
+}
+
+/// Puts an edit's files back. -> why it couldn't, or "".
+fn undo_edit(folder: str, entry: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let f = folders(folder)
+    let .Some(m) = pedal.get_entry(f, entry) else { return "That entry is gone." }
+    // a revert PR, or tone.csv's rows: the parts that do those aren't on this loop yet
+    if !pedal.edit_of(m).is_cell_or_file() { return "Couldn't undo: an installed tone needs its pull request reverted" }
+    if m.has("cells") { return "Couldn't undo: this edit changed tone.csv, which GuitarMood in Blood can't put back yet" }
+    let now = std.sys.Clock.wall()
+    let iso = "${std.time.local(now) ?? std.time.utc(now)}"
+    let token = ""
+    for b in std.sys.Random.bytes(4) ?? [0, 0, 0, 0] { token.push(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"][(b & 15).to_u64()]) }
+    let at = pedal.Moment { local: "${iso[0..4]}${iso[5..7]}${iso[8..10]}-${iso[11..13]}${iso[14..16]}${iso[17..19]}", ns: now.ns.to_u64(), token: token }
+    try {
+        let _ = pedal.undo_files(f, at, entry)?
+        ""
+    } catch {
+        pedal.Refused { what } => "Couldn't undo: $what",
+        std.sys.IoError { path, kind } => "Couldn't undo: $path: $kind",
+    }
+}
+
+/// The rows as `pedal`'s undo rules read them.
+priv fn plain(edits: Vec<Edit>) -> Vec<pedal.Edit> {
+    let out: Vec<pedal.Edit> = []
+    for e in edits {
+        out.push(pedal.Edit {
+            id: e.id.clone(), kind: e.kind.clone(), title: e.title.clone(), cells: if e.restarts { 0 } else { 1 }, is_undo: e.is_undo
+            undone_by: if e.undone { .Some("") } else { .None }, undoes: .None
+        })
+    }
+    out
+}
+
+fn History.came(mut h: History, edits: Vec<Edit>) {
+    h.edits = edits.clone()
+    let all = plain(edits)
+    h.undo = if pedal.last_undoable(all) is .Some(i) { .Some(edits[i].id.clone()) } else { .None }
+    h.redo = if pedal.last_redoable(all) is .Some(i) { .Some(edits[i].id.clone()) } else { .None }
+}
+
+// ---- the panel
+
+/// As many characters of `s` as fit in `room`, with … for the rest.
+priv fn cut(s: str, room: f64, px: f64) -> str {
+    let most = (room / (px * kit.ADVANCE)).to_u64()
+    if kit.chars(s) <= most || most < 2 { return s.clone() }
+    let n: u64 = 0
+    let bytes = std.bytes.of_str(s)
+    for i in 0..bytes.len() {
+        if bytes[i] & 0xC0 == 0x80 { continue }
+        n += 1
+        if n == most { return "${s[0..i]}…" }
+    }
+    s.clone()
+}
+
+/// A word on the row, so what kind of edit it was never hangs on an icon.
+priv fn kind_word(kind: str) -> str { match kind { "section" => "Section", "guitar" => "Guitar", "tone" => "Tone", "tab" => "Tab", "knob" => "Knob", _ => "Edit" } }
+
+priv fn row(e: Edit, look: kit.Look, mut v: ui.View<Msg>, w: f64, h: f64, narrow: bool, busy: bool) {
+    let u = look.ui
+    let c = look.c
+    let action = if e.restarts { "${e.action} and restart the rig" } else { e.action.clone() }
+    let button = if action == "" { 0.0 } else { kit.ink_width(action, u.label) + 2.0 * u.gap_m }
+    let line = u.body_large * kit.LINE
+    let small = u.caption * kit.LINE
+    let kind = kit.ink_width("Section", u.caption) + u.gap_m
+    let left = u.gap_m + kind
+    let room = w - left - u.gap_m - (if narrow || button == 0.0 { 0.0 } else { button + u.gap_m })
+    kit.fill(mut v, kit.at(0.0, 0.0, w, h), c.lighter, u.radius_m)
+    kit.text(mut v, kind_word(e.kind), kit.at(u.gap_m, u.gap_s, kind, line), kit.Ink { px: u.caption, color: c.light })
+    let title = cut(e.title, room, u.body_large)
+    kit.text(mut v, title, kit.at(left, u.gap_s, room, line), kit.Ink { px: u.body_large, color: if e.undone || e.is_undo { c.foreground } else { c.bright } })
+    if e.undone { kit.fill(mut v, kit.at(left, u.gap_s + line * 0.54, kit.ink_width(title, u.body_large), u.line), c.foreground) }
+    kit.text(mut v, if e.undone { "Undone" } else { e.when.clone() }, kit.at(left, u.gap_s + line, room, small), kit.Ink { px: u.caption, color: c.light })
+    if action == "" { return }
+    let y = if narrow { u.gap_s + line + small + u.gap_xs } else { (h - u.touch) / 2.0 }
+    kit.place(mut v, "do", kit.at(if narrow { left } else { w - u.gap_m - button }, y, button, u.touch), false) { mut v =>
+        kit.button(mut v, look, "do", action, if busy { c.dim } else { c.accent }, false, false, .Undo { id: e.id.clone() })
+    }
+}
+
+/// The sheet over the screen behind it.
+fn draw_history(h: History, look: kit.Look, mut v: ui.View<Msg>) {
+    let u = look.ui
+    let c = look.c
+    let narrow = u.w < u.dp(720.0)
+    let edge = if narrow { 0.0 } else { u.gap_xl }
+    let w = std.f64.min(u.w - 2.0 * edge, u.dp(1000.0))
+    let high = u.h - 2.0 * edge
+    kit.place(mut v, "scrim", kit.at(0.0, 0.0, u.w, u.h), true) { mut v => kit.fill(mut v, kit.at(0.0, 0.0, u.w, u.h), c.darker.alpha(0.86)) }
+    kit.place(mut v, "history", kit.at((u.w - w) / 2.0, edge, w, high), true) { mut v =>
+        let bar = u.touch + 2.0 * u.gap_m
+        let foot = u.label * kit.LINE + 2.0 * u.gap_s
+        kit.framed(mut v, kit.at(0.0, 0.0, w, high), c.background, if narrow { 0.0 } else { u.radius_l }, if narrow { 0.0 } else { u.line }, c.selection)
+        kit.text(mut v, "History", kit.at(u.gap_l, 0.0, w, bar), kit.Ink { px: u.title, color: c.bright, bold: true })
+        let said = if h.busy { "Working…" } else { h.message.clone() }
+        kit.text(mut v, cut(said, w - 2.0 * u.gap_l, u.label), kit.at(u.gap_l, high - foot, w - 2.0 * u.gap_l, foot),
+            kit.Ink { px: u.label, color: if h.busy { c.yellow } else if h.failed { c.red } else { c.green } })
+        kit.place(mut v, "actions", kit.at(0.0, 0.0, w - u.gap_l, bar), false) { mut v =>
+            v.row("row", ui.Box { w: .Fill, h: .Fill, gap: u.gap_s.to_f32(), align: .Center, justify: .End }) { mut v =>
+                kit.button(mut v, look, "undo", "Undo", if h.undo.is_some() && !h.busy { c.accent } else { c.dim }, h.undo.is_some() && !h.busy, false, .UndoLast)
+                kit.button(mut v, look, "redo", "Redo", if h.redo.is_some() && !h.busy { c.accent } else { c.dim }, false, false, .RedoLast)
+                kit.button(mut v, look, "close", "Close", c.foreground, false, false, .Nav { msg: .Close { sheet: .History } })
+            }
+        }
+        let list_w = w - 2.0 * u.gap_l
+        let list_h = high - bar - foot
+        kit.place(mut v, "list", kit.at(u.gap_l, bar, list_w, list_h), true) { mut v =>
+            if h.edits.is_empty() {
+                let words = "Nothing to take back yet. Turn a knob or say a word in Tone and it shows up here."
+                kit.text(mut v, cut(words, list_w, u.body_large), kit.at(0.0, u.gap_xl, list_w, u.body_large * kit.LINE), kit.Ink { px: u.body_large, color: c.light, align: .Center })
+            } else {
+                let row_h = 2.0 * u.gap_s + u.body_large * kit.LINE + u.caption * kit.LINE
+                v.scroll("rows", ui.Box { w: .Fill, h: .Fill, gap: u.gap_s.to_f32() }) { mut v =>
+                    for i in 0..h.edits.len() {
+                        let e = h.edits[i]
+                        let tall = if narrow && e.action != "" { row_h + u.touch + u.gap_xs } else { row_h }
+                        v.stack(e.id, ui.Box { w: .Fixed { pt: list_w.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) { mut v => row(e, look, mut v, list_w, tall, narrow, h.busy) }
+                    }
+                }
+            }
+        }
+    }
+}

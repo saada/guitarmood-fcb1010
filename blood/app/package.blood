@@ -9,5 +9,10 @@ Package {
         Dep { name: "tabs.cli" }
         Dep { name: "router.app" }
         Dep { name: "router.alsa", allow_ffi: true }
+        Dep { name: "shell" }
+        Dep { name: "drawing" }
+        Dep { name: "kit" }
+        Dep { name: "screens.highway", caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "ui", allow_ffi: true }
     ]
 }

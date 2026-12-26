@@ -1,6 +1,7 @@
 #!/bin/bash
-# blood/check-all [NAME...]: every package's unit tests and its golden comparison, JOBS at a time (3), one line each.
-# Ends with 1 if anything failed, and says what. `-v` also prints what each failure said.
+# blood/check-all [-v] [--full] [NAME...]: every package's unit tests and its golden comparison, JOBS at a time (3), one line each.
+# Ends with 1 if anything failed, and says what. `-v` also prints what each failure said. `--full` adds the FULL table: minutes long,
+# before a change to rigfx or dsp ships.
 #
 # A golden comparison is a program that reads the answers the old code gave and compares the port's. Add a line below for a
 # new one: name, entry, arguments. @ is a scratch folder of its own. sh:FILE is a script instead, given that folder.
@@ -8,6 +9,7 @@
 set -u
 cd "$(dirname "$(realpath "$0")")"
 BLOOD=${BLOOD:-$HOME/.local/opt/blood-0.0.23/blood}
+export BLOOD_CC=${BLOOD_CC:-$HOME/.local/opt/wgpu-native-29.0.1.1/clang-wgpu}  # the window's renderer
 export BLOOD BLOOD_CACHE_MAX_GB=${BLOOD_CACHE_MAX_GB:-20}
 GOLDEN="
 live_levels|live_levels.golden.main|golden/live_levels/cases.json
@@ -26,14 +28,22 @@ rigapp|rigapp.golden.main|golden/rigapp rigapp/prompts
 rigapp|rigapp.golden_app.main|golden/rigapp
 screens|drawing.golden.main|golden/window/drawing.json screens/highway/demo.json
 window|sh:golden/window/replay.sh|@
+listen|listen.golden.main|golden/listen/listen.json
+shell|shell.golden.main|golden/shell
+app|sh:golden/app/shots.sh|@
+rigfx|sh:golden/effects/quick.sh|@
+audio|sh:golden/audio.sh|@
+"
+# With --full only.
+FULL="
+rigfx|sh:golden/effects/full.sh|@
 "
 # Compared elsewhere, and why. A package with no tests, no golden line and no line here fails.
 ELSEWHERE="
-rigfx|its samples against rigd's Rust: experiments/d126/parity.py and d130/reverb.py, a minute each, with cargo builds
-dsp|its samples against rigd's Rust: dsp/parity, with a cargo build
-audio|a graph of its own: audio/check.sh
+dsp|against rigd's Rust in rigfx's line; every tuning with --full rigfx
+rigd|its ears and metronome against the Rust rigd's, two rigds on a private server: rigd/check
 screens|pictures: tools/compare in its own folder
-app|the rig it makes against Python's, needs numpy: golden/app/end_to_end.py
+app|the whole rig it makes against Python's, needs numpy: golden/app/end_to_end.py
 vendor|the ui package of Blood 0.0.23, unchanged: vendor-ui.sh
 "
 
@@ -42,7 +52,7 @@ trap 'rm -rf "$T"' EXIT
 t0=$(date +%s)
 
 # Several of these compare in a fixed folder in /tmp, which another run may be using: each gets a /tmp of its own.
-alone() { timeout 100 unshare --user --map-current-user --mount --keep-caps bash -c 'mount -t tmpfs none /tmp && exec setpriv --ambient-caps -all "$@"' - "$@"; }
+alone() { timeout "${LIMIT:-100}" unshare --user --map-current-user --mount --keep-caps bash -c 'mount -t tmpfs none /tmp && exec setpriv --ambient-caps -all "$@"' - "$@"; }
 
 # The shared cache drops a build when another program wants the same package: that says nothing about the code, so try again.
 tool() {
@@ -79,8 +89,10 @@ one() {
 export -f one
 export T
 
-want=("$@")
-[ "${1:-}" = -v ] && want=("${@:2}")
+verbose=0 want=()
+for a in "$@"; do
+    case $a in -v) verbose=1 ;; --full) GOLDEN+=$FULL; export LIMIT=900 ;; *) want+=("$a") ;; esac
+done
 asked() { [ ${#want[@]} = 0 ] || [[ " ${want[*]} " = *" $1 "* ]]; }
 
 members=$(grep -oE '^ +"[a-z_./]+' workspace.blood | tr -d ' "' | sort -u)
@@ -89,12 +101,17 @@ jobs=() n=0
 for m in $members; do
     p=${m%%/*}
     [ "$p" != vendor ] && asked "$p" || continue
-    if grep -qsE '^test ' "$m"/*.blood; then jobs+=("$n $p tests ${m//\//.}"); n=$((n + 1)); fi
+    if grep -qsE '^test ' "$m"/*.blood; then jobs+=("$n $p tests $(sed -nE 's/.*name: "([^"]+)".*/\1/p' "$m/package.blood" | head -n 1)"); n=$((n + 1)); fi
 done
 while IFS='|' read -r p entry args; do
     [ -n "$p" ] && asked "$p" || continue
     jobs+=("$n $p golden $entry $args"); n=$((n + 1))
 done <<<"$GOLDEN"
+# the effects are compared inside rigd, and cargo does nothing when it's current
+if asked rigfx; then
+    export RIGD=$PWD/../rig-host/target/release/rigd
+    (cd ../rig-host && PATH=$HOME/.cargo/bin:$PATH cargo build --release --offline --quiet -j "${JOBS:-3}") || { echo "rigd doesn't build"; exit 1; }
+fi
 printf '%s\n' "${jobs[@]}" | xargs -P "${JOBS:-3}" -I{} bash -c 'one {}'
 
 bad=()
@@ -111,7 +128,7 @@ for p in $names; do
         if [ "$(cat "$T/$id.code" 2>/dev/null)" != 0 ]; then
             failed=1
             last="$last <- $entry"
-            [ "${1:-}" = -v ] && head -n 20 "$T/$id.out" | cut -c 1-300
+            [ $verbose = 1 ] && head -n 20 "$T/$id.out" | cut -c 1-300
         fi
         said+=("$last")
     done
