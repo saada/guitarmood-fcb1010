@@ -1,4 +1,7 @@
 Workspace {
-    members: ["rigfx", "live_levels", "live_levels/golden", "applogic", "window"]
+    members: [
+        "rigfx", "live_levels", "live_levels/golden", "applogic", "window", "screens/first",
+        "vendor/abi", "vendor/ui", "vendor/ui.app", "vendor/ui.authority", "vendor/ui.doc", "vendor/ui.handoff", "vendor/ui.render_plan", "vendor/ui.tokens",
+    ]
     toolchain: "0.0.23"
 }
