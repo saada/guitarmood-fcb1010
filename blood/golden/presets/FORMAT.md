@@ -18,3 +18,6 @@ Texts are `json.dumps` with its default separators, keys in the order Python hol
 
 `real.py SCRATCH BLOOD` is the check on the real thing: every preset of `rigs/` with its real captures, built by both and compared
 byte for byte. Its output holds the owner's captures, so it stays in the scratch folder.
+
+`cli.py SCRATCH PROGRAM CACHE PACKS` runs the command line (`presets.cli`) and the old programs side by side in two scratch repos:
+their words, exit codes and files, builds at three TUNINGs with rigd playing a downshift, writes cut off halfway, and times.
