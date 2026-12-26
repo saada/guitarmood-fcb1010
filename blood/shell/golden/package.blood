@@ -1,0 +1,5 @@
+Package {
+    name: "shell.golden"
+    entry: "shell.golden.main"
+    deps: [Dep { name: "shell" }]
+}

@@ -1,0 +1,130 @@
+/// Compares the port with what the old code answered: `shell.golden.main FOLDER`, "N wrong of M", 1 when there is one.
+namespace shell.golden
+
+@derive(std.Json)
+struct Step { op: str, a: str = "", b: str = "", c: str = "", facts: Option<shell.nav.Facts> = .None, want: str }
+
+struct Score { wrong: u64 = 0, all: u64 = 0 }
+
+priv fn Score.check(mut s: Score, what: str, got: str, want: str) needs { std.sys.Stdio } {
+    s.all += 1
+    if got == want { return }
+    s.wrong += 1
+    if s.wrong <= 12 { std.sys.Stdio.eprintln("$what\n  old $want\n  new $got") }
+}
+
+priv fn bit(b: bool) -> str { if b { "1" } else { "0" } }
+
+priv fn said(d: shell.nav.Do) -> str {
+    match d {
+        .Press { sw } => "press $sw",
+        .LoadBank { bank } => "bank $bank",
+        .ToggleTuner => "tuner",
+        .RetuneAfter { ms } => "settle $ms",
+        .SetTuning { st } => "tuning $st",
+        // the screen's own state shows these three
+        .FilmSection | .FilmClose | .GigShown { .. } => "",
+        .OpenVibe { kind, at } => "vibe $kind $at",
+        .FocusSearch => "focus",
+        .RecapDone => "recap done",
+        .RecapCancel => "recap cancel",
+        .CloseShort => "close short",
+        .GameBack => "game back",
+        .Undo => "undo",
+        .Redo => "redo",
+        .Shorts { action, arg } => "shorts $action $arg",
+        .SelectSong { song } => "song $song",
+        .QueueBacking { song } => "backing $song",
+        .FilmSong { song } => "film $song",
+        .RenderShort { take } => "render $take",
+        .OpenShort { take } => "short $take",
+        .OpenUrl { url } => "url $url",
+        .RefreshPipeline => "refresh",
+    }
+}
+
+struct Screen { nav: shell.nav.Nav, gig: bool = false, film: bool = false }
+
+priv fn message(s: Step) -> Option<shell.nav.Msg> {
+    let a = s.a.clone()
+    let b = s.b.clone()
+    match s.op {
+        "facts" => { if s.facts is .Some(f) { .Some(.Facts { facts: f.clone() }) } else { .None } }
+        "filming" => .Some(.Filming { open: a == "open", session: b }),
+        "go" => .Some(.Go { mode: a, page: b }),
+        "push" => .Some(.Push { page: a }),
+        "toggle" => .Some(.Toggle { page: a }),
+        "pick" => .Some(.PickMode { mode: a }),
+        "back" => .Some(.Back),
+        "open" => .Some(.Open { name: a }),
+        "guide" => .Some(.Guide { action: a }),
+        "pipeline" => .Some(.Pipeline { kind: a, arg: b, state: s.c.clone() }),
+        "vibe" => .Some(.Vibe { kind: a, at: b }),
+        "stage" => .Some(.PracticeNow),
+        "key" => .Some(.Key { key: a }),
+        "settle" => .Some(.RetuneSettled),
+        _ => .None,
+    }
+}
+
+priv fn Screen.step(mut s: Screen, st: Step) -> str {
+    let calls: Vec<str> = []
+    if st.op == "options" {
+        s.nav.options_plan = st.a == "plan"
+        s.nav.options_phone = st.a == "phone"
+    } else if st.op == "filming" { s.film = st.a == "open" }
+    if message(st) is .Some(m) {
+        for d in shell.nav.on(mut s.nav, m) {
+            match d {
+                .FilmSection => { s.film = true }
+                .FilmClose => { s.film = false }
+                .GigShown { on } => { s.gig = on }
+                _ => calls.push(said(d)),
+            }
+        }
+    }
+    let n = s.nav
+    let sheets = ""
+    for up in n.sheets { sheets.push(bit(up)) }
+    let pick = match n.pick { .Auto => "auto", .Home => "home", .Stage => "stage" }
+    let pending = match n.pending { .Some(x) => "$x", .None => "-" }
+    std.text.join([
+        n.mode.clone(), std.text.join(n.trail, ","), pick, sheets, bit(n.doctor), bit(n.options_plan), bit(n.options_phone), bit(n.notes_beside), pending
+        bit(n.learn_stage()), bit(n.highway_wide()), bit(n.notes_pane()), bit(s.film), bit(s.gig), std.text.join(calls, ";")
+    ], "|")
+}
+
+priv fn nav(folder: str, mut score: Score) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let walk: u64 = 0
+    for line in std.sys.Fs.read_text("$folder/nav.jsonl")?.split("\n") {
+        if line.is_empty() { continue }
+        walk += 1
+        let s = Screen { nav: shell.nav.Nav.new(shell.nav.Facts {}) }
+        let i: u64 = 0
+        for st in std.json.decode<Vec<Step>>(line)? {
+            i += 1
+            score.check("nav walk $walk step $i: ${st.op} ${st.a} ${st.b}", s.step(st), st.want)
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 1 {
+        std.sys.Stdio.eprintln("usage: shell.golden.main FOLDER")
+        return 2
+    }
+    let score = Score {}
+    try { nav(args[0], mut score)? } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            return 1
+        }
+        std.Malformed { .. } | std.json.Bad { .. } => {
+            std.sys.Stdio.eprintln("a golden file can't be read")
+            return 1
+        }
+    }
+    std.sys.Stdio.write_out("${score.wrong} wrong of ${score.all}\n") ?? ()
+    if score.wrong > 0 { 1 } else { 0 }
+}
