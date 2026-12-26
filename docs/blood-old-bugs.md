@@ -155,3 +155,6 @@ The port copies the old behavior unless a line here says otherwise. The old code
     voices with rigsim. The one thing git can't show is a what-if sheet (`--sheet`) that tried another `gate_db` and wasn't
     committed. The notebook names none: D52's gate work was on the guitar gate before TONE3000, which rigsim doesn't render.
   - It matters from the first preset that gets its own `gate_db`: rigsim would say "no change".
+- **A Tone word can put a downshift in twice** (`tone_bridge.py`, `Core.build`; read, not run). `tone3000.py build` writes a preset's file
+  through `build_preset`, which leaves out the pitch that rigd plays itself (D124). A word goes through `build_preset_and_tails`, which
+  doesn't, so with `downshift` set to `rigd` and the rig tuned below 0 the file it writes has the shift too. The port builds as `build` does.

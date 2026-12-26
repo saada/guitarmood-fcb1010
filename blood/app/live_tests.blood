@@ -48,7 +48,7 @@ test "every live screen has a name of its own, and only one shows at a time" {
     for r in ROOMS { assert room_named(room_name(r.0)) is .Some(x) && x == r.0 }
     let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
     s.rooms.made_up()
-    for p in [("gig", Room.Gig), ("tone", Room.Gear), ("film", Room.Filming)] {
+    for p in [("gig", Room.Gig), ("tone", Room.Tone), ("film", Room.Filming)] {
         let _ = on(mut s, .Mode { mode: p.0.clone() })
         assert s.room is .Some(x) && x == p.1
     }
