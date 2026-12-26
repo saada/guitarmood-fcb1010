@@ -1,7 +1,7 @@
 /// Runs the golden cases (blood/golden/learning/make*.py) through the port, prints every mismatch and counts them.
 /// Every number must be equal, floats too.
 ///
-///     cd blood && blood run learning.golden.main -- golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json SCRATCH
+///     cd blood && blood run learning.golden.main -- golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json golden/learning/screens.json SCRATCH
 ///
 /// SCRATCH is a folder it may write in and empty.
 namespace learning.golden
@@ -43,7 +43,7 @@ struct Step {
     next: Option<u64>
 }
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 struct StatsOut {
     hit: u64
     early: u64
@@ -346,8 +346,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     for i in 0..golden.spots.len() { run_spots(golden.spots[i], "spots $i", mut t)? }
     run_progress_file(std.sys.Fs.read_text(std.os.args()[1])?, mut t)?
     run_plan_file(std.sys.Fs.read_text(std.os.args()[2])?, mut t)?
-    run_files_file(std.sys.Fs.read_text(std.os.args()[3])?, std.os.args()[5], mut t)?
-    run_today_file(std.sys.Fs.read_text(std.os.args()[4])?, std.os.args()[5], mut t)?
+    run_files_file(std.sys.Fs.read_text(std.os.args()[3])?, std.os.args()[6], mut t)?
+    run_today_file(std.sys.Fs.read_text(std.os.args()[4])?, std.os.args()[6], mut t)?
+    run_screens_file(std.sys.Fs.read_text(std.os.args()[5])?, std.os.args()[6], mut t)?
     std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
     if t.wrong == 0 { 0 } else { 1 }
 }
