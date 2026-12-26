@@ -671,7 +671,7 @@ def view_cases(r):
                 ("addr", r.choice((8, 9, 9, 0, 1)), r.randint(1, 5))
             if k > 5 and i < (4 if k < 9 else 0):  # before the first preset
                 e = (("addr", 9, 1), ("cc", 0, 7, 90), ("cc", 11, 110, 127), ("cc", 0, 25, 127))[i]
-            if i == 9 and k % 2:
+            if (i == 9 and k % 2) or (i == 1 and k > 7):
                 e = ("adopt",)
                 g.adopt({"wah": True, "vibe": False, "tuner": False})
             else:
