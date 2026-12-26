@@ -540,3 +540,15 @@ def test_a_real_tab_goes_in_from_gig_and_asks_which_track(qapp, tmp_path, monkey
     assert run_until(qapp, lambda: "Real tab in" in gig.state["status"], 5)
     assert calls == [("tracks", "/tmp/My Riff.gp5"), ("import", "synth", "/tmp/My Riff.gp5", "--track", "1")]
     assert not gig.state["picker"] and not gig.state["tabBusy"]
+
+
+def test_a_songs_picture_is_its_own_or_its_artists_album_never_another_bands(monkeypatch, tmp_path):
+    from guitarmood import covers
+    art = tmp_path / "own.jpg"
+    monkeypatch.setattr(covers, "song_cover", lambda rec: art if rec == "own.flac" else None)
+    monkeypatch.setattr(covers, "albums", lambda: {"lead": {"artist": "The Band"}})
+    monkeypatch.setattr(covers, "uri_for", lambda preset: f"file:///{preset}.jpg")
+    assert g._cover("own.flac", None) == art.as_uri()
+    assert g._cover("x.flac", {"preset": "lead", "artist": "the band"}) == "file:///lead.jpg"
+    assert g._cover("x.flac", {"preset": "lead", "artist": "Somebody Else"}) == ""  # a poster is drawn instead
+    assert g._cover("x.flac", None) == ""
