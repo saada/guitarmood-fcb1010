@@ -15,9 +15,10 @@ pub const LINE: f64 = 1.32
 /// Give the window the desktop's own monospace font, regular and bold.
 pub fn fonts(mut sh: ui.Window) -> bool needs { ui.WindowHost } {
     let plain = sh.font(FONT, "JetBrainsMono Nerd Font", 0)
-    for f in [(SCRIPT, "NotoSerif-BoldItalic|LiberationSerif-BoldItalic"), (SLAB, "NotoSerif-Bold|LiberationSerif-Bold"), (SLANT, "LiberationSans-BoldItalic|NotoSans-BoldItalic")] {
+    let all = "/usr/share/fonts"
+    for f in [(SCRIPT, "liberation/LiberationSerif-BoldItalic.ttf|noto/NotoSerif-BoldItalic.ttf"), (SLAB, "liberation/LiberationSerif-Bold.ttf|noto/NotoSerif-Bold.ttf"), (SLANT, "liberation/LiberationSans-BoldItalic.ttf|noto/NotoSans-BoldItalic.ttf")] {
         let found = false
-        for name in f.1.split("|") { if !found { found = sh.font(f.0, name, 3) } }
+        for name in f.1.split("|") { if !found { found = sh.font(f.0, "$all/$name", 3) } }
         if !found { let _ = sh.font(f.0, "JetBrainsMono Nerd Font", 3) }
     }
     sh.font(BOLD, "JetBrainsMono Nerd Font", 3) && plain
@@ -127,14 +128,20 @@ pub fn shaded<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, radius: f64, top: drawi
     for p in rim { inks.push(drawing.blend(top, bottom, (p.y - r.y) / r.h)) }
     fan(mut v, drawing.Point { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, drawing.blend(top, bottom, 0.5), rim, inks)
 }
-/// Light round a box, `far` wide: `c` at its edge, and nothing at the end.
+/// Light round a box, `far` wide: `c` at its edge, soon less, and nothing at the end.
 pub fn halo<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, radius: f64, far: f64, c: drawing.Rgba) {
-    let a = drawing.rim(r, radius, 5)
-    let b = drawing.rim(at(r.x - far, r.y - far, r.w + 2.0 * far, r.h + 2.0 * far), radius + far, 5)
-    let none = c.alpha(0.0)
-    for i in 0..a.len() {
-        let k = (i + 1) % a.len()
-        quad(mut v, [(a[i].x, a[i].y), (a[k].x, a[k].y), (b[k].x, b[k].y), (b[i].x, b[i].y)], [c, c, none, none])
+    let last = drawing.rim(r, radius, 5)
+    let was = c
+    for ring in [(0.35f64, 0.42f64), (1.0, 0.0)] {
+        let d = far * ring.0
+        let next = drawing.rim(at(r.x - d, r.y - d, r.w + 2.0 * d, r.h + 2.0 * d), radius + d, 5)
+        let ink = c.alpha(c.a * ring.1)
+        for i in 0..last.len() {
+            let k = (i + 1) % last.len()
+            quad(mut v, [(last[i].x, last[i].y), (last[k].x, last[k].y), (next[k].x, next[k].y), (next[i].x, next[i].y)], [was, was, ink, ink])
+        }
+        last = next
+        was = ink
     }
 }
 

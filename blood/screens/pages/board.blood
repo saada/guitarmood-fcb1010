@@ -165,9 +165,9 @@ priv fn on_record(x: applogic.rig.Record, t: drawing.Theme, mut v: ui.View<Ask>,
 }
 
 /// The signal path as it stands in its room: every piece with its places, and which of them show.
-priv struct Path { s: f64, pieces: Vec<screens.gear.Piece>, places: Vec<drawing.GearPlaces>, through: Vec<bool>, w: Vec<f64>, row: drawing.GearRow, side: f64, mute: u64 }
+struct Path { s: f64, pieces: Vec<screens.gear.Piece>, places: Vec<drawing.GearPlaces>, through: Vec<bool>, w: Vec<f64>, row: drawing.GearRow, side: f64, mute: u64 }
 priv fn more_width(t: drawing.Theme) -> f64 { std.f64.max(t.ui.touch, kit.ink_width("9 more", t.ui.label) + 2.0 * t.ui.gap_xs) }
-priv fn Board.path(b: Board, t: drawing.Theme, r: drawing.Rect) -> Path {
+fn Board.laid(b: Board, t: drawing.Theme, r: drawing.Rect) -> Path {
     let s = drawing.gear_unit(r.h)
     let snap = b.snap
     let out = Path { s: s, pieces: [], places: [], through: [], w: [], row: drawing.GearRow { first: 0, n: 0, most: 0, at: [], way: 0.0 }, side: more_width(t) + t.ui.gap_s, mute: snap.chain.len() + 1 }
@@ -190,40 +190,40 @@ priv fn Board.path(b: Board, t: drawing.Theme, r: drawing.Rect) -> Path {
     out
 }
 priv fn wire(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
-    let p = b.path(t, r)
+    let p = b.laid(t, r)
     screens.gear.cable(mut v, t, drawing.gear_cable(p.row, p.w, p.through, p.s), { i => i <= p.mute && i < p.pieces.len() }, r.x, r.y, p.s)
 }
 
 /// Guitar to effects, as the real things: the cable goes through what's on and under what's off. A piece opens the gear's page, its
-/// footswitch is the pedal's, and its knobs turn. The wheel and the arrows move a long chain.
+/// footswitch is the pedal's, and its knobs turn. The wheel, the arrows at its ends and the arrow keys move a long chain.
 priv fn path(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, r: drawing.Rect) {
-    let p = b.path(t, r)
+    let p = b.laid(t, r)
     if p.pieces.is_empty() { return }
     let row = p.row
     let n = p.pieces.len()
     let last = row.first + row.n
     v.stack("chain", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: r.x.to_f32(), top: r.y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.stack("in", ui.Box { w: kit.pt(r.w), h: kit.pt(r.h) }) { mut v =>
+        let held = v.style(ui.Style { border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(kit.color(t.c.bright)), radius: t.ui.radius_m.to_f32() })
+        v.stack("in", ui.Box { w: kit.pt(r.w), h: kit.pt(r.h), style: held }) { mut v =>
             for i in row.first..last {
                 let x = row.at[i - row.first]
                 if i == n { kit.place(mut v, "add", kit.at(x, 0.0, p.w[i], r.h), false) { mut v => add_pedal(t, mut v, p.w[i], p.s) }; continue }
                 let g = b.snap.chain[i]
                 let stomp: Option<Ask> = if g.sw > 0 && (!b.snap.tuning || g.role == "tuner") { .Some(.Press { sw: g.sw }) } else { .None }
                 kit.place(mut v, "gear$i", kit.at(x, 0.0, p.w[i], r.h), false) { mut v =>
-                    screens.gear.draw(mut v, t, p.pieces[i], p.places[i], p.s, drawing.GEAR_TOP * p.s, .Some(Ask.Open { panel: "gear" }), stomp) { knob, x, done => .Turn { knob: knob.clone(), v: x, done: done } }
+                    screens.gear.draw(mut v, t, p.pieces[i], p.places[i], p.s, drawing.GEAR_TOP * p.s, .Some(Ask.Open { panel: "gear" }), stomp) { k, x, done => .Turn { knob: p.pieces[i].knob(k), v: x, done: done } }
                 }
             }
             if row.first > 0 { further(t, mut v, "back", kit.at(0.0, drawing.GEAR_TOP * p.s, more_width(t), drawing.GEAR_HIGH * p.s), row.first, true, .Along { to: (row.first - std.num.min(row.first, std.num.max(1, row.n - 1))).to_f64() }) }
             if last <= n { further(t, mut v, "on", kit.at(r.w - more_width(t), drawing.GEAR_TOP * p.s, more_width(t), drawing.GEAR_HIGH * p.s), n + 1 - last, false, .Along { to: std.num.min(row.most, row.first + std.num.max(1, row.n - 1)).to_f64() }) }
         }
-        v.on_input { move e => match e.kind {
-            .Wheel { dy, precise, .. } if row.most > 0 => {
-                let was = if b.show.is_some() || drawing.round(b.along).to_u64() != row.first { row.first.to_f64() } else { b.along }
-                let to = drawing.clamp(was + dy.to_f64() / (if precise { 90.0 } else { 24.0 }), 0.0, row.most.to_f64())
-                if to == was { .Pass } else { .Send(.Along { to: to }) }
-            }
-            _ => .Pass,
-        } }
+        if row.most == 0 { return }
+        let was = if b.show.is_some() || drawing.round(b.along).to_u64() != row.first { row.first.to_f64() } else { b.along }
+        v.on_input { move e =>
+            let by = match e.kind { .Wheel { dy, precise, .. } => dy.to_f64() / (if precise { 90.0 } else { 24.0 }), .Key { key: .Left, .. } => -1.0, .Key { key: .Right, .. } => 1.0, _ => 0.0 }
+            let to = drawing.clamp(was + by, 0.0, row.most.to_f64())
+            if to == was { .Pass } else { .Send(.Along { to: to }) }
+        }
     }
 }
 /// The chain's open end.

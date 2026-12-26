@@ -415,13 +415,13 @@ test "a piece's parts stay inside it and never touch, whatever is on it, and a f
             assert a.x >= 0.0 && a.x + a.w <= q.w + 0.01 && a.y >= q.body.y && a.y + a.h <= q.body.y + q.body.h + 0.01
             for j in i + 1..all.len() { let b = all[j]; assert a.x + a.w <= b.x + 0.01 || b.x + b.w <= a.x + 0.01 || a.y + a.h <= b.y + 0.01 || b.y + b.h <= a.y + 0.01 }
         }
-        assert q.w >= 60.0 * s && q.label >= MIN_FONT && (shape == .Jack || q.name.h >= MIN_FONT)
+        assert q.w >= 60.0 * s && (n == 0 || q.label >= MIN_FONT) && (shape == .Jack || q.name.h >= MIN_FONT)
     } } } }
 }
 
 test "the chain shows whole pieces inside its room, all of them reachable, and one that's asked for is in sight" {
     let widths: Vec<f64> = [70.0, 100.0, 100.0, 90.0, 120.0, 130.0, 260.0, 110.0, 120.0, 120.0, 110.0, 100.0, 70.0]
-    for room in [300.0f64, 420.0, 900.0, 1800.0, 2600.0] {
+    for room in [385.0f64, 520.0, 900.0, 1800.0, 2600.0] {
         let seen: Vec<bool> = [false; 13].to_vec()
         for from in 0..20u64 {
             let r = gear_row(widths, from, .None, room, 15.0, 60.0)

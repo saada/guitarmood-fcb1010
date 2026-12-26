@@ -426,13 +426,17 @@ test "the wheel moves a long chain and nothing else, an arrow too, and a press b
     assert asked == [Ask.Along { to: 1.0 }]
     w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("on").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     assert asked.len() == 2 && asked[1] is .Along { to } && to >= 1.0
-    let path = b.path(look(), r.chain)
+    // with the keyboard on it, the arrows move it
+    w.input_with(mut asked, .Focus { id: ui.key("board").child("chain").child("in") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    for k in [ui.KeyIn.Right, .Left] { w.input_with(mut asked, .Key { key: k }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) }
+    assert asked.len() == 3 && asked[2] == Ask.Along { to: 1.0 }
+    let path = b.laid(look(), r.chain)
     assert path.row.first == 0 && path.row.n < 9
     let next = made_board("")
     next.snap.presses = b.snap.presses + 1
     next.snap.last_sw = 8
     let after = next.after(b)
-    let now = after.path(look(), r.chain).row
+    let now = after.laid(look(), r.chain).row
     assert now.first <= 8 && now.first + now.n > 8
     let other = made_board("")
     other.snap.playing = "solo"

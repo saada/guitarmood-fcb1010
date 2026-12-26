@@ -63,6 +63,14 @@ pub struct GearPlaces {
     name: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, sub: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, foot: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
 }
 
+/// The same places, further down.
+pub fn GearPlaces.lower(q: GearPlaces, by: f64) -> GearPlaces {
+    let knobs: Vec<Rect> = []
+    for k in q.knobs { knobs.push(sunk(k, by)) }
+    GearPlaces { w: q.w, body: sunk(q.body, by), knobs: knobs, cap: q.cap, names: q.names + by, values: if q.values > 0.0 { q.values + by } else { 0.0 }, label: q.label, led: sunk(q.led, by), name: sunk(q.name, by), sub: sunk(q.sub, by), foot: sunk(q.foot, by) }
+}
+priv fn sunk(r: Rect, by: f64) -> Rect { Rect { y: r.y + by, ..r } }
+
 /// `widest` is the most letters under one of its `n` knobs; `letters_` its name's.
 pub fn gear_places(shape: Shape, n: u64, widest: u64, letters_: u64, s: f64, advance: f64) -> GearPlaces {
     let h = GEAR_HIGH * s
@@ -113,23 +121,23 @@ pub fn gear_places(shape: Shape, n: u64, widest: u64, letters_: u64, s: f64, adv
     let w = max(90.0 * s, count * column + 10.0 * s)
     let knobs: Vec<Rect> = []
     let from = (w - count * column) / 2.0
-    let top = 9.0 * s
+    let top = 8.0 * s
     for i in 0..n { knobs.push(Rect { x: from + i.to_f64() * column, y: top, w: column, h: zone }) }
     let foot = match shape {
-        .Pad => Rect { x: 6.0 * s, y: h - 40.0 * s, w: w - 12.0 * s, h: 34.0 * s }, .Plate => Rect { x: 12.0 * s, y: h - 32.0 * s, w: w - 24.0 * s, h: 25.0 * s },
-        _ => Rect { x: (w - 25.0 * s) / 2.0, y: h - 33.0 * s, w: 25.0 * s, h: 25.0 * s },
+        .Pad => Rect { x: 6.0 * s, y: h - 32.0 * s, w: w - 12.0 * s, h: 26.0 * s }, .Plate => Rect { x: 11.0 * s, y: h - 31.0 * s, w: w - 22.0 * s, h: 24.0 * s },
+        _ => Rect { x: (w - 25.0 * s) / 2.0, y: h - 31.0 * s, w: 25.0 * s, h: 25.0 * s },
     }
     let words = name_px * GEAR_LINE
     let led_d = 8.0 * s
     let block = if shape == .Meter { 46.0 * s } else if n > 0 { zone + line } else { 14.0 * s }
     // the value's line when it, the light and the name all have room; then the line under the name
-    let room = foot.y - top - block - led_d - words - 5.0 * s
+    let room = foot.y - top - block - led_d - words - 4.5 * s
     let valued = n > 0 && room >= line
     let under = top + block + (if valued { line } else { 0.0 }) + 2.0 * s
-    let sub_h = gear_px(s, 9.0) * GEAR_LINE
+    let sub_h = gear_px(s, 8.5) * GEAR_LINE
     let sub = room - (if valued { line } else { 0.0 }) >= sub_h
     let used = led_d + 1.5 * s + words + (if sub { sub_h } else { 0.0 })
-    let y = under + max(0.0, (foot.y - 2.0 * s - under - used) / 2.0)
+    let y = under + max(0.0, (foot.y - 1.5 * s - under - used) / 2.0)
     let name = Rect { x: 5.0 * s, y: y + led_d + 1.5 * s, w: w - 10.0 * s, h: words }
     GearPlaces { w: w, body: Rect { x: 0.0, y: 0.0, w: w, h: h }, knobs: knobs, cap: cap, names: top + zone, values: if valued { top + zone + line } else { 0.0 }, label: label,
         led: Rect { x: (w - led_d) / 2.0, y: y, w: led_d, h: led_d }, name: name, sub: if sub { Rect { x: name.x, y: name.y + words, w: name.w, h: sub_h } } else { Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }, foot: foot }
@@ -208,15 +216,14 @@ pub fn gear_cable(row: GearRow, widths: Vec<f64>, through: Vec<bool>, s: f64) ->
     let k = CABLE * s
     let mid = (GEAR_TOP + GEAR_HIGH / 2.0) * s - k / 2.0
     let floor = (GEAR_TOP + GEAR_HIGH + 2.5) * s
-    let level = { on: bool => if on { mid } else { floor } }
     for i in 0..row.n {
         let to = row.first + i
         let x = row.at[i]
         if to > 0 {
             let start = if i == 0 { std.f64.max(0.0, x - row.way) } else { x - row.way }
             let half = start + (x - start) / 2.0
-            let a = level(through[to - 1])
-            let b = level(through[to])
+            let a = if through[to - 1] { mid } else { floor }
+            let b = if through[to] { mid } else { floor }
             out.push(Wire { at: Rect { x: start - (if i == 0 { 0.0 } else { s }), y: a, w: half + k / 2.0 - start + (if i == 0 { 0.0 } else { s }), h: k }, to: to })
             if a != b { out.push(Wire { at: Rect { x: half - k / 2.0, y: min(a, b), w: k, h: (a - b).abs() + k }, to: to }) }
             out.push(Wire { at: Rect { x: half - k / 2.0, y: b, w: x - half + k / 2.0 + s, h: k }, to: to })

@@ -108,39 +108,45 @@ priv fn Gear.any(g: Gear, piece: applogic.gear.Face) -> bool {
 
 pub fn Gear.draw(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>) {
     let u = t.ui
-    let w = kit.inner(t)
-    let cols = drawing.columns(w, 340.0, u.gap_m, 3)
+    let w = u.w - 2.0 * u.gap_l
+    let cols = drawing.columns(w, std.f64.max(340.0, u.dp(330.0)), u.gap_m, 5)
     let each = (w - (cols - 1).to_f64() * u.gap_m) / cols.to_f64()
+    // every piece at the same scale, as on the board: the widest one fits its card
+    let s = u.dp(230.0) / drawing.GEAR_HIGH
+    for i in 0..g.pieces.len() { let x = g.drawn(i); s = drawing.gear_fits(each - 2.0 * u.gap_l, s * drawing.GEAR_HIGH, { s => x.places(s).w }) }
     let off = false
     for p in g.pieces { if g.any(p) { off = true } }
     kit.page(mut v, t, "Gear", g.sound, .Close, { mut v =>
         if g.pieces.is_empty() { kit.nothing(mut v, t, "No sound yet", "Press a switch on the pedal or on the board, and its amp and pedals are here to turn.", "Pick a sound", .Close) }
-        kit.grid(mut v, "pieces", g.pieces.len(), cols, u.gap_m) { mut v, i => g.piece(t, mut v, i, each - 2.0 * u.gap_l) }
+        kit.grid(mut v, "pieces", g.pieces.len(), cols, u.gap_m) { mut v, i => g.piece(t, mut v, i, each - 2.0 * u.gap_l, s) }
     }, { mut v =>
         kit.say(mut v, t, "said", g.said, .Body, t.c.light)
         v.row("foot", ui.Box { w: .Fill, h: .Hug }) { mut v => kit.button(mut v, t, "reset", "Reset all knobs on this preset", kit.Btn { off: !off }, .Reset { piece: .None }) }
-    })
+    }, false, false, true)
 }
 
-priv fn Gear.piece(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>, i: u64, w: f64) {
+priv fn Gear.drawn(g: Gear, i: u64) -> screens.gear.Piece {
+    let p = g.pieces[i]
+    screens.gear.Piece { face: p.clone(), on: if i < g.on.len() { g.on[i] } else { .Some(true) }, exp: if p.kind == "wah" { g.exp } else { .None }, readout: if p.kind == "wah" { g.readout.clone() } else { "" }, turned: g.turned.clone() }
+}
+priv fn Gear.piece(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>, i: u64, w: f64, s: f64) {
     let c = t.c
     let p = g.pieces[i]
-    let kind = match p.kind { "amp" => "Amp", "cab" => "Cabinet", "wah" => "Wah", "jack" => "Socket", _ => "Pedal" }
-    let on: Option<bool> = if i < g.on.len() { g.on[i] } else { .Some(true) }
-    let drawn = screens.gear.Piece { face: p.clone(), on: on, exp: if p.kind == "wah" { g.exp } else { .None }, readout: if p.kind == "wah" { g.readout.clone() } else { "" }, turned: g.turned.clone() }
+    let drawn = g.drawn(i)
+    let q = drawn.places(s)
+    let kind = match p.kind { "amp" => "amp", "cab" => "cabinet", "wah" => "treadle", _ => "pedal" }
+    let state = if drawn.on == .Some(false) { ", off" } else if drawn.on is .None { ", on or off?" } else { "" }
     kit.panel(mut v, t, "piece", "", .None) { mut v =>
-        // as large as its card takes it, with its knobs to turn
-        let s = drawing.gear_fits(w, t.ui.dp(230.0), { s => drawn.places(s).w })
-        let q = drawn.places(s)
-        let high = (drawing.GEAR_HIGH + 8.0) * s
+        // its knobs turn here too; the sliders under it are for a finer hand and for the keyboard
+        let high = (drawing.GEAR_HIGH + 16.0) * s
         v.stack("drawn", ui.Box { w: .Fill, h: kit.pt(high) }) { mut v => kit.place(mut v, "at", kit.at((w - q.w) / 2.0, 0.0, q.w, high), false) { mut v =>
-            screens.gear.draw(mut v, t, drawn, q, s, 0.0, .None, .None) { knob, x, _done => .Turn { knob: knob.clone(), v: x } }
+            screens.gear.draw(mut v, t, drawn, q, s, 8.0 * s, .None, .None) { k, x, _done => .Turn { knob: drawn.knob(k), v: x } }
         } }
-        kit.say(mut v, t, "kind", "${if p.brand == "" { kind } else { "$kind, ${p.brand}" }}${if on == .Some(false) { ", off" } else if on is .None { ", on or off?" } else { "" }}", .Label, c.quiet)
-        kit.say(mut v, t, "model", p.model, .Title, c.bright, true)
-        kit.say(mut v, t, "sub", screens.gear.whole(p.sub), .Label, c.light)
+        kit.say(mut v, t, "model", "${p.model}, $kind$state", .Body, c.bright, true)
+        if p.kind == "amp" || p.kind == "cab" { kit.say(mut v, t, "sub", screens.gear.whole(p.sub), .Label, c.light) }
         for k in 0..p.knobs.len() {
             let x = p.knobs[k]
+            if x.live is .None { continue }  // what the capture was made with: it's on the drawing
             v.col_at("knob", k, ui.Box { w: .Fill, h: .Hug }) { mut v =>
                 if x.live is .Some(l) {
                     let now = g.at(l)
@@ -150,11 +156,6 @@ priv fn Gear.piece(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>, i: u64, w
                         kit.word(mut v, t, "value", applogic.turns.say(l.knob, .Some(now)), .Body, c.bright, true)
                     }
                     kit.slider(mut v, t, "turn", "${p.model} ${x.name}", now, l.lo, l.hi, l.step, w) { to => .Turn { knob: l.knob.clone(), v: to } }
-                } else {
-                    v.row("words", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32() }) { mut v =>
-                        kit.say(mut v, t, "name", x.name, .Body, c.quiet)
-                        kit.word(mut v, t, "value", if x.text == "" { "${applogic.num.one_decimal(x.value, false)}" } else { x.text }, .Body, c.light)
-                    }
                 }
             }
         }

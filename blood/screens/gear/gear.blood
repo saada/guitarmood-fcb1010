@@ -11,6 +11,8 @@ pub struct Piece { face: applogic.gear.Face, on: Option<bool> = .Some(true), sw:
 
 pub fn Piece.lit(p: Piece) -> bool { p.on == .Some(true) }
 pub fn Piece.shape(p: Piece) -> drawing.Shape { drawing.gear_shape(p.face.kind, p.face.brand, p.face.model, p.face.meter) }
+/// What knob `i` turns, by `applogic.turns`' name.
+pub fn Piece.knob(p: Piece, i: u64) -> str { if p.face.knobs[i].live is .Some(l) { l.knob.clone() } else { "" } }
 priv fn Piece.at(p: Piece, l: applogic.turns.Live) -> f64 { if p.turned is .Some(x) && x.0 == l.knob { x.1 } else { l.v } }
 /// What a knob is at, in as few letters as it takes.
 priv fn Piece.words(p: Piece, k: applogic.gear.Knob) -> str {
@@ -54,6 +56,8 @@ priv fn Piece.coat(p: Piece, t: drawing.Theme) -> Coat {
 // ---- parts
 
 priv fn mid(r: drawing.Rect) -> drawing.Point { drawing.Point { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 } }
+/// Steel, less bright on a piece that's off.
+priv fn metal(n: u32, dark: f64) -> drawing.Rgba { drawing.darker(drawing.rgb(n), dark) }
 priv fn round_box(m: drawing.Point, r: f64) -> drawing.Rect { kit.at(m.x - r, m.y - r, 2.0 * r, 2.0 * r) }
 /// A disc of turned metal: its rim between `dark` and `light` where the light catches it, its middle `face`.
 priv fn disc<Msg>(mut v: ui.View<Msg>, m: drawing.Point, r: f64, face: drawing.Rgba, dark: drawing.Rgba, light: drawing.Rgba) {
@@ -106,31 +110,30 @@ priv fn cones(r: drawing.Rect, n: u64) -> Vec<drawing.Rect> {
 
 // ---- the piece
 
-/// A piece in the open group, `down` below its top: `q` is `Piece.places(s)`, and the switch's tag goes over its top edge. `open` is a press on
-/// it, `stomp` one on its footswitch, and `turn` gets a knob by name, its value, and whether the hand let go.
-pub fn draw<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, p: Piece, q: drawing.GearPlaces, s: f64, down: f64, open: Option<Msg>, stomp: Option<Msg>, turn: (str, f64, bool) -> Msg) {
+/// A piece in the open group, `down` below its top: `places` is `Piece.places(s)`, and the switch's tag goes over its top edge. `open` is a press on
+/// it, `stomp` one on its footswitch, and `turn` gets a knob by its place, its value, and whether the hand let go.
+pub fn draw<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: drawing.Theme, p: Piece, places: drawing.GearPlaces, s: f64, down: f64, open: Option<Msg>, stomp: Option<Msg>, turn: (u64, f64, bool) -> Msg) {
+    let q = places.lower(down)
     let c = p.coat(t)
     let shape = p.shape()
     let on = p.lit()
     let h = down + drawing.GEAR_HIGH * s
-    let to = { r: drawing.Rect => drawing.Rect { y: r.y + down, ..r } }
-    let body = to(q.body)
-    let foot = to(q.foot)
-    let led = to(q.led)
+    let body = q.body
+    let foot = q.foot
+    let led = q.led
     let forge = t.skin == .Forge
     let radius = s * (if shape == .Amp || shape == .Cab { 6.0 } else if forge { 6.0 } else { 10.0 })
     let steel = if c.lit { 0.0 } else { 0.5 }
-    let metal = { n: u32 => drawing.darker(drawing.rgb(n), steel) }
     let rubber = if p.exp is .Some(x) { x } else { 0.5 }
 
     layer(mut v, "shade", q.w, h) { mut v =>
         // its shadow on the board, and the light it throws while it's in the sound
         kit.halo(mut v, kit.at(body.x, body.y + 3.0 * s, body.w, body.h), radius, 6.0 * s, BLACK.alpha(0.55))
-        if on && p.reached && shape != .Jack { kit.halo(mut v, body, radius, 9.0 * s, c.glow.alpha(if forge { 0.55 } else { 0.42 })) }
-        if shape == .Jack { kit.shaded(mut v, body, radius * 0.7, metal(0xc3c7cf), metal(0x7d818b)) } else { kit.shaded(mut v, body, radius, drawing.paler(c.body, 0.16), drawing.darker(c.body, 0.26)) }
+        if on && p.reached && shape != .Jack { kit.halo(mut v, body, radius, 9.0 * s, c.glow.alpha(0.46)) }
+        if shape == .Jack { kit.shaded(mut v, body, radius, metal(0xc3c7cf, steel), metal(0x7d818b, steel)) } else { kit.shaded(mut v, body, radius, drawing.paler(c.body, 0.16), drawing.darker(c.body, 0.26)) }
         match shape {
             .Amp => {
-                let top = to(kit.at(foot.x, q.body.y + 6.0 * s, foot.w, q.foot.y - q.body.y - 10.0 * s))
+                let top = kit.at(foot.x, q.body.y + 6.0 * s, foot.w, q.foot.y - q.body.y - 10.0 * s)
                 kit.shaded(mut v, top, 3.0 * s, drawing.darker(c.body, 0.62), drawing.darker(c.body, 0.28))
                 kit.shaded(mut v, foot, 3.0 * s, drawing.paler(c.panel, 0.22), drawing.darker(c.panel, 0.18))
             }
@@ -138,15 +141,15 @@ pub fn draw<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, p: Piece, q: 
                 kit.shaded(mut v, foot, 3.0 * s, drawing.paler(c.body, 0.08), drawing.darker(c.body, 0.2))
                 for r in cones(foot, p.face.speakers) {
                     let m = mid(r)
-                    disc(mut v, m, r.w / 2.0, drawing.darker(c.body, 0.72), drawing.darker(c.body, 0.5), drawing.darker(c.body, 0.2))
-                    disc(mut v, m, r.w * 0.41, drawing.darker(c.body, 0.8), drawing.darker(c.body, 0.62), drawing.darker(c.body, 0.4))
-                    disc(mut v, m, r.w * 0.16, drawing.darker(c.body, 0.35), drawing.darker(c.body, 0.75), drawing.darker(c.body, 0.45))
+                    disc(mut v, m, r.w / 2.0, drawing.darker(c.body, 0.6), drawing.darker(c.body, 0.65), drawing.paler(c.body, 0.05))
+                    disc(mut v, m, r.w * 0.42, drawing.darker(c.body, 0.88), drawing.darker(c.body, 0.62), drawing.darker(c.body, 0.35))
+                    disc(mut v, m, r.w * 0.15, drawing.darker(c.body, 0.15), drawing.darker(c.body, 0.8), drawing.darker(c.body, 0.4))
                 }
             }
             .Jack => {
-                disc(mut v, mid(foot), foot.w / 2.0, metal(0x9a9ea8), metal(0x4a4c54), metal(0xf2f4f8))
-                disc(mut v, mid(foot), foot.w * 0.33, metal(0x30323a), metal(0x1a1b20), metal(0x8a8d97))
-                disc(mut v, mid(foot), foot.w * 0.2, BLACK, BLACK, metal(0x2a2b30))
+                disc(mut v, mid(foot), foot.w / 2.0, metal(0x9a9ea8, steel), metal(0x4a4c54, steel), metal(0xf2f4f8, steel))
+                disc(mut v, mid(foot), foot.w * 0.33, metal(0x30323a, steel), metal(0x1a1b20, steel), metal(0x8a8d97, steel))
+                disc(mut v, mid(foot), foot.w * 0.2, BLACK, BLACK, metal(0x2a2b30, steel))
             }
             .Treadle => {
                 let q4 = treadle(foot, rubber)
@@ -156,62 +159,62 @@ pub fn draw<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, p: Piece, q: 
                 kit.fan(mut v, mid(foot), drawing.blend(inks[0], inks[2], 0.5), [q4[0], q4[1], q4[2], q4[3]], inks)
             }
             .Pad => kit.shaded(mut v, foot, 4.0 * s, drawing.darker(c.body, 0.55), drawing.darker(c.body, 0.76)),
-            .Plate => kit.shaded(mut v, foot, 3.0 * s, metal(0xdfe2e8), metal(0x777b85)),
+            .Plate => kit.shaded(mut v, foot, 3.0 * s, metal(0xdfe2e8, steel), metal(0x777b85, steel)),
             _ => {
                 let m = mid(foot)
-                disc(mut v, m, foot.w * 0.5, metal(0x55575f), metal(0x26272c), metal(0xb4b7c0))
-                disc(mut v, m, foot.w * 0.36, metal(0xd3d6dd), metal(0x7b7f89), metal(0xffffff))
+                disc(mut v, m, foot.w * 0.5, metal(0x55575f, steel), metal(0x26272c, steel), metal(0xb4b7c0, steel))
+                disc(mut v, m, foot.w * 0.36, metal(0xd3d6dd, steel), metal(0x7b7f89, steel), metal(0xffffff, steel))
             }
         }
-        if on { kit.halo(mut v, led, led.w / 2.0, led.w * 1.1, drawing.rgb(0xff3b30).alpha(0.7)) }
+        if on { kit.halo(mut v, led, led.w / 2.0, led.w * 0.9, drawing.rgb(0xff3b30).alpha(0.75)) }
         for i in 0..q.knobs.len() {
-            let m = mid(to(q.knobs[i]))
+            let m = mid(q.knobs[i])
             kit.halo(mut v, round_box(drawing.Point { x: m.x, y: m.y + 1.5 * s }, q.cap * 0.45), q.cap * 0.45, q.cap * 0.22, BLACK.alpha(0.6))
-            disc(mut v, m, q.cap / 2.0, metal(0x2b2d34), metal(0x0c0c0f), metal(0x777b87))
-            disc(mut v, m, q.cap * 0.36, metal(0x44474f), metal(0x1c1d22), metal(0x5f636e))
+            disc(mut v, m, q.cap / 2.0, metal(0x2b2d34, steel), metal(0x0c0c0f, steel), metal(0x777b87, steel))
+            disc(mut v, m, q.cap * 0.36, metal(0x44474f, steel), metal(0x1c1d22, steel), metal(0x5f636e, steel))
         }
     }
 
     layer(mut v, "marks", q.w, h) { mut v =>
         let dark = drawing.darker(if shape == .Jack { drawing.rgb(0x7d818b) } else { c.body }, 0.55)
-        edge(mut v, body, radius, (if on { 2.2 } else { 1.2 }) * s, if on && shape != .Jack { drawing.blend(c.glow, c.body, 0.15) } else if c.lit { dark } else { drawing.paler(c.body, 0.16) })
+        edge(mut v, body, radius, (if on { 1.6 } else { 1.1 }) * s, if on && shape != .Jack { drawing.blend(c.glow, c.body, 0.15) } else if c.lit { dark } else { drawing.paler(c.body, 0.16) })
         match shape {
             .Amp => {
-                edge(mut v, to(kit.at(foot.x, q.body.y + 6.0 * s, foot.w, q.foot.y - q.body.y - 10.0 * s)), 3.0 * s, 1.0 * s, c.logo.alpha(0.55))
+                edge(mut v, kit.at(foot.x, q.body.y + 6.0 * s, foot.w, q.foot.y - q.body.y - 10.0 * s), 3.0 * s, 1.0 * s, c.logo.alpha(0.55))
                 edge(mut v, foot, 3.0 * s, 1.0 * s, drawing.darker(c.panel, 0.45))
-                amp_words(mut v, t, p, c, to(q.name), to(q.sub), s)
+                amp_words(mut v, t, p, c, q.name, q.sub, s)
             }
             .Cab => {
                 edge(mut v, foot, 3.0 * s, 1.2 * s, drawing.darker(c.body, 0.6))
                 for r in cones(foot, p.face.speakers) { edge(mut v, r, r.w / 2.0, 1.0 * s, drawing.darker(c.body, 0.75)) }
-                let r = to(q.name)
+                let r = q.name
                 let ink = drawing.ink_over(if c.lit { drawing.rgb(0xf0f0f0) } else { drawing.rgb(0xb9bdc9) }, drawing.darker(c.body, 0.2))
                 let two = p.face.sub != ""
                 fitted(mut v, "${if p.right { "R " } else { "" }}${p.face.model}", kit.at(r.x, r.y, r.w, if two { r.h / 2.0 } else { r.h }), drawing.gear_px(s, 10.0), kit.Ink { px: 0.0, color: ink, bold: true, align: .Center })
                 if two { fitted(mut v, whole(p.face.sub), kit.at(r.x, r.y + r.h / 2.0, r.w, r.h / 2.0), drawing.gear_px(s, 9.0), kit.Ink { px: 0.0, color: ink, align: .Center }) }
             }
             .Jack => {
-                edge(mut v, foot, foot.w / 2.0, 1.0 * s, metal(0x4a4c54))
-                fitted(mut v, p.face.model, to(q.name), drawing.gear_px(s, 12.0), kit.Ink { px: 0.0, color: drawing.rgb(0x101014), bold: true, align: .Center })
+                edge(mut v, foot, foot.w / 2.0, 1.0 * s, metal(0x4a4c54, steel))
+                fitted(mut v, p.face.model, q.name, drawing.gear_px(s, 12.0), kit.Ink { px: 0.0, color: drawing.rgb(0x101014), bold: true, align: .Center })
             }
             .Treadle => {
-                fitted(mut v, p.face.model, to(q.name), drawing.gear_px(s, 13.0), kit.Ink { px: 0.0, color: c.ink, bold: true })
-                fitted(mut v, if p.on == .Some(false) { "off" } else if p.readout != "" { p.readout.clone() } else { p.face.sub.clone() }, to(q.sub), drawing.gear_px(s, 9.0), kit.Ink { px: 0.0, color: c.ink })
+                fitted(mut v, p.face.model, q.name, drawing.gear_px(s, 13.0), kit.Ink { px: 0.0, color: c.ink, bold: true })
+                fitted(mut v, if p.on == .Some(false) { "off" } else if p.readout != "" { p.readout.clone() } else { p.face.sub.clone() }, q.sub, drawing.gear_px(s, 9.0), kit.Ink { px: 0.0, color: c.ink })
             }
             _ => {
                 if shape == .Meter { meter(mut v, kit.at(body.x + 8.0 * s, body.y + 12.0 * s, body.w - 16.0 * s, 32.0 * s), on, s) }
                 else if shape == .Box {
-                    edge(mut v, foot, foot.w / 2.0, 1.0 * s, metal(0x1d1e22))
-                    edge(mut v, round_box(mid(foot), foot.w * 0.36), foot.w * 0.36, 1.0 * s, metal(0x55575f))
+                    edge(mut v, foot, foot.w / 2.0, 1.0 * s, metal(0x1d1e22, steel))
+                    edge(mut v, round_box(mid(foot), foot.w * 0.36), foot.w * 0.36, 1.0 * s, metal(0x55575f, steel))
                 } else { edge(mut v, foot, (if shape == .Pad { 4.0 } else { 3.0 }) * s, 1.0 * s, drawing.darker(c.body, 0.75)) }
                 if shape == .Meter {
-                    edge(mut v, foot, foot.w / 2.0, 1.0 * s, metal(0x1d1e22))
-                    edge(mut v, round_box(mid(foot), foot.w * 0.36), foot.w * 0.36, 1.0 * s, metal(0x55575f))
+                    edge(mut v, foot, foot.w / 2.0, 1.0 * s, metal(0x1d1e22, steel))
+                    edge(mut v, round_box(mid(foot), foot.w * 0.36), foot.w * 0.36, 1.0 * s, metal(0x55575f, steel))
                 }
-                fitted(mut v, drawing.calm(p.face.model), to(q.name), drawing.gear_px(s, 13.0), kit.Ink { px: 0.0, color: c.ink, bold: true, align: .Center })
+                fitted(mut v, if p.face.meter { "Tuner" } else { p.face.model.clone() }, q.name, drawing.gear_px(s, 13.0), kit.Ink { px: 0.0, color: c.ink, bold: true, align: .Center })
                 // what's off says so, beside its dark light and the cable that goes round it
                 let words = if p.on == .Some(false) { "off" } else if p.on is .None { "on or off?" } else if p.face.brand != "" { p.face.brand.clone() } else if p.face.sub != p.face.model { p.face.sub.clone() } else { "" }
-                fitted(mut v, words, to(q.sub), drawing.gear_px(s, 9.0), kit.Ink { px: 0.0, color: c.ink, align: .Center })
+                fitted(mut v, words, q.sub, drawing.gear_px(s, 8.5), kit.Ink { px: 0.0, color: c.ink, align: .Center })
             }
         }
         if led.w > 0.0 {
@@ -222,10 +225,10 @@ pub fn draw<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, p: Piece, q: 
         for i in 0..q.knobs.len() {
             let r = q.knobs[i]
             let k = p.face.knobs[i]
-            edge(mut v, round_box(mid(to(r)), q.cap / 2.0), q.cap / 2.0, 1.0 * s, BLACK)
+            edge(mut v, round_box(mid(r), q.cap / 2.0), q.cap / 2.0, 1.0 * s, BLACK)
             let row = q.label * drawing.GEAR_LINE
-            fitted(mut v, drawing.knob_name(k.name), kit.at(r.x, down + q.names, r.w, row), q.label, kit.Ink { px: 0.0, color: ink, bold: true, align: .Center })
-            if q.values > 0.0 { fitted(mut v, p.words(k), kit.at(r.x, down + q.values, r.w, row), q.label, kit.Ink { px: 0.0, color: ink, align: .Center }) }
+            fitted(mut v, drawing.knob_name(k.name), kit.at(r.x, q.names, r.w, row), q.label, kit.Ink { px: 0.0, color: ink, bold: true, align: .Center })
+            if q.values > 0.0 { fitted(mut v, p.words(k), kit.at(r.x, q.values, r.w, row), q.label, kit.Ink { px: 0.0, color: ink, align: .Center }) }
         }
     }
 
@@ -233,20 +236,17 @@ pub fn draw<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, p: Piece, q: 
         let ink = if shape == .Amp { c.panel_ink } else { c.ink }
         for i in 0..q.knobs.len() {
             let k = p.face.knobs[i]
-            let m = mid(to(q.knobs[i]))
+            let m = mid(q.knobs[i])
             let r = q.cap / 2.0
             let far = r + 2.6 * s
             let live = k.live.is_some()
             let x = if k.live is .Some(l) { (p.at(l) - l.lo) / (l.hi - l.lo) } else { k.value / 10.0 }
             if live {
                 // one that turns has its way round it, lit as far as it's turned; one that's only a record of the sound has a panel's marks
-                let last = drawing.knob_way(0.0)
-                for j in 1..19u64 {
-                    let part = j.to_f64() / 18.0
-                    let next = drawing.knob_way(part)
-                    line(spot(m, far, last), spot(m, far, next), (if part <= x + 0.001 { 2.4 } else { 1.2 }) * s, if part <= x + 0.001 { ink } else { ink.alpha(0.45) }, mut g)
-                    last = next
-                }
+                let start = 0.0 - 1.25 * std.f64.PI
+                let turned = start + 1.5 * std.f64.PI * drawing.clamp(x, 0.0, 1.0)
+                g.arc(pt(m), far.to_f32(), start.to_f32(), (start + 1.5 * std.f64.PI).to_f32(), ui.canvas.StrokeStyle { width: (1.2 * s).to_f32(), ink: kit.color(ink.alpha(0.45)) })
+                g.arc(pt(m), far.to_f32(), start.to_f32(), turned.to_f32(), ui.canvas.StrokeStyle { width: (2.4 * s).to_f32(), ink: kit.color(ink) })
                 if k.live is .Some(l) && l.shipped is .Some(was) && (p.at(l) - was).abs() > l.step / 100.0 {
                     let way = drawing.knob_way((was - l.lo) / (l.hi - l.lo))
                     line(spot(m, far - 1.5 * s, way), spot(m, far + 2.5 * s, way), 2.6 * s, ink, mut g)
@@ -277,9 +277,9 @@ pub fn draw<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, p: Piece, q: 
             .Cab => {
                 // the cloth over the speakers
                 let n = (foot.w / (3.4 * s)).floor().to_u64()
-                for i in 1..n { let x = foot.x + foot.w * i.to_f64() / n.to_f64(); line(drawing.Point { x: x, y: foot.y + 2.0 * s }, drawing.Point { x: x, y: foot.y + foot.h - 2.0 * s }, std.f64.max(0.8, 0.7 * s), BLACK.alpha(0.22), mut g) }
+                for i in 1..n { let x = foot.x + foot.w * i.to_f64() / n.to_f64(); line(drawing.Point { x: x, y: foot.y + 2.0 * s }, drawing.Point { x: x, y: foot.y + foot.h - 2.0 * s }, std.f64.max(0.8, 0.7 * s), BLACK.alpha(0.16), mut g) }
                 let k = (foot.h / (3.4 * s)).floor().to_u64()
-                for i in 1..k { let y = foot.y + foot.h * i.to_f64() / k.to_f64(); line(drawing.Point { x: foot.x + 2.0 * s, y: y }, drawing.Point { x: foot.x + foot.w - 2.0 * s, y: y }, std.f64.max(0.8, 0.7 * s), drawing.rgb(0xffffff).alpha(0.1), mut g) }
+                for i in 1..k { let y = foot.y + foot.h * i.to_f64() / k.to_f64(); line(drawing.Point { x: foot.x + 2.0 * s, y: y }, drawing.Point { x: foot.x + foot.w - 2.0 * s, y: y }, std.f64.max(0.8, 0.7 * s), BLACK.alpha(0.16), mut g) }
             }
             .Pad => for i in 1..5u64 {
                 let y = foot.y + foot.h * i.to_f64() / 5.0
@@ -308,7 +308,7 @@ pub fn draw<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, p: Piece, q: 
     let foot_y = if shape == .Treadle { foot.y } else { foot.y + foot.h - steps }
     if open is .Some(msg) {
         // from under the knobs to the footswitch
-        let top = if q.knobs.is_empty() { body.y } else if shape == .Amp { body.y } else { down + q.names }
+        let top = if q.knobs.is_empty() { body.y } else if shape == .Amp { body.y } else { q.names }
         let end = if shape == .Amp && !q.knobs.is_empty() { foot.y } else if steps > 0.0 && shape != .Treadle { foot_y } else { body.y + body.h }
         let from = if steps > 0.0 && shape == .Treadle { foot.y + foot.h } else { top }
         kit.place(mut v, "open", kit.at(0.0, from, q.w, std.f64.max(1.0, end - from)), false) { mut v => kit.over(mut v, t, "${p.face.model}, $state: open the gear", q.w, std.f64.max(1.0, end - from), 4.0 * s, msg.clone()) }
@@ -320,9 +320,9 @@ pub fn draw<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, p: Piece, q: 
     for i in 0..q.knobs.len() {
         let k = p.face.knobs[i]
         let .Some(l) = k.live else { continue }
-        let r = to(q.knobs[i])
+        let r = q.knobs[i]
         kit.place(mut v, "knob$i", kit.at(r.x, r.y, r.w, std.f64.max(r.h, drawing.MIN_TOUCH)), false) { mut v => v.stack("turn", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            kit.turns(mut v, t, "${p.face.model} ${k.name}", p.at(l), l.lo, l.hi, l.step, r.w, std.f64.max(r.h, drawing.MIN_TOUCH)) { x, done => turn(l.knob, x, done) }
+            kit.turns(mut v, t, "${p.face.model} ${k.name}", p.at(l), l.lo, l.hi, l.step, r.w, std.f64.max(r.h, drawing.MIN_TOUCH)) { x, done => turn(i, x, done) }
         } }
     }
 }
