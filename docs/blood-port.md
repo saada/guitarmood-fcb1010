@@ -365,6 +365,8 @@ LEARN's live mode and its note highway can't hear the guitar. Scoring after a pa
 - When rigd's ears go away, live mode says why and tries again each second. The Python stays silent.
 - With Qtractor as the host, live mode says "live scoring needs rigd".
 - Correcting a tab note that's gone says so. The Python shows the note's id.
+- "Done for today" waits while a file in the queue can't be read, and names it. The Python takes that job for finished.
+- The listen check plays a bar whose note starts a hair early, and one after the stem's end. The Python shows an error.
 
 Step 7 can run beside 3 to 6, because it touches other files. Step 9 keeps QML first because that removes Python without
 redrawing 72 files, and because it leaves time for Blood's `ui` to grow. The C++ in between is small and temporary.

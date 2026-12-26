@@ -1,0 +1,31 @@
+/// The queue of Backings and renders, a JSON file per job in `backing-queue/`: which files are broken. A job that can't be
+/// read may still be waiting, so a queue with one isn't finished.
+namespace learning.queue
+
+/// What's wrong with each broken file, by name, and what to do.
+pub fn broken(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if !(std.sys.Fs.exists(folder) ?? true) { return out }
+    if (try std.sys.Fs.list(folder)).ok().is_none() { return ["$folder: can't be read. Give this account read permission"] }
+    for name in learning.files.names(folder, ".json") {
+        let path = std.path.join(folder, name)
+        if wrong(path) is .Some(why) { out.push("$path: $why. Delete it, then queue that job again in STUDIO") }
+    }
+    out
+}
+
+/// None for a job's file, and for one that went away meanwhile: the worker tidies up.
+priv fn wrong(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        std.sys.IoError { .. } => return .Some("can't be read"),
+        std.Malformed { .. } => return .Some("not text"),
+    }
+    match (try learning.json.parse(text)) {
+        .Ok(v) => {
+            if !(v is .Dict(_)) { return .Some("not a job") }
+            if v.text_at("state").is_none() { .Some("a job with no state") } else { .None }
+        },
+        .Err(_) => .Some("not JSON"),
+    }
+}

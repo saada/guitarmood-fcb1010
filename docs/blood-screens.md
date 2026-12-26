@@ -86,3 +86,27 @@ page in both looks at five sizes, and check that each Tab stop has the bright ed
 ## Gaps on Linux (read in ui's source, not tried)
 No file dialogs (`ui.desktop` returns `Unsupported`), no screen reader support, no input method under Wayland, no horizontal
 scrolling, no pinch, no custom shaders and no blur of what's behind. Glows are pictures the kit makes at the start.
+Also missing on Linux: an input method under Wayland, and horizontal scrolling.
+
+## Glow and shaders (read)
+- `Style.gradient` (two colors, linear) and `Style.shadow_blur` (a soft shadow) are there.
+- `v.tris` takes a color per corner, so a fan of triangles makes a round glow. Triangle edges aren't antialiased.
+- The Linux shader can draw a round glow (`QUAD_GLOW`, `ui.engine.glow_quad`), but no `View` call sends one.
+- `PaintRect.material` picks a custom shader, but the Linux renderer has no code for it.
+- No blur of what's behind on Linux: `frost` is macOS only.
+
+## NOTES as data (runs)
+`learning.drawn.sheet(...)` gives everything NOTES draws, compared number for number with `notes_bridge.section_view`. The
+window draws the `Sheet` and works nothing out itself. How each number maps to the paper stands in the module's own doc.
+
+| Draw | From |
+|---|---|
+| Bars, beats, beams, rests, tuplets, P.M. runs | `sheet.bars` (`tabs.DrawnBar`), `bar.w` cells wide, x from 0 to 1 inside the notes |
+| String names and the tuning | `sheet.labels`, `sheet.first` (the owner's number for the top line), `sheet.tuning` |
+| Colors over a note | `sheet.mark_of(note, beat)`: one mark per pass, newest first, plus missed, edited and added |
+| Weak bars | `sheet.weak`, matched on `bar.cb` |
+| The strip under the tab | `sheet.pass` |
+| "Not a real tab" and guessed bars | `sheet.source`, `sheet.guessed_grid` |
+
+Clicks go back as `learning.notes_screen.Msg`: a bar's number is `TapBar(bar.cb)`, a note's new fret `SetNote { id: note.id, … }`.
+The playhead is `notes_screen.State.position`, in the song's seconds, between `bar.t0` and `bar.t1`; `beat.t` places it.

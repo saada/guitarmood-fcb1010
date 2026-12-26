@@ -27,7 +27,7 @@ struct MetronomeStep {
 struct MetronomeCase { kept: str, grids: Vec<str>, lags: Vec<f64>, steps: Vec<MetronomeStep> }
 
 @derive(std.Json)
-struct BridgesGolden { session: Vec<SessionCase>, lags: Vec<Vec<f64>>, metronome: Vec<MetronomeCase> }
+struct BridgesGolden { broken: Vec<BrokenCase>, session: Vec<SessionCase>, lags: Vec<Vec<f64>>, metronome: Vec<MetronomeCase> }
 
 fn number(v: std.json.Value) -> f64 fails { std.json.Bad } { std.num.parse_f64(v.encode()) ?? 0.0 }
 
@@ -166,7 +166,7 @@ fn run_session(c: SessionCase, name: str, mut t: Tally) needs { std.sys.Stdio } 
         let s: view SessionStep = c.steps[i]
         let what = "$name step $i (${s.op})"
         let now = learning.session_screen.Now { at: s.at, wall: s.wall }
-        let queue: learning.session_screen.Msg = if s.why.is_empty() { .Jobs(s.jobs.clone()) } else { .NoJobs(s.why.clone()) }
+        let queue: learning.session_screen.Msg = .Jobs { jobs: s.jobs.clone(), broken: [] }
         let m: learning.session_screen.Msg = .Quit
         if s.op == "tap" { m = .TunerTap }
         if s.op == "count" { m = .Count }
@@ -182,8 +182,6 @@ fn run_session(c: SessionCase, name: str, mut t: Tally) needs { std.sys.Stdio } 
         let got: Vec<Vec<str>> = []
         let more = learning.session_screen.on(mut state, m, now)
         session_effects(more, mut got)
-        // the app's part of `WakeQueue`: nothing when the queue can't be read
-        if !s.why.is_empty() { got.retain({ e => e[0] != "wake" }) }
         for e in more { if e == .ReadJobs { session_effects(learning.session_screen.on(mut state, queue, now), mut got) } }
         let want: Vec<Vec<str>> = []
         for e in s.effects { if e[0] != "jobs" { want.push(e.clone()) } }
@@ -198,9 +196,36 @@ fn run_session(c: SessionCase, name: str, mut t: Tally) needs { std.sys.Stdio } 
     }
 }
 
-fn run_bridges_file(text: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+/// A queue with a file that can't be read. `finished` is what the Python takes it for: a job that's gone, so a queue that's
+/// done. This port differs on purpose: it names the file and waits.
+@derive(std.Json)
+struct BrokenCase { name: str, text: str, finished: bool, message: str, broken: bool }
+
+fn run_broken(c: BrokenCase, scratch: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let folder = "$scratch/queue"
+    learning.files.make_folder(folder)?
+    std.sys.Fs.write_atomic("$folder/song.json", std.bytes.of_str(c.text))?
+    std.sys.Fs.write_atomic("$folder/fine.json", std.bytes.of_str("{\"state\": \"done\", \"queued\": 1}"))?
+    let broken = learning.queue.broken(folder)
+    check(mut t, broken.len() == (if c.broken { 1u64 } else { 0 }), "broken queue, ${c.name}: ${std.json.encode(broken)}")?
+    let state = learning.session_screen.State.new(false)
+    let now = learning.session_screen.Now { at: 5.0, wall: 100.0 }
+    let _ = learning.session_screen.on(mut state, .Stop, now)
+    let _ = learning.session_screen.on(mut state, .Stopped, now)
+    let _ = learning.session_screen.on(mut state, .Jobs { jobs: [], broken: broken.clone() }, now)
+    check(mut t, c.finished && state.finished_s.is_some() == !c.broken, "broken queue, ${c.name}: finished ${state.finished_s.is_some()}, Python ${c.finished}")?
+    let named = if state.problem() is .Some(w) { w.contains("$folder/song.json: ") } else { false }
+    check(mut t, named == c.broken, "broken queue, ${c.name}: says ${state.problem()}")?
+    // once the file is gone the queue can finish
+    std.sys.Fs.remove("$folder/song.json")?
+    let _ = learning.session_screen.on(mut state, .Jobs { jobs: [], broken: learning.queue.broken(folder) }, now)
+    check(mut t, state.finished_s.is_some() && state.problem().is_none(), "broken queue, ${c.name}: goes on once the file is gone")?
+}
+
+fn run_bridges_file(text: str, scratch: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
     let golden = std.json.decode<BridgesGolden>(text)?
     for l in golden.lags { check(mut t, learning.metronome.position_lag(l[0]) == l[1], "the player's lag at ${l[0]}")? }
     for i in 0..golden.session.len() { run_session(golden.session[i], "session $i", mut t)? }
+    for x in golden.broken { run_broken(x, scratch, mut t)? }
     for i in 0..golden.metronome.len() { run_metronome(golden.metronome[i], "metronome $i", mut t)? }
 }
