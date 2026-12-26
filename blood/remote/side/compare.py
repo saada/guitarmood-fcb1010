@@ -232,11 +232,14 @@ def main():
         got = []
         for p, port in zip(phones, ports):
             s = socket.create_connection(("127.0.0.1", port), timeout=5)
-            s.sendall(get(f"/api/events?t={TOKEN}"))
+            s.sendall(get(f"/api/events?t={TOKEN}").replace(b"Host: x", b"Host: 127.0.0.1:%d" % port))
             text = b""
             for i in range(4):
                 while text.count(b"data: ") < i + 1:
-                    text += s.recv(65536)
+                    more = s.recv(65536)
+                    if not more:
+                        sys.exit(f"the stream ended early: {text[:200]}")
+                    text += more
                 p.publish(f"change {i} ▸") if i < 3 else None
             check("one stream counted", p.streams, 1)
             began = time.monotonic()

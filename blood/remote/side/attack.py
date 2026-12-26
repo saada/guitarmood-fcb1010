@@ -180,8 +180,11 @@ for _ in range(80):  # one phone, page after page, none of them read
     x = s.open()
     x.sendall(f"GET /api/events?t=paired HTTP/1.1\r\nHost: 127.0.0.1:{s.port}\r\nCookie: {s.cookie}\r\n\r\n".encode())
     streams.append(x)
-time.sleep(1.5)
-files = len(list(Path(f"/proc/{s.p.pid}/fd").iterdir()))
+time.sleep(5)  # the crowd and the pages come in at 60 a second, and each second the extra pages are hung up
+files = 0
+for _ in range(10):  # and it stays so
+    files = max(files, len(list(Path(f"/proc/{s.p.pid}/fd").iterdir())))
+    time.sleep(0.1)
 check("one phone can't take every place", files < 20 and s.code("GET /api/state?t=paired", cookie=True) == 200, f"{files} files")
 for x in streams:
     x.close()
