@@ -87,10 +87,10 @@ test "level, speed, pitch and tab buttons" {
     assert slow < 100 && fast > 100
     let pitch = gig(made_gig(), [.Activate { id: spot(row.child("tools"), 0) }])
     assert pitch.did.len() == 1 && pitch.did[0] is .OpenPitch
-    // Beta's record is tuned a semitone down, and its tab is guessed.
+    // Beta's record is tuned a semitone down, and its tab is guessed. The pitch is the whole rig's, so its note only opens Pitch shift.
     let set = gig(made_gig(), [.Key { key: .Right }, .Activate { id: spot(row.child("tools"), 0) }, .Activate { id: spot(row.child("tools"), 1) }])
     let n = set.did.len()
-    assert set.did[n - 2] is .SetPitch(-1) && set.did[n - 1] is .AskForTab
+    assert set.did[n - 2] is .OpenPitch && set.did[n - 1] is .AskForTab
 }
 
 test "Space and Pause pause the song; the pause's buttons and keys go on from there" {

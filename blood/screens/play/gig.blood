@@ -24,7 +24,6 @@ pub enum GigDo {
     Host(applogic.gig_screen.Effect)
     /// Ask for a tab file, then send ImportTab.
     AskForTab
-    SetPitch(i64)
     OpenPitch
     OpenGame(applogic.games_screen.Game)
     Leave
@@ -88,7 +87,7 @@ pub fn Gig.update(mut g: Gig, move m: GigMsg) -> Vec<GigDo> {
         },
         .Road(_) => [],
         .AddTab => [.AskForTab],
-        .Pitch => if g.wants_pitch() is .Some(st) { [.SetPitch(st)] } else { [.OpenPitch] },
+        .Pitch => [.OpenPitch],
         .Game(x) => [.OpenGame(x)],
         .Leave => [.Leave],
     }
@@ -119,6 +118,12 @@ priv fn Gig.fact(g: Gig) -> Option<Facts> {
 pub fn Gig.wants_pitch(g: Gig) -> Option<i64> {
     let st = g.fact()?.pitch?
     if st == g.rig_pitch { .None } else { .Some(st) }
+}
+
+/// How far the record is from the rig as it's set, in words.
+priv fn apart(st: i64) -> str {
+    let n = if st < 0 { -st } else { st }
+    "$n semitone${if n == 1 { "" } else { "s" }} ${if st < 0 { "down" } else { "up" }}"
 }
 
 priv fn semitones(n: i64) -> str { if n == 0 { "off" } else if n < 0 { "−${-n}" } else { "+$n" } }
@@ -200,7 +205,7 @@ priv fn Gig.chosen(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64) {
     else if s.view is .Some(l) && l.song == s.song && !l.backing { kit.say(mut v, t, "status", "The record keeps its own guitar", .Body, c.yellow) }
     let tools: Vec<kit.Choice<GigMsg>> = []
     let off = g.wants_pitch()
-    tools.push(kit.Choice { label: if off is .Some(st) { "Set pitch ${semitones(st)} for this record" } else { "Pitch ${semitones(g.rig_pitch)}" }, look: kit.Btn { tone: if off.is_some() { .Warn } else { .Calm } }, msg: GigMsg.Pitch })
+    tools.push(kit.Choice { label: if off is .Some(st) { "The record is ${apart(st - g.rig_pitch)}" } else { "Pitch ${semitones(g.rig_pitch)}" }, look: kit.Btn { tone: if off.is_some() { .Warn } else { .Calm } }, msg: GigMsg.Pitch })
     if guessed { tools.push(kit.Choice { label: if s.tab_busy { "Reading the tab" } else { "Add a real tab" }, look: kit.Btn { off: s.tab_busy || s.busy() }, msg: GigMsg.AddTab }) }
     kit.buttons(mut v, t, "tools", tools, w)
 }

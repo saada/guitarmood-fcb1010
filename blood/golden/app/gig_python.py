@@ -2,6 +2,9 @@
 
     python golden/app/gig_python.py APP BLOOD_RECORDS SCRATCH      (about 30 s; SCRATCH is new, and is its HOME)
 
+One difference is meant and isn't in records.json: Python's Gig sends the song's saved pitch to the rig, and Blood's never does,
+because the pitch shift is one setting for the whole rig (app/gig_tests.blood holds it to that).
+
 mpv and the ears are gig_world's, so nothing here can reach a sound device or the rig.
 """
 
@@ -36,6 +39,8 @@ ears = gig_world.Ears(RUN / "ears.sock", notes, lambda: next(RUN.glob("fcb-gig-*
 live = live_bridge.Live(practice=lambda: gig.current_run(), ears=lambda: str(RUN / "ears.sock"))
 road = highway_bridge.Highway(store=HOME / "highway.json")
 gig = gig_bridge.Gig(live=live, highway=road)
+off = []
+live.noteJudged.connect(lambda e: off.append(e.get("dt_ms")))
 gig.refresh()
 gig.select("made-alpha")
 gig.start()
@@ -70,4 +75,6 @@ print("the same, key for key and in the same order" if same else "different")
 for f in RUN.iterdir():
     f.unlink()
 RUN.rmdir()
+off = sorted(x for x in off if isinstance(x, (int, float)) and abs(x) < 30)
+print("ms off, Python's middle note and the range:", *([off[len(off) // 2], off[0], off[-1]] if off else ["none"]))
 sys.exit(0 if same else 1)

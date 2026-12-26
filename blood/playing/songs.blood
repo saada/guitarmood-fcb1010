@@ -27,6 +27,8 @@ pub struct Packet {
     loaded: applogic.gig_screen.Loaded
     view: applogic.gig.SongView
     notes: Vec<Note> = []
+    /// The rig's pitch shift the frets fit.
+    shift: i64 = 0
     /// The strings to retune as recorded, and their pitch.
     retune: Vec<Vec<i64>> = []
     file: str
@@ -126,12 +128,12 @@ pub fn songs(p: Place) -> Listed needs { std.sys.Env, std.sys.Fs, std.sys.Proces
     out
 }
 
-/// The sound and pitch shift of the song's first Section that has one.
+/// The preset of the song's first Section that has one.
 priv fn sound_of(p: Place, record: str) -> learning.json.Value needs { std.sys.Fs } {
     for s in learning.sections.library(p.section()) {
         if s.record != record { continue }
         let v = learning.sections.sound(s, p.section())
-        if v.truthy_at("sound") || v.int_at("pitch_st").is_some() { return v }
+        if v.truthy_at("sound") { return v }
     }
     learning.json.dict()
 }
@@ -163,12 +165,12 @@ fn is_lead(name: str) -> bool {
     false
 }
 
-/// A song with its notes, bars, tuning and sound. `shift` is the rig's pitch shift, when it's known.
+/// A song with its notes, bars, tuning and preset. `shift` is the rig's pitch shift, when it's known: a guessed tab's frets fit it.
+/// The pitch shift is one setting for the whole rig (D124), so a pitch saved with a Section is not read here.
 pub fn load(p: Place, song: str, shift: Option<i64>) -> Packet needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { tabs.Error, std.sys.IoError } {
     let record = tabs.record_path(song)?
     let n = named(read(p.csv), song, record)
     let sound = sound_of(p, record)
-    let pitch = sound.int_at("pitch_st")
     let tab = tabs.load(song)
     let settings = tabs.settings(song)
     let tuning = tuning_of(song, tab, n.row)
@@ -187,7 +189,7 @@ pub fn load(p: Place, song: str, shift: Option<i64>) -> Packet needs { std.sys.E
         }
     } else if learning.files.is_file("${tabs.stems_dir(song)}/notes.json") {
         // a guessed tab's frets fit the rig's pitch (D115), over NOTES' own choice
-        let wanted = tabs.fitting_mode(plan, if pitch.is_some() { pitch } else { shift })
+        let wanted = tabs.fitting_mode(plan, shift)
         if wanted == "" { wanted = settings.mode ?? "mine" }
         how = .Some(tabs.auto_notes(tabs.heard_notes(song), 0.0, to, fixes, is_lead(n.title), wanted, tuning, plan))
     }
@@ -210,20 +212,21 @@ pub fn load(p: Place, song: str, shift: Option<i64>) -> Packet needs { std.sys.E
     let loaded = applogic.gig_screen.Loaded {
         song: song.clone(), title: n.title.clone(), artist: n.artist.clone(), tab: !view.tab.is_empty(), source, backing: has, status: view.status.clone()
         beats: view.beats.clone(), bars: view.bars.clone(), first_note: view.first_note, end: view.to, to: .Some(view.to)
-        sound: if sound.truthy_at("sound") { sound_line(sound, pitch) } else { "" }, pitch_st: pitch
+        sound: if sound.truthy_at("sound") { sound_line(sound) } else { "" }
     }
-    let out = Packet { loaded, view, notes, file: if has { backing } else { record } }
+    let out = Packet { loaded, view, notes, shift: shift ?? 0, file: if has { backing } else { record } }
     if mode == "recorded" { for r in plan.retune { out.retune.push([r.string.to_i64(), r.to_midi]) } }
     out
 }
 
-/// The router's line for a Section's sound (router/README.md, "Commands"): "PC BANK SW PITCH NAME", "-" for what isn't there.
-priv fn sound_line(s: learning.json.Value, pitch: Option<i64>) -> str {
+/// The router's words for a Section's preset (router/README.md, "Commands"): "PC BANK SW PITCH NAME", "-" for what isn't there. PITCH
+/// is always "-": no song moves the rig's pitch (D124).
+priv fn sound_line(s: learning.json.Value) -> str {
     let v = learning.json.dict()
     if s.get("sound") is .Some(x) { v = x.to_owned() }
     let words: Vec<str> = []
     for k in ["pc", "bank", "switch"] { words.push(if v.int_at(k) is .Some(n) { "$n" } else { "-" }) }
-    words.push(if pitch is .Some(n) { "$n" } else { "-" })
+    words.push("-")
     let name = v.text_at("name") ?? ""
     words.push(if name == "" { "-" } else { name })
     std.text.join(words, " ")

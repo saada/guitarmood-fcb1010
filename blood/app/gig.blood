@@ -24,6 +24,8 @@ pub struct GigRoom {
     gems: Map<str, u64> = Map.new()
     /// Which load, player and listening this is: an answer from the one before is dropped.
     loads: u64 = 0, plays: u64 = 0, wires: u64 = 0, hears: u64 = 0
+    /// The whole rig's pitch shift, as rigd says it. Gig only reads it.
+    rig_pitch: i64 = 0
     ears: str = "", listens: bool = false
     asked_ai: bool = false
     player: Player = .None
@@ -42,9 +44,16 @@ pub struct GigRoom {
 
 priv fn records_path(here: Here) -> str { "${here.config}/gig/records.json" }
 priv fn shorts(here: Here, name: str) -> str { "${here.home}/Music/fcb-rig/shorts/$name" }
-priv fn GigRoom.wire(r: GigRoom) -> str { "mpv${r.wires}" }
+fn GigRoom.wire(r: GigRoom) -> str { "mpv${r.wires}" }
 priv fn GigRoom.ear(r: GigRoom) -> str { "ears${r.hears}" }
-priv fn GigRoom.load_key(r: GigRoom) -> str { "load${r.loads}" }
+/// "PC BANK SW PITCH NAME" with "-" for PITCH, whatever it said.
+priv fn preset_only(sound: str) -> str {
+    let out: Vec<str> = []
+    for w in sound.split(" ") { out.push(if out.len() == 3 { "-" } else { w.clone() }) }
+    std.text.join(out, " ")
+}
+
+fn GigRoom.load_key(r: GigRoom) -> str { "load${r.loads}" }
 priv fn GigRoom.write_key(r: GigRoom) -> str { "write${r.loads}" }
 priv fn GigRoom.player_key(r: GigRoom) -> str { "player${r.plays}" }
 priv fn GigRoom.zone(r: GigRoom) -> i64 { if r.packet is .Some(p) { p.zone_s } else { 0 } }
@@ -100,7 +109,6 @@ priv fn GigRoom.does(mut r: GigRoom, d: screens.play.GigDo, here: Here) -> Vec<A
         .Leave => [.Go(.Go { mode: "play", page: "" })],
         .OpenGame(_) => [.Go(.Go { mode: "learn", page: "games" })],
         .OpenPitch => [.Go(.Open { name: "pitch" })],
-        .SetPitch(st) => [.Go(.RetuneTo { st })],
         .AskForTab => [.NotYet("Adding a tab file")],
         .Host(e) => r.effect(e, here),
     }
@@ -145,7 +153,8 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
             r.speed = x
             r.order(.Speed(x))
         }
-        .Sound { sound, pitch_st } => if !here.rig { [] } else if sound != "" { [.Router("sound $sound")] } else if pitch_st is .Some(st) { [.Router("sound - - - $st -")] } else { [] },
+        // the preset only: the pitch shift is one setting for the whole rig, and no song moves it (D124)
+        .Sound { sound, .. } => if here.rig && sound != "" { [.Router("sound ${preset_only(sound)}")] } else { [] },
         .Attach { level } => r.attach(level, here),
         .Detach => {
             let out = r.judge(.Hold(false), here)
@@ -192,7 +201,7 @@ priv fn plays(file: str) -> Act { .Run { key: "sound", argv: ["pw-play", "--targ
 priv fn GigRoom.load(mut r: GigRoom, song: str, here: Here) -> Act {
     r.loads += 1
     let words: Vec<str> = ["song", song.clone()]
-    if r.page is .Some(g) { words.push("${g.rig_pitch}") }
+    if here.rig { words.push("${r.rig_pitch}") }
     .Run { key: r.load_key(), argv: play_part(here, words), folder: "", limit_ms: 120000 }
 }
 
@@ -402,6 +411,14 @@ priv fn stats_of(s: learning.live_judge.Stats) -> applogic.gig.PassStats {
 
 // ---------------------------------------------------------------- what comes in
 
+priv fn GigRoom.pitched(mut r: GigRoom) {
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(g) {
+        g.rig_pitch = r.rig_pitch
+        r.page = .Some(move g)
+    }
+}
+
 /// A song is read: its road, and then the player.
 priv fn GigRoom.loaded(mut r: GigRoom, text: str, here: Here) -> Vec<Act> {
     let p = std.json.decode<playing.Packet>(text) catch { _ => return r.say_to(.LoadFailed("the song's notes can't be read"), here) }
@@ -464,7 +481,11 @@ priv fn GigRoom.leave(mut r: GigRoom, here: Here) -> Vec<Act> {
 
 pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
     match h {
-        .Shown(true) => if r.page.is_some() { r.say_to(.Shown(true), here) } else { [.Read { key: "records", path: records_path(here) }] },
+        .Shown(true) => {
+            let out: Vec<Act> = if r.page.is_some() { r.say_to(.Shown(true), here) } else { [.Read { key: "records", path: records_path(here) }] }
+            if here.rig { out.push(.Read { key: "state", path: here.state.clone() }) }
+            out
+        }
         .Shown(false) => r.leave(here),
         .Tick(_) => {
             let to = std.f64.max(r.shown_at, r.at(here.now))
@@ -485,7 +506,7 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
                 level = p.int_at("level") ?? 3
                 speed = p.int_at("speed") ?? 100
             }
-            r.page = .Some(screens.play.Gig { s: applogic.gig_screen.State.new(records_of(r.kept), level, speed) })
+            r.page = .Some(screens.play.Gig { rig_pitch: r.rig_pitch, s: applogic.gig_screen.State.new(records_of(r.kept), level, speed) })
             r.say_to(.Shown(true), here)
         }
         .Text { key: "live", text, .. } => {
@@ -498,7 +519,10 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
             []
         }
         .Text { key: "state", text, .. } => {
-            r.ears = as_dict(text).text_at("ears") ?? ""
+            let v = as_dict(text)
+            r.ears = v.text_at("ears") ?? ""
+            r.rig_pitch = v.int_at("pitch") ?? 0
+            r.pitched()
             []
         }
         .Line { key: "songs", text } => r.listed(text, here),

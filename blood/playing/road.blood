@@ -3,7 +3,7 @@ namespace playing
 
 /// The notes the judge asks for: a note's place is the owner's string, and a guessed tab is judged on time only.
 pub fn Packet.judged(p: Packet) -> learning.live_screen.Tab {
-    let out = learning.live_screen.Tab { trusted: p.loaded.source == "file", shift: p.loaded.pitch_st ?? 0, grid: p.grid() }
+    let out = learning.live_screen.Tab { trusted: p.loaded.source == "file", shift: p.shift, grid: p.grid() }
     for r in p.retune { if r.len() == 2 { out.retune.push((r[0], r[1])) } }
     for x in p.notes {
         if x.string <= 0 || x.t >= p.view.to { continue }
