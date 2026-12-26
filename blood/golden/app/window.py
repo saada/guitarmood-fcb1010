@@ -1057,6 +1057,42 @@ def covers(desk):
         c.close()
 
 
+def cover_comes(desk):
+    """A cover that isn't here comes from a made-up site while the window is open; the ones that don't come change nothing."""
+    from covers_fake import Sites
+    c = life.Case("cover-comes")
+    sites = None
+    try:
+        albums = json.loads((BLOOD.parent / "rigs/albums/index.json").read_text())
+        name = "Van Halen I Brown"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0xff00ff:s=500x480,noise=alls=9", "-frames:v", "1", str(c.dir / "pink.png")], check=True)
+        sites = Sites({albums[name]["album"]: (c.dir / "pink.png").read_bytes(), "": "no art"})
+        sites.year = lambda album: next(str(r["year"]) for r in albums.values() if isinstance(r, dict) and r["album"] == album)
+        c.env |= {"GUITARMOOD_COVERS_STAND_IN": sites.base}
+        pink = lambda: (lambda px: sum(px[i] > 200 and px[i + 1] < 60 and px[i + 2] > 200 for i in range(0, len(px) - 2, 3)))(desk.pixels("0,0 1200x700"))
+        m = Mood(desk, "cover-comes", case=c)
+        ok("the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        layout = json.loads((BLOOD / "golden/router/layout.json").read_text())["layout"]
+        pcs = {x["pc"]: x.get("cover") for x in json.loads((BLOOD / "golden/applogic/view.json").read_text())["board"]["presets"]}
+        b, s = next((b, s) for b, s, ev in layout if s <= 5 and any(e[:2] == ["pc", 0] and pcs.get(e[2]) == f"cover:{name}" for e in ev))
+        c.client.event_output(ProgramChangeEvent(channel=15, value=b * 10 + s - 1), port=c.port)
+        c.client.drain_output()
+        folder = c.dir / ".config/guitarmood/covers"
+        c.wait("the cover comes", lambda: folder.exists() and len(list(folder.glob("*.png"))) == 1, 20)
+        c.wait("and is on the board", lambda: pink() > 5000, 25)
+        desk.picture("cover-comes")
+        ok("no part of one is left", [p.suffix for p in folder.iterdir() if p.is_file()] == [".png"])
+        ok("each search went out once", len({a[0] for a in sites.asked}) == len(sites.asked), len(sites.asked))
+        m.p.send_signal(signal.SIGTERM)
+        ok("SIGTERM ends it", m.ends(12) == 0)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        if sites:
+            sites.close()
+        c.close()
+
+
 WATCH_IT = (667, 468)
 
 

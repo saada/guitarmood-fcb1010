@@ -145,13 +145,13 @@ folder.mkdir(parents=True)
 left = "import json; print(json.dumps([len(covers.albums()), [f\"  {r['artist']} – {r['album']}\" for r in covers.missing()], [covers.slug(r) for r in covers.missing()]]))"
 for have in (0, 5):
     n, names, slugs = json.loads(python(home, left)[1])
-    r = blood(home, "covers")
+    r = blood(home, "covers", "missing")
     ok(f"covers: the same are missing with {have} there", r[0] == 1 and r[1].splitlines() == [f"{n} presets, {len(names)} covers missing in {folder}", *names], (r[1][:300], names[:3]))
     for i, s in enumerate(slugs[:5]):
         (folder / f"{s}{'.png' if i % 2 else '.jpg'}").write_text("a picture")
 for s in json.loads(python(home, left)[1])[2]:
     (folder / f"{s}.jpg").write_text("a picture")
-r = blood(home, "covers")
+r = blood(home, "covers", "missing")
 ok("and none with all there", r[0] == 0 and " 0 covers missing" in r[1], r)
 
 # the old names

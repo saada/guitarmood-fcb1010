@@ -18,7 +18,7 @@ const USAGE: str = """
     guitarmood guitar_match fingerprint|compare ...
     guitarmood rigsim [PRESET ...]         how loud and bright presets are; a new sound needs RIGSIM_HOST
     guitarmood install|uninstall           the launcher's entry and icon, and Hyprland's rules
-    guitarmood covers                      which records' covers are here, and which are missing
+    guitarmood covers [missing]            fetches the records' covers that aren't here; missing: only says which
     guitarmood window ...                  the window: today only for trying it out
     guitarmood songs ...                   what the window's Studio and Notes ask for, done to files
     guitarmood wire SOCKET                 a local socket as a program: stdin goes in, what it says comes out
