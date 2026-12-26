@@ -136,3 +136,18 @@ test "a row of buttons wraps before it's cut off" {
         }
     }
 }
+
+test "a chart's day names never touch, the newest is always there, and nothing leaves the chart" {
+    let widths: [f64; 3] = [300.0, 560.0, 1100.0]
+    for w in widths { for n in 1..40 {
+        let c = Chart.new(w, 150.0, n, 60.0, 7.2, 5, 3, 16.0, true, 8.0)
+        assert c.named(n - 1) && c.x(0) >= c.left && c.x(n - 1) + 18.0 <= w
+        assert c.every.to_f64() * c.slot >= 36.0
+        assert c.y(0.0) == c.base && c.y(60.0) == c.head && c.y(99.0) == c.head && c.base + 40.0 <= 150.0
+    } }
+    assert nice_top(0.0) == 5.0 && nice_top(41.0) == 60.0 && nice_top(481.0) == 600.0
+}
+
+test "columns fit their room" {
+    assert columns(560.0, 170.0, 12.0, 3) == 3 && columns(400.0, 170.0, 12.0, 3) == 2 && columns(100.0, 170.0, 12.0, 3) == 1 && columns(5000.0, 170.0, 12.0, 4) == 4
+}

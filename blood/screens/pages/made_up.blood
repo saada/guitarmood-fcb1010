@@ -1,0 +1,74 @@
+/// Made-up data for the pictures and the tests. None of it is anyone's.
+namespace screens.pages
+
+pub fn made_history() -> History {
+    History { undo: true, redo: true, message: "Undid: Backing volume 60 to 70 %", rows: [
+        Change { id: "8", title: "Backing volume 60 to 70 % in Example Song", when: "Today 14:20", ago: "4 min ago", undone: true, action: "Redo" },
+        Change { id: "7", title: "Saved the Section \"Chorus\" in Example Song, bars 9 to 16", when: "Today 14:12", ago: "12 min ago" },
+        Change { id: "6", title: "Delay turned down on Night Lead, -9 to -12 dB", when: "Today 13:55", ago: "29 min ago" },
+        Change { id: "5", title: "Installed the tone \"Example Crunch\" on bank 3, switch 2, with its two captures and one cabinet, leveled to match the rest of the bank", when: "Yesterday 21:40", ago: "17 h ago", restarts: true },
+        Change { id: "4", title: "Matched the guitar \"Workshop Seven\" to the JP70", when: "Yesterday 20:05", ago: "18 h ago" },
+        Change { id: "3", title: "Moved two notes in the tab of Example Song, bar 12", when: "Dec 23 19:30", ago: "3 days ago" },
+        Change { id: "2", title: "Renamed the Section \"Part 2\" to \"Bridge\"", when: "Dec 23 19:02", ago: "3 days ago" },
+        Change { id: "1", title: "Gate a little tighter on Rhythm Two", when: "Dec 22 18:44", ago: "4 days ago" },
+    ] }
+}
+
+pub fn made_progress() -> Progress {
+    let names: Vec<str> = []
+    let daily: Vec<f64> = []
+    for i in 0..28u64 {
+        names.push(if i < 2 { "Nov ${29 + i}" } else { "Dec ${i - 1}" })
+        daily.push(if i % 7 == 3 { 0.0 } else { 12.0 + ((i * 17) % 41).to_f64() })
+    }
+    let trend: Vec<Trend> = []
+    let slow: Vec<Trend> = []
+    for i in 0..9u64 { trend.push(Trend { day: 3 + i * 3, speed: 60 + 5 * i.to_i64(), score: 58.0 + 3.5 * i.to_f64() - ((i * 5) % 7).to_f64(), timing: 61.0 + 3.0 * i.to_f64() - ((i * 3) % 5).to_f64(), pitch: 88.0 + i.to_f64() }) }
+    for i in 0..3u64 { slow.push(Trend { day: 20 + i * 3, speed: 50 + 5 * i.to_i64(), score: 44.0 + 6.0 * i.to_f64(), timing: 52.0 + 4.0 * i.to_f64(), pitch: 79.0 + 3.0 * i.to_f64() }) }
+    Progress { guards: [(drawing.Tone.Warn, "You played 164 minutes this week, up from 90. Take a day off if your hand is sore.")], week: 164.0, minutes: 1284.0, passes: 612, days: 24, streak: 6, longest: 11, daily: daily, names: names,
+        note: "Every scored pass of Practice, by day. Trends and bests compare passes scored under today's score rule only. A chart has one point a day: the median of that day's passes at the speed most of them were played at (under each day). Bar loops count in passes and minutes, not in the charts.",
+        parts: [
+            Part { id: "a", name: "Example Song, chorus", clean: .Some(Best { pct: "100 %", when: "Dec 21" }), score: .Some(Best { pct: "100 %", when: "Dec 24", score: 91 }), passes: 214, minutes: 402.0, last: "today", trend: trend, takes: [Trend { day: 9, speed: 100, score: 14.0, timing: 0.0, pitch: 0.0 }, Trend { day: 16, speed: 100, score: 9.0, timing: 0.0, pitch: 0.0 }, Trend { day: 24, speed: 100, score: 6.0, timing: 0.0, pitch: 0.0 }], camera: .Some(6), change: "+29" },
+            Part { id: "b", name: "Night Study, intro", clean: .Some(Best { pct: "85 %", when: "Dec 18" }), score: .Some(Best { pct: "90 %", when: "Dec 20", score: 84 }), passes: 131, minutes: 226.0, last: "Dec 24", trend: [], takes: [], camera: .Some(-2), change: "+12" },
+            Part { id: "c", name: "Seven-string scales, positions 1 to 3", clean: .None, score: .Some(Best { pct: "60 %", when: "Dec 25", score: 56 }), passes: 38, minutes: 61.0, last: "yesterday", trend: slow, takes: [] },
+        ] }
+}
+
+priv fn step_of(id: str, group: str, title: str, why: str, how: str, detail: str, done: bool, required: bool, action: str, label: str) -> Step {
+    Step { id: id.clone(), group: group.clone(), title: title.clone(), why: why.clone(), how: how.clone(), detail: detail.clone(), done: done, required: required, action: action.clone(), label: label.clone() }
+}
+
+/// onboarding.py's own steps, their words as they are, with made-up states.
+pub fn made_start(list: bool) -> Start {
+    let s: Vec<Step> = []
+    s.push(step_of("realtime", "To play", "Real-time audio", "The rig needs real-time priority, or it crackles under load.", "In a terminal: sudo pacman -S realtime-privileges, then sudo usermod -aG realtime $$USER. Log out and back in, then open GuitarMood again: this ticks itself.", "Real-time priority is on", true, true, "", ""))
+    s.push(step_of("interface", "To play", "Plug in the audio interface", "The Scarlett carries the guitar in and the rig's sound out.", "Guitar into Input 2 with INST on, headphones into the headphone socket, USB into the laptop (not a hub, if you can).", "Found it", true, true, "", ""))
+    s.push(step_of("pedal", "To play", "Set up the FCB1010", "Put GuitarMood's layout on the pedal, once, so every switch reaches the rig.", "A five-minute guide: pick the MIDI cable, send the layout, save it on the pedal, calibrate the expression pedals.", "The layout is saved, but the expression pedals aren't calibrated", false, true, "fcb", "Pedal setup"))
+    s.push(step_of("guitar", "To play", "Pick your guitar", "A guitar other than the JP70 gets a match from a minute of playing, so it hits the presets the same.", "Pick the guitar you play. A new one plays a minute of chords and riffs, and GuitarMood matches it to the JP70.", "JP70", true, true, "guitars", "Guitars"))
+    s.push(step_of("soundcheck", "To play", "Sound check", "Hear the rig: the guitar goes in, the sound comes out.", "With the rig on, play a chord. The doctor shows the signal from the guitar to your headphones, and names the one thing to fix if it stops.", "Not heard yet", false, true, "doctor", "Open the doctor"))
+    s.push(step_of("song", "To learn", "Add a song", "Drop the record you want to learn into Studio.", "Studio: Add song, then pick a file you own.", "2 songs", true, true, "studio", "Studio"))
+    s.push(step_of("backing", "To learn", "Let its Backing render", "Demucs takes the guitar out (about five minutes a song, only while the rig is off).", "It renders by itself the next time the rig is off (when you close GuitarMood).", "1 Backing", true, true, "studio", "Studio"))
+    s.push(step_of("section", "To learn", "Save a Section", "Mark the bars you want to learn; Practice loops them with a two-bar run-in.", "In Studio, pick the song, mark where the part starts and ends, name it and save.", "3 Sections", true, true, "studio", "Studio"))
+    s.push(step_of("pass", "To learn", "Play a scored pass", "Every pass through the Section gets a score.", "Go up to bank 9 (Learn) and press SW1: play along, and the score shows after each pass.", "612 passes", true, true, "shorts", "Learn"))
+    s.push(step_of("cameras", "To film", "Add a camera", "A Take films the Section too: the fretboard, your picking hand, the room.", "In Cameras, add a phone (it streams over Wi-Fi) or a USB camera, and see its picture.", "No camera yet", false, false, "cameras", "Cameras"))
+    s.push(step_of("take", "To film", "Record a Take and keep it", "A Take is the Section at full speed, with the cameras.", "Film (bank 8): SW1 starts three Takes, and the best is kept.", "No Take kept yet", false, true, "shorts", "Learn"))
+    s.push(step_of("youtube", "To film", "Sign in to YouTube", "So a finished Short uploads from GuitarMood (always private first).", "Takes has the sign-in. The first time needs a Google Cloud client secret.", "Not signed in", false, false, "takes", "Takes"))
+    s.push(step_of("phone", "To film", "Drive it from your phone", "Practice from the music stand: scan the code, and the phone is a remote.", "Learn, then Phone: scan the code with the phone's camera.", "not used yet", false, false, "phone", "Phone"))
+    s.push(step_of("tone3000", "More", "Connect TONE3000", "Only for building new sounds with Vibe: the presets you have play without it.", "Vibe: Connect, and sign in in the browser.", "Not connected", false, false, "vibe", "Vibe"))
+    s[11].skipped = true
+    Start { at: next_step(s), steps: s, list: list }
+}
+
+pub fn made_doctor() -> Doctor {
+    Doctor { latency: "6.4 ms", findings: [
+            Finding { tone: .Bad, headline: "The guitar isn't reaching the rig", fix: "Its cable is out, or its volume is at zero. Check the plug at both ends, then play a chord.", action: "relink", label: "Connect it again" },
+            Finding { tone: .Warn, headline: "The disk is 94 % full", fix: "Takes need room: about 2 GB each. Move some off, or empty the trash.", action: "trash", label: "Empty the trash" },
+            Finding { tone: .Warn, headline: "The laptop is hot", fix: "At 88 °C it slows down, and a busy preset can crackle. Lift it off the desk." },
+        ],
+        chain: [Stage { name: "Guitar", words: "Silent", tone: .Bad }, Stage { name: "Interface", words: "Found", tone: .Good }, Stage { name: "Rig", words: "Running", tone: .Good },
+            Stage { name: "Tone", words: "Night Lead", tone: .Good }, Stage { name: "Volume", words: "72 %", tone: .Good }, Stage { name: "Headphones", words: "Not heard", tone: .Calm }],
+        checks: [Stage { name: "Interface", words: "Plugged in at 48 kHz, 128 frames", tone: .Good }, Stage { name: "Guitar input", words: "Nothing louder than -80 dB for 2 minutes", tone: .Bad },
+            Stage { name: "Crackles", words: "None in the last 10 minutes", tone: .Good }, Stage { name: "Processor", words: "31 % at its busiest", tone: .Good },
+            Stage { name: "Pedal", words: "Connected", tone: .Good }, Stage { name: "Disk", words: "94 % full", tone: .Warn }, Stage { name: "Heat", words: "88 °C", tone: .Warn }, Stage { name: "Tuner", words: "Off", tone: .Calm }],
+        drops: [Drop { kind: "Drop", title: "A gap of 3 ms, the browser was busy", ago: "2 h", tone: .Warn }, Drop { kind: "Cut", title: "The interface was unplugged", ago: "5 h", tone: .Bad }] }
+}
