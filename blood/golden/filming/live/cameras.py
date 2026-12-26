@@ -242,7 +242,9 @@ def same():
             ok(k, x == y, (x, y))
         elif k.endswith((".ts", ".mkv")):
             x, y = probe(a[k]), probe(b[k])
-            ok(f"{k}: the same streams, and as long to half a second of the made-up time", x[0] == y[0] and abs(x[1] - y[1]) < 1.5, (x, y))
+            # ffmpeg gives a made-up camera's pictures out twice a second, 1.5 s of them at three times life's speed, so every file is a whole number of
+            # those long (12.5, 14.0, 15.5 s). When each program stops its cameras decides between two neighbours, and two steps apart is wrong
+            ok(f"{k}: the same streams, and as long to one step of the made-up camera", x[0] == y[0] and abs(x[1] - y[1]) < 2.0, (x, y))
             n += 1
     ok("every camera's file", n == 9, n)
     x, y = (json.loads(next(v for k, v in t.items() if k.endswith("/short.json") and "keeper/" not in k).read_text()) for t in (a, b))
