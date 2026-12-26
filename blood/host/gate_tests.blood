@@ -1,0 +1,56 @@
+/// Which instance hears the guitar: rig-host/src/rig.rs's own tests.
+namespace host
+
+priv const GATE_CCS: Ccs = Ccs { control_channel: 0, select: 81, tuner_mute: 29, harmony: 25, harmony_state: .Some(116) }
+
+/// The instances that hear it after these messages: heavy, clean, harmony.
+priv fn heard(mut c: Controls, msgs: Vec<Vec<u8>>) -> Vec<bool> {
+    for m in msgs { let _ = c.handle(m, GATE_CCS, 2, 10) }
+    [c.input_open(.Heavy), c.input_open(.Clean), c.input_open(.Harmony)]
+}
+
+test "the selector moves the guitar from heavy to clean and back" {
+    let c = Controls {}
+    assert heard(mut c, []) == [true, false, false]
+    assert heard(mut c, [[0xB0, 81, 127]]) == [false, true, false]
+    assert heard(mut c, [[0xB0, 81, 0]]) == [true, false, false]
+}
+
+test "SW7 toggles the harmony and the tuner mutes everything" {
+    let c = Controls {}
+    assert heard(mut c, [[0xB0, 25, 127], [0xB0, 25, 0]]) == [true, false, true] // the release doesn't toggle back
+    assert heard(mut c, [[0xB0, 29, 127]]) == [false, false, false]
+    assert heard(mut c, [[0xB0, 29, 0], [0xB0, 25, 127]]) == [true, false, false]
+    assert heard(mut c, [[0xB0, 25, 30]]) == [true, false, true] // any value but 0 flips it
+}
+
+test "a song change sets the harmony whatever it was" {
+    let c = Controls {}
+    assert heard(mut c, [[0xB0, 116, 0]]) == [true, false, false]
+    assert heard(mut c, [[0xB0, 25, 127], [0xB0, 116, 0]]) == [true, false, false]
+    assert heard(mut c, [[0xB0, 116, 127]]) == [true, false, true]
+}
+
+test "an instance gets its own channel and its tail switches" {
+    let c = Controls {}
+    let own = c.handle([0xC1, 5], GATE_CCS, 1, 9)
+    assert own.forward && own.tail is .None
+    assert !c.handle([0xC0, 5], GATE_CCS, 1, 9).forward && !c.handle([0xF8], GATE_CCS, 1, 9).forward
+    let on = c.handle([0xB9, 3, 127], GATE_CCS, 1, 9).tail ?? TailSwitch { index: 99, on: false }
+    assert on.index == 3 && on.on
+    let off = c.handle([0xB9, 3, 0], GATE_CCS, 1, 9).tail ?? TailSwitch { index: 99, on: true }
+    assert off.index == 3 && !off.on
+    assert c.handle([0xB8, 3, 127], GATE_CCS, 1, 9).tail is .None // the heavy's tail channel
+    let mix = c.handle([0xB9, 67, 127], GATE_CCS, 1, 9).tail_mix ?? TailMix { index: 99, mix: 0.0 }
+    assert mix.index == 3 && mix.mix == 1.0
+}
+
+test "a gate glides over one block, then stays shut" {
+    let r = Ramp { value: 1.0 }
+    let x: Vec<f32> = [1.0, 1.0, 1.0, 1.0]
+    r.apply(0.0, mut x)
+    assert x == [0.75, 0.5, 0.25, 0.0]
+    let y: Vec<f32> = [1.0, 1.0]
+    r.apply(0.0, mut y)
+    assert y == [0.0, 0.0]
+}

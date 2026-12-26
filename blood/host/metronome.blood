@@ -1,0 +1,110 @@
+/// GuitarMood's metronome (rig-host/src/metronome.rs), apart from its audio client and reading its sounds.
+namespace host
+
+const HITS: u64 = 64
+const VOICES: u64 = 8
+/// A hit this late (s) is dropped: a click off the beat is worse than none.
+const LATE_S: f64 = 0.030
+
+/// The two hits' samples: a plain beat, and beat 1.
+pub struct Sounds { plain: Vec<f32>, accent: Vec<f32> }
+
+@derive(Copy)
+priv struct Hit { on: bool = false, t: f64 = 0.0, kind: u8 = 0, gain: f32 = 0.0 }
+
+/// `at` is the next sample of its sound.
+@derive(Copy)
+priv struct Voice { on: bool = false, at: u64 = 0, kind: u8 = 0, gain: f32 = 0.0 }
+
+/// What strikes. It allocates only when it's made.
+pub struct Clicker { sounds: Option<Sounds> = .None, hits: Vec<Hit>, voices: Vec<Voice> }
+
+pub fn Clicker.new() -> Clicker { Clicker { hits: Vec.filled(HITS, Hit {}), voices: Vec.filled(VOICES, Voice {}) } }
+
+/// -> the sounds this replaces, to be freed elsewhere.
+pub fn Clicker.set_sounds(mut c: Clicker, move s: Sounds) -> Option<Sounds> {
+    for i in 0..VOICES { c.voices[i].on = false } // a ring-out of the old sound would read the new one's samples
+    std.mem.replace(mut c.sounds, .Some(s))
+}
+
+/// Strike `kind` so that it's heard at `t` (s). With every place taken it's dropped.
+pub fn Clicker.hit(mut c: Clicker, t: f64, kind: u8, gain: f32) {
+    for i in 0..HITS {
+        if !c.hits[i].on {
+            c.hits[i] = Hit { on: true, t, kind: if kind > 1 { 1 } else { kind }, gain }
+            return
+        }
+    }
+}
+
+/// Forget the hits not yet struck.
+pub fn Clicker.clear(mut c: Clicker) { for i in 0..HITS { c.hits[i].on = false } }
+
+/// One cycle whose first sample is heard at `t0` (s), at `sr`.
+pub fn Clicker.process(mut c: Clicker, t0: f64, sr: f64, mut out: [f32]) {
+    for i in 0..out.len() { out[i] = 0.0 }
+    let .Some(sounds) = c.sounds else { return }
+    for i in 0..VOICES { strike(mut c.voices[i], sounds, 0, mut out) }
+    for i in 0..HITS {
+        let h = c.hits[i]
+        if !h.on { continue }
+        let at = std.f64.round((h.t - t0) * sr)
+        if at >= out.len().to_f64() { continue }
+        c.hits[i].on = false
+        if at < -LATE_S * sr { continue }
+        let v = Voice { on: true, at: 0, kind: h.kind, gain: h.gain }
+        strike(mut v, sounds, if at > 0.0 { at.to_u64() } else { 0 }, mut out)
+        if !v.on { continue }
+        for k in 0..VOICES {
+            if !c.voices[k].on {
+                c.voices[k] = v
+                break
+            }
+        }
+    }
+}
+
+priv fn strike(mut v: Voice, sounds: Sounds, from: u64, mut out: [f32]) {
+    if !v.on { return }
+    let len = if v.kind == 0 { sounds.plain.len() } else { sounds.accent.len() }
+    let n = std.num.min(len - v.at, out.len() - from)
+    for i in 0..n {
+        let s = if v.kind == 0 { sounds.plain[v.at + i] } else { sounds.accent[v.at + i] }
+        out[from + i] += s * v.gain
+    }
+    v.at += n
+    if v.at >= len { v.on = false }
+}
+
+/// A line from GuitarMood. `Sound` holds the two files still to be read.
+pub enum Line {
+    Sound { plain: str, accent: str }
+    Hit { t: f64, kind: u8, gain: f32 }
+    Clear
+    Quit
+}
+
+/// Why a line can't be followed, as rigd prints it.
+pub struct NoLine { why: str }
+
+priv fn number_or<T>(move r: Result<T, NotNumber>) -> T fails { NoLine } {
+    match move r {
+        .Ok(v) => v,
+        .Err(e) => { fail NoLine { why: e.text() } },
+    }
+}
+
+pub fn parse_line(line: str) -> Line fails { NoLine } {
+    let trimmed = trim_end(line)
+    let w: Vec<str> = trimmed.split("\t")
+    if w.len() == 3 && w[0] == "sound" { return .Sound { plain: w[1].clone(), accent: w[2].clone() } }
+    if w.len() == 4 && w[0] == "hit" {
+        let t = number_or(try parse_f64(w[1]))?
+        let kind = number_or(try parse_u8(w[2]))?
+        let gain = number_or(try parse_f32(w[3]))?
+        return .Hit { t, kind, gain: if gain < 0.0 { 0.0 } else if gain > 2.8 { 2.8 } else { gain } }
+    }
+    if w.len() == 1 && w[0] == "clear" { return .Clear }
+    if w.len() == 1 && w[0] == "quit" { return .Quit }
+    fail NoLine { why: "metronome: ${debug_str(line)}?" }
+}

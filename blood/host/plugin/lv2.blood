@@ -1,0 +1,632 @@
+/// LV2 plugins through lilv: the port of rig-host/src/lv2.rs, which says why each part is there, and of what livi does for
+/// it: the worker and the default state.
+namespace host.plugin
+
+pub shareable extern service Lilv {
+    fn world_new() -> u64 = "lilv_world_new";
+    fn world_load_all(w: u64) = "lilv_world_load_all";
+    fn world_free(w: u64) = "lilv_world_free";
+    fn all_plugins(w: u64) -> u64 = "lilv_world_get_all_plugins";
+    fn uri(w: u64, text: u64) -> u64 = "lilv_new_uri";
+    fn node_free(n: u64) = "lilv_node_free";
+    fn find(plugins: u64, uri: u64) -> u64 = "lilv_plugins_get_by_uri";
+    fn port_count(p: u64) -> u32 = "lilv_plugin_get_num_ports";
+    fn port(p: u64, i: u32) -> u64 = "lilv_plugin_get_port_by_index";
+    fn wants(p: u64, feature: u64) -> bool = "lilv_plugin_has_feature";
+    fn symbol(p: u64, port: u64) -> u64 = "lilv_port_get_symbol";
+    fn as_string(n: u64) -> u64 = "lilv_node_as_string";
+    fn state(w: u64, map: u64, uri: u64) -> u64 = "lilv_state_new_from_world";
+    fn restore(state: u64, i: u64, set: u64, user: u64, flags: u32, features: u64) = "lilv_state_restore";
+    fn state_free(state: u64) = "lilv_state_free";
+    fn is_a(p: u64, port: u64, class: u64) -> bool = "lilv_port_is_a";
+    fn has(p: u64, port: u64, property: u64) -> bool = "lilv_port_has_property";
+    fn range(p: u64, port: u64, def: u64, min: u64, max: u64) = "lilv_port_get_range";
+    fn is_float(n: u64) -> bool = "lilv_node_is_float";
+    fn is_int(n: u64) -> bool = "lilv_node_is_int";
+    fn as_float(n: u64) -> f32 = "lilv_node_as_float";
+    fn instantiate(p: u64, rate: f64, features: u64) -> u64 = "lilv_plugin_instantiate";
+    fn instance_free(i: u64) = "lilv_instance_free";
+}
+
+/// An LV2 plugin's own functions.
+pub shareable extern service Run {
+    @indirect fn connect(fp: u64, handle: u64, port: u32, to: u64);
+    @indirect fn activate(fp: u64, handle: u64);
+    @indirect fn run(fp: u64, handle: u64, n: u32);
+    @indirect fn extension(fp: u64, uri: u64) -> u64;
+    @indirect fn work(fp: u64, handle: u64, respond: u64, to: u64, size: u32, data: u64) -> i32;
+    @indirect fn answer(fp: u64, handle: u64, size: u32, data: u64) -> i32;
+    @indirect fn end(fp: u64, handle: u64) -> i32;
+}
+
+/// The URIs a plugin has asked numbers for: a count, a lock, then each one's text. A number is its place plus one.
+priv const U_LOCK: u64 = 8
+priv const U_LIST: u64 = 72
+priv const MOST_URIS: u64 = 4096
+
+@c_fn("rigd_urid_map")
+priv fn on_map(map: u64, uri: u64) -> u32 {
+    provide { std.Unsafe } { provide { C } {
+        let _ = C.lock(map + U_LOCK)
+        let n = get64(map)
+        let at: u64 = 0
+        while at < n && C.strcmp(get64(map + U_LIST + 8 * at), uri) != 0 { at += 1 }
+        if at == n && n < MOST_URIS {
+            let len = C.strlen(uri) + 1
+            put64(map + U_LIST + 8 * n, C.memcpy(C.calloc(len, 1), uri, len))
+            put64(map, n + 1)
+        }
+        let _ = C.unlock(map + U_LOCK)
+        if at < MOST_URIS { (at + 1).to_u32() } else { 0 }
+    } }
+}
+
+@c_fn("rigd_urid_unmap")
+priv fn on_unmap(map: u64, id: u32) -> u64 {
+    provide { std.Unsafe } { provide { C } {
+        let _ = C.lock(map + U_LOCK)
+        let at = if id > 0 && id.to_u64() <= get64(map) { get64(map + U_LIST + 8 * (id.to_u64() - 1)) } else { 0 }
+        let _ = C.unlock(map + U_LOCK)
+        at
+    } }
+}
+
+/// A queue of messages between a plugin's audio thread and its worker, one thread at each end, so without a lock: how many bytes went in and came out, then the ring.
+/// Each message is its size, then its bytes.
+priv const Q_IN: u64 = 64
+priv const Q_OUT: u64 = 72
+priv const Q_RING: u64 = 80
+priv const QUEUE: u64 = 32768
+priv const MOST_MESSAGE: u64 = 8192
+
+priv fn ring_byte(q: u64, i: u64) -> u64 { q + Q_RING + i % QUEUE }
+
+/// 0, or LV2_WORKER_ERR_NO_SPACE (2) when it's too long or the queue is full.
+@c_fn("rigd_worker_send")
+priv fn on_send(q: u64, size: u32, body: u64) -> i32 {
+    provide { std.Unsafe } { provide { C } {
+        let n = size.to_u64()
+        if n > MOST_MESSAGE { return 2 }
+        let at = get64(q + Q_IN)
+        let room = QUEUE - (at - get64(q + Q_OUT)) >= n + 8
+        std.sync.fence(.Acquire)
+        if room {
+            for i in 0..8u64 { put8(ring_byte(q, at + i), ((n >> (8 * i.to_u32())) & 255).to_u8()) }
+            for i in 0..n { put8(ring_byte(q, at + 8 + i), std.ffi.Ptr.from_raw<u8>(body).read_at(i)) }
+            std.sync.fence(.Release)
+            put64(q + Q_IN, at + 8 + n)
+        }
+        if room { 0 } else { 2 }
+    } }
+}
+
+/// The next message, into `to`. -> its size.
+priv fn receive(q: u64, to: u64) -> Option<u32> needs { std.Unsafe, C } {
+    let at = get64(q + Q_OUT)
+    let some = get64(q + Q_IN) > at
+    let n: u64 = 0
+    if some {
+        std.sync.fence(.Acquire)
+        for i in 0..8u64 { n |= std.ffi.Ptr.from_raw<u8>(ring_byte(q, at + i)).read().to_u64() << (8 * i.to_u32()) }
+        for i in 0..n { put8(to + i, std.ffi.Ptr.from_raw<u8>(ring_byte(q, at + 8 + i)).read()) }
+        std.sync.fence(.Release)
+        put64(q + Q_OUT, at + 8 + n)
+    }
+    if some { .Some(n.to_u32()) } else { .None }
+}
+
+/// A default state's value for a control input. The table: the atom types' numbers (float, double, int, bool, long), how
+/// many inputs, then each one's symbol, value, and bounds.
+@c_fn("rigd_set_port")
+priv fn on_set_port(symbol: u64, table: u64, value: u64, size: u32, kind: u32) {
+    provide { std.Unsafe } { provide { C } {
+        let v: f32 = if kind == get32(table) && size == 4 { getf(value) }
+            else if kind == get32(table + 4) && size == 8 { std.f64.from_bits(get64(value)).to_f32() }
+            else if (kind == get32(table + 8) || kind == get32(table + 12)) && size == 4 { std.ffi.Ptr.from_raw<i32>(value).read().to_f32() }
+            else if kind == get32(table + 16) && size == 8 { std.ffi.Ptr.from_raw<i64>(value).read().to_f32() }
+            else { return }
+        for i in 0..get64(table + 24) {
+            let p = table + 32 + 24 * i
+            if C.strcmp(get64(p), symbol) == 0 { putf(get64(p + 8), if v < getf(p + 16) { getf(p + 16) } else if v > getf(p + 20) { getf(p + 20) } else { v }) }
+        }
+    } }
+}
+
+pub shareable extern service AtLv2 {
+    @c_symbol("rigd_worker_send") fn send() -> std.ffi.CFn<fn(u64, u32, u64) -> i32>;
+    @c_symbol("rigd_set_port") fn set_port() -> std.ffi.CFn<fn(u64, u64, u64, u32, u32) -> ()>;
+    @c_symbol("rigd_urid_map") fn map() -> std.ffi.CFn<fn(u64, u64) -> u32>;
+    @c_symbol("rigd_urid_unmap") fn unmap() -> std.ffi.CFn<fn(u64, u32) -> u64>;
+}
+
+priv const ATOM_CAPACITY: u64 = 8192
+/// The features every instance shares.
+priv const SHARED: u64 = 5
+
+/// The lilv world and the features every instance shares.
+pub struct World { world: u64, most: u64, map: u64, features: u64, sequence: u32, chunk: u32, owned: Vec<u64> }
+
+priv fn World.urid(w: u64, uri: str) -> u32 needs { std.Unsafe, C, Call, AtLv2 } {
+    let text = c_string(uri)
+    let id = Call.pp_i(AtLv2.map().raw(), w, text)
+    C.free(text)
+    id.to_u32()
+}
+
+/// `most` is the longest block.
+pub fn World.new(most: u64) -> World needs { std.Unsafe, C, Call, Lilv, AtLv2 } {
+    let map = C.calloc(U_LIST + 8 * MOST_URIS, 1)
+    // the map and unmap features' data, three options (the last all 0), and one word both block lengths are read from
+    let data = C.calloc(16 + 16 + 3 * 32 + 8, 1)
+    let options = data + 32
+    let lengths = options + 96
+    put64(data, map)
+    put64(data + 8, AtLv2.map().raw())
+    put64(data + 16, map)
+    put64(data + 24, AtLv2.unmap().raw())
+    put32(lengths, 1)
+    put32(lengths + 4, most.to_u32())
+    let int = World.urid(map, "http://lv2plug.in/ns/ext/atom#Int")
+    let keys: [str; 2] = ["http://lv2plug.in/ns/ext/buf-size#minBlockLength", "http://lv2plug.in/ns/ext/buf-size#maxBlockLength"]
+    for i in 0..2u64 {
+        let o = options + 32 * i
+        put32(o + 8, World.urid(map, keys[i]))
+        put32(o + 12, 4)
+        put32(o + 16, int)
+        put64(o + 24, lengths + 4 * i)
+    }
+    let owned: Vec<u64> = [data]
+    let uris: [str; 5] = ["http://lv2plug.in/ns/ext/urid#map", "http://lv2plug.in/ns/ext/urid#unmap", "http://lv2plug.in/ns/ext/options#options", "http://lv2plug.in/ns/ext/buf-size#boundedBlockLength", "http://lv2plug.in/ns/ext/state#loadDefaultState"]
+    let values: [u64; 5] = [data, data + 16, options, 0, 0]
+    let list = C.calloc(SHARED * 3, 8) // the features, then each one's two words
+    owned.push(list)
+    for i in 0..SHARED {
+        let f = list + 8 * SHARED + 16 * i
+        put64(f, keep_text(mut owned, uris[i]))
+        put64(f + 8, values[i])
+        put64(list + 8 * i, f)
+    }
+    let world = Lilv.world_new()
+    Lilv.world_load_all(world)
+    World {
+        world, most, map, features: list, owned,
+        sequence: World.urid(map, "http://lv2plug.in/ns/ext/atom#Sequence"), chunk: World.urid(map, "http://lv2plug.in/ns/ext/atom#Chunk"),
+    }
+}
+
+/// After every slot made from it is closed.
+pub fn World.close(move w: World) needs { std.Unsafe, C, Lilv } {
+    Lilv.world_free(w.world)
+    for i in 0..get64(w.map) { C.free(get64(w.map + U_LIST + 8 * i)) }
+    C.free(w.map)
+    for at in w.owned { C.free(at) }
+}
+
+/// A controller spans `min` to `max` (0 to 1 when the plugin doesn't say); a value stays within `floor` and `top`.
+@derive(Copy)
+priv struct PortMeta { control: bool = false, toggled: bool = false, integer: bool = false, min: f32 = 0.0, max: f32 = 0.0, floor: f32 = 0.0, top: f32 = 0.0 }
+
+@derive(Copy, Eq)
+priv enum Kind { Cc, Cc14, PitchBend }
+
+/// One MIDI binding. `port` is none for the plugin's own switch.
+@derive(Copy)
+priv struct Bind {
+    port: Option<u64>
+    kind: Kind
+    channel: u8
+    cc: u8
+    log: bool
+    invert: bool
+    hook: bool
+    latch: bool
+    /// Qtractor's m_fMidiValue: the last value this binding set (0 until it sets one).
+    midi_value: f32 = 0.0
+    /// Qtractor's m_bMidiSync: soft takeover has met the port's value.
+    synced: bool = false
+    msb: Option<u8> = .None
+    lsb: Option<u8> = .None
+}
+
+/// A raw controller value, and the most it can be.
+@derive(Copy, Eq)
+priv struct Raw { value: u32, scale: u32 }
+
+/// The raw value if this message drives this binding.
+priv fn Bind.read(mut b: Bind, msg: [u8]) -> Option<Raw> {
+    if msg.len() < 3 || msg[0] & 0x0F != b.channel { return .None }
+    let kind = msg[0] & 0xF0
+    if b.kind == .Cc && kind == 0xB0 && msg[1] == b.cc { return .Some(Raw { value: msg[2].to_u32(), scale: 0x7F }) }
+    if b.kind == .PitchBend && kind == 0xE0 { return .Some(Raw { value: (msg[2].to_u32() << 7) | msg[1].to_u32(), scale: 0x3FFF }) }
+    if b.kind == .Cc14 && kind == 0xB0 && (msg[1] == b.cc || msg[1].to_u32() == b.cc.to_u32() + 32) {
+        // qtractorMidiRpn: a CC14 is ready once both halves of the pair have arrived
+        if msg[1] == b.cc { b.msb = .Some(msg[2]) } else { b.lsb = .Some(msg[2]) }
+        let .Some(m) = b.msb else { return .None }
+        let .Some(l) = b.lsb else { return .None }
+        b.msb = .None
+        b.lsb = .None
+        return .Some(Raw { value: (m.to_u32() << 7) | l.to_u32(), scale: 0x3FFF })
+    }
+    .None
+}
+
+priv fn cube(x: f32) -> f32 { x * x * x }
+
+/// Qtractor's logarithmic controller curve (qtractorMidiControlObserver::valueFromScale).
+priv fn curve(scale: f32, min: f32, max: f32) -> f32 {
+    if !(min < 0.0 && max > 0.0) { return cube(scale) }
+    let mid = min / (min - max)
+    if scale > mid {
+        let top = 1.0 - mid
+        mid + top * cube((scale - mid) / top)
+    } else { mid - mid * cube((mid - scale) / mid) }
+}
+
+priv fn size_of(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+
+/// What a binding sets its target to. `current` is the target's value now; none when soft takeover hasn't met it yet.
+priv fn Bind.apply(mut b: Bind, raw: Raw, m: PortMeta, current: f32) -> Option<f32> {
+    let r = std.num.min(raw.value, raw.scale)
+    let s = (if b.invert { raw.scale - r } else { r }).to_f32() / raw.scale.to_f32()
+    if b.log { s = curve(s, m.min, m.max) }
+    let v = m.min + s * (m.max - m.min)
+    let mid = 0.5 * (m.min + m.max)
+    if m.toggled {
+        v = if b.latch { if v > mid { m.max } else { m.min } }
+            else if v > mid { if b.midi_value > mid { m.min } else { m.max } }
+            else if v > m.min { if b.midi_value < mid { m.max } else { m.min } }
+            else { b.midi_value }
+    }
+    let sync = b.hook || m.toggled || m.integer || b.synced
+    if !sync {
+        sync = size_of(current - b.midi_value) * size_of(current - v) < 0.001
+        b.synced = sync
+    }
+    if !sync { return .None }
+    b.midi_value = v
+    if m.toggled { return .Some(if v > mid { m.max } else { m.min }) }
+    let c = if v < m.min { m.min } else if v > m.max { m.max } else { v }
+    .Some(if m.integer { std.f32.trunc(c) } else { c })
+}
+
+/// One of the plugin's instances: lilv's own, the plugin's functions and handle, its ports' values (a float a port, that
+/// stays where it is) and where its audio and atom ports are.
+priv struct Instance { lilv: u64, functions: u64, handle: u64, values: u64, atoms_out: Vec<u64> = [], worker: Option<Worker> = .None }
+
+/// The plugin's worker functions, its two queues, and where a message is put while it's read (one for each thread).
+@derive(Copy)
+priv struct Worker { functions: u64, asked: u64, answers: u64, asking: u64, answering: u64 }
+
+/// One session plugin on a stereo track.
+pub struct Slot {
+    label: str
+    instances: Vec<Instance> = []
+    ports: Vec<PortMeta> = []
+    audio_in: Vec<u32> = []
+    audio_out: Vec<u32> = []
+    binds: Vec<Bind> = []
+    active: bool
+    /// Re-activate before the next run (switched back on).
+    reset: bool = false
+    most: u64
+    chunk: u32
+    /// Two inputs, then two outputs.
+    buffers: u64
+    owned: Vec<u64> = []
+    errors: u64 = 0
+}
+
+/// A bound of a port, whole or not. livi reads both too.
+priv fn number(node: u64, none: f32) -> f32 needs { Lilv } { if node != 0 && (Lilv.is_float(node) || Lilv.is_int(node)) { Lilv.as_float(node) } else { none } }
+
+priv fn node(w: World, uri: str) -> u64 needs { std.Unsafe, C, Lilv } {
+    let text = c_string(uri)
+    let n = Lilv.uri(w.world, text)
+    C.free(text)
+    n
+}
+
+priv fn wants(w: World, plugin: u64, feature: str) -> bool needs { std.Unsafe, C, Lilv } {
+    let n = node(w, feature)
+    let yes = Lilv.wants(plugin, n)
+    Lilv.node_free(n)
+    yes
+}
+
+/// What the plugin's own data says it starts with: its control inputs and whatever else it saves.
+priv fn World.default_state(w: World, plugin: u64, uri: u64, i: Instance, ports: Vec<PortMeta>) needs { std.Unsafe, C, Call, Lilv, AtLv2 } {
+    let state = Lilv.state(w.world, get64(get64(w.features) + 8), uri)
+    if state == 0 { return }
+    let table = C.calloc(4 + 3 * ports.len(), 8)
+    let kinds: [str; 5] = ["Float", "Double", "Int", "Bool", "Long"]
+    for k in 0..5u64 { put32(table + 4 * k, World.urid(w.map, "http://lv2plug.in/ns/ext/atom#${kinds[k]}")) }
+    let n: u64 = 0
+    for k in 0..ports.len() {
+        if !ports[k].control { continue }
+        let p = table + 32 + 24 * n
+        put64(p, Lilv.as_string(Lilv.symbol(plugin, Lilv.port(plugin, k.to_u32()))))
+        put64(p + 8, i.values + 4 * k)
+        putf(p + 16, ports[k].floor)
+        putf(p + 20, ports[k].top)
+        n += 1
+    }
+    put64(table + 24, n)
+    let features = C.calloc(3, 8) // map and unmap only
+    put64(features, get64(w.features))
+    put64(features + 8, get64(w.features + 8))
+    Lilv.restore(state, i.lilv, AtLv2.set_port().raw(), table, 3, features) // plain data, portable
+    Lilv.state_free(state)
+    C.free(features)
+    C.free(table)
+}
+
+/// One plugin's work that can't be done in time for the sound, for the main thread.
+@derive(Copy)
+pub struct Work { worker: Worker, handle: u64 }
+
+pub fn Work.run(w: Work) needs { std.Unsafe, C, Run, AtLv2 } {
+    let k = w.worker
+    while receive(k.asked, k.asking) is .Some(size) {
+        if get64(k.functions) != 0 { let _ = Run.work(get64(k.functions), w.handle, AtLv2.send().raw(), k.answers, size, k.asking) }
+    }
+}
+
+pub fn Slot.work(s: Slot, mut to: Vec<Work>) { for i in s.instances { if i.worker is .Some(worker) { to.push(Work { worker, handle: i.handle }) } } }
+
+/// In samples: 16 times what the bad value needs.
+pub const RUN_IN: u64 = 8192
+pub const OCTAVER: str = "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
+/// +24 dBFS. The rig's sound stays far below it, between its plugins too.
+priv const WILD: f32 = 16.0
+
+/// Silences a block that holds NaN, infinity or a level no guitar makes, and says whether it did; any other block keeps
+/// every bit. A plugin's fault (D134) must not reach the speakers, or ring on in the echoes after it.
+pub fn mute_if_wild(mut l: [f32], mut r: [f32]) -> bool {
+    let tame = true // NaN is never below
+    for i in 0..l.len() { if !(size_of(l[i]) < WILD) { tame = false } }
+    for i in 0..r.len() { if !(size_of(r[i]) < WILD) { tame = false } }
+    if tame { return false }
+    for i in 0..l.len() { l[i] = 0.0 }
+    for i in 0..r.len() { r[i] = 0.0 }
+    true
+}
+
+/// A plugin, ready to play. The main thread's: it may take a few milliseconds.
+pub fn World.slot(w: World, cfg: host.SlotCfg, rate: f64) -> Slot needs { std.Unsafe, C, Call, Lilv, Run, AtLv2 } fails { NoPlugin } {
+    let s = w.load(cfg, rate)?
+    if cfg.uri == OCTAVER { s.run_in() }
+    s
+}
+
+/// gx_detune never sets one of its values, and until it has played 511 samples that value is in its sound: whatever the
+/// memory held (D134). So it plays silence first, for nobody, and goes back to how the config wants it.
+priv fn Slot.run_in(mut s: Slot) needs { std.Unsafe, C, Run, AtLv2 } {
+    let on = s.active
+    let work: Vec<Work> = []
+    s.work(mut work)
+    s.active = true
+    for _ in 0..(RUN_IN + s.most - 1) / s.most {
+        let l: Vec<f32> = Vec.filled(s.most, 0.0)
+        let r: Vec<f32> = Vec.filled(s.most, 0.0)
+        s.process(mut l, mut r)
+        for x in work { x.run() }
+    }
+    s.active = on
+    s.reset = true
+    s.errors = 0
+}
+
+pub fn World.load(w: World, cfg: host.SlotCfg, rate: f64) -> Slot needs { std.Unsafe, C, Call, Lilv, Run, AtLv2 } fails { NoPlugin } {
+    let uri = node(w, cfg.uri)
+    defer Lilv.node_free(uri)
+    let plugin = Lilv.find(Lilv.all_plugins(w.world), uri)
+    if plugin == 0 { fail NoPlugin { why: "${cfg.label}: LV2 plugin ${cfg.uri} not installed" } }
+    let works = wants(w, plugin, "http://lv2plug.in/ns/ext/worker#schedule")
+    let has_state = wants(w, plugin, "http://lv2plug.in/ns/ext/state#loadDefaultState")
+    let core = "http://lv2plug.in/ns/lv2core#"
+    let input = node(w, "${core}InputPort")
+    let audio = node(w, "${core}AudioPort")
+    let control = node(w, "${core}ControlPort")
+    let atom = node(w, "http://lv2plug.in/ns/ext/atom#AtomPort")
+    let cv = node(w, "${core}CVPort")
+    let toggled = node(w, "${core}toggled")
+    let integer = node(w, "${core}integer")
+    let s = Slot { label: cfg.label.clone(), active: cfg.activated, most: w.most, chunk: w.chunk, buffers: C.calloc(4 * w.most, 4) }
+    let n = Lilv.port_count(plugin)
+    let atoms_in: Vec<u32> = []
+    let atoms_out: Vec<u32> = []
+    let start: Vec<f32> = []
+    let bounds = C.calloc(3, 8)
+    let any_cv = false
+    for i in 0..n {
+        let port = Lilv.port(plugin, i)
+        let into = Lilv.is_a(plugin, port, input)
+        let m = PortMeta {}
+        let first: f32 = 0.0
+        if Lilv.is_a(plugin, port, audio) { if into { s.audio_in.push(i) } else { s.audio_out.push(i) } }
+        else if Lilv.is_a(plugin, port, atom) { if into { atoms_in.push(i) } else { atoms_out.push(i) } }
+        else if Lilv.is_a(plugin, port, cv) { any_cv = true }
+        else if Lilv.is_a(plugin, port, control) && into {
+            for k in 0..3u64 { put64(bounds + 8 * k, 0) }
+            Lilv.range(plugin, port, bounds, bounds + 8, bounds + 16)
+            first = number(get64(bounds), 0.0)
+            m = PortMeta {
+                control: true, toggled: Lilv.has(plugin, port, toggled), integer: Lilv.has(plugin, port, integer),
+                min: number(get64(bounds + 8), 0.0), max: number(get64(bounds + 16), 1.0),
+                floor: number(get64(bounds + 8), std.f32.NEG_INFINITY), top: number(get64(bounds + 16), std.f32.INFINITY),
+            }
+            for k in 0..3u64 { if get64(bounds + 8 * k) != 0 { Lilv.node_free(get64(bounds + 8 * k)) } }
+        }
+        s.ports.push(m)
+        start.push(first)
+    }
+    C.free(bounds)
+    for x in [input, audio, control, atom, cv, toggled, integer] { Lilv.node_free(x) }
+    let ins = s.audio_in.len()
+    let outs = s.audio_out.len()
+    if !((ins == 2 && outs == 2) || (ins == 1 && outs == 1)) { fail NoPlugin { why: "${cfg.label}: $ins audio in, $outs out: rigd runs 2→2 or 1→1 (as two)" } }
+    if any_cv { fail NoPlugin { why: "${cfg.label}: CV ports aren't supported" } }
+    for _ in 0..(if ins == 2 { 1u64 } else { 2 }) {
+        // the shared features, then this one's worker: its feature's two words, and the schedule's two
+        let own = C.calloc(SHARED + 2 + 4, 8)
+        let asked = C.calloc(Q_RING + QUEUE, 1)
+        s.owned.push(own)
+        s.owned.push(asked)
+        for k in 0..SHARED { put64(own + 8 * k, get64(w.features + 8 * k)) }
+        let schedule = own + 8 * (SHARED + 2)
+        put64(own + 8 * SHARED, schedule)
+        put64(schedule, keep_text(mut s.owned, "http://lv2plug.in/ns/ext/worker#schedule"))
+        put64(schedule + 8, schedule + 16)
+        put64(schedule + 16, asked)
+        put64(schedule + 24, AtLv2.send().raw())
+        let lilv = Lilv.instantiate(plugin, rate, own)
+        if lilv == 0 { fail NoPlugin { why: "${cfg.label}: instantiate: UnknownError" } }
+        let one = Instance { lilv, functions: get64(lilv), handle: get64(lilv + 8), values: C.calloc(n.to_u64(), 4) }
+        s.owned.push(one.values)
+        for i in 0..n {
+            putf(one.values + 4 * i.to_u64(), start[i.to_u64()])
+            one.connect(i, one.values + 4 * i.to_u64()) // audio and atoms get their own below
+        }
+        for i in atoms_in {
+            let a = C.calloc(ATOM_CAPACITY + 16, 1)
+            s.owned.push(a)
+            put32(a, 8)
+            put32(a + 4, w.sequence)
+            one.connect(i, a)
+        }
+        for i in atoms_out {
+            let a = C.calloc(ATOM_CAPACITY + 16, 1)
+            s.owned.push(a)
+            one.atoms_out.push(a)
+            one.connect(i, a)
+        }
+        if has_state { w.default_state(plugin, uri, one, s.ports) }
+        if get64(one.functions + 24) != 0 { Run.activate(get64(one.functions + 24), one.handle) }
+        if works && get64(one.functions + 56) != 0 {
+            let functions = Run.extension(get64(one.functions + 56), keep_text(mut s.owned, "http://lv2plug.in/ns/ext/worker#interface"))
+            if functions != 0 {
+                let more = C.calloc(Q_RING + QUEUE + 2 * MOST_MESSAGE, 1)
+                s.owned.push(more)
+                one.worker = .Some(Worker { functions, asked, answers: more, asking: more + Q_RING + QUEUE, answering: more + Q_RING + QUEUE + MOST_MESSAGE })
+            }
+        }
+        s.instances.push(one)
+    }
+    for p in cfg.params {
+        let i = std.num.parse_u64(p.port) ?? std.u64.MAX
+        if i == std.u64.MAX { fail NoPlugin { why: "${cfg.label}: port ${p.port}" } }
+        if i < s.ports.len() && s.ports[i].control { s.set(i, p.value) }
+    }
+    for b in cfg.bindings {
+        let port: Option<u64> = match b.port {
+            .Text(t) if t == "activate" => .None,
+            .Whole(i) => .Some(i),
+            _ => { fail NoPlugin { why: "${cfg.label}: binding port ${b.port.text()}" } },
+        }
+        if port is .Some(i) { if i >= s.ports.len() || !s.ports[i].control { fail NoPlugin { why: "${cfg.label}: binding to port $i, not a control input" } } }
+        let kind: Kind = if b.kind == "cc" { .Cc } else if b.kind == "cc14" { .Cc14 } else if b.kind == "pitchbend" { .PitchBend } else { fail NoPlugin { why: "${cfg.label}: binding kind ${b.kind}" } }
+        s.binds.push(Bind { port, kind, channel: b.channel, cc: b.cc, log: b.log, invert: b.invert, hook: b.hook, latch: b.latch })
+    }
+    s
+}
+
+priv fn Instance.connect(i: Instance, port: u32, to: u64) needs { std.Unsafe, Run } { Run.connect(get64(i.functions + 16), i.handle, port, to) }
+
+/// Every instance's control input, within its range.
+priv fn Slot.set(s: Slot, port: u64, v: f32) needs { std.Unsafe } {
+    let m = s.ports[port]
+    for i in s.instances { putf(i.values + 4 * port, if v < m.floor { m.floor } else if v > m.top { m.top } else { v }) }
+}
+
+/// A control input's value now.
+pub fn Slot.control(s: Slot, port: u64) -> Option<f32> needs { std.Unsafe } {
+    if port < s.ports.len() && s.ports[port].control { .Some(getf(s.instances[0].values + 4 * port)) } else { .None }
+}
+
+/// "port 2 (PitchBend) -24..24" for each MIDI-bound port.
+pub fn Slot.bindings(s: Slot) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in s.binds {
+        let .Some(i) = b.port else { continue }
+        let kind = match b.kind { .Cc => "Cc", .Cc14 => "Cc14", .PitchBend => "PitchBend" }
+        out.push("port $i ($kind) ${plain(s.ports[i].min)}..${plain(s.ports[i].max)}")
+    }
+    out
+}
+
+/// A float as Rust prints it: `-24`, `0.5`.
+priv fn plain(x: f32) -> str {
+    let s = ""
+    std.text.push_f32_shortest(mut s, x)
+    if s.ends_with(".0") { s[0..s.len() - 2].clone() } else { s }
+}
+
+/// One MIDI message: whatever bindings it drives.
+pub fn Slot.midi(mut s: Slot, msg: [u8]) needs { std.Unsafe } {
+    for k in 0..s.binds.len() {
+        let b = s.binds[k]
+        let raw = b.read(msg)
+        if raw is .Some(r) {
+            if b.port is .Some(i) {
+                if b.apply(r, s.ports[i], getf(s.instances[0].values + 4 * i)) is .Some(v) { s.set(i, v) }
+            } else {
+                let switch = PortMeta { toggled: true, min: 0.0, max: 1.0 }
+                if b.apply(r, switch, if s.active { 1.0 } else { 0.0 }) is .Some(v) {
+                    if v > 0.5 && !s.active { s.reset = true }
+                    s.active = v > 0.5
+                }
+            }
+        }
+        s.binds[k] = b
+    }
+}
+
+priv fn Slot.run_one(s: Slot, one: Instance, k: u64, n: u64) needs { std.Unsafe, C, Run } {
+    for a in one.atoms_out {
+        put32(a, ATOM_CAPACITY.to_u32())
+        put32(a + 4, s.chunk)
+    }
+    for c in 0..s.audio_in.len() {
+        one.connect(s.audio_in[c], s.buffers + 4 * s.most * (k + c))
+        one.connect(s.audio_out[c], s.buffers + 4 * s.most * (2 + k + c))
+    }
+    Run.run(get64(one.functions + 32), one.handle, n.to_u32())
+    if one.worker is .Some(w) {
+        while receive(w.answers, w.answering) is .Some(size) {
+            if get64(w.functions + 8) != 0 { let _ = Run.answer(get64(w.functions + 8), one.handle, size, w.answering) }
+        }
+        if get64(w.functions + 16) != 0 { let _ = Run.end(get64(w.functions + 16), one.handle) }
+    }
+}
+
+/// In place, on the stereo pair. A bypassed plugin leaves it as it is, and so does a block longer than the world's.
+pub fn Slot.process(mut s: Slot, mut l: [f32], mut r: [f32]) needs { std.Unsafe, C, Run } {
+    if s.reset {
+        s.reset = false
+        for i in s.instances {
+            if get64(i.functions + 40) != 0 { Run.activate(get64(i.functions + 40), i.handle) } // deactivate
+            if get64(i.functions + 24) != 0 { Run.activate(get64(i.functions + 24), i.handle) }
+        }
+    }
+    if !s.active { return }
+    let n = l.len()
+    if n == 0 || n > s.most {
+        s.errors += 1
+        return
+    }
+    put_samples(s.buffers, l, n)
+    put_samples(s.buffers + 4 * s.most, r, n)
+    for k in 0..s.instances.len() { s.run_one(s.instances[k], k, n) }
+    get_samples(s.buffers + 8 * s.most, mut l, n)
+    get_samples(s.buffers + 12 * s.most, mut r, n)
+    if mute_if_wild(mut l, mut r) { s.errors += 1 }
+}
+
+pub fn Slot.close(move s: Slot) needs { std.Unsafe, C, Lilv, Run } {
+    for i in s.instances {
+        if get64(i.functions + 40) != 0 { Run.activate(get64(i.functions + 40), i.handle) }
+        Lilv.instance_free(i.lilv)
+    }
+    C.free(s.buffers)
+    for at in s.owned { C.free(at) }
+}

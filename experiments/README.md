@@ -8222,6 +8222,18 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result, the xrun callback:** three 60 ms naps in a player gave 2 calls, and none before the naps. PipeWire's libjack keeps the first xrun to itself. PipeWire's null sink never reports a late cycle, so `late.c` adds the report a sound card's driver makes.
 - **Not measured:** a sound card's own xrun, TONE3000 beside a hanging shifter, anything on the live rig, the sound by ear.
 
+## D133 — rigd in Blood: the ears and the metronome give what the Rust ones give, and an audio thread can own Blood values
+
+*Code:* `blood/rigd/`, its checks in `blood/rigd/check/`.
+
+- **Question:** can a Blood program take over rigd's commands one by one without GuitarMood noticing? And how does an audio thread get at a plugin chain made of vectors?
+- **Method:** the Rust and the Blood program got the same input. Ears: 12 s of made-up notes on stdin, with three judges and a tuner on the socket. Metronome: both on an audio server without devices, struck by the same lines, and recorded side by side by the Rust rigd's bus.
+- **Result, ears:** 0 of 1,768 judge lines and 0 of 562 tuner lines differ, clocks aside. A tuner's Hz may be 1e-6 off.
+- **Result, metronome:** 0 of 207,360 stereo frames differ, 62,072 of them with sound: overlapping hits, too many at once, late ones, sounds changed while they ring. The same five error lines, the same exit code.
+- **Result, the audio thread:** as libjack's process thread, one Blood function played 66 silent blocks while a task made its state, then 170 blocks with it. `jack_deactivate` hung until the function left its loop first.
+- **Not done:** `run` (the sequencer, state.json, the watchdog and the shutdown), `render`, `params`, `fx`, `shift`, `ears onsets` and `ears tuner`.
+- **Not measured:** either command from GuitarMood itself, a real sound card, heap calls in the process-thread way.
+
 ## D134 — The Octaver's first switch-on can be a +122 dBFS burst, and the limiter lets +39 dBFS of it out; rigd now plays it in on silence, and mutes such a block
 
 *Data:* `octaver-spike.csv`. *Code:* `run_in` and `mute_if_wild` in `rig-host/src/lv2.rs`, and `bus_process`.
@@ -8238,6 +8250,31 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result, the whole rig** (peak dBFS, 0.498 to 0.512 s, memory of 0x00, 0x44, 0x45, 0x7E, 0xFF): before -8.8, -5.7, -1.0, 39.4, 39.4; now -10.3, -10.3, -10.3, -10.3, -10.3. Six presets with changes and the Octaver off: 0 of 2,064,000 samples different.
 - **The whammy** doesn't use gx_detune any more: it is SpliceShifter (commit 225874c), so this never touched it. The Octaver is the rig's only gx_detune.
 - **Not measured:** the live rig, a real sound card, the owner's actual quantum, how often it happened live.
+
+## D135 — `rigd run` in Blood: one amp and three amps play as in Rust, where Rust repeats itself
+
+*Code:* `blood/rigd/{run,player,sequencer,watch,state}.blood`; the check is `blood/rigd/check/{box.sh,live.sh,live.py,live_ears.py,guitar.c,heap.c,stall.c,quiet.sh,quiet.py,fallback.sh,endure.sh,endure.py,all.sh}`.
+
+- **Question:** does the whole live rig work with every audio thread owning its Blood chain, and is it the same rig?
+- **Method:** in a sandbox with an empty home, no sign-in files, no network and no audio device, both programs hosted the real TONE3000 with cached captures. The same guitar file and MIDI, both counted in cycles of 1,024 frames, on a clock that waits for late clients (`FREEWHEEL`), because on the busy laptop both rigds missed cycles in real time.
+- **Result, one amp:** 0 of 409,600 samples differ with the effects section on. The same state.json, log, exit code and files left.
+- **Result, three amps with MIDI:** all samples equal for the first 120 cycles, through the harmony switch and the Selector. From the retune on they differ. They do in two Rust runs as well: with one amp and two retunes, Rust against Rust was up to 0.22 apart in one pair, and Blood against one of those two Rust runs 0.00016. state.json at the end is the same but for paths. Its steps in between were compared with one amp only, and were equal.
+- **Result, three amps with a take, the ears and two preset changes** (`live.py`, counted in cycles): up to the first preset change 0 samples differ, with the harmony, the Selector, the tuner, an effects knob, the whammy and a take in between. The same over the whole run: all 12 states of state.json on the way, the log, the take's DI and record-print files byte for byte, the judge's 24 onsets with every number, and the tuner's 306 readings.
+- **Result, preset changes:** TONE3000 loads a preset beside the sound, so no two runs switch alike: right after a change Rust against Rust was up to 0.38 apart, Blood against Rust 0.06. Both then come together. 60 cycles after the second change Rust and Rust were equal, Blood and Rust at most 1.3e-7 apart (-138 dBFS). The take's rig print differs with the sound.
+- **Result, heap calls:** 0 in a cycle are ours, from the second cycle on (8,204 cycles, three amps, preset changes). 58 are TONE3000's: 56 around its first block, 2 at a preset change. None come from libjack or Blood's runtime. Blood's 53 come after the last cycle, when each audio thread puts its things away. The first count of 39 couldn't tell these apart. Nothing had to be removed.
+- **Result, the watchdog's stop at load 36:** not settled. The old log says only that clean's cycle lasted over 1 s, not whether its thread waited for a core. The log now has what the thread did in that second. With `stall.c` it was right three times: a loop ("ran 897 of 901 ms"), a sleep ("slept 901, in __do_sys_pause") and a thread without a core ("waited for a core 821"). The limit is as strict as before.
+- **Result, Rust's two crashes while stopping:** both core dumps say the same. rigd's jack crate (0.14) deactivates a client and then sets its callbacks to null. PipeWire's libjack has a second thread that tells clients about ports and clients that come and go. It checks the callback, lets go of its lock, and calls it: null by then. Several rigd clients leaving one after the other make such news. It isn't TONE3000's teardown or the test setup, though the busy machine makes it likelier.
+  - *What the owner would notice:* the sound had stopped and a take was closed already. A crash notice may show, and state.json and ears.sock stay behind. `systemctl stop` doesn't start it again.
+  - *Blood can't do it:* it sets no such callbacks, and never sets one to null.
+  - *Proposed fix, not tried:* at the end of `run`, call libjack's `jack_deactivate` directly and `std::mem::forget` the clients, so their callbacks stay valid until the process ends.
+- **Result, real time at 1,024 frames** (`quiet.sh`, a quiet laptop, no sound card): Rust, Blood, Blood, Rust, 18 s each, at the rig's realtime priority. Limits written before: 0 late cycles, worst callback 10 ms of the 21.3, CPU at most 1.10 of Rust's, 0 heap calls of ours. Got 0 late in all four, 5.31 ms, 1.08 and 0.
+- **Result, where the 8 % is:** mostly which processor got the slowest amp. This laptop has fast and slow cores, and the same Rust rigd's clean amp took 2.7 ms in one run and 4.2 in the next. With both held to the slow cores (`CPUS=4-11`): one pair at 80.3 % of a core in Rust and 80.6 in Blood on a busy laptop, and in a quieter set Rust 72.6 and 76.8, Blood 82.0, so what's left is somewhere between nothing and 1.10. That set as a whole missed its limits (71 late cycles in the last Blood run) because other compiles began during it: it isn't a verdict on either. Two real savings: state.json's text is made only when something changed, and the helpers of the front and the bus wake once a second, not 100 times.
+- **Result, after those changes** (with D134's guard in both): 0 of 655,360 samples differ from a Rust run through the harmony, the Selector, the tuner, an effects knob, the whammy and a take, and all 11 states and the three take files are equal. Another Rust run in the same set differed from both by up to 0.5 from the harmony's first note, so Rust doesn't always repeat itself there.
+- **Result, `host blood` when Blood dies** (`fallback.sh`, both real programs, one config folder): after a clean stop Blood plays again. After a cycle that never ended its watchdog stopped it, and the next start was the Rust rigd. The same after a config it couldn't read. systemd itself was a stand-in in the tests.
+- **Result, five minutes in real time at 1,024 frames** (`endure.sh`, load 2.9 falling to 1.5, limits written before): 14,061 cycles, 719 messages with 99 preset changes, every effect on and off, a retune and back, two takes. 0 late cycles, the worst callback 7.78 ms and the worst whole cycle 8.12 of 21.33, 0 heap calls of ours in a cycle, and what rigd itself holds grew by 104 bytes from the second minute to the last (limit 4,096). It ended when asked.
+- **At the rig's own 512 frames** (a cycle of 10.67 ms), the sound: 0 of 819,200 samples differ with one amp, and 0 of 573,440 with three amps, the harmony, the Selector, the tuner, an effects knob, the whammy and a take, with the 11 states and the take files equal. A second Rust run was up to 0.03 from both, from the harmony's first note.
+- **At 512 frames, the timing: not measured yet.** All the times above are from 1,024 frames, twice the rig's cycle, so a worst callback of 7.78 ms there promises nothing at 512. `quiet.sh` and `endure.sh` now take the size from `qtractor_rig.QUANTUMS`. Limits, written before the first run: 0 late cycles, no callback over 7 ms, no whole cycle over 9, 0 heap calls of ours, Rust held to the same and reported beside it. `all.sh` runs all of it, and the CPU of both by turns on the same processors.
+- **Not proven:** a sound card, the live rig with the pedal and GuitarMood, the real systemd unit, any of it by ear.
 
 ## D138 — A Section or a GIG song with a saved pitch moved the whole rig's tuning, for good. Now it's only said
 

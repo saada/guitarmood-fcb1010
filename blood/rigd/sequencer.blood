@@ -1,0 +1,80 @@
+/// MIDI into rigd (rig-host/src/midi.rs): an ALSA sequencer client with one input port, `FCB`. What arrives goes to
+/// rigd-front's ring as short messages, a word each; MMC goes to the recorder, and GuitarMood's retune becomes a message of
+/// its own (host's PITCH).
+namespace rigd
+
+/// libasound's own types stay addresses.
+shareable extern service Seq {
+    fn open(mut seq: u64, name: std.ffi.CStr, streams: i32, mode: i32) -> i32 = "snd_seq_open"
+    fn close(seq: u64) -> i32 = "snd_seq_close"
+    fn name(seq: u64, name: std.ffi.CStr) -> i32 = "snd_seq_set_client_name"
+    fn port(seq: u64, name: std.ffi.CStr, caps: u32, kind: u32) -> i32 = "snd_seq_create_simple_port"
+    fn fds(seq: u64, @ptr mut fds: [u8], room: u32, events: i16) -> i32 = "snd_seq_poll_descriptors"
+    fn next(seq: u64, mut event: u64) -> i32 = "snd_seq_event_input"
+    fn decoder(bytes: u64, mut d: u64) -> i32 = "snd_midi_event_new"
+    fn decoder_free(d: u64) = "snd_midi_event_free"
+    /// Every message with its status byte.
+    fn whole(d: u64, on: i32) = "snd_midi_event_no_status"
+    fn decode(d: u64, @ptr mut to: [u8], room: i64, event: u64) -> i64 = "snd_midi_event_decode"
+    fn reset(d: u64) = "snd_midi_event_reset_decode"
+}
+
+/// Input only, and never waiting in a read.
+priv const INPUT_ONLY: i32 = 2
+priv const NONBLOCK: i32 = 1
+/// SND_SEQ_PORT_CAP_WRITE and _SUBS_WRITE; SND_SEQ_PORT_TYPE_MIDI_GENERIC and _APPLICATION.
+priv const WRITABLE: u32 = 66
+priv const KIND: u32 = 1_048_578
+priv const SYSEX: u8 = 130
+
+struct Sequencer { seq: u64, decoder: u64 }
+
+priv fn sequencer(client: str) -> Sequencer needs { Seq } fails { Stopped } {
+    let seq: u64 = 0
+    if Seq.open(mut seq, c"default", INPUT_ONLY, NONBLOCK) < 0 { fail Stopped { why: "no ALSA sequencer" } }
+    let named = provide { std.mem.Arena } {
+        if (try std.ffi.CStr.from_str(client)).ok() is .Some(n) { Seq.name(seq, n) } else { -1 }
+    }
+    if named < 0 || Seq.port(seq, c"FCB", WRITABLE, KIND) < 0 { fail Stopped { why: "creating the sequencer port" } }
+    let decoder: u64 = 0
+    if Seq.decoder(256, mut decoder) < 0 { fail Stopped { why: "ALSA MIDI decoder" } }
+    Seq.whole(decoder, 1)
+    Sequencer { seq, decoder }
+}
+
+/// The sequencer's thread, until `stop`.
+priv fn receive(q: Sequencer, to: u64, commands: std.sync.Channel<u8>, stop: std.sync.WaitFlag) needs { Seq, Sys, audio.Rings, std.Unsafe } {
+    let fds = [0u8; 64]
+    let n = Seq.fds(q.seq, mut fds, 8, 1)
+    let buf = [0u8; 256]
+    while !stop.is_set() {
+        if Sys.poll(mut fds, std.num.max(n, 0).to_u64(), 100) <= 0 { continue }
+        let event: u64 = 0
+        while Seq.next(q.seq, mut event) >= 0 && event != 0 {
+            if std.ffi.MutPtr.from_raw<u8>(event).read() == SYSEX {
+                // packed: the length at 16, the address at 20
+                let len = std.ffi.MutPtr.from_raw<u32>(event + 16).read()
+                let at = half(event + 20) | half(event + 24) << 32
+                let msg: Vec<u8> = []
+                for i in 0..std.num.min(len, 256).to_u64() { msg.push(std.ffi.MutPtr.from_raw<u8>(at + i).read()) }
+                if host.mmc(msg) is .Some(c) { let _ = commands.try_send(c) }
+                else if host.pitch(msg) is .Some(st) { publish(to, [host.PITCH, (st + 64).to_u8()]) }
+                continue
+            }
+            let got = Seq.decode(q.decoder, mut buf, 256, event)
+            if got > 0 { for part in host.split(buf[0..got.to_u64()]) { publish(to, buf[part.from..part.to]) } }
+            Seq.reset(q.decoder)
+        }
+    }
+    Seq.decoder_free(q.decoder)
+    let _ = Seq.close(q.seq)
+}
+
+priv fn half(at: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(at).read().to_u64() }
+
+/// A message as one word: its length, then its bytes from the top down.
+priv fn publish(to: u64, msg: [u8]) needs { audio.Rings, std.Unsafe } {
+    let w = msg.len() << 24
+    for i in 0..std.num.min(msg.len(), 3) { w |= msg[i].to_u64() << (16 - 8 * i).to_u32() }
+    audio.say(audio.ring_at(to), w)
+}

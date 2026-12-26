@@ -1,0 +1,293 @@
+/// `rigd run CONFIG [-v] [--silent]`: the live rig (rig-host/src/main.rs `run`). Each client's sound is on a thread of its own
+/// (player.blood); this one is the plugins' main thread.
+namespace rigd
+
+/// The longest block the plugins are ever told of.
+priv const MOST_FRAMES: u64 = 8192
+
+/// One audio client, its thread, and what it's told and tells.
+struct Player { name: str, client: std.ffi.MutPtr<audio.Client>, seat: Seat, up: bool = false }
+
+/// What every client is made from, and the words they share.
+@derive(Copy)
+struct Common { most: u64, config: u64, config_len: u64, tap: Tap, verbose: bool }
+
+priv fn words(n: u64) -> u64 needs { Dsp } fails { Stopped } {
+    let at = Dsp.memory(n, 8)
+    if at == 0 { fail Stopped { why: "no memory" } }
+    at
+}
+
+priv fn player(name: str, kind: u64, g: Common) -> Player needs { audio.Jack, audio.Rings, Dsp } fails { Stopped } {
+    let c = provide { std.mem.Arena } {
+        let .Some(n) = (try std.ffi.CStr.from_str(name)).ok() else { fail Stopped { why: "a client's name" } }
+        client(n)?
+    }
+    let input = Player {
+        name: name.clone(), client: c
+        seat: Seat {
+            kind, index: 0, client: c.raw(), most: g.most, inputs: [0; 5], outputs: [0; 2], config: g.config, config_len: g.config_len
+            voice: host.plugin.Voice.none(), guard: 0, midi: ring(MESSAGES * 8 + 1)?, hand_on: [0; 16], others: 0
+            orders: ring(64)?, news: ring(256)?, beat: words(1)?, thread: words(1)?, switches: 0, inserts: 0, tuning: 0, effects: 0
+            tap: g.tap, samples: 0, rolls: 0, answers: 0, lost: 0, verbose: if g.verbose { 1 } else { 0 }
+        }
+    }
+    let ins: Vec<std.ffi.CStr> = if kind == FRONT { [c"in"] } else if kind == AMP { [c"in_l", c"in_r"] } else { [c"in_l", c"in_r", c"di", c"print_l", c"print_r"] }
+    for i in 0..ins.len() { input.seat.inputs[i] = port(c, ins[i], audio.INPUT)? }
+    input.seat.outputs = [port(c, c"out_l", audio.OUTPUT)?, port(c, c"out_r", audio.OUTPUT)?]
+    input
+}
+
+/// Its thread starts, and this waits until it has what it plays.
+priv fn Player.start(mut p: Player) needs { audio.Jack, audio.Rings, Live, Dsp, std.Unsafe, std.sys.Clock } fails { Stopped } {
+    let at = std.ffi.MutPtr.from_raw<Seat>(Dsp.memory(1, std.mem.size_of<Seat>()))
+    at.write(p.seat)
+    if Live.on_thread(p.client, Live.play(), at) != 0 || audio.Jack.activate(p.client) != 0 { fail Stopped { why: "${p.name}: the client didn't start" } }
+    p.up = true
+    loop {
+        match audio.hear(audio.ring_at(p.seat.news)) {
+            .Some(1) => { return },
+            .Some(_) => { fail Stopped { why: "${p.name}: nothing to play" } },
+            .None => std.sys.Clock.sleep(std.time.millis(1)),
+        }
+    }
+}
+
+priv fn Player.tell(p: Player, order: u64) needs { audio.Rings, std.Unsafe } { if p.up { audio.say(audio.ring_at(p.seat.orders), order) } }
+
+/// Wait for one answer. False: it didn't come within `ms`.
+priv fn Player.answers(p: Player, want: u64, ms: u64) -> bool needs { audio.Rings, std.Unsafe, std.sys.Clock } {
+    if !p.up { return true }
+    for _ in 0..ms {
+        while audio.hear(audio.ring_at(p.seat.news)) is .Some(got) { if got == want { return true } }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    false
+}
+
+/// The guitar into `to` from the first candidate port that links (experiments D97). Only one is ever linked: two would sum the
+/// guitar with itself a quantum late.
+priv fn link_guitar(c: std.ffi.MutPtr<audio.Client>, ports: Vec<str>, to: [str]) needs { audio.Jack, std.sys.Stdio } {
+    for i in 0..ports.len() {
+        if try_link(c, ports[i], to[0]) != 0 {
+            std.sys.Stdio.eprintln("rigd: guitar port ${ports[i]} didn't link${if i + 1 < ports.len() { ", trying the next" } else { "" }}")
+            continue
+        }
+        for k in 1..to.len() { link(c, ports[i], to[k]) }
+        print("rigd: guitar from ${ports[i]}${if i == 0 { "" } else { " (fallback)" }}")
+        return
+    }
+    std.sys.Stdio.eprintln("rigd: no guitar port linked (${std.text.join(ports, ", ")})")
+}
+
+/// The folder a file is in, with its slash, or nothing.
+priv fn folder(path: str) -> str {
+    let parts = path.split("/")
+    path[0..path.len() - parts[parts.len() - 1].len()].clone()
+}
+
+priv fn block_for(c: std.ffi.MutPtr<audio.Client>) -> u64 needs { audio.Jack, std.sys.Env } {
+    let asked = try { std.num.parse_u64(std.sys.Env.var("RIGD_MAX_FRAMES") ?? "")? } catch { _ => audio.Jack.block(c).to_u64() }
+    std.num.clamp(asked, 32, MOST_FRAMES)
+}
+
+/// The note that rig-host/blood-host.sh leaves before it starts this program (RIGD_NOTE). It's gone after a run that was asked to
+/// stop and could. If it's still there at the next start, this build died, and the Rust rigd plays (the libraries' rule, D131).
+priv fn asked_to_stop() needs { std.sys.Env, std.sys.Fs } {
+    let note = std.sys.Env.var("RIGD_NOTE") ?? ""
+    if !note.is_empty() { std.sys.Fs.remove(note) ?? () }
+}
+
+priv fn run(path: str, verbose: bool, silent: bool)
+    needs { audio.Rings, audio.Jack, Live, Sys, Dsp, Seq, End, Plugins, std.Unsafe, std.os.Libc, std.tasks.Tasks, std.sys.Host }
+    fails { Stopped, host.Unusable, host.plugin.NoPlugin, std.sys.IoError } {
+    let cfg = host.Config.load(path)?
+    let dir = folder(path)
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    let q = sequencer(cfg.seq_client)?
+    let wires = audio.Wires { samples: ring(48000 * 4 * audio.CHANNELS * 4)?, orders: ring(64)?, answers: ring(64)? }
+    let board = audio.Board { armed: words(1)?, writing: words(1)? }
+    let stop = std.sync.WaitFlag.new()
+    defer stop.close()
+    let messages = ring(MESSAGES * 8 + 1)?
+    let tap = tap_new()?
+    let socket = "${dir}ears.sock"
+    let ears: Option<i32> = match move try listen_on(socket) {
+        .Ok(fd) => .Some(fd),
+        .Err(e) => {
+            std.sys.Stdio.eprintln("rigd: no ears for GuitarMood's judge and tuner (${e.why}): it hears the guitar itself")
+            .None
+        },
+    }
+    let status = Status {
+        path: "${dir}state.json", inserts: words(3)?, tuning: words(1)?, board, lost: words(1)?, effects: words(3 + host.plugin.FX_PARAMS)?
+        ears: if ears.is_some() { .Some(socket.clone()) } else { .None }
+    }
+    put(status.tuning, 64)
+    let record = if cfg.record_dir is .Some(d) { d.clone() } else if dir.is_empty() { "." } else { folder(dir[0..dir.len() - 1]) }
+    let text = std.sys.Fs.read(path)?
+    let copy = Dsp.memory(text.len() + 1, 1)
+    for i in 0..text.len() { std.ffi.MutPtr.from_raw<u8>(copy + i).write(text[i]) }
+    let commands: std.sync.Channel<u8> = std.sync.Channel.new(64)
+    let takes: std.sync.Channel<Vec<str>> = std.sync.Channel.new(16)
+    let ended = scope {
+        let hearing = fork { receive(q, messages, commands, stop) }
+        let taking = fork { audio.writer(record, 48000, wires, commands, board, takes) }
+        let listening = fork { if ears is .Some(fd) { listen(fd, tap, stop) } }
+        let ended = try rig(cfg, Room { config: copy, config_len: text.len(), messages, wires, tap, verbose, silent }, commands, takes, mut status, signals, stop)
+        stop.notify_all()
+        commands.close()
+        hearing.join_ok()
+        taking.join_ok()
+        listening.join_ok()
+        move ended
+    }
+    std.sync.Channel.release(move commands)
+    std.sync.Channel.release(move takes)
+    if ears.is_some() { std.sys.Fs.remove(socket) ?? () }
+    ended?
+    std.sys.Fs.remove(status.path) ?? ()
+    print("rigd: stopped")
+}
+
+/// What `run` made for the clients.
+struct Room { config: u64, config_len: u64, messages: u64, wires: audio.Wires, tap: Tap, verbose: bool, silent: bool }
+
+priv fn Status.follow(mut s: Status, mut p: Player, first: Vec<host.SlotCfg>, then: Vec<host.SlotCfg>) needs { Dsp } fails { Stopped } {
+    p.seat.switches = words(first.len() + then.len() + 1)?
+    let at = p.seat.switches
+    for i in 0..first.len() + then.len() {
+        s.labels.push(if i < first.len() { first[i].label.clone() } else { then[i - first.len()].label.clone() })
+        s.switches.push(at)
+        at += 8
+    }
+}
+
+priv fn rig(cfg: host.Config, room: Room, commands: std.sync.Channel<u8>, takes: std.sync.Channel<Vec<str>>, mut status: Status,
+    signals: std.sys.SignalWatcher, stop: std.sync.WaitFlag)
+    needs { audio.Rings, audio.Jack, Live, Sys, Dsp, End, Plugins, std.Unsafe, std.tasks.Tasks, std.sys.Host }
+    fails { Stopped } {
+    let g = Common { most: 0, config: room.config, config_len: room.config_len, tap: room.tap, verbose: room.verbose }
+    let front = player("rigd-front", FRONT, g)?
+    g.most = block_for(front.client)
+    front.seat.most = g.most
+    let bus = player("rigd-bus", BUS, g)?
+    bus.seat.samples = room.wires.samples
+    bus.seat.rolls = room.wires.orders
+    bus.seat.answers = room.wires.answers
+    bus.seat.lost = status.lost
+    bus.seat.effects = status.effects
+    status.follow(mut bus, cfg.bus, [])?
+    front.seat.midi = room.messages
+    front.seat.hand_on[0] = bus.seat.midi
+    front.seat.others = 1
+    if cfg.instances.len() > 15 { fail Stopped { why: "more than 15 instances" } }
+    let amps: Vec<Player> = []
+    for i in 0..cfg.instances.len() {
+        let p = player("rigd-${cfg.instances[i].name}", AMP, g)?
+        p.seat.index = i
+        p.seat.guard = host.plugin.guard()
+        // every instance follows the same switches
+        if i == 0 {
+            p.seat.inserts = status.inserts
+            p.seat.tuning = status.tuning
+        }
+        status.follow(mut p, cfg.instances[i].pre, cfg.instances[i].post)?
+        front.seat.hand_on[front.seat.others] = p.seat.midi
+        front.seat.others += 1
+        amps.push(move p)
+    }
+    status.follow(mut front, cfg.front, [])?
+    let players: Vec<Player> = [move bus, move front]
+    for p in move amps { players.push(move p) }
+    let looks: Vec<Watched> = []
+    for p in players { looks.push(Watched { name: p.name.clone(), beat: p.seat.beat, thread: p.seat.thread }) }
+    let plugins: Vec<host.plugin.Plugin> = []
+    scope {
+        let watching = fork { watch(looks, stop) }
+        let played = try play_rig(cfg, room, commands, takes, mut status, signals, mut players, mut plugins)
+        // each closes what it plays, and then its thread leaves, before its client goes
+        for p in players { p.tell(CLOSE) }
+        for p in players { let _ = p.answers(CLOSED, 500) }
+        for p in players { p.tell(LEAVE) }
+        let all = true
+        for p in players { if !p.answers(GONE, 1000) { all = false } }
+        stop.notify_all()
+        if all {
+            for p in players {
+                if p.up { let _ = audio.Jack.deactivate(p.client) }
+                let _ = audio.Jack.close(p.client)
+            }
+            for p in move plugins { p.close() }
+        } else { std.sys.Stdio.eprintln("rigd: an audio thread never left: its plugins stay as they are") }
+        watching.join_ok()
+        played?
+    }
+}
+
+priv fn tone3000(path: str, name: str, state: str, most: u32, verbose: bool) -> host.plugin.Plugin needs { Plugins, std.Unsafe, std.sys.Fs } fails { Stopped } {
+    try {
+        let p = host.plugin.Plugin.load(path, name, verbose)?
+        p.load_state(std.sys.Fs.read(state)?)?
+        p.activate(48000.0, most)?
+        move p
+    } catch {
+        host.plugin.NoPlugin { why } => { fail Stopped { why } }
+        std.sys.IoError { path, kind } => { fail Stopped { why: "reading $path: $kind" } }
+    }
+}
+
+/// The rig comes up, client by client, and plays until a signal.
+priv fn play_rig(cfg: host.Config, room: Room, commands: std.sync.Channel<u8>, takes: std.sync.Channel<Vec<str>>, mut status: Status,
+    signals: std.sys.SignalWatcher, mut players: Vec<Player>, mut plugins: Vec<host.plugin.Plugin>)
+    needs { audio.Rings, audio.Jack, Live, Dsp, Plugins, std.Unsafe, std.sys.Host } fails { Stopped } {
+    if room.verbose { print("rigd: rigd-bus") }
+    players[0].start()?
+    if !room.silent {
+        link(players[0].client, "rigd-bus:out_l", cfg.out_ports[0])
+        link(players[0].client, "rigd-bus:out_r", cfg.out_ports[1])
+    }
+    if room.verbose { print("rigd: rigd-front") }
+    players[1].start()?
+    link_guitar(players[1].client, cfg.guitar_candidates(), ["rigd-front:in", "rigd-bus:di"])
+    for i in 0..cfg.instances.len() {
+        let plugin = tone3000(cfg.plugin, cfg.instances[i].name, cfg.instances[i].state, players[i + 2].seat.most.to_u32(), room.verbose)?
+        let voice = plugin.voice()
+        plugins.push(move plugin)
+        players[i + 2].seat.voice = voice
+        if i == 0 { put(status.tuning, voice.tuning()) }
+        let me = players[i + 2].name.clone()
+        if room.verbose { print("rigd: $me") }
+        players[i + 2].start()?
+        let c = players[i + 2].client
+        link(c, "rigd-front:out_l", "$me:in_l")
+        link(c, "rigd-front:out_r", "$me:in_r")
+        link(c, "$me:out_l", "rigd-bus:in_l")
+        link(c, "$me:out_r", "rigd-bus:in_r")
+        print("rigd: $me up (${cfg.instances[i].pre.len()} plugins before TONE3000, ${cfg.instances[i].tails.len()} tails, ${cfg.instances[i].post.len()} after)")
+    }
+    write_state(mut status)
+    print("rigd: front (${cfg.front.len()} plugins) → ${plugins.len()} instances in parallel → bus (${cfg.bus.len()} plugins); MIDI on ${cfg.seq_client}:FCB; Ctrl+C stops")
+    let tick: u64 = 0
+    while (try std.sys.Signals.try_recv(signals)).ok() is .Some(.None) {
+        for i in 0..plugins.len() {
+            plugins[i].idle()
+            host.plugin.check(players[i + 2].seat.guard, plugins[i])
+        }
+        tick += 1
+        if tick % 10 == 0 {
+            while takes.try_recv() is .Ok(t) { status.take = move t }
+            write_state(mut status)
+        }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    asked_to_stop()
+    if word_at(status.board.writing) == 1 { // close the take's files before the audio stops
+        let _ = commands.try_send(audio.STOP)
+        for _ in 0..300u64 {
+            if word_at(status.board.writing) == 0 { break }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+    }
+}

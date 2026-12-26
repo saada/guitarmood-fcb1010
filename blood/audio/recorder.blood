@@ -2,7 +2,7 @@
 /// disarms. A take is three 32-bit float WAVs, sample-aligned, the same bytes as hound writes.
 namespace audio
 
-priv const STOP: u8 = 0x01
+pub const STOP: u8 = 0x01
 priv const PLAY: u8 = 0x02
 priv const RECORD: u8 = 0x06
 priv const RECORD_EXIT: u8 = 0x07
@@ -109,28 +109,48 @@ priv fn finish_take(move t: Take, rate: u32) needs { std.sys.Fs } fails { std.sy
 
 /// The rings between the recorder and the audio thread, as addresses, so they can go to the writer's thread.
 @derive(Copy)
-struct Wires { samples: u64, orders: u64, answers: u64 }
+pub struct Wires { pub samples: u64, pub orders: u64, pub answers: u64 }
 
-/// The writer's thread: MMC commands in, takes out, until the commands end.
-priv fn writer(dir: str, rate: u32, w: Wires, commands: std.sync.Channel<u8>) needs { Rings, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+/// Where the recorder says whether it's armed and whether a take's files are open: addresses of words, 1 or 0.
+@derive(Copy)
+pub struct Board { pub armed: u64, pub writing: u64 }
+
+priv fn mark(at: u64, on: bool) needs { std.Unsafe } { if at != 0 { std.ffi.MutPtr.from_raw<u64>(at).write(if on { 1 } else { 0 }) } }
+
+priv fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+
+/// The writer's thread: MMC commands in, takes out, until the commands end. `takes` gets each take's files as it opens.
+pub fn writer(dir: str, rate: u32, w: Wires, commands: std.sync.Channel<u8>, board: Board, takes: std.sync.Channel<Vec<str>>)
+    needs { Rings, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let armed = false
     while (try commands.recv()).ok() is .Some(command) {
         if command == RECORD { armed = true }
         if command == RECORD_EXIT { armed = false }
+        mark(board.armed, armed)
         if command != PLAY || !armed { continue }
         match move try open_take(dir, rate) {
             .Ok(t) => {
-                std.sys.Stdio.eprintln("rigd: recording $dir")
-                armed = roll(mut t, w, commands)
+                let _ = takes.try_send([t.rig.path.clone(), t.di.path.clone(), t.print.path.clone()])
+                mark(board.writing, true)
+                log("rigd: recording $dir")
+                let lost: Option<u64> = .None
+                armed = roll(mut t, w, commands, board, mut lost)
                 finish_take(move t, rate) catch { e => std.sys.Stdio.eprintln("rigd: closing a take: $e") }
+                mark(board.writing, false)
+                log(match lost {
+                    .Some(0) => "rigd: take saved",
+                    .Some(n) => "rigd: take saved ($n frames lost)",
+                    .None => "rigd: take saved, but the audio thread never answered: its end may be missing",
+                })
             },
             .Err(e) => std.sys.Stdio.eprintln("rigd: can't record into $dir: $e"),
         }
     }
 }
 
-/// One take, from the order to roll to its last sample. It looks 20 times a second. -> whether it's still armed.
-priv fn roll(mut t: Take, w: Wires, commands: std.sync.Channel<u8>) -> bool needs { Rings, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+/// One take, from the order to roll to its last sample. It looks 20 times a second. -> whether it's still armed. `lost`: the frames the audio thread
+/// had no room for, once it has said so.
+priv fn roll(mut t: Take, w: Wires, commands: std.sync.Channel<u8>, board: Board, mut lost: Option<u64>) -> bool needs { Rings, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let answers = ring_at(w.answers)
     let held: Vec<f32> = Vec.filled(MOST * CHANNELS, 0.0)
     let armed = true
@@ -151,6 +171,7 @@ priv fn roll(mut t: Take, w: Wires, commands: std.sync.Channel<u8>) -> bool need
                 std.sys.Clock.sleep(std.time.millis(10)) // it no longer waits
             },
         }
+        mark(board.armed, armed)
         if stop && halted == 0 {
             say(ring_at(w.orders), HALT)
             halted = std.sys.Clock.now()
@@ -158,14 +179,11 @@ priv fn roll(mut t: Take, w: Wires, commands: std.sync.Channel<u8>) -> bool need
         // Looked at before the samples: the answer comes after the take's last one.
         let answer = hear(answers)
         drain(mut t, ring_at(w.samples), mut held) catch { e => std.sys.Stdio.eprintln("rigd: writing a take: $e") }
-        if answer is .Some(lost) {
-            std.sys.Stdio.eprintln(if lost > 0 { "rigd: take saved ($lost frames lost)" } else { "rigd: take saved" })
+        if answer.is_some() {
+            lost = answer
             return armed
         }
-        if halted > 0 && std.sys.Clock.now() - halted > 1_000_000_000 {
-            std.sys.Stdio.eprintln("rigd: take saved, but the audio thread never answered: its end may be missing")
-            return armed
-        }
+        if halted > 0 && std.sys.Clock.now() - halted > 1_000_000_000 { return armed }
     }
 }
 

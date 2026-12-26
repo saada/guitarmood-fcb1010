@@ -1,0 +1,258 @@
+/// What a CLAP plugin may call on its host, from any thread: the first half of rig-host/src/clap.rs. Each callback gets the
+/// `clap_host`, whose data points at the block laid out here.
+namespace host.plugin
+
+/// The shared block: the main thread's id, the plugin's two requests, the name in messages, and the plugin's timers
+/// (id, period ns, due ns) and file descriptors (fd, flags), which the mutex guards.
+priv const S_MAIN: u64 = 0
+priv const S_CALLBACK: u64 = 8
+priv const S_RESTART: u64 = 12
+priv const S_NAME: u64 = 16
+priv const S_VERBOSE: u64 = 24
+priv const S_NEXT_TIMER: u64 = 28
+priv const S_TIMER_COUNT: u64 = 32
+priv const S_FD_COUNT: u64 = 40
+priv const S_LOCK: u64 = 48
+/// (id, the extension's functions), ending in 0.
+priv const S_EXTENSIONS: u64 = 112
+priv const S_TIMERS: u64 = 288
+priv const TIMER_SIZE: u64 = 24
+priv const S_FDS: u64 = 1824
+priv const S_SIZE: u64 = 2336
+/// The most timers, and the most file descriptors, a plugin can have. rigd's lists grow: here one too many is refused.
+priv const MOST: u64 = 64
+
+priv fn shared(h: u64) -> u64 needs { std.Unsafe } { get64(h + 16) }
+
+@c_fn("rigd_get_extension")
+priv fn on_get_extension(h: u64, id: u64) -> u64 {
+    provide { std.Unsafe } { provide { C } {
+        if id == 0 { return 0 }
+        let s = shared(h)
+        let at = s + S_EXTENSIONS
+        while get64(at) != 0 {
+            if C.strcmp(get64(at), id) == 0 { return get64(at + 8) }
+            at += 16
+        }
+        if get32(s + S_VERBOSE) != 0 { say("[${from_c(get64(s + S_NAME))}] host extension not offered: ${from_c(id)}\n") }
+        0
+    } }
+}
+
+priv fn say(line: str) needs { std.Unsafe, C } {
+    let at = c_string(line)
+    let _ = C.write(2, at, line.len())
+    C.free(at)
+}
+
+@c_fn("rigd_request_restart")
+priv fn on_request_restart(h: u64) { provide { std.Unsafe } { put32(shared(h) + S_RESTART, 1) } }
+
+@c_fn("rigd_request_callback")
+priv fn on_request_callback(h: u64) { provide { std.Unsafe } { put32(shared(h) + S_CALLBACK, 1) } }
+
+@c_fn("rigd_is_main_thread")
+priv fn on_is_main(h: u64) -> bool { provide { std.Unsafe } { provide { C } { C.pthread_self() == get64(shared(h) + S_MAIN) } } }
+
+@c_fn("rigd_is_audio_thread")
+priv fn on_is_audio(h: u64) -> bool { provide { std.Unsafe } { provide { C } { C.pthread_self() != get64(shared(h) + S_MAIN) } } }
+
+/// Debug and info (0 and 1) only when verbose.
+@c_fn("rigd_log")
+priv fn on_log(h: u64, severity: i32, msg: u64) {
+    provide { std.Unsafe } { provide { C } {
+        let s = shared(h)
+        if msg != 0 && (get32(s + S_VERBOSE) != 0 || severity > 1) {
+            say("[${from_c(get64(s + S_NAME))}] plugin log $severity: ${from_c(msg)}\n")
+        }
+    } }
+}
+
+@c_fn("rigd_register_timer")
+priv fn on_register_timer(h: u64, period_ms: u32, id: u64) -> bool {
+    provide { std.Unsafe } { provide { C } {
+        let s = shared(h)
+        let _ = C.lock(s + S_LOCK)
+        let n = get64(s + S_TIMER_COUNT)
+        let room = n < MOST
+        if room {
+            let at = s + S_TIMERS + n * TIMER_SIZE
+            let period = std.num.max(period_ms, 1).to_u64() * 1_000_000
+            put32(id, get32(s + S_NEXT_TIMER))
+            put32(at, get32(s + S_NEXT_TIMER))
+            put64(at + 8, period)
+            put64(at + 16, now_ns() + period)
+            put32(s + S_NEXT_TIMER, get32(s + S_NEXT_TIMER) + 1)
+            put64(s + S_TIMER_COUNT, n + 1)
+        }
+        let _ = C.unlock(s + S_LOCK)
+        room
+    } }
+}
+
+@c_fn("rigd_unregister_timer")
+priv fn on_unregister_timer(h: u64, id: u32) -> bool {
+    provide { std.Unsafe } { provide { C } {
+        let s = shared(h)
+        let _ = C.lock(s + S_LOCK)
+        let gone = forget(s + S_TIMERS, s + S_TIMER_COUNT, TIMER_SIZE, id)
+        let _ = C.unlock(s + S_LOCK)
+        gone
+    } }
+}
+
+/// Where the entry that starts with `id` is, or `n`.
+priv fn place_of(list: u64, n: u64, size: u64, id: u32) -> u64 needs { std.Unsafe } {
+    for i in 0..n { if get32(list + i * size) == id { return i } }
+    n
+}
+
+/// Takes an entry out of a list, keeping the others in order.
+priv fn forget(list: u64, count: u64, size: u64, id: u32) -> bool needs { std.Unsafe, C } {
+    let n = get64(count)
+    let at = place_of(list, n, size, id)
+    if at == n { return false }
+    for i in at + 1..n { let _ = C.memcpy(list + (i - 1) * size, list + i * size, size) }
+    put64(count, n - 1)
+    true
+}
+
+@c_fn("rigd_register_fd")
+priv fn on_register_fd(h: u64, fd: u32, flags: u32) -> bool {
+    provide { std.Unsafe } { provide { C } {
+        let s = shared(h)
+        let _ = C.lock(s + S_LOCK)
+        let _ = forget(s + S_FDS, s + S_FD_COUNT, 8, fd)
+        let n = get64(s + S_FD_COUNT)
+        let room = n < MOST
+        if room {
+            put32(s + S_FDS + n * 8, fd)
+            put32(s + S_FDS + n * 8 + 4, flags)
+            put64(s + S_FD_COUNT, n + 1)
+        }
+        let _ = C.unlock(s + S_LOCK)
+        room
+    } }
+}
+
+@c_fn("rigd_modify_fd")
+priv fn on_modify_fd(h: u64, fd: u32, flags: u32) -> bool {
+    provide { std.Unsafe } { provide { C } {
+        let s = shared(h)
+        let _ = C.lock(s + S_LOCK)
+        let n = get64(s + S_FD_COUNT)
+        let at = place_of(s + S_FDS, n, 8, fd)
+        if at < n { put32(s + S_FDS + at * 8 + 4, flags) }
+        let _ = C.unlock(s + S_LOCK)
+        at < n
+    } }
+}
+
+@c_fn("rigd_unregister_fd")
+priv fn on_unregister_fd(h: u64, fd: u32) -> bool {
+    provide { std.Unsafe } { provide { C } {
+        let s = shared(h)
+        let _ = C.lock(s + S_LOCK)
+        let gone = forget(s + S_FDS, s + S_FD_COUNT, 8, fd)
+        let _ = C.unlock(s + S_LOCK)
+        gone
+    } }
+}
+
+// What rigd hears and does nothing about.
+@c_fn("rigd_ignore")
+priv fn on_ignore(_h: u64) {}
+@c_fn("rigd_ignore_flags")
+priv fn on_ignore_flags(_h: u64, _flags: u32) {}
+@c_fn("rigd_ignore_param")
+priv fn on_ignore_param(_h: u64, _id: u32, _flags: u32) {}
+@c_fn("rigd_no_flag")
+priv fn on_no_flag(_h: u64, _flag: u32) -> bool { false }
+/// Notes as plain MIDI (CLAP_NOTE_DIALECT_MIDI).
+@c_fn("rigd_note_dialects")
+priv fn on_note_dialects(_h: u64) -> u32 { 2 }
+
+/// The plugin reads a state: a block of its bytes' address, their count, and how many it has had.
+@c_fn("rigd_stream_read")
+priv fn on_read(stream: u64, to: u64, size: u64) -> i64 {
+    provide { std.Unsafe } { provide { C } {
+        let r = get64(stream)
+        let from = get64(r + 16)
+        let n = std.num.min(size, get64(r + 8) - from)
+        let _ = C.memcpy(to, get64(r) + from, n)
+        put64(r + 16, from + n)
+        n.to_i64()
+    } }
+}
+
+/// The plugin writes its state: a growing block's address and size.
+@c_fn("rigd_stream_write")
+priv fn on_write(stream: u64, from: u64, size: u64) -> i64 {
+    provide { std.Unsafe } { provide { C } {
+        let w = get64(stream)
+        let len = get64(w + 8)
+        let p = C.realloc(get64(w), len + size + 1)
+        if p == 0 { return -1 }
+        let _ = C.memcpy(p + len, from, size)
+        put64(w, p)
+        put64(w + 8, len + size)
+        size.to_i64()
+    } }
+}
+
+/// The events of one cycle: parameter values, then MIDI. Their counts, then each kind's places.
+priv const E_PARAMS: u64 = 16
+priv const PARAM_SIZE: u64 = 56
+priv const MOST_PARAMS: u64 = 8
+priv const E_MIDI: u64 = 464
+priv const MIDI_SIZE: u64 = 24
+pub const MAX_EVENTS: u64 = 512
+priv const E_SIZE: u64 = 12752
+
+@c_fn("rigd_events_size")
+priv fn on_events_size(list: u64) -> u32 {
+    provide { std.Unsafe } {
+        let e = get64(list)
+        (get64(e) + get64(e + 8)).to_u32()
+    }
+}
+
+@c_fn("rigd_events_get")
+priv fn on_events_get(list: u64, index: u32) -> u64 {
+    provide { std.Unsafe } {
+        let e = get64(list)
+        let i = index.to_u64()
+        let params = get64(e)
+        if i < params { return e + E_PARAMS + i * PARAM_SIZE }
+        if i - params < get64(e + 8) { e + E_MIDI + (i - params) * MIDI_SIZE } else { 0 }
+    }
+}
+
+/// Nothing reads the plugin's own events.
+@c_fn("rigd_events_push")
+priv fn on_events_push(_list: u64, _event: u64) -> bool { true }
+
+/// The callbacks' addresses.
+pub shareable extern service At {
+    @c_symbol("rigd_get_extension") fn get_extension() -> std.ffi.CFn<fn(u64, u64) -> u64>;
+    @c_symbol("rigd_request_restart") fn request_restart() -> std.ffi.CFn<fn(u64) -> ()>;
+    @c_symbol("rigd_request_callback") fn request_callback() -> std.ffi.CFn<fn(u64) -> ()>;
+    @c_symbol("rigd_is_main_thread") fn is_main() -> std.ffi.CFn<fn(u64) -> bool>;
+    @c_symbol("rigd_is_audio_thread") fn is_audio() -> std.ffi.CFn<fn(u64) -> bool>;
+    @c_symbol("rigd_log") fn log() -> std.ffi.CFn<fn(u64, i32, u64) -> ()>;
+    @c_symbol("rigd_register_timer") fn register_timer() -> std.ffi.CFn<fn(u64, u32, u64) -> bool>;
+    @c_symbol("rigd_unregister_timer") fn unregister_timer() -> std.ffi.CFn<fn(u64, u32) -> bool>;
+    @c_symbol("rigd_register_fd") fn register_fd() -> std.ffi.CFn<fn(u64, u32, u32) -> bool>;
+    @c_symbol("rigd_modify_fd") fn modify_fd() -> std.ffi.CFn<fn(u64, u32, u32) -> bool>;
+    @c_symbol("rigd_unregister_fd") fn unregister_fd() -> std.ffi.CFn<fn(u64, u32) -> bool>;
+    @c_symbol("rigd_ignore") fn ignore() -> std.ffi.CFn<fn(u64) -> ()>;
+    @c_symbol("rigd_ignore_flags") fn ignore_flags() -> std.ffi.CFn<fn(u64, u32) -> ()>;
+    @c_symbol("rigd_ignore_param") fn ignore_param() -> std.ffi.CFn<fn(u64, u32, u32) -> ()>;
+    @c_symbol("rigd_no_flag") fn no_flag() -> std.ffi.CFn<fn(u64, u32) -> bool>;
+    @c_symbol("rigd_note_dialects") fn note_dialects() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("rigd_stream_read") fn stream_read() -> std.ffi.CFn<fn(u64, u64, u64) -> i64>;
+    @c_symbol("rigd_stream_write") fn stream_write() -> std.ffi.CFn<fn(u64, u64, u64) -> i64>;
+    @c_symbol("rigd_events_size") fn events_size() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("rigd_events_get") fn events_get() -> std.ffi.CFn<fn(u64, u32) -> u64>;
+    @c_symbol("rigd_events_push") fn events_push() -> std.ffi.CFn<fn(u64, u64) -> bool>;
+}

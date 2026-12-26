@@ -1,0 +1,142 @@
+/// state.json, what GuitarMood reads when it joins a running rig (rig-host/src/main.rs `Status`).
+namespace rigd
+
+/// The session's plugins in config order, the inserts, the tuning, the recorder and the effects, each in words that the
+/// audio threads keep up to date.
+struct Status {
+    path: str
+    labels: Vec<str> = []
+    switches: Vec<u64> = []
+    inserts: u64
+    tuning: u64
+    board: audio.Board
+    lost: u64
+    effects: u64
+    ears: Option<str>
+    take: Vec<str> = []
+    last: str = ""
+    seen: u64 = 0 // `words` when `last` was made
+}
+
+priv const INSERTS: [str; 3] = ["Selector", "Tuner Mute", "Harmony In"]
+
+priv fn Status.text(s: Status) -> str needs { std.Unsafe, std.sys.Process } {
+    let on: Vec<host.Entry> = []
+    for i in 0..s.labels.len() { on.push(host.Entry { key: s.labels[i].clone(), value: .Flag(word_at(s.switches[i]) == 1) }) }
+    for i in 0..3u64 { on.push(host.Entry { key: INSERTS[i].clone(), value: .Flag(word_at(s.inserts + 8 * i) == 1) }) }
+    let take: Vec<host.Value> = []
+    for t in s.take { take.push(.Text(t.clone())) }
+    let st = word_at(s.tuning).to_i64() - 64
+    let all: Vec<host.Entry> = [
+        host.Entry { key: "pid", value: .Whole(std.sys.Process.pid().to_u64()) }
+        host.Entry { key: "plugins", value: .Dict(on) }
+        host.Entry { key: "pitch", value: if st < 0 { .Minus(st) } else { .Whole(st.to_u64()) } }
+        host.Entry { key: "armed", value: .Flag(word_at(s.board.armed) == 1) }
+        host.Entry { key: "recording", value: .Flag(word_at(s.board.writing) == 1) }
+        host.Entry { key: "take", value: .List(take) }
+        host.Entry { key: "lost", value: .Whole(word_at(s.lost)) }
+    ]
+    if s.ears is .Some(e) { all.push(host.Entry { key: "ears", value: .Text(e.clone()) }) }
+    if word_at(s.effects) == 1 {
+        let v: Vec<f32> = []
+        for i in 0..host.plugin.FX_PARAMS { v.push(std.f32.from_bits(word_at(s.effects + 24 + 8 * i).to_u32())) }
+        let preset = word_at(s.effects + 8)
+        all.push(host.Entry { key: "fx", value: host.plugin.fx_json(v, if preset > 0 { .Some(preset - 1) } else { .None }, word_at(s.effects + 16) == 1) })
+    }
+    let out = ""
+    pretty(mut out, .Dict(all), 0)
+    out.push("\n")
+    out
+}
+
+/// One number for everything `text` reads from the audio threads, so the text is made only when something changed (FNV-1a).
+priv fn Status.words(s: Status) -> u64 needs { std.Unsafe } {
+    let h: u64 = 0xcbf29ce484222325
+    for w in s.switches { h = mix(h, word_at(w)) }
+    for i in 0..3u64 { h = mix(h, word_at(s.inserts + 8 * i)) }
+    for w in [s.tuning, s.board.armed, s.board.writing, s.lost] { h = mix(h, word_at(w)) }
+    for i in 0..host.plugin.FX_PARAMS + 3 { h = mix(h, word_at(s.effects + 8 * i)) }
+    for t in s.take { for b in std.bytes.of_str(t) { h = mix(h, b.to_u64()) } }
+    h
+}
+
+priv fn mix(h: u64, v: u64) -> u64 { std.u64.wrapping_mul(h ^ v, 0x100000001b3) }
+
+/// Written when something changed, and whole: a reader never sees half of it.
+priv fn write_state(mut s: Status) needs { std.Unsafe, std.sys.Process, std.sys.Fs } {
+    let words = s.words()
+    if words == s.seen && !s.last.is_empty() { return }
+    let text = s.text()
+    if text == s.last {
+        s.seen = words
+        return
+    }
+    let ok = try {
+        std.sys.Fs.write_atomic(s.path, std.bytes.of_str(text))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if ok {
+        s.last = text
+        s.seen = words
+    }
+}
+
+/// As serde_json's pretty printer: two spaces a level, keys in order, the last of two with one name.
+priv fn pretty(mut out: str, v: host.Value, depth: u64) {
+    match v {
+        .List(xs) if !xs.is_empty() => {
+            out.push("[")
+            for i in 0..xs.len() {
+                line(mut out, i, depth + 1)
+                pretty(mut out, xs[i], depth + 1)
+            }
+            newline(mut out, depth)
+            out.push("]")
+        },
+        .Dict(es) if !es.is_empty() => {
+            let order: Vec<u64> = []
+            for i in 0..es.len() {
+                let at: u64 = 0
+                while at < order.len() && es[order[at]].key < es[i].key { at += 1 }
+                if at < order.len() && es[order[at]].key == es[i].key { order[at] = i } else {
+                    order.push(i)
+                    let k = order.len() - 1
+                    while k > at {
+                        order[k] = order[k - 1]
+                        k -= 1
+                    }
+                    order[at] = i
+                }
+            }
+            out.push("{")
+            for n in 0..order.len() {
+                line(mut out, n, depth + 1)
+                out.push(host.quote(es[order[n]].key))
+                out.push(": ")
+                pretty(mut out, es[order[n]].value, depth + 1)
+            }
+            newline(mut out, depth)
+            out.push("}")
+        },
+        _ => out.push(v.text()),
+    }
+}
+
+priv fn line(mut out: str, i: u64, depth: u64) {
+    if i > 0 { out.push(",") }
+    newline(mut out, depth)
+}
+
+priv fn newline(mut out: str, depth: u64) {
+    out.push("\n")
+    for _ in 0..depth { out.push("  ") }
+}
+
+test "the state file is serde_json's" {
+    let out = ""
+    pretty(mut out, .Dict([
+        host.Entry { key: "take", value: .List([]) }, host.Entry { key: "b", value: .Float(120.0) }, host.Entry { key: "a", value: .Flag(true) }
+        host.Entry { key: "a", value: .Flag(false) }, host.Entry { key: "list", value: .List([.Text("x"), .Null]) }
+    ]), 0)
+    assert(out == "{\n  \"a\": false,\n  \"b\": 120.0,\n  \"list\": [\n    \"x\",\n    null\n  ],\n  \"take\": []\n}")
+}

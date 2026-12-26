@@ -1,0 +1,227 @@
+/// The effects section's parameters and presets: the port of rig-host/src/fx/params.rs. A scene is one value per
+/// parameter; a preset is a rhythm scene and a lead scene, so a switch is always absolute.
+namespace host.plugin
+
+/// `Choice` holds which list of names.
+@derive(Copy, Eq)
+priv enum Way { Lin, Log, Switch, Choice(u64), Ir }
+
+priv struct FxParam { name: str, cc: u8, way: Way, min: f32, max: f32, start: f32 }
+
+pub const FX_PARAMS: u64 = 45
+priv const BPM: u64 = 0
+priv const MOD_MODE: u64 = 14
+priv const MOD_RATE: u64 = 15
+priv const MOD_DEPTH: u64 = 16
+priv const MOD_MIX: u64 = 17
+priv const MOD_FB: u64 = 18
+priv const DLY_ON: u64 = 20
+priv const DLY_TYPE: u64 = 21
+priv const DLY_MS_L: u64 = 23
+priv const DLY_DIV_L: u64 = 25
+priv const DLY_LC: u64 = 29
+priv const DLY_HC: u64 = 30
+priv const DLY_MOD_MS: u64 = 34
+priv const DLY_MOD_HZ: u64 = 35
+priv const DLY_DRIVE: u64 = 36
+priv const REV_ON: u64 = 38
+
+/// The names a choice takes, by list: doubles, modulations, delay types, patterns, note values.
+priv fn names(which: u64) -> Vec<str> {
+    if which == 0 { return ["side", "wide"] }
+    if which == 1 { return ["ce2", "ce1", "jc120", "tri", "dimension", "flanger", "phaser"] }
+    if which == 2 { return ["digital", "tape", "bbd"] }
+    if which == 3 { return ["stereo", "pingpong"] }
+    ["ms", "1/32", "1/16t", "1/16", "1/8t", "1/16.", "1/8", "1/4t", "1/8.", "1/4", "1/2t", "1/4.", "1/2", "1/2.", "1/1"]
+}
+
+/// Note values in quarter notes.
+priv const BEATS: [f64; 15] = [0.0, 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.375, 0.5, 2.0 / 3.0, 0.75, 1.0, 4.0 / 3.0, 1.5, 2.0, 3.0, 4.0]
+
+priv fn p(name: str, cc: u8, way: Way, min: f32, max: f32, start: f32) -> FxParam { FxParam { name: name.clone(), cc, way, min, max, start } }
+
+priv fn fx_table() -> Vec<FxParam> {
+    [
+        p("bpm", 1, .Lin, 30.0, 300.0, 120.0), p("level.db", 2, .Lin, -24.0, 12.0, 0.0), p("level.low_cut_hz", 3, .Log, 20.0, 500.0, 20.0),
+        p("level.mid_db", 4, .Lin, -12.0, 12.0, 0.0), p("level.mid_hz", 5, .Log, 200.0, 5000.0, 900.0), p("level.mid_q", 7, .Log, 0.3, 4.0, 0.7),
+        p("double.on", 10, .Switch, 0.0, 1.0, 0.0), p("double.mode", 11, .Choice(0), 0.0, 1.0, 0.0), p("double.ms", 12, .Lin, 5.0, 40.0, 17.0),
+        p("double.cents", 13, .Lin, 0.0, 20.0, 4.0), p("double.db", 14, .Lin, -60.0, 6.0, -3.0),
+        p("double.low_cut_hz", 15, .Log, 20.0, 1000.0, 120.0), p("double.high_cut_hz", 16, .Log, 1000.0, 20000.0, 20000.0),
+        p("mod.on", 20, .Switch, 0.0, 1.0, 0.0), p("mod.mode", 21, .Choice(1), 0.0, 6.0, 0.0), p("mod.rate_hz", 22, .Log, 0.05, 10.0, 0.8),
+        p("mod.depth", 23, .Lin, 0.0, 1.0, 0.5), p("mod.mix", 24, .Lin, 0.0, 1.0, 0.5), p("mod.feedback", 25, .Lin, -0.95, 0.95, 0.0),
+        p("mod.width", 26, .Lin, 0.0, 1.0, 0.0),
+        p("delay.on", 40, .Switch, 0.0, 1.0, 0.0), p("delay.type", 41, .Choice(2), 0.0, 2.0, 0.0), p("delay.pattern", 42, .Choice(3), 0.0, 1.0, 0.0),
+        p("delay.ms_l", 43, .Log, 20.0, 2700.0, 400.0), p("delay.ms_r", 44, .Log, 20.0, 2700.0, 400.0),
+        p("delay.div_l", 45, .Choice(4), 0.0, 14.0, 0.0), p("delay.div_r", 46, .Choice(4), 0.0, 14.0, 0.0),
+        p("delay.feedback", 47, .Lin, 0.0, 0.95, 0.35), p("delay.db", 48, .Lin, -60.0, 6.0, -12.0),
+        p("delay.low_cut_hz", 49, .Log, 20.0, 1000.0, 20.0), p("delay.high_cut_hz", 50, .Log, 500.0, 20000.0, 20000.0),
+        p("delay.duck_db", 51, .Lin, 0.0, 24.0, 0.0), p("delay.duck_at_db", 52, .Lin, -70.0, 0.0, -30.0), p("delay.duck_ms", 53, .Log, 20.0, 2000.0, 300.0),
+        p("delay.mod_ms", 54, .Lin, 0.0, 10.0, 0.0), p("delay.mod_hz", 55, .Log, 0.05, 10.0, 0.7), p("delay.drive", 56, .Lin, 0.0, 1.0, 0.0),
+        p("delay.balance", 57, .Lin, -1.0, 1.0, 0.0),
+        p("reverb.on", 70, .Switch, 0.0, 1.0, 0.0), p("reverb.ir", 71, .Ir, 0.0, 127.0, 0.0), p("reverb.db", 72, .Lin, -60.0, 6.0, -15.0),
+        p("reverb.predelay_ms", 73, .Lin, 0.0, 250.0, 0.0), p("reverb.low_cut_hz", 74, .Log, 20.0, 1000.0, 180.0),
+        p("reverb.high_cut_hz", 75, .Log, 1000.0, 20000.0, 20000.0), p("reverb.from_delay", 76, .Lin, 0.0, 1.0, 0.3),
+    ]
+}
+
+pub shareable extern service Pow { fn pow(x: f32, y: f32) -> f32 = "powf"; }
+
+/// What a controller sets: `raw` out of `scale` (127, or 16383 with the fine half).
+priv fn from_midi(p: FxParam, raw: u32, scale: u32, irs: u64) -> f32 needs { Pow } {
+    let coarse = if scale > 127 { raw >> 7 } else { raw }
+    let x = raw.to_f32() / scale.to_f32()
+    match p.way {
+        .Lin => p.min + x * (p.max - p.min),
+        .Log => p.min * Pow.pow(p.max / p.min, x),
+        .Switch => if coarse >= 64 { 1.0 } else { 0.0 },
+        .Choice(_) => std.num.min(coarse, p.max.to_u32()).to_f32(),
+        .Ir => std.num.min(coarse.to_u64(), if irs == 0 { 0 } else { irs - 1 }).to_f32(),
+    }
+}
+
+priv fn wrong<T>(why: str) -> T fails { NoPlugin } { fail NoPlugin { why: "fx: $why" } }
+
+priv fn find(t: Vec<FxParam>, name: str) -> Option<u64> {
+    for i in 0..t.len() { if t[i].name == name { return .Some(i) } }
+    .None
+}
+
+priv fn place(all: Vec<str>, name: str) -> Option<u64> {
+    for i in 0..all.len() { if all[i] == name { return .Some(i) } }
+    .None
+}
+
+/// A type's or a mode's own starting point, where a preset doesn't say otherwise.
+priv fn character(mut s: Vec<f32>, id: u64) {
+    let k = s[id].to_u64()
+    if id == DLY_TYPE {
+        s[DLY_LC] = if k == 1 { 120.0 } else if k == 2 { 60.0 } else { 20.0 }
+        s[DLY_HC] = if k == 1 { 4500.0 } else if k == 2 { 2800.0 } else { 20000.0 }
+        s[DLY_DRIVE] = if k == 1 { 0.35 } else if k == 2 { 0.2 } else { 0.0 }
+        if k == 1 { s[DLY_MOD_HZ] = 0.6 }
+        if k != 2 { s[DLY_MOD_MS] = if k == 1 { 0.5 } else { 0.0 } }
+        return
+    }
+    let rates: [f32; 7] = [0.8, 0.5, 0.7, 0.45, 0.3, 0.25, 0.5]
+    s[MOD_RATE] = rates[k]
+    s[MOD_DEPTH] = if k == 5 { 0.6 } else if k == 6 { 0.8 } else { 0.5 }
+    s[MOD_MIX] = if k == 2 { 1.0 } else if k == 4 { 0.4 } else { 0.5 }
+    if k == 5 { s[MOD_FB] = 0.5 }
+}
+
+priv fn setting(p: FxParam, v: host.Value, irs: Vec<str>) -> f32 fails { NoPlugin } {
+    let x: f32 = match p.way {
+        .Switch => match v { .Flag(b) => if b { 1.0 } else { 0.0 }, _ => wrong("${p.name}: ${v.text()} isn't a value it takes")? },
+        .Choice(k) => match v {
+            .Text(t) => (place(names(k), t) ?? wrong("${p.name}: \"$t\" isn't one of ${std.text.join(names(k), ", ")}")?).to_f32(),
+            _ => wrong("${p.name}: ${v.text()} isn't a value it takes")?,
+        },
+        .Ir => match v {
+            .Text(t) => (place(irs, t) ?? wrong("${p.name}: \"$t\" isn't in fx.irs (${std.text.join(irs, ", ")})")?).to_f32(),
+            _ => wrong("${p.name}: ${v.text()} isn't a value it takes")?,
+        },
+        _ => (plain_number(v) ?? wrong("${p.name}: ${v.text()} isn't a value it takes")?).to_f32(),
+    }
+    if !(x >= p.min && x <= p.max) { return wrong("${p.name}: $x is outside ${p.min}..${p.max}")? }
+    x
+}
+
+priv fn plain_number(v: host.Value) -> Option<f64> {
+    match v { .Whole(n) => .Some(n.to_f64()), .Minus(n) => .Some(n.to_f64()), .Float(x) => .Some(x), _ => .None }
+}
+
+priv fn entry(d: Vec<host.Entry>, key: str) -> Option<host.Value> {
+    for e in d { if e.key == key { return .Some(e.value.clone()) } }
+    .None
+}
+
+/// One config object laid over a scene. A block named here is on unless it says `"on": false`. `inherit`: a lead scene
+/// keeps the rhythm's character when it doesn't change the type or mode.
+priv fn overlay(mut s: Vec<f32>, t: Vec<FxParam>, obj: Vec<host.Entry>, irs: Vec<str>, inherit: bool) fails { NoPlugin } {
+    for e in obj {
+        if e.key == "pc" || e.key == "name" || e.key == "note" || e.key == "lead" { continue }
+        if e.key == "bpm" {
+            s[BPM] = setting(t[BPM], e.value, irs)?
+            continue
+        }
+        let block = match e.value { .Dict(d) => d.clone(), _ => wrong("${e.key}: expected an object")? }
+        if e.key != "level" && e.key != "double" && e.key != "mod" && e.key != "delay" && e.key != "reverb" {
+            return wrong("${e.key}: no such block (level, double, mod, delay, reverb)")?
+        }
+        if find(t, "${e.key}.on") is .Some(on) { s[on] = 1.0 }
+        for id in [MOD_MODE, DLY_TYPE] {
+            let tag = if id == MOD_MODE { "mode" } else { "type" }
+            if t[id].name != "${e.key}.$tag" { continue }
+            if entry(block, tag) is .Some(v) {
+                let new = setting(t[id], v, irs)?
+                if !inherit || new != s[id] {
+                    s[id] = new
+                    character(mut s, id)
+                }
+            } else if !inherit { character(mut s, id) }
+        }
+        for f in block {
+            if e.key == "delay" && f.key == "time" {
+                // 380 (ms), "1/8." (at the tempo), or a pair for the two sides
+                let sides: Vec<host.Value> = match f.value { .List(a) => a.clone(), _ => [f.value.clone(), f.value.clone()] }
+                if sides.len() != 2 { return wrong("delay.time: a pair is [left, right]")? }
+                for k in 0..2u64 {
+                    if sides[k] is .Text(_) { s[DLY_DIV_L + k] = setting(t[DLY_DIV_L + k], sides[k], irs)? }
+                    else {
+                        s[DLY_DIV_L + k] = 0.0
+                        s[DLY_MS_L + k] = setting(t[DLY_MS_L + k], sides[k], irs)?
+                    }
+                }
+                continue
+            }
+            let id = find(t, "${e.key}.${f.key}") ?? wrong("${e.key}.${f.key}: no such parameter")?
+            s[id] = setting(t[id], f.value, irs)?
+        }
+    }
+    if s[REV_ON] >= 0.5 && irs.is_empty() { return wrong("reverb: the config has no fx.irs")? }
+    for k in 0..2u64 {
+        let div = s[DLY_DIV_L + k].to_u64()
+        let ms = if div == 0 { s[DLY_MS_L + k].to_f64() } else { BEATS[div] * 60000.0 / s[BPM].to_f64() }
+        if s[DLY_ON] >= 0.5 && !(ms >= 1.0 && ms <= 2700.0) { return wrong("delay.time: $ms ms is outside 1..2700")? }
+    }
+}
+
+priv fn defaults(t: Vec<FxParam>) -> Vec<f32> {
+    let s: Vec<f32> = []
+    for p in t { s.push(p.start) }
+    s
+}
+
+/// A preset's two scenes: the rhythm, then the lead.
+priv fn scenes(t: Vec<FxParam>, obj: Vec<host.Entry>, irs: Vec<str>) -> Vec<Vec<f32>> fails { NoPlugin } {
+    let rhythm = defaults(t)
+    overlay(mut rhythm, t, obj, irs, false)?
+    let lead = rhythm.clone()
+    if entry(obj, "lead") is .Some(v) {
+        let l = match v { .Dict(d) => d.clone(), _ => wrong("lead: expected an object")? }
+        // a block only the lead has starts from its type's own character, as in the rhythm
+        if entry(l, "mod").is_some() && entry(obj, "mod").is_none() { character(mut lead, MOD_MODE) }
+        if entry(l, "delay").is_some() && entry(obj, "delay").is_none() { character(mut lead, DLY_TYPE) }
+        overlay(mut lead, t, l, irs, true)?
+    }
+    [rhythm, lead]
+}
+
+priv fn listed_values(v: host.Value) -> Vec<host.Value> fails { NoPlugin } { match v { .List(l) => l.clone(), _ => wrong("irs: expected a list")? } }
+
+/// The section's place in state.json: `v` holds every parameter's value now.
+pub fn fx_json(v: [f32], preset: Option<u64>, lead: bool) -> host.Value {
+    let t = fx_table()
+    let out: Vec<host.Entry> = []
+    for i in 0..t.len() {
+        let x: host.Value = match t[i].way {
+            .Switch => .Flag(v[i] > 0.5),
+            .Choice(which) => .Text(names(which)[std.num.min(v[i].to_u64(), names(which).len() - 1)].clone()),
+            .Ir => .Whole(v[i].to_u64()),
+            _ => .Float(std.f64.round(v[i].to_f64() * 10000.0) / 10000.0),
+        }
+        out.push(host.Entry { key: t[i].name.clone(), value: x })
+    }
+    let at: host.Value = if preset is .Some(p) { .Whole(p) } else { .Null }
+    .Dict([host.Entry { key: "preset", value: at }, host.Entry { key: "lead", value: .Flag(lead) }, host.Entry { key: "params", value: .Dict(out) }])
+}
