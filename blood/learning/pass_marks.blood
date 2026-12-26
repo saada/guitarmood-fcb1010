@@ -131,7 +131,7 @@ priv fn in_words(n: u64) -> str {
 
 /// "Bar 12, beat 3", or the song time when there's no beat grid.
 priv fn place(r: Record, k: u64) -> str {
-    let .Some(bar) = bar_at(r, k) else { return "At ${learning.num.fixed1(r.t[k])} s" }
+    let .Some(bar) = bar_at(r, k) else { return "At ${learning.num.fixed(r.t[k], 1)} s" }
     if beat_at(r, k) is .Some(beat) { "Bar ${bar + 1}, beat ${beat.to_i64()}" } else { "Bar ${bar + 1}" }
 }
 

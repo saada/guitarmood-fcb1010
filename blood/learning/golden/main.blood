@@ -1,7 +1,7 @@
-/// Runs the golden cases (blood/golden/learning/make.py) through the port, prints every mismatch and counts them.
+/// Runs the golden cases (blood/golden/learning/make*.py) through the port, prints every mismatch and counts them.
 /// Every number must be equal, floats too.
 ///
-///     cd blood && blood run learning.golden.main -- golden/learning/cases.json
+///     cd blood && blood run learning.golden.main -- golden/learning/cases.json golden/learning/progress.json
 namespace learning.golden
 
 @derive(std.Json)
@@ -330,18 +330,19 @@ priv fn run_spots(c: SpotsCase, name: str, mut t: Tally) needs { std.sys.Stdio }
     check(mut t, same, "$name: drill")?
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
     let golden = std.json.decode<Golden>(std.sys.Fs.read_text(std.os.args()[0])?)?
     let t = Tally {}
     for r in golden.rounds {
         for d in 0..r.to.len() { check(mut t, learning.num.round_to(r.x, d) == r.to[d], "round ${r.x} to $d")? }
-        check(mut t, learning.num.round_int(r.x) == r.int && learning.num.fixed1(r.x) == r.fixed, "round ${r.x}")?
+        check(mut t, learning.num.round_int(r.x) == r.int && learning.num.fixed(r.x, 1) == r.fixed, "round ${r.x}")?
     }
     for i in 0..golden.judge.len() { run_judge(golden.judge[i], "judge $i", mut t)? }
     for i in 0..golden.latency.len() { run_latency(golden.latency[i], "latency $i", mut t)? }
     for i in 0..golden.clocks.len() { run_clocks(golden.clocks[i], "clocks $i", mut t)? }
     for i in 0..golden.marks.len() { run_marks(golden.marks[i], "marks $i", mut t)? }
     for i in 0..golden.spots.len() { run_spots(golden.spots[i], "spots $i", mut t)? }
+    run_progress_file(std.sys.Fs.read_text(std.os.args()[1])?, mut t)?
     std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
     if t.wrong == 0 { 0 } else { 1 }
 }

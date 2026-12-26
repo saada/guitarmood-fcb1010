@@ -1,0 +1,375 @@
+/// PROGRESS: is the owner getting better? A port of the summary in `progress.py`, whose module doc says which
+/// scores compare. Reading the pass log and scoring old passes again aren't here.
+namespace learning.progress
+
+const DAYS: i64 = 28
+const GAP_WINDOW: i64 = 14
+
+/// A loop over some of the Section's bars, counted from 0.
+@derive(Copy, Eq, std.Json)
+pub struct LoopBars { first: i64, last: i64 }
+
+/// One logged pass. `current` means it was scored under today's rule, so its score compares.
+@derive(std.Json)
+pub struct Pass {
+    t: str
+    day: str
+    section: str
+    name: str = ""
+    speed: f64
+    loop_bars: Option<LoopBars> = .None
+    seconds: f64
+    score: Option<f64> = .None
+    clean: bool = false
+    timing: Option<f64> = .None
+    pitch: Option<f64> = .None
+    rule: Option<i64> = .None
+    rescored: bool = false
+    best: str = ""
+    take: str = ""
+    current: bool = false
+}
+
+/// A line about to be written to the log.
+pub struct Entry { section: str, loop_bars: Option<LoopBars>, speed: f64, score: Option<f64>, rule: Option<i64>, clean: bool }
+
+@derive(std.Json, Eq)
+pub struct Gap {
+    day: str
+    label: str
+    speed: f64
+    take: Option<f64>
+    practice: Option<f64>
+    gap: f64
+    n_take: u64
+    n_practice: u64
+    kinds: Vec<str>
+}
+
+@derive(std.Json, Eq)
+pub struct Point {
+    day: str
+    label: str
+    speed: f64
+    n: u64
+    all: u64
+    score: Option<f64>
+    timing: Option<f64>
+    pitch: Option<f64>
+}
+
+@derive(std.Json, Eq)
+pub struct BestClean { speed: f64, pct: str, day: str, when: str }
+
+@derive(std.Json, Eq)
+pub struct BestScore { score: f64, speed: f64, pct: str, day: str, when: str }
+
+@derive(std.Json, Eq)
+pub struct SectionSummary {
+    id: str
+    name: str
+    passes: u64
+    minutes: f64
+    old: u64
+    rescored: u64
+    loops: u64
+    first_day: str
+    last_day: str
+    last_t: str
+    last: str
+    best_clean: Option<BestClean>
+    best_score: Option<BestScore>
+    trend: Vec<Point>
+    change: str
+    gap: Vec<Gap>
+    takes: u64
+}
+
+@derive(std.Json, Eq)
+pub struct DayMinutes { day: str, label: str, weekday: str, minutes: f64, passes: u64 }
+
+@derive(std.Json, Eq)
+pub struct Totals { passes: u64, minutes: f64, days: u64, week_minutes: f64, old: u64, rescored: u64 }
+
+@derive(std.Json, Eq)
+pub struct Summary {
+    sections: Vec<SectionSummary>
+    days: Vec<DayMinutes>
+    streak: u64
+    longest: u64
+    today: bool
+    totals: Totals
+}
+
+pub fn percent(speed: f64) -> str { "${learning.num.round_int(speed * 100.0)} %" }
+
+priv fn whole(p: Pass) -> bool { p.current && p.loop_bars.is_none() }
+
+priv fn short_day(day: str) -> str fails { std.Malformed, std.Overflow } { learning.days.short(learning.days.of_iso(day)?) }
+
+/// What a new pass beat among passes of the same Section and loop under the same rule, in a few words, or "".
+pub fn best_news(before: Vec<Pass>, e: Entry) -> str {
+    let .Some(score) = e.score else { return "" }
+    if e.rule.is_none() { return "" }
+    let speed = learning.num.round_to(e.speed, 2)
+    let fastest: Option<f64> = .None
+    let top: Option<f64> = .None
+    for p in before {
+        if p.rule == e.rule && p.section == e.section && p.loop_bars == e.loop_bars && p.score is .Some(s) {
+            if p.clean { fastest = .Some(std.f64.max(p.speed, fastest ?? p.speed)) }
+            if (p.speed - speed).abs() < 1e-6 { top = .Some(std.f64.max(s, top ?? s)) }
+        }
+    }
+    let bars = if e.loop_bars is .Some(b) {
+        if b.first == b.last { " · bar ${b.first + 1}" } else { " · bars ${b.first + 1}–${b.last + 1}" }
+    } else { "" }
+    if e.clean && (fastest.is_none() || speed > (fastest ?? 0.0) + 1e-6) { return "New best: clean at ${percent(speed)}$bars" }
+    if top is .Some(was) && score > was {
+        return "New best at ${percent(speed)}: ${learning.num.shortest(score)} (was ${learning.num.shortest(was)})$bars"
+    }
+    ""
+}
+
+/// Days in a row up to today, or up to yesterday when today has no pass yet, and the longest run ever.
+pub fn streaks(days: Vec<i64>, today: i64) -> (u64, u64) {
+    let ds = days.clone()
+    ds.sort()
+    let longest: u64 = 0
+    let run: u64 = 0
+    for i in 0..ds.len() {
+        if i == 0 || ds[i] != ds[i - 1] { run = if i > 0 && ds[i] == ds[i - 1] + 1 { run + 1 } else { 1 } }
+        longest = std.num.max(longest, run)
+    }
+    let d = if ds.contains(today) { today } else { today - 1 }
+    let current: u64 = 0
+    while ds.contains(d) {
+        current += 1
+        d -= 1
+    }
+    (current, longest)
+}
+
+/// The speed most of these passes were played at, the faster of equals.
+priv fn usual_speed(ps: Vec<Pass>, of: Vec<u64>) -> f64 {
+    let best = 0.0
+    let most: u64 = 0
+    for i in of {
+        let n: u64 = 0
+        for j in of { if ps[j].speed == ps[i].speed { n += 1 } }
+        if n > most || (n == most && ps[i].speed > best) {
+            most = n
+            best = ps[i].speed
+        }
+    }
+    best
+}
+
+priv fn middle(xs: Vec<f64>) -> Option<f64> {
+    if xs.is_empty() { .None } else { .Some(learning.num.round_to(learning.num.median(xs), 3)) }
+}
+
+/// The days, in order, that have one of the passes `of`.
+priv fn days_of(ps: Vec<Pass>, of: Vec<u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in of { if !out.contains(ps[i].day) { out.push(ps[i].day.clone()) } }
+    out.sort()
+    out
+}
+
+/// The passes `of` on one day at its usual speed, that speed, and how many passes the day had.
+priv fn at_usual_speed(ps: Vec<Pass>, of: Vec<u64>, day: str) -> (Vec<u64>, f64, u64) {
+    let that_day: Vec<u64> = []
+    for i in of { if ps[i].day == day { that_day.push(i) } }
+    let speed = usual_speed(ps, that_day)
+    let at: Vec<u64> = []
+    for i in that_day { if ps[i].speed == speed { at.push(i) } }
+    (at, speed, that_day.len())
+}
+
+/// The camera gap: per day with a take, its middle score against practice at that speed in the 14 days up to it.
+pub fn take_gap(ps: Vec<Pass>) -> Vec<Gap> fails { std.Malformed, std.Overflow } {
+    let takes: Vec<u64> = []
+    for i in 0..ps.len() { if whole(ps[i]) && !ps[i].take.is_empty() { takes.push(i) } }
+    let out: Vec<Gap> = []
+    for day in days_of(ps, takes) {
+        let picked = at_usual_speed(ps, takes, day)
+        let from = learning.days.iso(learning.days.of_iso(day)? - (GAP_WINDOW - 1))
+        let practice: Vec<f64> = []
+        for p in ps {
+            if whole(p) && p.take.is_empty() && p.speed == picked.1 && from <= p.day && p.day <= day && p.score is .Some(s) {
+                practice.push(s)
+            }
+        }
+        if practice.is_empty() { continue }
+        let scores: Vec<f64> = []
+        let kinds: Vec<str> = []
+        for i in picked.0 {
+            if ps[i].score is .Some(s) { scores.push(s) }
+            if !kinds.contains(ps[i].take) { kinds.push(ps[i].take.clone()) }
+        }
+        kinds.sort()
+        let take = middle(scores)
+        let usual = middle(practice)
+        out.push(Gap {
+            day: day.clone(), label: short_day(day)?, speed: picked.1, take, practice: usual
+            gap: learning.num.round_to((usual ?? 0.0) - (take ?? 0.0), 1), n_take: picked.0.len(), n_practice: practice.len(), kinds
+        })
+    }
+    out
+}
+
+/// One point a day from a Section's whole passes: the middle values at the speed most of them were played at.
+pub fn trend(ps: Vec<Pass>) -> Vec<Point> fails { std.Malformed, std.Overflow } {
+    let of: Vec<u64> = []
+    for i in 0..ps.len() { if whole(ps[i]) { of.push(i) } }
+    let out: Vec<Point> = []
+    for day in days_of(ps, of) {
+        let picked = at_usual_speed(ps, of, day)
+        let score: Vec<f64> = []
+        let timing: Vec<f64> = []
+        let pitch: Vec<f64> = []
+        for i in picked.0 {
+            if ps[i].score is .Some(x) { score.push(x) }
+            if ps[i].timing is .Some(x) { timing.push(100.0 * x) }
+            if ps[i].pitch is .Some(x) { pitch.push(100.0 * x) }
+        }
+        out.push(Point {
+            day: day.clone(), label: short_day(day)?, speed: picked.1, n: picked.0.len(), all: picked.2
+            score: middle(score), timing: middle(timing), pitch: middle(pitch)
+        })
+    }
+    out
+}
+
+priv fn best_clean(ps: Vec<Pass>) -> Option<BestClean> fails { std.Malformed, std.Overflow } {
+    let best: Option<u64> = .None
+    for i in 0..ps.len() {
+        if whole(ps[i]) && ps[i].clean {
+            let better = if best is .Some(b) {
+                ps[i].speed > ps[b].speed || (ps[i].speed == ps[b].speed && ps[i].t < ps[b].t)
+            } else { true }
+            if better { best = .Some(i) }
+        }
+    }
+    let .Some(b) = best else { return .None }
+    let p: view Pass = ps[b]
+    .Some(BestClean { speed: p.speed, pct: percent(p.speed), day: p.day.clone(), when: short_day(p.day)? })
+}
+
+priv fn best_score(ps: Vec<Pass>) -> Option<BestScore> fails { std.Malformed, std.Overflow } {
+    let best: Option<u64> = .None
+    let top = 0.0
+    for i in 0..ps.len() {
+        if whole(ps[i]) && ps[i].score is .Some(s) {
+            let better = if best is .Some(b) {
+                s > top || (s == top && (ps[i].speed > ps[b].speed || (ps[i].speed == ps[b].speed && ps[i].t > ps[b].t)))
+            } else { true }
+            if better {
+                best = .Some(i)
+                top = s
+            }
+        }
+    }
+    let .Some(b) = best else { return .None }
+    let p: view Pass = ps[b]
+    .Some(BestScore { score: top, speed: p.speed, pct: percent(p.speed), day: p.day.clone(), when: short_day(p.day)? })
+}
+
+/// How the score moved between the first and last day of the trend, when both were at one speed.
+priv fn change_of(points: Vec<Point>) -> str {
+    if points.len() < 2 { return "" }
+    let last = points.len() - 1
+    if points[0].speed != points[last].speed { return "" }
+    if points[0].score is .Some(a) && points[last].score is .Some(b) {
+        let sign = if b - a < 0.0 { "" } else { "+" }
+        return "$sign${learning.num.fixed(b - a, 0)} since ${points[0].label} at ${percent(points[0].speed)}"
+    }
+    ""
+}
+
+/// One Section's passes, oldest first and at least one, summed up.
+pub fn section_summary(ps: Vec<Pass>) -> SectionSummary fails { std.Malformed, std.Overflow } {
+    let seconds: Vec<f64> = []
+    let old: u64 = 0
+    let rescored: u64 = 0
+    let loops: u64 = 0
+    let takes: u64 = 0
+    for p in ps {
+        seconds.push(p.seconds)
+        if !p.current { old += 1 }
+        if p.rescored { rescored += 1 }
+        if p.loop_bars.is_some() { loops += 1 }
+        if !p.take.is_empty() { takes += 1 }
+    }
+    let last: view Pass = ps[ps.len() - 1]
+    let points = trend(ps)?
+    SectionSummary {
+        id: last.section.clone(), name: last.name.clone(), passes: ps.len()
+        minutes: learning.num.round_to(learning.num.sum(seconds) / 60.0, 1), old, rescored, loops
+        first_day: ps[0].day.clone(), last_day: last.day.clone(), last_t: last.t.clone(), last: short_day(last.day)?
+        best_clean: best_clean(ps)?, best_score: best_score(ps)?, change: change_of(points), trend: points
+        gap: take_gap(ps)?, takes
+    }
+}
+
+priv fn of_section(ps: Vec<Pass>, id: str) -> Vec<Pass> {
+    let out: Vec<Pass> = []
+    for p in ps { if p.section == id { out.push(p.clone()) } }
+    out
+}
+
+/// What the PROGRESS view shows: the Sections, last practiced first, the last 28 days, the streak and the totals.
+pub fn summary(ps: Vec<Pass>, today: i64) -> Summary fails { std.Malformed, std.Overflow } {
+    let ids: Vec<str> = []
+    let minutes: Map<str, f64> = Map.new()
+    let count: Map<str, u64> = Map.new()
+    let seconds: Vec<f64> = []
+    let old: u64 = 0
+    let rescored: u64 = 0
+    for p in ps {
+        if !ids.contains(p.section) { ids.push(p.section.clone()) }
+        minutes.insert(p.day.clone(), (minutes.lookup(p.day) ?? 0.0) + p.seconds / 60.0)
+        count.insert(p.day.clone(), (count.lookup(p.day) ?? 0) + 1)
+        seconds.push(p.seconds)
+        if !p.current { old += 1 }
+        if p.rescored { rescored += 1 }
+    }
+    let unsorted: Vec<SectionSummary> = []
+    for id in ids { unsorted.push(section_summary(of_section(ps, id))?) }
+    let order: Vec<u64> = []
+    for i in 0..unsorted.len() { order.push(i) }
+    order.sort_by { a, b =>
+        let o = unsorted[b].last_t.cmp(unsorted[a].last_t)
+        if o == .Equal { a.cmp(b) } else { o }
+    }
+    let sections: Vec<SectionSummary> = []
+    for i in order { sections.push(unsorted[i].clone()) }
+    let days: Vec<DayMinutes> = []
+    let week: Vec<f64> = []
+    for back in 0..DAYS {
+        let d = today - (DAYS - 1) + back
+        let key = learning.days.iso(d)
+        let m = learning.num.round_to(minutes.lookup(key) ?? 0.0, 1)
+        if back >= DAYS - 7 { week.push(m) }
+        let passes = count.lookup(key) ?? 0
+        days.push(DayMinutes { day: key, label: learning.days.short(d), weekday: learning.days.weekday(d), minutes: m, passes })
+    }
+    let numbers: Vec<i64> = []
+    for k in minutes.keys_view() { numbers.push(learning.days.of_iso(k)?) }
+    let run = streaks(numbers, today)
+    Summary {
+        sections, days, streak: run.0, longest: run.1, today: numbers.contains(today)
+        totals: Totals {
+            passes: ps.len(), minutes: learning.num.round_to(learning.num.sum(seconds) / 60.0, 1), days: numbers.len()
+            week_minutes: learning.num.round_to(learning.num.sum(week), 1), old, rescored
+        }
+    }
+}
+
+/// The few words a panel shows for one Section: its best, or "" with none.
+pub fn section_best(ps: Vec<Pass>, id: str) -> str fails { std.Malformed, std.Overflow } {
+    let mine = of_section(ps, id)
+    if best_clean(mine)? is .Some(b) { return "clean at ${b.pct}" }
+    if best_score(mine)? is .Some(b) { return "${learning.num.shortest(b.score)} at ${b.pct}" }
+    ""
+}

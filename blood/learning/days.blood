@@ -1,0 +1,47 @@
+/// Calendar days as a count from 1970-01-01, and the few ways the app writes them.
+namespace learning.days
+
+/// The day number of an ISO date, "2026-12-25" (a time after it is ignored).
+pub fn of_iso(s: str) -> i64 fails { std.Malformed, std.Overflow } {
+    if s.len() < 10 { fail std.Malformed { at: s.len() } }
+    let y = std.num.parse_i64(s[0..4])?
+    let m = std.num.parse_i64(s[5..7])?
+    let d = std.num.parse_i64(s[8..10])?
+    // years run March to February, so the leap day comes last
+    let year = if m <= 2 { y - 1 } else { y }
+    let from_march = (m + 9) % 12
+    let in_year = (153 * from_march + 2) / 5 + d - 1
+    year * 365 + year / 4 - year / 100 + year / 400 + in_year - 719468
+}
+
+/// Year, month and day of a day number from 1970 on.
+priv fn civil(day: i64) -> (i64, i64, i64) {
+    let z = day + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400
+    (if m <= 2 { y + 1 } else { y }, m, doy - (153 * mp + 2) / 5 + 1)
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+pub fn iso(day: i64) -> str {
+    let c = civil(day)
+    "${c.0}-${two(c.1)}-${two(c.2)}"
+}
+
+/// "Dec 25".
+pub fn short(day: i64) -> str {
+    let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let c = civil(day)
+    "${names[(c.1 - 1).to_u64()]} ${c.2}"
+}
+
+pub fn weekday(day: i64) -> str {
+    let names = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+    names[(day % 7).to_u64()].clone()
+}
