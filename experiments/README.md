@@ -8337,3 +8337,20 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result:** no Take lost or doubled in 80 kills, 69 of them halfway through. On the full disk both stayed whole, and went once there was room. A move is a rename on the same disk, so it copies nothing.
 - **Known limits:** the trash frees no disk space until it is emptied. Sessions whose Short was never checked keep their Takes until it is.
 - **Not measured:** the owner's own Takes and trash, a power cut, Takes on a second disk (that way of the no-gio code has no test).
+
+## D141 — The metronome in Blood strikes every beat once through loops and new speeds, where the Python's rule doubles, delays or drops some
+
+- **Question.** Are the clicks the same sound, and does the click stay on the beat for five minutes, round a loop and at a new speed?
+- **Said before it ran.** Clicks: the same length, every 16-bit sample equal but for one step of rounding. Beats: each struck once and none without a
+  beat, the accent on beat 1 only, within 10 ms and 3 ms on average, under 1 ms of drift between the first and last minute, gaps within 15 ms.
+- **Method.** `golden/listen/check_clicks.py` compares the eight files with `metronome.py`'s. `learning.bench.main clicks` lets `learning.metronome`
+  follow a made-up player (a poll every 25 ms, up to 4 ms off, D116's lag) and gives its lines to `host.Clicker`, in blocks of 128 samples.
+- **Result.** 64,320 samples, 0 different. The port as it was kept to the limits only while nothing changed (d141/clicks.csv, `python`): with 59
+  changes of speed 12 beats were struck twice, 13 ms apart, and one came 27 ms late; a beat right on a loop's start was never struck (18 of 599, 23 of 435).
+  The follower didn't know that a hit is sent earlier than its beat by mpv's lag. Now that it does (`blood`): 2,685 beats, 0 lost, 0 double, 0 wrong accents, at most
+  3.6 ms off, drift at most 0.13 ms.
+- **The Section in the middle of a pass.** On an audio server of its own, against practice.py: the same words, state and logged passes (38 checks, 0
+  wrong), the next one plays 0.2 and 0.4 s after the press. It found that Blood kept a learned latency without saying so: fixed.
+- **Conclusion.** Blood's follower is on purpose not the Python's here. `State.as_python` keeps the old rule for the golden cases (43,582 checks, 0
+  wrong), and that rule fails this bench.
+- **Not measured.** The player is made up: the click beside real mpv, above all at a loop's seam, a sound card, and any of it by ear.

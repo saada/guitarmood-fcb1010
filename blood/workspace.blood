@@ -73,6 +73,7 @@ Workspace {
         "screens/rig",
         "screens/film",
         "playing",
+        "practice",
     ]
     toolchain: "0.0.23"
 }

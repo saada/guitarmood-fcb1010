@@ -155,7 +155,7 @@ priv fn Practice.stage(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg
     }, { mut v =>
         kit.buttons(mut v, t, "actions", [
             choice("Slower (−)", .Speed { pct: stepped(pct, -5) }, false, pct <= SLOWEST), choice("Faster (+)", .Speed { pct: stepped(pct, 5) }, false, pct >= FASTEST)
-            if looping { choice("Whole Section (L)", .Whole) } else { choice("Loop the weak bars (L)", .Drill, false, s.coach.drill.is_none()) }, choice("Stop (P)", .Stop, true)
+            if looping { choice("Whole Section (L)", .Whole) } else { choice("Loop the weak bars (L)", .Drill, false, s.coach.drill.is_none()) }, choice("Highway", .Open { panel: "highway" }), choice("Stop (P)", .Stop, true)
         ], w)
     })
 }
@@ -252,7 +252,7 @@ priv fn Practice.setup(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg
             kit.buttons(mut v, t, "loops", [choice("Loop the weak bars", .Drill, false, s.coach.drill.is_none()), choice("Whole Section", .Whole, false, !looping)], w)
         }
         if s.coach.passes.len() > 0 { last(s, s.coach.passes[s.coach.passes.len() - 1], t, mut v) }
-        kit.buttons(mut v, t, "others", [choice("Tab", .Open { panel: "notes" }), choice("Progress", .Open { panel: "progress" }), choice("Studio", .Open { panel: "studio" }), choice("Film it", .Open { panel: "film" })], w)
+        kit.buttons(mut v, t, "others", [choice("Tab", .Open { panel: "notes" }), choice("Metronome", .Open { panel: "metronome" }), choice("Progress", .Open { panel: "progress" }), choice("Studio", .Open { panel: "studio" }), choice("Film it", .Open { panel: "film" })], w)
     }, { mut v =>
         let plan = if s.view.plan == "paused" { "Resume today's plan" } else if s.view.plan == "running" { "Next step" } else { "Today's plan" }
         let what: Ask = if s.view.plan == "paused" { .Plan { what: "resume" } } else if s.view.plan == "running" { .Plan { what: "next" } } else { .Open { panel: "plan" } }

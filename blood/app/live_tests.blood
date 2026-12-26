@@ -77,12 +77,13 @@ test "each panel opens by its name, and Esc leaves it" {
 
 /// Presses SW10 `times` times, half a second apart: does the day's end start counting?
 priv fn day_ends(mut s: Screen, times: u64, line: str) -> bool {
-    let counts = false
     for i in 0..times {
         s.here.now += 0.5
-        for w in s.router_said(line) { if w is .After { ms: 5000, .. } { counts = true } }
+        let _ = s.router_said(line)
     }
-    counts
+    // one of the two ends it, never both: Filming while it films, else Learn
+    assert !(s.rooms.filming.arming && s.rooms.learn.recap() == "arming")
+    s.rooms.filming.arming || s.rooms.learn.recap() == "arming"
 }
 
 test "the tuner's switch three times ends the day from every screen, and only when it is the tuner's" {
@@ -96,9 +97,15 @@ test "the tuner's switch three times ends the day from every screen, and only wh
         assert day_ends(mut s, 1, tuner)
         // any other switch keeps the rig on
         let _ = s.router_said("event 1,2|pc 0 1")
-        assert !s.rooms.filming.arming
+        assert !s.rooms.filming.arming && s.rooms.learn.recap() == "idle"
         s.here.now += 5.0
     }
+    s.rooms.filming.running = true
+    assert day_ends(mut s, 3, tuner) && s.rooms.filming.arming
+    let _ = s.router_said("event 1,2|pc 0 1")
+    assert !s.rooms.filming.arming
+    s.rooms.filming.running = false
+    s.here.now += 5.0
     assert !day_ends(mut s, 3, "event 1,8|cc 0 26 127")
     // in a game SW10 is the game's
     assert !day_ends(mut s, 3, "event 8,10|games press quit")

@@ -1,0 +1,128 @@
+/// What Practice's screens read, each a line of JSON from a program that ends (`guitarmood practice REPO ...`).
+namespace practice
+
+/// The coaching, the mixer, the library, today's plan and the record's tempo.
+@derive(std.Json)
+pub struct Look {
+    pub coach: learning.coach.Coach
+    pub plan: Option<learning.today.Status> = .None
+    pub plan_error: str = ""
+    pub mixer: Option<learning.panel.Mixer> = .None
+    pub sections: Vec<Choice> = []
+    pub current: str = ""
+    pub key: str = ""
+    /// Beats a minute at the record's own speed, 0 when it isn't known.
+    pub bpm: f64 = 0.0
+}
+@derive(std.Json)
+pub struct Choice { pub id: str, pub name: str }
+
+/// The Section's notes for the highway and the judge, over its own stretch: `from` is a second before its first note.
+@derive(std.Json)
+pub struct Road { pub key: str, pub from: f64, pub packet: playing.Packet }
+
+/// The end of the day. `planned` is today's plan's minutes.
+@derive(std.Json)
+pub struct Day { pub jobs: Vec<applogic.session.Job> = [], pub broken: Vec<str> = [], pub head: str = "", pub recap: Option<applogic.session.Recap> = .None, pub tomorrow: Option<learning.plan.Plan> = .None, pub names: Vec<Choice> = [], pub error: str = "" }
+
+/// Seconds the highway shows before the first note.
+const LEAD: f64 = 1.0
+
+priv fn names(at: str) -> Vec<Choice> needs { std.sys.Fs } {
+    let out: Vec<Choice> = []
+    for x in learning.sections.library(at) { out.push(Choice { id: x.id.clone() ?? "", name: x.name.clone() }) }
+    out
+}
+
+/// What FILM's board says of the songs: a filmed one isn't the plan's main Section.
+fn hints(at: str) -> learning.plan.Hints needs { std.sys.Env, std.sys.Fs } {
+    let st = listen.studio()
+    let paths = filming.board.Paths { records: st.records.clone(), shorts: st.shorts.clone() }
+    let played: Vec<filming.pipeline.Pass> = []
+    for x in learning.today.passes(at) {
+        played.push(filming.pipeline.Pass { section: x.section.clone(), part: if x.loop_bars.is_some() { .Some("loop") } else { .None }, current: x.current, clean: x.clean, speed: x.speed, score: x.score ?? 0.0 })
+    }
+    let kept: Vec<str> = []
+    for t in filming.board.takes(paths) { if t.take.kept || t.take.youtube.is_some() { kept.push(t.record.clone()) } }
+    std.json.decode<learning.plan.Hints>(filming.py.dumps(filming.board.hints(filming.board.library(paths), played, kept))) catch { _ => learning.plan.Hints {} }
+}
+
+/// `planning`: the plan's run is going here, and isn't one that waits since the last start. `playing`: the loop plays.
+priv fn look(rig: learning.practicing.Rig, planning: bool, playing: bool) -> Look needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let at = rig.section.clone()
+    let out = Look { coach: learning.coach.read(at), sections: names(at), current: learning.sections.current_id(at) ?? "" }
+    if (try learning.sections.load(at)).ok() is .Some(s) {
+        out.key = s.key()
+        let state = learning.practice_state.load(at)
+        let stems: Vec<str> = []
+        for x in learning.practicing.stems_of(rig, s) { stems.push(learning.files.stem(x.path)) }
+        out.mixer = .Some(learning.panel.mixer(state, s, stems, learning.practice_state.hearing(state)))
+        if learning.grid.cached(s, learning.grid.folder_of(at)) is .Some(g) && g.beats.len() > 1 {
+            let gaps: Vec<f64> = []
+            for i in 1..g.beats.len() { gaps.push(g.beats[i] - g.beats[i - 1]) }
+            out.bpm = 60.0 / learning.num.median(gaps)
+        }
+    }
+    let day = learning.practicing.wall()[0..10].clone()
+    let going: Option<learning.today.Live> = .None
+    if planning && learning.plan_file.load(at, day) is .Some(r) { going = .Some(learning.today.Live { run: r.clone(), live: true, playing }) }
+    try { out.plan = .Some(learning.today.status(at, day, listen.seconds_now(), hints(at), going)?) } catch { _ => { out.plan_error = "The practice log can't be read" } }
+    out
+}
+
+priv fn inside(xs: Vec<f64>, from: f64, to: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for x in xs { if x >= from - 0.001 && x <= to + 0.001 { out.push(x) } }
+    out
+}
+
+/// The song's notes, cut to the Section. `shift` is the rig's own, which frets fit and nothing here changes.
+priv fn road(p: playing.Place, at: str, shift: Option<i64>) -> Road needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { learning.sections.SectionError, tabs.Error, std.sys.IoError } {
+    let s = learning.sections.load(at)?
+    let x = playing.load(p, learning.files.stem(s.record), shift, playing.is_lead(s.name))?
+    let first = s.first_note ?? s.cue
+    let from = first - LEAD
+    x.view.first_note = first
+    x.view.to = s.end
+    x.view.tab.retain { n => n.t >= from && n.t < s.end }
+    x.notes.retain { n => n.t >= from && n.t < s.end }
+    let g = learning.grid.cached(s, learning.grid.folder_of(at))
+    if g is .Some(b) {
+        x.view.beats = b.beats.clone()
+        x.view.bars = learning.practice.bars(b.downbeats, s.span())
+    }
+    x.view.beats = inside(x.view.beats, from, s.end)
+    x.view.bars = inside(x.view.bars, from, s.end)
+    x.loaded.title = s.name.clone()
+    x.loaded.status = if x.notes.is_empty() { "No tab for this Section yet: open Notes to make one" } else { "" }
+    Road { key: s.key(), from, packet: move x }
+}
+
+priv fn job(j: filming.py.Val) -> applogic.session.Job {
+    let id = j.text_at("id")
+    let name = j.text_at("name")
+    applogic.session.Job {
+        id: id.clone(), kind: j.text_at("kind"), name: if name == "" { id } else { name }, state: j.text_at("state"), at: j.num_at("finished") ?? j.num_at("updated") ?? 0.0
+        progress: j.num_at("progress") ?? 0.0, note: j.text_at("note"), error: j.text_at("error")
+    }
+}
+
+/// `quick`: the queue only.
+priv fn day(at: str, quick: bool) -> Day needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let st = listen.studio()
+    let out = Day { broken: learning.queue.broken("${st.shorts}/backing-queue") }
+    for j in filming.files.jobs(st, listen.worker_alive(st)) { out.jobs.push(job(j)) }
+    if quick { return out }
+    out.names = names(at)
+    let today = learning.practicing.wall()[0..10].clone()
+    let all: Vec<applogic.session.Pass> = []
+    for x in learning.today.passes(at) {
+        all.push(applogic.session.Pass { section: x.section.clone(), name: x.name.clone(), day: x.day.clone(), speed: x.speed, score: x.score ?? 0.0, seconds: x.seconds, current: x.current, clean: x.clean, whole: x.loop_bars.is_none(), take: x.take != "" })
+    }
+    let r = applogic.session.practice_recap(all, today)
+    let planned = if learning.plan_file.load(at, today) is .Some(run) { learning.num.sum(run.acc) / 60.0 } else { 0.0 }
+    out.head = learning.session_screen.head(r, planned)
+    out.recap = .Some(r)
+    try { out.tomorrow = .Some(learning.today.plan(at, learning.days.iso(learning.days.of_iso(today)? + 1), hints(at))?) } catch { _ => { out.error = "The practice log can't be read" } }
+    out
+}

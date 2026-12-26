@@ -3,7 +3,7 @@ namespace app
 /// What went out while a room was driven: the router's lines, and anything that retunes.
 struct Out { router: Vec<str> = [], retunes: u64 = 0, wrote: Vec<str> = [], all: Vec<Act> = [] }
 
-priv fn Out.add(mut o: Out, acts: Vec<Act>) {
+fn Out.add(mut o: Out, acts: Vec<Act>) {
     for a in acts {
         match a {
             .Router(line) => o.router.push(line.clone()),

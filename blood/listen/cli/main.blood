@@ -202,10 +202,12 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Host } fails { tabs.Error, std
     2
 }
 
-pub fn main() -> u8 needs { std.sys.Host } {
+pub fn main() -> u8 needs { std.sys.Host } { command(std.os.args()) }
+
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let why = ""
     let code: u8 = 1
-    try { code = run(std.os.args())? } catch {
+    try { code = run(args)? } catch {
         tabs.Error.NotATab(w) => { why = w.clone() },
         std.sys.IoError { path, .. } => { why = "can't read or write $path" },
         _ => { why = "it can't read that" },
