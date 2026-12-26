@@ -38,9 +38,13 @@ pub fn CamerasRoom.hear(mut r: CamerasRoom, h: Heard, here: Here) -> Vec<Act> {
         .Shown(true) => {
             r.live = true
             if r.page.is_none() { r.page = .Some(filming.cameras.State {}) }
-            return [hands(here, "angles", [])]
+            return [hands(here, "angles", []), phones(here, "cameras")]
         }
-        .Shown(false) => return r.turned(.Close, here),
+        .Shown(false) => {
+            let out = r.turned(.Close, here)
+            out.push(.End { key: "phones cameras" })
+            return out
+        }
         .Bytes { key, bytes } if key == r.shows.key() => return r.shows.bytes(bytes),
         .Pictured { key, image } => {
             r.shows.pictured(key, image)
@@ -57,14 +61,17 @@ pub fn CamerasRoom.hear(mut r: CamerasRoom, h: Heard, here: Here) -> Vec<Act> {
             out
         }
         "preview" => if r.page is .Some(p) && p.open { r.shows.start(a.v) } else { [] },
-        "found" => r.turned(.Found { devices: vals(a.v, "devices"), lan: [] }, here),
+        "found" => r.turned(.Found { devices: vals(a.v, "devices"), lan: film_words(a.v, "lan") }, here),
         "pictures" => {
             let out: Vec<Act> = [.After { key: "again", ms: 3000 }]
             for x in vals(a.v, "shots") {
                 let thumb = x.text_at("thumb")
                 for b in r.turned(.Shot { name: x.text_at("name"), ok: x.truth_at("ok"), why: x.text_at("why"), thumb: if thumb == "" { "" } else { "file://$thumb" } }, here) { out.push(b.clone()) }
             }
-            if r.page is .Some(p) && p.open { out } else { [] }
+            if r.page is .Some(p) && p.open {
+                for b in r.shows.of(vals(a.v, "shots"), p.specs, "cameras", here) { out.push(b.clone()) }
+                out
+            } else { [] }
         }
         "save-angles" => r.turned(.Saved { specs: vals(a.v, "specs"), error: a.error.clone() }, here),
         _ => [],

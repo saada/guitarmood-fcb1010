@@ -183,6 +183,12 @@ pub fn told(move child: std.sys.IoChild, limit_ns: u64) -> (Option<i64>, str) ne
     (if end.status is .Code(c) { .Some(c.to_i64()) } else { .None }, if end.stderr.trim().is_empty() { "" } else { filming.py.last_line(end.stderr.trim()) })
 }
 
+/// Waits for one of `heard`'s, which is ended after `limit_ns`. -> as `told`.
+pub fn done(move child: std.sys.IoChild, limit_ns: u64) -> (Option<i64>, str) needs { std.sys.Process } {
+    let _ = child.wait_within(limit_ns) ?? .None
+    told(move child, 1000000000)
+}
+
 /// SIGINT lets ffmpeg close its file; after 3 s it's killed. Whether it ended by itself.
 pub fn end(move child: std.sys.IoChild) -> bool needs { std.sys.Process } {
     if (child.try_wait() ?? .None) is .None {

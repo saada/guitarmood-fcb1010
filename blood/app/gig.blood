@@ -229,7 +229,7 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
 }
 
 /// One short sound, into the interface the rig plays through.
-priv fn one_sound(file: str) -> Act { .Run { key: "sound", argv: ["pw-play", "--target", OUTPUT.clone(), file.clone()], folder: "", limit_ms: 10000 } }
+fn one_sound(file: str) -> Act { .Run { key: "sound", argv: ["pw-play", "--target", OUTPUT.clone(), file.clone()], folder: "", limit_ms: 10000 } }
 
 priv fn GigRoom.load(mut r: GigRoom, song: str, here: Here) -> Act {
     r.loads += 1
