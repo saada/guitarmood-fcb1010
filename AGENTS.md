@@ -20,6 +20,9 @@ the same way every time and nobody clicks.
   host, chosen with `qtractor_rig.py host qtractor` (`rig_host.py`). Code that names the rig's ports,
   process or MIDI client reads them from `rig_host`, so both hosts keep working. A rigd change is
   Rust: `cd rig-host && cargo test`.
+- The same rig in Blood is `blood/` (docs/blood-port.md, docs/blood-trial.md): `blood/build-app OUT` builds the app, `blood/check-all` checks it.
+  None of it plays until `qtractor_rig.py host blood` or `router blood`, `guitarmood install` from the Blood build, or
+  `RIGD_DSP_LIB` or `RIGD_FX_LIB` in the user's systemd environment says so. Look before you say which one plays.
 - The FCB layout lives in `rig.py`'s tables and changes often, so read it fresh each time from
   `uv run rig.py show` and the README practice guide.
 - Layout changes never need a flash. The pedal holds the universal address map for good, and
@@ -52,8 +55,8 @@ humbuckers, a 3-way switch with no coil split, tuned B E A D G B E. The DI WAVs 
   from a same-phrase take of the JP70 (experiments D37). Keep voicing and levelling presets on
   the JP70 DI. The saved, calibrated profiles are in `~/.config/guitarmood/guitars/`.
 - A profile's `exp_a` gives EXP A + SW6 a job: `wah` (default, the JP70) or `whammy` (the hardtail
-  Boden: `whammy.py`, gx_detune realtime after Guitar Match, a 14-bit pitch bend glided by the router,
-  experiments D39). EXP A is a Floyd Rose bar on every preset: toe = rest, heel = slack (D49).
+  Boden: `whammy.py`, TONE3000's SpliceShifter right after Guitar Match, a 14-bit pitch bend glided by the router,
+  experiments D49). EXP A is a Floyd Rose bar on every preset: toe = rest, heel = slack (D49).
 
 ## Fixed slots
 TONE3000 maps CCs to block positions, so slot order is fixed (rigs/README.md). A Program
