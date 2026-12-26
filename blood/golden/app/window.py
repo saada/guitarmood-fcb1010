@@ -149,7 +149,7 @@ class Mood:
 
 
 # what is clicked or typed, where that must lead, and the picture's name
-BAR = {"Play": 30, "Learn": 82, "Film": 134, "Tone": 183, "Gig": 228, "History": 1040, "Doctor": 1107, "Setup": 1167}
+BAR = {"Play": 30, "Learn": 82, "Film": 134, "Tone": 183, "Gig": 228, "History": 1103, "Doctor": 1030, "Setup": 1167}
 TOUR = [
     (("click", "History"), "at history |", "history"),
     (("key", "Escape"), "at play |", ""),
@@ -225,7 +225,7 @@ def asked(desk, m):
     desk.click(BAR["Film"], 18)
     m.until("at film |")
     time.sleep(0.4)
-    desk.click(143, 669)
+    desk.click(143, 496)
     ok("Start filming says it isn't connected", m.until("says Filming", 2), m.at())
     quiet(m)
     desk.key("i")
