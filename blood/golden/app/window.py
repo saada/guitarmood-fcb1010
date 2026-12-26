@@ -395,6 +395,77 @@ def rig(desk, result):
         c.close()
 
 
+def clicks(desk):
+    """The board's switches clicked, beside the same presses on the pedal: the rig hears the same, once each."""
+    c = life.Case("clicks")
+    heard = c.dir / "heard"
+    try:
+        m = Mood(desk, "clicks", case=c)
+        ok("the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        ok("a press reaches the rig", c.plays())
+        time.sleep(1.8)  # the whammy's stage has been put at rest
+
+        def hears(act):
+            n = heard.stat().st_size
+            act()
+            time.sleep(0.2)
+            return heard.read_bytes()[n:].decode().split("\n")[:-1]
+
+        def pedal(bank, sw):
+            c.client.event_output(ProgramChangeEvent(channel=15, value=bank * 10 + sw - 1) if sw <= 5 else ControlChangeEvent(channel=15, param=96 + sw, value=bank), port=c.port)
+            c.client.drain_output()
+        table = {(b, s) for b, s, ev in json.loads((BLOOD / "golden/router/layout.json").read_text())["layout"] if ev}
+        desk.picture("clicks-board")
+        for way in CLICKS:
+            wrong_here, n = [], 0
+            for bank in range(1, 8):
+                pedal(bank, 1)
+                time.sleep(0.25)
+                for sw in (6, 7, 7, 8, 9, 3, 2, 10):
+                    if (bank, sw) not in table:
+                        continue
+                    pedal(bank, 1)
+                    time.sleep(0.15)
+                    want = hears(lambda: pedal(bank, sw))
+                    if sw == 10:  # out of the tuner, back to the board
+                        pedal(bank, 10)
+                        time.sleep(0.3)
+                    pedal(bank, 1)
+                    time.sleep(0.15)
+                    got = hears(lambda: way[1](desk, sw))
+                    n += 1
+                    if want != got or not want:
+                        wrong_here.append((bank, sw, want, got))
+                    if sw == 10:  # out of the tuner again
+                        pedal(bank, 10)
+                        time.sleep(0.2)
+            ok(f"{n} switches {way[0]} are the pedal's", n > 30 and not wrong_here, (len(wrong_here), wrong_here[:3]))
+        # another bank, only looked at, plays nothing; a switch in it plays
+        pedal(1, 1)
+        time.sleep(0.3)
+        ok("another bank plays nothing", hears(lambda: desk.key("Up")) == [] and m.until("bank 2 |", 2), m.at())
+        want = hears(lambda: pedal(2, 1))
+        pedal(1, 1)
+        time.sleep(0.3)
+        desk.key("Up")
+        m.until("bank 2 |", 2)
+        ok("its switch plays from it", hears(lambda: foot(desk, 1)) == want and m.until("bank 2 | plays ", 2), m.at())
+        m.p.send_signal(signal.SIGTERM)
+        ok("SIGTERM ends it", m.ends(12) == 0)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def foot(desk, sw):
+    """The middle of a switch on the drawn board."""
+    desk.click((98, 270, 442, 615, 787)[(sw - 1) % 5], 632 if sw <= 5 else 513)
+
+
+CLICKS = [("clicked", foot)]
+
+
 def star(repo):
     rows = list(csv.reader((repo / "rigs/tone.csv").read_text().splitlines()))
     return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
@@ -508,6 +579,8 @@ def main():
         ok("the display has no screen", [o["name"] for o in json.loads(desk.tell("-t", "get_outputs"))] == ["HEADLESS-1"])
         if MODE[:1] == ["own"]:
             own(desk)
+        if MODE[:1] == ["clicks"]:
+            clicks(desk)
         for look in () if MODE else ("plain", "forge"):
             m = Mood(desk, look, f"look={look}")
             result[f"{look} opens after, s"] = round(m.until("at play |") or -1, 2)
@@ -531,6 +604,7 @@ def main():
             try_it(desk)
             rig(desk, result)
             pitch(desk)
+            clicks(desk)
             own(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))

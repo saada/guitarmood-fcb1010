@@ -44,9 +44,15 @@ pub struct Game { sw: u64, job: str }
 /// What the screen asks of the router (`fcb_router.Router.inject`).
 pub enum Command {
     Arm
+    /// The rig has just started, on its first song.
+    Begin
     ExpA(bool)
     PresetBank(u64)
     Played(Vec<Event>)
+    /// A switch pressed on the screen: it does what the pedal's own press does.
+    Press(Address)
+    /// A knob turned on the screen: these go to the rig, and the next stomp starts from there.
+    Send(Vec<Event>)
     Games(Vec<Game>)
     Sound { sound: Sound, pitch: Option<i64>, name: str }
     /// Where EXP B and its stage were when the router before this one ended.
@@ -62,16 +68,22 @@ pub fn parse_command(line: str) -> Command fails { std.Malformed, std.Overflow }
     let w = line.trim().split(" ")
     let bad = std.Malformed { at: 0 }
     if w[0] == "arm" { return .Arm }
+    if w[0] == "begin" { return .Begin }
     if w[0] == "stop" { return .Stop }
     if w.len() < 2 { fail bad }
     match w[0] {
         "exp_a" if w[1] == "whammy" || w[1] == "wah" => .ExpA(w[1] == "whammy"),
         "tuner" if w[1] == "on" || w[1] == "off" => .Tuner(w[1] == "on"),
         "preset_bank" => .PresetBank(std.num.parse_u64(w[1])?),
-        "played" => {
+        "played" | "send" => {
             let events: Vec<Event> = []
             for m in std.text.join(w.slice(1, w.len()), " ").split(";") { events.push(parse_message(m)?) }
-            .Played(events)
+            if w[0] == "send" { .Send(events) } else { .Played(events) }
+        }
+        "press" if w.len() == 3 => {
+            let at: Address = Address { bank: std.num.parse_u64(w[1])?, sw: std.num.parse_u64(w[2])? }
+            if at.bank > 9 || at.sw < 1 || at.sw > 10 { fail bad }
+            .Press(at)
         }
         "volume" if w.len() == 3 => .Volume { raw: std.num.parse_u64(w[1])?, value: std.num.parse_u64(w[2])? },
         "games" => {
@@ -103,13 +115,17 @@ priv fn quiet(move events: Vec<Event>) -> Reply { Reply { burst: Burst { events 
 
 pub fn Translator.apply(mut t: Translator, c: Command, now: f64) -> Reply {
     match c {
+        .Begin => {
+            if t.layout.first_pc() is .Some(pc) { quiet(t.played([.Pc { ch: 0, program: pc }], now)) } else { Reply {} }
+        }
         .Arm => quiet(t.arm(now)),
         .ExpA(whammy) => quiet(t.set_exp_a(whammy)),
         .PresetBank(bank) => {
             t.preset_bank = .Some(bank)
             Reply {}
         }
-        .Played(events) => quiet(t.played(events, now)),
+        .Played(events) | .Send(events) => quiet(t.played(events, now)),
+        .Press(at) => Reply { burst: t.translate(at.message(), now) },
         .Games(games) => {
             t.games = Map.new()
             for g in games { t.games.insert(g.sw, g.job.clone()) }

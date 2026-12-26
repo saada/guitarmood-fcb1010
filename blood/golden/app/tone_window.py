@@ -65,6 +65,8 @@ def main():
             desk.click(window.BAR["Tone"], 18)
             ok("Tone opens", m.until("at tone |"), m.at())
             time.sleep(2.5)
+            heard = lambda: (c.dir / "heard").stat().st_size if (c.dir / "heard").exists() else 0
+            told, start = heard(), c.log().count("aseqsend")
             desk.picture("tone-words")
             ok("nothing changed by looking", sheet.read_bytes() == shipped)
             live = next((c.dir / ".config/TONE3000/Presets").iterdir())
@@ -76,7 +78,7 @@ def main():
             desk.picture("tone-brighter")
             word = sheet.read_bytes()
             ok("and into the preset's file and History", live.read_bytes() != file and entries()[-1]["word"] == "brighter", entries())
-            ok("the rig is told", "aseqsend" in c.log(), c.log()[-300:])
+            ok("the rig is told, by the router", heard() > told and c.log().count("aseqsend") == start, c.log()[-300:])
             desk.click(168, 439)  # Before
             time.sleep(0.6)
             ok("Before never writes tone.csv", sheet.read_bytes() == word)
@@ -104,11 +106,11 @@ def main():
             desk.click(window.BAR["History"], 18)
             time.sleep(1.5)
             desk.picture("gear-history")
-            sent = c.log().count("aseqsend")
+            told = heard()
             desk.click(1107, 128)  # its Undo
             ok("History takes the knob back", back(), m.at())
             time.sleep(1.5)
-            ok("and the rig hears it", c.log().count("aseqsend") > sent, c.log()[-300:])
+            ok("and the rig hears it", heard() > told and c.log().count("aseqsend") == start, c.log()[-300:])
         finally:
             c.close()
     ok("the user session's environment is as it was", window.session() == was)

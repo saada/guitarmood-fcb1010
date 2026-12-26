@@ -1,0 +1,92 @@
+/// What a rig that comes back after a crash needs to hear, so it plays as it did: today's router and helper send it nothing
+/// (docs/blood-old-bugs.md).
+namespace router
+
+/// The switches of effects that TONE3000 holds: each message turns one over, and a heavy preset sets them all again.
+const PRESET_TOGGLES: [u64; 5] = [22, 23, 24, 26, 31]
+/// The host's own effects: what turns each over, and what sets it, which a song change sends (experiments D121).
+const HOST_TOGGLES: [(u64, u64); 4] = [(20, 105), (21, 106), (92, 107), (25, 116)]
+/// Keeps the turned knob in the host's copy of the preset (`fx.py`, CC_STORE).
+const CC_STORE: u64 = 118
+
+/// Is this message a switch that turns something over?
+pub fn is_toggle(e: Event) -> bool {
+    let .Cc { ch: 0, cc, value } = e else { return false }
+    if value < 64 { return false }
+    for t in PRESET_TOGGLES { if t == cc { return true } }
+    for t in HOST_TOGGLES { if t.0 == cc { return true } }
+    false
+}
+
+/// A knob's messages, kept in the host's copy of one preset. They're as many as the knob has values, however often it's turned.
+struct Knob { pc: Option<u64>, ccs: Vec<u64>, events: Vec<Event> }
+
+struct Journal {
+    /// The newest preset of each channel, the heavy one's last.
+    programs: Vec<Event> = []
+    /// The newest value of each controller that has one.
+    set: Vec<Event> = []
+    /// What stands turned over since it was last set.
+    turned: Vec<u64> = []
+    knobs: Vec<Knob> = []
+}
+
+priv fn Journal.forget(mut j: Journal, cc: u64) { j.turned = j.turned.filter { t => t != cc } }
+
+fn Journal.heard(mut j: Journal, events: Vec<Event>) {
+    let heavy: Option<u64> = .None
+    if j.programs.len() > 0 && j.programs[j.programs.len() - 1] is .Pc { ch: 0, program } { heavy = .Some(program) }
+    let ccs: Vec<u64> = []
+    let knob: Vec<Event> = []
+    for e in events {
+        match e {
+            .Pc { ch, program } => {
+                let kept: Vec<Event> = if ch == 0 { [] } else { [e.clone()] }
+                for p in j.programs { if p is .Pc { ch: other, .. } { if other != ch { kept.push(p.clone()) } } }
+                if ch == 0 {
+                    kept.push(e.clone())
+                    heavy = .Some(program)
+                    for t in PRESET_TOGGLES { j.forget(t) }
+                }
+                j.programs = move kept
+            }
+            .Cc { ch, cc, .. } if ch == FX_CHANNEL => {
+                ccs.push(cc)
+                knob.push(e.clone())
+                if cc == CC_STORE {
+                    let (c, k) = (std.mem.take(mut ccs), std.mem.take(mut knob))
+                    j.knobs.retain { x => x.pc != heavy || x.ccs != c }
+                    j.knobs.push(Knob { pc: heavy, ccs: move c, events: move k })
+                }
+            }
+            .Cc { ch, cc, .. } => {
+                if is_toggle(e) {
+                    if j.turned.contains(cc) { j.forget(cc) } else { j.turned.push(cc) }
+                    continue
+                }
+                // SW10 and the whammy's stage have states of their own
+                if ch == 0 && (cc == TUNER_CC || cc == TUNER_MUTE_CC || cc == CC_ACTIVE || cc == CC_ARMED) { continue }
+                if ch == 0 { for t in HOST_TOGGLES { if t.1 == cc { j.forget(t.0) } } }
+                j.set.retain { x => if x is .Cc { ch: c, cc: n, .. } { c != ch || n != cc } else { true } }
+                j.set.push(e.clone())
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Everything again for a rig that has just started: its preset, scene, song, switches and knobs, the volume and the tuner's mute.
+pub fn Translator.again(t: Translator) -> Vec<Event> {
+    let out: Vec<Event> = []
+    if t.tuning { out.push(.Cc { ch: 0, cc: TUNER_MUTE_CC, value: 127 }) }
+    append(mut out, t.journal.programs.clone())
+    append(mut out, t.journal.set.clone())
+    for cc in t.journal.turned { out.push(.Cc { ch: 0, cc, value: 127 }) }
+    for k in t.journal.knobs { if k.pc == t.heavy_pc { append(mut out, k.events.clone()) } }
+    if t.heavy_pc is .Some(pc) {
+        if t.layout.presets.lookup(pc) is .Some(p) { if p.legacy.is_none() { append(mut out, t.effects.standing()) } }
+    }
+    append(mut out, if t.song_pc is .Some(pc) { t.layout.after_preset(pc) } else { t.layout.first_song() })
+    if t.volume.value != MAX14.to_u64() { out.push(.Cc14 { ch: 0, cc: VOLUME_CC, value: t.volume.value }) }
+    out
+}

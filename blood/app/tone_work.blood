@@ -144,22 +144,17 @@ priv fn rig_port(client: str) -> str needs { std.sys.Process } {
     ""
 }
 
-priv fn hex_byte(n: i64) -> str {
-    let d = "0123456789ABCDEF"
-    let x = (n & 255).to_u64()
-    "${d[x / 16..x / 16 + 1]}${d[x % 16..x % 16 + 1]}"
-}
-
-/// One burst. False when it didn't go out.
-priv fn Toner.send(t: Toner, all: Vec<presets.Midi>) -> bool needs { std.sys.Process } {
+/// The line that asks the window to send a burst: the window's router sends all the rig hears, so its switches know of it and a rig
+/// that crashes hears it again. False when there's no rig.
+priv fn Toner.send(t: Toner, all: Vec<presets.Midi>) -> bool needs { std.sys.Stdio } {
     if all.is_empty() { return true }
     if !t.live || t.port == "" { return false }
-    let args: Vec<str> = ["aseqsend", "-p", t.port.clone()]
-    for m in all { match m {
-        .Cc { ch, a, b } => for x in [0xB0 | ch, a, b] { args.push(hex_byte(x)) },
-        .Pc { ch, a } => for x in [0xC0 | ch, a] { args.push(hex_byte(x)) },
-    } }
-    sent(args).is_some()
+    let words: Vec<str> = []
+    for m in all { words.push(match m {
+        .Cc { ch, a, b } => "cc $ch $a $b",
+        .Pc { ch, a } => "pc $ch $a",
+    }) }
+    (try std.sys.Stdio.write_out("$MIDI_LINE${std.text.join(words, ";")}\"}\n")).is_ok()
 }
 
 priv fn Toner.log_file(t: Toner) -> str needs { std.sys.Env } { tabs.expand(std.sys.Env.var("TONE3000_LOG") ?? "${presets.cli.live_folder(t.p)}/TONE3000.log") }

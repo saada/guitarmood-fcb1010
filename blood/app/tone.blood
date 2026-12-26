@@ -60,6 +60,11 @@ fn playing_now(here: Here) -> Option<ToneAsk> {
 /// The resolved preset in a "rig" line, for the board.
 fn rig_line(text: str) -> Option<str> { if text.starts_with("{\"said\": \"rig\", \"rig\": ") { .Some(text[23..text.len() - 1].clone()) } else { .None } }
 
+const MIDI_LINE: str = "{\"said\": \"midi\", \"send\": \""
+
+/// What the worker wants the rig to hear, for the router.
+fn midi_line(text: str) -> Option<Act> { if text.starts_with(MIDI_LINE) { .Some(.Router("send ${text[MIDI_LINE.len()..text.len() - 2]}")) } else { .None } }
+
 // ---- the screen
 
 pub struct ToneRoom {
@@ -192,6 +197,7 @@ pub fn ToneRoom.hear(mut r: ToneRoom, h: Heard, here: Here) -> Vec<Act> {
         .Board => r.tell(r.sound(here), here),
         .Undone { kind, stem, .. } if kind == "tone" => r.tell(.Undone(stem.clone()), here),
         .Line { key, text } if key == r.link.key() => {
+            if midi_line(text) is .Some(a) { return [a] }
             if rig_line(text) is .Some(rig) { return [.Plays(rig)] }
             let a = std.json.decode<ToneSaid>(text) catch { _ => return [] }
             r.answer(a, here)

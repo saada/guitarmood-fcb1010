@@ -168,6 +168,9 @@ def rigd():
             note("tone3000 again")
             plugin = program("tone3000", str(os.getpid()))
         e = client.event_input(timeout=0.02)
+        if e is not None and e.type in (EventType.CONTROLLER, EventType.PGMCHANGE):
+            with open(DIR / "heard", "a") as f:  # every one, whole: `cc CH CC VALUE`, `pc CH PROGRAM`
+                f.write(f"cc {e.channel} {e.param} {e.value}\n" if e.type == EventType.CONTROLLER else f"pc {e.channel} {e.value}\n")
         if e is not None and e.type == EventType.CONTROLLER:
             note(f"midi {e.param} {e.value}")
         if e is not None and e.type == EventType.PGMCHANGE:
