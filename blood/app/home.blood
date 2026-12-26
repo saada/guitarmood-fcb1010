@@ -48,8 +48,14 @@ pub fn HomeRoom.hear(mut r: HomeRoom, h: Heard, here: Here) -> Vec<Act> {
 pub fn HomeRoom.on(mut r: HomeRoom, move m: screens.rig.HomeMsg, here: Here) -> Vec<Act> {
     match m {
         .Open { panel } => [.Go(.Open { name: panel.clone() })],
-        .Practice => [.Go(.Open { name: "learn-stage" })],
-        .Plan { .. } => [.NotYet("Today's plan")],
+        .Practice => practice("", here),
+        // the plan's own clock and its steps' marks are the learning screens': here a press practices the step it's on
+        .Plan { .. } => {
+            let .Some(x) = r.page else { return [] }
+            if !r.live { return [.NotYet("A made-up plan")] }
+            for i in (x.plan.step ?? 0)..x.plan.plan.steps.len() { if x.plan.plan.steps[i].section != "" { return practice(x.plan.plan.steps[i].section, here) } }
+            [.Say("The plan has no Section to practice")]
+        }
         .Pick { id } => [if r.live { rig_work(here, "section", [id.clone()]) } else { .NotYet("Picking a Section") }],
         .Go { next } => if r.live { step_to(next, here) } else { [.NotYet("That song's next step")] },
     }

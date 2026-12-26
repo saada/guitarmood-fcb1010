@@ -116,6 +116,11 @@ pub fn Screen.begin(mut s: Screen) -> Vec<Work> {
     if s.song != "" { out.push(.Read { id: s.id(), path: s.song.clone() }) }
     let pitch = s.rooms.pitch.start(s.here)
     for w in s.act(.Pitch, pitch) { out.push(w.clone()) }
+    if s.rooms.guitars.page.is_none() && s.here.repo != "" { for w in s.act(.Guitars, [rig_work(s.here, "guitars", [])]) { out.push(w.clone()) } }
+    if s.doctor.is_none() && s.here.repo != "" {
+        let look = s.rooms.banner.start(s.here)
+        for w in s.act(.Banner, look) { out.push(w.clone()) }
+    }
     out
 }
 
@@ -224,7 +229,31 @@ priv fn Screen.play(mut s: Screen, m: screens.highway.Msg) {
 fn Screen.tell(mut s: Screen, room: Room, h: Heard) -> Vec<Work> {
     let acts = s.rooms.hear(room, h, s.here)
     if room == .Pitch { s.tuned() }
+    if room == .Banner { s.looked() }
+    if room == .Guitars && s.rooms.guitars.live {
+        // the board's treadle is the picked guitar's
+        let whammy = s.rooms.guitars.whammy()
+        let held = std.mem.replace(mut s.here.desk, .None)
+        if move held is .Some(d) {
+            d.rig.whammy = whammy
+            s.here.desk = .Some(move d)
+        }
+        s.look()
+    }
     s.act(room, acts)
+}
+
+/// The doctor's page and the light say what it found.
+priv fn Screen.looked(mut s: Screen) {
+    if s.rooms.banner.doctor is .Some(d) { s.doctor = .Some(screens.learn.doctor_page(d, s.rooms.banner.log(), s.here.wall_ns.to_f64() / 1.0e9, .None)) }
+}
+
+/// What the owner does with the doctor.
+priv fn Screen.doctor_told(mut s: Screen, m: learning.doctor_screen.Msg) -> Vec<Work> {
+    if s.rooms.banner.doctor.is_none() { return [s.not_yet("The doctor")] }
+    let acts = s.rooms.banner.tell(m, s.here)
+    s.looked()
+    s.act(.Banner, acts)
 }
 
 /// The shell counts the next press from where the rig is.
@@ -281,6 +310,7 @@ priv fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
                 s.owed.retain { x => !(x.timer && x.room == room && x.key == key) }
             }
             .Router(line) => out.push(.Runner { ask: .Router(line.clone()) }),
+            .Restart => out.push(.Runner { ask: .Rig(.Restart { press: "", pull: false }) }),
             .Press { .. } => out.push(s.not_yet("Pressing a switch on the screen")),
             .Bank { number } => for w in s.did(.LoadBank { bank: number.to_i64() }) { out.push(w.clone()) },
             .Leave => { s.over = .None }
@@ -317,6 +347,7 @@ priv fn Screen.room_now(s: Screen) -> Option<Room> {
 priv fn Screen.settle(mut s: Screen) -> Vec<Work> {
     let out: Vec<Work> = []
     defer s.fit()
+    if s.rooms.banner.doctor is .Some(d) && d.open != s.nav.doctor { for w in s.doctor_told(.Open(s.nav.doctor)) { out.push(w.clone()) } }
     for _ in 0..4u64 {
         let now = s.room_now()
         if now == s.room { break }
@@ -445,8 +476,8 @@ priv fn Screen.asked(mut s: Screen, a: screens.pages.Ask) -> Vec<Work> {
         .Check => [.Setup { id: s.id(), skip: .None, dismiss: .None }],
         .Skip { id, on } => [.Setup { id: s.id(), skip: .Some((id.clone(), on)), dismiss: .None }],
         .Dismiss { on } => [.Setup { id: s.id(), skip: .None, dismiss: .Some(on) }],
-        .Fix { .. } => [s.not_yet("The doctor's fix")],
-        .Recheck => [s.not_yet("Checking the rig again")],
+        .Fix { action } => s.doctor_told(.Fix(action.clone())),
+        .Recheck => s.doctor_told(.Recheck),
         .Press { .. } | .Job { .. } => [s.not_yet("Pressing a switch on the screen")],
         .Bank { number } => s.did(.LoadBank { bank: number.to_i64() }),
         .NewSong { .. } => [s.not_yet("Vibe")],
@@ -535,6 +566,7 @@ priv fn engine_words(s: Screen) -> str { if s.engine == "live" { if s.router_up 
 
 /// The guitar in the hands, as its file has it.
 priv fn in_hand(s: Screen) -> screens.rig.InHand {
+    if s.rooms.guitars.in_hand(s.nav.facts.listening) is .Some(g) { return g }
     let .Some(d) = s.here.desk else { return screens.rig.InHand { name: "" } }
     let g = d.guitar
     let voice = ""

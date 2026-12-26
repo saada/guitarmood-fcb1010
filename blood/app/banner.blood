@@ -1,23 +1,179 @@
-/// What stops the sound and how to fix it, over whatever page is up: while `page` has a finding.
+/// The doctor, looking all the time: the light in the bar, its page, and what stops the sound over whatever page is up (`page`).
+///
+/// Once a second it puts together what's known (`applogic.doctor.Facts`): the engine and the pedal from the runner's and the router's news,
+/// whether rigd still runs, and `pw-top`'s table through `rigapp.health`. `guitarmood doctor slow` adds what needs another program.
+/// `learning.doctor_screen` makes the verdict. A fix runs when the owner presses its button, and never else.
+/// Not looked at yet: heat and what's busy, the disk, TONE3000's log, and a silence while the guitar plays.
 namespace app
 
-pub struct BannerRoom { pub page: Option<applogic.doctor.Finding> = .None }
-
-pub fn BannerRoom.hear(mut _r: BannerRoom, _h: Heard, _here: Here) -> Vec<Act> {
-    []
+pub struct BannerRoom {
+    pub page: Option<applogic.doctor.Finding> = .None
+    /// None on a made-up screen.
+    pub doctor: Option<learning.doctor_screen.State> = .None
+    health: rigapp.health.Health = rigapp.health.Health { host: .Rigd, rig_quantum: 0 }
+    rows: Vec<rigapp.health.Row> = []
+    driver: str = ""
+    /// Each `pw-top` has a number.
+    turn: u64 = 0
+    topping: bool = false
+    runs: Option<bool> = .None
+    fcb: Option<bool> = .None
+    /// An interface was there while this window was open.
+    seen: str = ""
 }
 
-pub fn BannerRoom.on(mut r: BannerRoom, move m: screens.rig.BannerMsg, _here: Here) -> Vec<Act> {
+/// The dropouts of this window, newest first.
+pub fn BannerRoom.log(r: BannerRoom) -> Vec<applogic.drops.Entry> { r.health.log.entries.clone() }
+
+priv fn BannerRoom.top(r: BannerRoom) -> str { "top${r.turn}" }
+
+pub fn BannerRoom.start(mut r: BannerRoom, here: Here) -> Vec<Act> {
+    r.health.rig_quantum = here.quantum
+    r.doctor = .Some(learning.doctor_screen.State.new(here.quantum.to_i64(), here.rig))
+    [.After { key: "tick", ms: 300 }]
+}
+
+/// What costs nothing to know.
+priv fn BannerRoom.facts(r: BannerRoom, here: Here) -> applogic.doctor.Facts {
+    let f = applogic.doctor.Facts { engine: if here.rig { here.engine.clone() } else { "demo" }, engine_detail: here.detail.clone(), rig_quantum: here.quantum.to_i64() }
+    f.rig_running = if here.rig { r.runs } else { .Some(false) }
+    if here.rig && here.engine == "live" {
+        f.router = .Some(here.router_up)
+        f.router_detail = here.router_why.clone()
+        if here.router_up { f.fcb = r.fcb }
+    }
+    if here.rig && here.desk is .Some(d) {
+        f.tuner = .Some(d.rig.tuning)
+        f.volume = .Some(applogic.doctor.Volume { db: d.rig.volume_db })
+    }
+    if r.runs == .Some(true) && r.topping {
+        f.quantum = r.health.strip.quantum.to_i64()
+        if r.health.strip.audio.grade != .Off {
+            f.xruns = .Some(r.health.strip.xruns.to_i64())
+            f.load = r.health.strip.load
+        }
+    }
+    f
+}
+
+pub fn BannerRoom.tell(mut r: BannerRoom, m: learning.doctor_screen.Msg, here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    let held = std.mem.replace(mut r.doctor, .None)
+    if move held is .Some(d) {
+        for e in learning.doctor_screen.on(mut d, m, here.now) {
+            match e {
+                .ReadSlow { links, full, journal } => out.push(doctor_run(here, "slow", ["slow", bit(links), bit(full), bit(journal)])),
+                .Run(id) => for a in fix(id, here) { out.push(a.clone()) },
+                .SetBuffer(n) => out.push(doctor_run(here, "buffer", ["buffer", "$n"])),
+                .Heard(_) => {},
+                .LookAgain => out.push(.After { key: "look again", ms: learning.doctor_screen.LOOK_AGAIN_MS }),
+            }
+        }
+        r.page = if d.banner() { .Some(d.verdict.top.clone()) } else { .None }
+        if !d.can_fix_now() { if r.page is .Some(x) {
+            let y = x.clone()
+            y.action = ""
+            r.page = .Some(y)
+        } }
+        r.doctor = .Some(move d)
+    }
+    out
+}
+
+priv fn learning.doctor_screen.State.can_fix_now(d: learning.doctor_screen.State) -> bool { d.verdict.top.action == "" || d.action() != "" }
+
+priv fn bit(x: bool) -> str { if x { "1" } else { "0" } }
+priv fn doctor_run(here: Here, key: str, args: Vec<str>) -> Act {
+    let argv: Vec<str> = [here.me.clone(), "doctor"]
+    for a in args { argv.push(a.clone()) }
+    .Run { key: key.clone(), argv, folder: "", limit_ms: 30000 }
+}
+
+/// A press on a fix's button.
+priv fn fix(id: str, here: Here) -> Vec<Act> {
+    match id {
+        "relink" | "open_input" => [doctor_run(here, "fix", [id.clone()])],
+        "restart" => [.Say(learning.doctor_screen.restarting()), .Restart],
+        "reconnect_pedal" => [.Router("stop"), .After { key: "pedal", ms: 1 }],
+        _ => [.NotYet("That fix"), .After { key: "no fix", ms: 1 }],
+    }
+}
+
+pub fn BannerRoom.hear(mut r: BannerRoom, h: Heard, here: Here) -> Vec<Act> {
+    if r.doctor.is_none() { return [] }
+    match h {
+        .Fired { key: "tick" } => {
+            let out: Vec<Act> = [.After { key: "tick", ms: 1000 }]
+            if here.rig && here.engine == "live" { out.push(.Read { key: "state", path: here.state.clone() }) } else { r.runs = .None }
+            let live = r.runs == .Some(true)
+            if live && !r.topping {
+                r.turn += 1
+                r.topping = true
+                r.rows = []
+                out.push(.Keep { key: r.top(), argv: ["pw-top", "-b"], how: runner.How { quiet: true } })
+            } else if !live && r.topping { out.push(.End { key: r.top() }) }
+            r.health.tick(rigapp.health.Seen { now: here.now, wall: here.wall_ns.to_f64() / 1.0e9, host_runs: live, rows: r.rows.clone() })
+            let f = r.facts(here)
+            for a in r.tell(.Facts(f), here) { out.push(a.clone()) }
+            out
+        }
+        .Text { key: "state", text, .. } => {
+            let j = pyjson.Json.read(text) ?? pyjson.Json.of_object()
+            let pid = j.at("pid").as_f64().to_i64()
+            if pid > 0 { return [.Read { key: "process", path: "/proc/$pid/stat" }] }
+            r.runs = .Some(false)
+            []
+        }
+        // a program that has ended and that nobody has asked about is a Z
+        .Text { key: "process", text, error } => {
+            r.runs = .Some(error == "" && !text.contains(") Z "))
+            []
+        }
+        .Line { key, text } if key == r.top() => {
+            rigapp.health.take_row(mut r.rows, mut r.driver, text)
+            []
+        }
+        .Ended { key, .. } if key == r.top() => {
+            r.topping = false
+            []
+        }
+        .Line { key: "slow", text } => {
+            let x = std.json.decode<learning.doctor_screen.Slow>(text) ?? learning.doctor_screen.Slow {}
+            if x.interface.name != "" { r.seen = x.interface.name.clone() }
+            x.interface.known = r.seen != ""
+            if x.interface.name == "" { x.interface.name = r.seen.clone() }
+            r.tell(.Read(x), here)
+        }
+        // it said nothing: an empty answer, so it's asked again
+        .Ended { key: "slow", code, .. } => if code == 0 { [] } else { r.tell(.Read(learning.doctor_screen.Slow {}), here) },
+        .Line { key: "fix", text } => r.tell(.Fixed(text.clone()), here),
+        .Ended { key: "fix", code, .. } => if code == 0 { [] } else { r.tell(.Fixed("The fix stopped before its end"), here) },
+        .Line { key: "buffer", text } => r.tell(.BufferSet(if text == "" { .None } else { .Some(text.clone()) }), here),
+        .Ended { key: "buffer", code, .. } => if code == 0 { [] } else { r.tell(.BufferSet(.Some("it stopped")), here) },
+        .Fired { key: "look again" } => r.tell(.LookAgain, here),
+        .Fired { key: "pedal" } => r.tell(.Fixed(learning.doctor_screen.pedal_reconnected(true)), here),
+        .Fired { key: "no fix" } => r.tell(.Fixed("Blood can't do that yet"), here),
+        .Router(line) => {
+            if line.starts_with("status links ") { r.fcb = .Some(line[13..].starts_with("1")) }
+            []
+        }
+        _ => [],
+    }
+}
+
+pub fn BannerRoom.on(mut r: BannerRoom, move m: screens.rig.BannerMsg, here: Here) -> Vec<Act> {
     match m {
-        .Fix { .. } => [.NotYet("The doctor's fix")],
+        .Fix { action } => if r.doctor.is_some() { r.tell(.Fix(action), here) } else { [.NotYet("The doctor's fix")] },
         .Doctor => [.Go(.Open { name: "doctor" })],
         .Hide => {
             r.page = .None
-            []
+            r.tell(.Hide, here)
         }
     }
 }
 
-pub fn BannerRoom.draw(r: BannerRoom, t: drawing.Theme, mut v: ui.View<screens.rig.BannerMsg>) { if r.page is .Some(x) { screens.rig.draw_banner(x, false, t, mut v) } }
+pub fn BannerRoom.draw(r: BannerRoom, t: drawing.Theme, mut v: ui.View<screens.rig.BannerMsg>) {
+    if r.page is .Some(x) { screens.rig.draw_banner(x, if r.doctor is .Some(d) { d.busy != "" } else { false }, t, mut v) }
+}
 
 pub fn BannerRoom.missing(_r: BannerRoom) -> str { "" }

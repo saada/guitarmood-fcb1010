@@ -225,10 +225,6 @@ priv fn StudioRoom.does(mut r: StudioRoom, d: filming.desk.Do, here: Here, mut o
 
 priv fn part_of(a: filming.py.Val, key: str) -> filming.py.Val { a.at(key) ?? .Null }
 
-/// "Save and practice", once Practice's Section is the saved one: opens the practice stage, whose screen starts the learning loop on it.
-/// This is the one call for it.
-priv fn start_practice() -> Act { .Go(.Open { name: "learn-stage" }) }
-
 /// What came of something asked for.
 priv fn StudioRoom.answer(mut r: StudioRoom, a: filming.py.Val, here: Here, mut out: Vec<Act>) {
     let song = a.text_at("song")
@@ -257,7 +253,8 @@ priv fn StudioRoom.answer(mut r: StudioRoom, a: filming.py.Val, here: Here, mut 
         "save" => .Saved { section: part_of(a, "section"), error },
         "sound" | "pitch" => .SoundSet { section: part_of(a, "section").text_at("id"), now: part_of(a, "section"), error },
         "practice" if error == "" => {
-            out.push(start_practice())
+            // "Save and practice": it is Practice's Section already
+            for x in practice("", here) { out.push(x.clone()) }
             return
         }
         "cancel" | "delete" | "practice" | "cancel-ask" => if error == "" { return } else { .Say { text: error } },

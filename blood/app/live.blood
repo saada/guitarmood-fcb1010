@@ -36,6 +36,8 @@ pub enum Act {
     Forget { key: str }
     /// A line for the router (router/README.md, "Commands").
     Router(str)
+    /// GuitarMood starts again, and the rig with it: only for the owner's press.
+    Restart
     /// Presses a switch, in the bank on the screen or another; and looks at a bank.
     Press { bank: Option<u64>, sw: u64 }
     Bank { number: u64 }
@@ -90,6 +92,11 @@ pub struct Here {
     pub client: str = "rigd"
     /// The rig is ours to use. Without it nothing may reach the rig.
     pub rig: bool = false
+    /// What the runner says of the rig ("live", "starting", "error" ...) and of the pedal's router.
+    pub engine: str = ""
+    pub detail: str = ""
+    pub router_up: bool = false
+    pub router_why: str = ""
     /// Seconds that never go back, and the time of day in ns since 1970.
     pub now: f64 = 0.0
     pub wall_ns: i64 = 0
@@ -320,6 +327,15 @@ fn room_name(r: Room) -> str {
 fn room_named(name: str) -> Option<Room> {
     for x in ROOMS { if x.1 == name { return .Some(x.0) } }
     .None
+}
+
+/// Practices a Section: the learning stage with it as Practice's Section, or with the one that is ("" for that). Every screen's "Practice"
+/// ends here, so this is the one place to change when the learning screens take `.Practice { section, bars }` (docs/blood-screens.md).
+/// It never moves the rig's pitch shift.
+fn practice(section: str, here: Here) -> Vec<Act> {
+    let out: Vec<Act> = if section == "" { [] } else { [rig_work(here, "section", [section.clone()])] }
+    out.push(.Go(.Open { name: "learn-stage" }))
+    out
 }
 
 /// What the small sheets' messages come to. `what` names the thing only the Python GuitarMood does.

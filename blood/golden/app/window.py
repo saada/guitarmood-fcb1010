@@ -117,7 +117,7 @@ class Mood:
                 f"history={SCRATCH}/history", "log=1", *(["made-up=1"] if made_up else []), *more]
         env = clean(WAYLAND_DISPLAY=str(DISPLAY))
         if case:
-            env |= case.env | {"XDG_RUNTIME_DIR": str(RUN)}
+            env |= case.env | {"XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_SYS": f"{case.dir}/sys"}
             args += ["rig=1", f"repo={repo}", f"python={sys.executable}", f"guard={GUARD}", f"stand-ins={life.HERE}/stand_ins.py",
                      f"layout={g}/router/layout.json", f"own={case.own}", f"pedal={case.pedal}", f"client={case.rig}"]
         self.began = time.monotonic()
@@ -333,6 +333,64 @@ def rig(desk, result):
         c.close()
 
 
+def plug(c, there=True):
+    """A made-up audio interface in a made-up /sys, or none."""
+    card = c.dir / "sys/class/sound/card1"
+    if card.is_symlink():
+        card.unlink()
+    card.parent.mkdir(parents=True, exist_ok=True)
+    face = c.dir / "sys/devices/3-1/3-1:1.0"
+    (face / "sound/card1").mkdir(parents=True, exist_ok=True)
+    (face / "bInterfaceClass").write_text("01\n")
+    (c.dir / "sys/devices/3-1/product").write_text("Example 2i2 USB\n")
+    if not (face / "sound/card1/device").exists():
+        (face / "sound/card1/device").symlink_to(face)
+    if there:
+        card.symlink_to(face / "sound/card1")
+
+
+def doctor(desk):
+    """The doctor on a stand-in rig: all good, the interface unplugged, late samples, a lost link and its fix, and the rig down."""
+    c = life.Case("doctor")
+    plug(c)
+    try:
+        m = Mood(desk, "doctor", "open=doctor", case=c, made_up=False)
+        ok("the doctor opens beside a live rig", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        ok("the light is good", m.until("light ok All good", 8), m.at())
+        desk.picture("doctor-good")
+        plug(c, False)
+        ok("unplugged: the light says so", m.until("light stop The Example 2i2 is unplugged", 8), m.at())
+        desk.picture("doctor-unplugged")
+        desk.key("Escape")
+        m.until("at play |")
+        time.sleep(0.4)
+        desk.picture("banner-unplugged")
+        plug(c)
+        ok("plugged in again: good again", m.until("light ok All good", 9), m.at())
+        (c.dir / "late").touch()
+        ok("late samples: a warning with a count", m.until("light warn Crackles: ", 6), m.at())
+        ok("and no banner over the page", "banner no" in m.at(), m.at())
+        desk.picture("light-late")
+        (c.dir / "late").unlink()
+        (c.dir / "unlinked").write_text("rigd-front:in")
+        ok("a lost link stops the sound", m.until("light stop The guitar isn't patched into the rig", 9), m.at())
+        ok("nothing was linked by itself", "pw-link" not in c.log())
+        time.sleep(0.4)
+        desk.picture("banner-link")
+        os.kill(c.pid("unit"), signal.SIGKILL)
+        os.kill(c.pid("rigd"), signal.SIGKILL)
+        ok("the rig down: the light says so", m.until("light stop The rig stopped", 8), m.at())
+        time.sleep(0.4)
+        desk.picture("banner-down")
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
 def star(repo):
     rows = list(csv.reader((repo / "rigs/tone.csv").read_text().splitlines()))
     return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
@@ -342,6 +400,7 @@ def pitch(desk):
     """The owner's pitch shift, live: the stand-in rig's MIDI port hears it, then a scratch tone.csv and made-up presets have it. A
     preset change leaves it, and the next start comes up there."""
     c = life.Case("pitch")
+    plug(c)
     try:
         repo = files.copy(c.dir)
         files.python(c.dir, "make", HOME=str(c.dir))
@@ -466,6 +525,7 @@ def main():
         try_it(desk)
         rig(desk, result)
         pitch(desk)
+        doctor(desk)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))
     print(f"{checks} checks, {len(wrong)} wrong")
