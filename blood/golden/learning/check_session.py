@@ -31,7 +31,7 @@ the last bar until it's done. Said before it ran:
                their places (5 blocks: D136 found that much lost on both sides)
   not compared a note's lateness, the extra sounds, scores past 5 points: two performances (D136)
 
-    python check_session.py song|old|new|again|compare|spread|controls   (see check_session.sh)
+    python check_session.py song|old|new|again|compare|spread|controls|edge   (see check_session.sh)
 """
 import json
 import os
@@ -82,6 +82,8 @@ def song():
             w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
     stem = records / "stems/made-up-song/guitar.wav"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(stem), str(stem.with_suffix(".flac"))], check=True)
+    (records / "stems/clean").mkdir()
+    (records / "stems/clean/guitar.flac").write_bytes(stem.with_suffix(".flac").read_bytes())
     stem.unlink()
 
 
@@ -232,7 +234,7 @@ def pressed_old(name, steps, **state):
 
 def pressed_new(name, steps, **state):
     home = fresh(name, "clean", **state)
-    run = subprocess.run([os.environ["BENCH"], "practice", case(home, "it", steps=steps)], check=False, stderr=subprocess.PIPE, text=True)
+    run = subprocess.run([os.environ["BENCH"], "practice", case(home, "it", steps=steps)], check=False, stderr=subprocess.PIPE, text=True, timeout=100)
     return run.stderr.splitlines()
 
 
@@ -259,6 +261,23 @@ def controls():
         print(f"{what}: the state {t}")
     print(f"{checked} checks, {bad} wrong")
     return 1 if bad else 0
+
+
+def edge():
+    """`controls` found one recording of the chain's first pass whose run-in starts 95 ms into its first note, Python's, and none
+    of Blood's. The test's own link to the "guitar" is made after each player starts, so that should happen on both sides.
+    Said before it ran: five each in turn; the gap at the start of each recording. If Blood has none over 20 ms and Python
+    three or more, or the other way round, the cause is in the player and not in the test."""
+    late = {"old": [], "new": []}
+    for k in range(5):
+        for side, play in (("old", pressed_old), ("new", pressed_new)):
+            play(f"edge-{side}-{k}", [{"scored": 1, "past": 0}], speeds=1.0, chain={"from": 2, "bars": 3}, loops=[2, 2])
+            p = lines(DIR / f"edge-{side}-{k}")[0]
+            with wave.open(str(DIR / f"edge-{side}-{k}/passes/the-riff/{p['pass']}.wav")) as w:
+                x = np.abs(np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(float))
+            late[side].append(round(int(np.argmax(x > 200)) / SR * 1000))
+    print("silence at the start, ms:", late)
+    return 0
 
 
 def first_note(home, p):
