@@ -22,7 +22,7 @@ mkfifo "$dir/go"
 /guitar "$guitar" "$out/out.f32" "$cycles" "$seq" "$@" <"$dir/go" >"$out/guitar" 2>&1 & hands=$!; pids=$hands
 exec 3>"$dir/go"
 until grep -q ready "$out/guitar"; do sleep 0.05; done
-STALL=${STALL-} LD_PRELOAD=${PRELOAD-} HEAP_LOG="$out/heap" taskset -c "${CPUS:-0-$(($(nproc --all) - 1))}" "$rigd" run "$out/rigd/config.json" ${ARGS-} >"$out/run" 2>"$out/err" & rig=$!; pids="$pids $rig"
+env STALL=${STALL-} LD_PRELOAD=${PRELOAD-} HEAP_LOG="$out/heap" ${HELD:+HEAP_HELD="$out/held"} taskset -c "${CPUS:-0-$(($(nproc --all) - 1))}" "$rigd" run "$out/rigd/config.json" ${ARGS-} >"$out/run" 2>"$out/err" & rig=$!; pids="$pids $rig"
 for _ in $(seq 300); do grep -q 'Ctrl+C stops' "$out/run" && break; kill -0 $rig || break; sleep 0.1; done
 sleep "${SETTLE:-3}" # TONE3000 loads its preset
 ( last=; while sleep 0.02; do now=$(cat "$out/rigd/state.json" 2>/dev/null) || continue
@@ -31,7 +31,7 @@ sleep "${SETTLE:-3}" # TONE3000 loads its preset
 date +%T.%N >"$out/when"; echo go >&3
 if [ -n "${PROFILE-}" ]; then # after a warm-up: every client's times in PROFILE cycles, and the CPU rigd used meanwhile
     sleep "${WARM:-5}"; cat /proc/$rig/stat >"$out/stat-from"; date +%s.%N >"$out/span"
-    timeout 60 pw-profiler -J -n "$PROFILE" >"$out/profile" 2>"$out/profiler" || true
+    timeout "${PROFILE_LIMIT:-60}" pw-profiler -J -n "$PROFILE" >"$out/profile" 2>"$out/profiler" || true
     cat /proc/$rig/stat >"$out/stat-to"; date +%s.%N >>"$out/span"
 fi
 until grep -q done "$out/guitar"; do kill -0 $hands; sleep 0.05; done
