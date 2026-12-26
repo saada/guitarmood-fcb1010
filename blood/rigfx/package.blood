@@ -1,1 +1,1 @@
-Package { name: "rigfx", caps: [], ffi: Ffi { symbols: ["fx_*", "sinf", "cosf", "powf"] } }
+Package { name: "rigfx", caps: [], ffi: Ffi { symbols: ["fx_*", "sinf", "cosf", "powf", "expf", "log10f"] } }

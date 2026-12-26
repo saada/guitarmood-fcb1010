@@ -1,0 +1,431 @@
+/// The delay: three whole delays ("voices"), of which one hears the guitar. When a preset brings other settings, the voice
+/// that played loses its input and rings on with its own, and another one starts (rig-host/src/fx/delay.rs).
+namespace rigfx
+
+priv const VOICES: u64 = 3
+priv const LINE_MASK: u64 = 131071
+/// A digital time change: 40 ms from the old tap to the new.
+priv const JUMP: u32 = 1920
+priv const TINY: f32 = 1e-9
+/// A note value in beats, by its index.
+priv const BEATS: [f64; 15] = [0.0, 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.375, 0.5, 2.0 / 3.0, 0.75, 1.0, 4.0 / 3.0, 1.5, 2.0, 3.0, 4.0]
+
+/// What a voice plays.
+@repr(C) @derive(Copy)
+pub struct Sound {
+    pub time: [f64; 2]
+    pub kind: u32
+    pub pingpong: u32
+    pub fb: f32
+    pub low: f32
+    pub high: f32
+    pub mod_ms: f32
+    pub mod_hz: f32
+    pub drive: f32
+    pub bal: f32
+}
+
+/// Where one line is read. Digital: a jump is a crossfade between two taps. Tape and BBD: the head moves, and the repeats
+/// bend on the way.
+@repr(C) @derive(Copy)
+pub struct Tap { pub at: Slide, pub to: f64, pub old: f64, pub fade: u32 }
+
+@repr(C)
+pub struct Voice {
+    sound: Sound
+    taps: [Tap; 2]
+    low: Cut
+    high: Cut
+    /// The input: the delay's level, or 0 once the sound has moved on.
+    send: Lin
+    /// The level it plays at, or played at when its input closed.
+    level: f32
+    fb: Lin
+    bal: [Lin; 2]
+    /// 1, or on its way to 0 to free the voice.
+    out: Lin
+    drive: f32
+    knee: Slide
+    mod_ms: f32
+    wow: [Slide; 2]
+    phase: [f32; 3]
+    /// Samples since anything over the floor was written or heard.
+    quiet: u64
+    peak: f32
+    live: u32
+    /// Both lines move together.
+    head: Head
+    left: [f32; 131072]
+    right: [f32; 131072]
+}
+
+@repr(C)
+pub struct Delay {
+    voices: [Voice; 3]
+    cur: u64
+    /// 1 + the voice that must fade out before the new sound can start in it, or 0.
+    waiting: u64
+    sound: Sound
+    level: f32
+    on: u32
+    duck: Slide
+    /// How loud the clean guitar is.
+    env: f32
+}
+
+priv fn still(v: f32) -> Lin { Lin { v: v, to: v, step: 0.0, left: 0 } }
+
+priv fn time(s: [f32], side: u64) -> f64 {
+    let div = s[DLY_DIV_L + side].to_u64()
+    let ms = if div == 0 { s[DLY_MS_L + side].to_f64() } else { BEATS[div] * 60000.0 / s[BPM].to_f64() }
+    // 20 ms or more, less 10 of wow: a chunk (0.7 ms) never needs a sample of its own.
+    (std.f64.clamp(ms, 20.0, 2700.0) * 48000.0 / 1000.0).round()
+}
+
+priv fn sound(s: [f32]) -> Sound {
+    Sound {
+        time: [time(s, 0), time(s, 1)]
+        kind: s[DLY_TYPE].to_u32()
+        pingpong: if s[DLY_PATTERN] > 0.5 { 1 } else { 0 }
+        fb: s[DLY_FB]
+        low: s[DLY_LC]
+        high: s[DLY_HC]
+        mod_ms: s[DLY_MOD_MS]
+        mod_hz: s[DLY_MOD_HZ]
+        drive: s[DLY_DRIVE]
+        bal: s[DLY_BAL]
+    }
+}
+
+priv fn same(a: Sound, b: Sound) -> bool {
+    a.time[0] == b.time[0] && a.time[1] == b.time[1] && a.kind == b.kind && a.pingpong == b.pingpong && a.fb == b.fb && a.low == b.low && a.high == b.high && a.mod_ms == b.mod_ms && a.mod_hz == b.mod_hz && a.drive == b.drive && a.bal == b.bal
+}
+
+/// Where the tape or the BBD starts to round the peaks: 10 times the delay's level at no drive, down to a tenth of it.
+priv fn knee(level: f32, drive: f32) -> f64 needs { M } {
+    ((if level > 0.03 { level } else { 0.03 }) * M.pow(10.0, 1.0 - 2.0 * drive.sqrt())).to_f64()
+}
+
+priv fn side_gain(b: f32) -> f32 { if b < 1.0 { b } else { 1.0 } }
+
+priv fn delay_init(mut d: Delay, s: [f32]) {
+    d.sound = sound(s)
+    d.duck.at = 1.0
+    for k in 0..VOICES {
+        d.voices[k].sound = d.sound
+        d.voices[k].low = cut(false, false)
+        d.voices[k].high = cut(true, false)
+        d.voices[k].out = still(1.0)
+        d.voices[k].bal = [still(1.0), still(1.0)]
+        d.voices[k].knee.at = 1.0
+    }
+}
+
+priv fn halt(mut v: Voice) {
+    v.head.filled = 0
+    v.send = still(0.0)
+    v.out = still(1.0)
+    v.quiet = 0
+    v.peak = 0.0
+    v.live = 0
+}
+
+priv fn feed(mut v: Voice, level: f32) {
+    v.level = level
+    aim(mut v.send, level)
+}
+
+priv fn begin(mut v: Voice, s: Sound, level: f32) needs { M } {
+    halt(mut v)
+    v.sound = s
+    for k in 0..2u64 {
+        v.taps[k] = Tap { at: Slide { at: s.time[k], step: 0.0 }, to: s.time[k], old: s.time[k], fade: 0 }
+        v.wow[k] = Slide { at: 0.0, step: 0.0 }
+    }
+    start(mut v.low, s.low, 0)
+    start(mut v.high, s.high, if s.kind == 2 { 1 } else { 0 })
+    v.fb = still(s.fb)
+    v.bal = [still(side_gain(1.0 - s.bal)), still(side_gain(1.0 + s.bal))]
+    v.drive = s.drive
+    v.knee.at = knee(level, s.drive)
+    v.mod_ms = s.mod_ms
+    feed(mut v, level) // from 0, so the first repeat has no edge
+}
+
+/// New settings for the voice that plays: a knob.
+priv fn turn(mut v: Voice, s: Sound) {
+    v.sound = s
+    v.taps[0].to = s.time[0]
+    v.taps[1].to = s.time[1]
+    set(mut v.low, s.low)
+    set(mut v.high, s.high)
+    aim(mut v.fb, s.fb)
+    aim(mut v.bal[0], side_gain(1.0 - s.bal))
+    aim(mut v.bal[1], side_gain(1.0 + s.bal))
+}
+
+/// Take a scene. `fresh`: a preset or lead change, where a tail keeps its own settings. Otherwise a knob, which the
+/// ringing repeats follow.
+priv fn delay_set(mut d: Delay, s: [f32], fresh: bool) needs { M } {
+    let to = sound(s)
+    let was_on = d.on != 0
+    d.on = if s[DLY_ON] > 0.5 { 1 } else { 0 }
+    d.sound = to
+    d.level = gain(s[DLY_DB])
+    let cur = d.cur
+    if d.on == 0 {
+        aim(mut d.voices[cur].send, 0.0)
+        d.waiting = 0
+        return
+    }
+    if d.waiting == 0 {
+        if same(d.voices[cur].sound, to) && d.voices[cur].out.to == 1.0 {
+            feed(mut d.voices[cur], d.level)
+            return
+        }
+        if d.voices[cur].live == 0 {
+            begin(mut d.voices[cur], to, d.level)
+            return
+        }
+        if !fresh && was_on && d.voices[cur].sound.kind == to.kind && d.voices[cur].sound.pingpong == to.pingpong {
+            turn(mut d.voices[cur], to)
+            feed(mut d.voices[cur], d.level)
+            return
+        }
+    }
+    aim(mut d.voices[cur].send, 0.0)
+    let softest = VOICES
+    for k in 0..VOICES {
+        if k == cur { continue }
+        if d.voices[k].live == 0 {
+            begin(mut d.voices[k], to, d.level)
+            d.cur = k
+            d.waiting = 0
+            return
+        }
+        if softest == VOICES || d.voices[k].peak < d.voices[softest].peak { softest = k }
+    }
+    if d.waiting == 0 {
+        let out = d.voices[softest].out
+        if out.to != 0.0 {
+            d.voices[softest].out = Lin { v: out.v, to: 0.0, step: (0.0 - out.v) / (FADE / 4).to_f32(), left: FADE / 4 }
+        }
+        d.waiting = softest + 1
+    }
+}
+
+priv fn delay_kill(mut d: Delay) needs { M } {
+    for k in 0..VOICES { halt(mut d.voices[k]) }
+    d.waiting = 0
+    let cur = d.cur
+    if d.on != 0 { begin(mut d.voices[cur], d.sound, d.level) }
+}
+
+priv fn tap_tick(mut t: Tap, glide: bool, n: u64) {
+    t.at.step = 0.0
+    if t.fade > 0 || t.at.at == t.to { return } // a jump asked for during a crossfade waits for its end
+    if glide {
+        let d = t.to - t.at.at
+        if d.abs() < 0.002 {
+            t.at.at = t.to
+        } else {
+            let most = 0.4 * n.to_f64() // the pitch bends by a fifth at most
+            slide(mut t.at, t.at.at + std.f64.clamp(d * 0.005 * n.to_f64() / 32.0, -most, most), n)
+        }
+    } else {
+        t.old = t.at.at
+        t.at.at = t.to
+        t.fade = JUMP
+    }
+}
+
+/// What `tap(d)` will be once `k` more samples are in. `d` >= `k` + 2.
+@inline(always) @overflow(wrap)
+priv fn tap_after(h: Head, buf: [f32], d: f64, k: u64) -> f32 {
+    let whole = d.to_u64()
+    let f = (d - whole.to_f64()).to_f32()
+    let i = whole - k
+    let y1 = ago(h, buf, LINE_MASK, i)
+    if f == 0.0 { return y1 }
+    let y0 = ago(h, buf, LINE_MASK, i - 1)
+    let y2 = ago(h, buf, LINE_MASK, i + 1)
+    let y3 = ago(h, buf, LINE_MASK, i + 2)
+    let c1 = 0.5 * (y2 - y0)
+    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3
+    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2)
+    ((c3 * f + c2) * f + c1) * f + y1
+}
+
+/// One side's repeats for the chunk, into every other sample of `y`.
+@overflow(wrap)
+priv fn repeats(mut t: Tap, mut w: Slide, h: Head, buf: [f32], side: u64, mut y: [f32]) {
+    let at = t.at
+    let wow = w
+    let i = side
+    let k: u64 = 0
+    while i < y.len() {
+        let bend = go(mut wow)
+        let v = tap_after(h, buf, go(mut at) + bend, k)
+        if t.fade > 0 {
+            t.fade -= 1
+            let f = t.fade.to_f32() / JUMP.to_f32()
+            let g = f * f * (3.0 - 2.0 * f)
+            v = v + g * (tap_after(h, buf, t.old + bend, k) - v)
+        }
+        y[i] = v
+        i += 2
+        k += 1
+    }
+    t.at = at
+    w = wow
+}
+
+priv fn silent(x: [f32]) -> bool {
+    for i in 0..x.len() {
+        if !(x[i].abs() < TINY) { return false }
+    }
+    true
+}
+
+@inline(always)
+priv fn more(a: f32, b: f32) -> f32 { if b > a { b } else { a } }
+
+/// One chunk of at most 32 frames: the input's part goes in, the repeats are added to `out`.
+@overflow(wrap)
+priv fn voice_chunk(mut v: Voice, x: [f32], mut out: [f32]) needs { M } {
+    let n = x.len() / 2
+    if v.live == 0 {
+        if v.send.to == 0.0 && v.send.v == 0.0 || silent(x) {
+            v.send = still(v.send.to)
+            return
+        }
+        v.live = 1
+        v.quiet = 0
+    }
+    let s = v.sound
+    tap_tick(mut v.taps[0], s.kind != 0, n)
+    tap_tick(mut v.taps[1], s.kind != 0, n)
+    v.drive += 0.03 * (s.drive - v.drive)
+    v.mod_ms += 0.01 * (s.mod_ms - v.mod_ms)
+    let soften = v.drive > 1e-4 // a drive of 0 is exactly linear
+    let to = v.knee.at + 0.05 * (knee(v.level, v.drive) - v.knee.at)
+    slide(mut v.knee, to, n)
+    // Wow: one sine for digital and BBD, three that don't line up (and flutter) for tape.
+    let dt = n.to_f32() / RATE
+    let speeds: [f32; 3] = [1.0, 2.7, 11.3]
+    for k in 0..3u64 {
+        let p = v.phase[k] + s.mod_hz * speeds[k] * dt
+        v.phase[k] = p - p.trunc()
+    }
+    for side in 0..2u64 {
+        let q = side.to_f32() * 0.25 // the sides a quarter turn apart
+        let w = sine(v.phase[0] + q)
+        if s.kind == 1 { w = 0.7 * w + 0.27 * sine(v.phase[1] + 1.7 * q) + 0.03 * sine(v.phase[2]) }
+        slide(mut v.wow[side], (v.mod_ms * w).to_f64() * 48.0, n)
+    }
+    let y: [f32; 64] = [0.0; 64]
+    repeats(mut v.taps[0], mut v.wow[0], v.head, v.left, 0, mut y[0..2 * n])
+    repeats(mut v.taps[1], mut v.wow[1], v.head, v.right, 1, mut y[0..2 * n])
+    through(mut v.low, mut v.high, mut y[0..2 * n])
+    let peak: f32 = 0.0
+    let send = v.send
+    let fb = v.fb
+    let round = v.knee
+    let bl = v.bal[0]
+    let br = v.bal[1]
+    let open = v.out
+    let h = v.head
+    let i: u64 = 0
+    while i + 2 <= x.len() && i + 2 <= out.len() && i + 2 <= 64 {
+        let g = next(mut send)
+        let f = next(mut fb)
+        let a = if s.pingpong != 0 { 0.5 * (x[i] + x[i + 1]) * g + f * y[i + 1] } else { x[i] * g + f * y[i] }
+        let b = if s.pingpong != 0 { f * y[i] } else { x[i + 1] * g + f * y[i + 1] }
+        let k = go(mut round).to_f32()
+        if soften {
+            a = soft(a, k)
+            b = soft(b, k)
+        }
+        if a.abs() < TINY { a = 0.0 }
+        if b.abs() < TINY { b = 0.0 }
+        peak = more(more(more(more(peak, a.abs()), y[i].abs()), b.abs()), y[i + 1].abs())
+        let other = h
+        push(mut other, mut v.left, LINE_MASK, a)
+        push(mut h, mut v.right, LINE_MASK, b)
+        let o = next(mut open)
+        out[i] += y[i] * next(mut bl) * o
+        out[i + 1] += y[i + 1] * next(mut br) * o
+        i += 2
+    }
+    v.send = send
+    v.fb = fb
+    v.knee = round
+    v.bal = [bl, br]
+    v.out = open
+    v.head = h
+    v.peak = more(peak, v.peak * 0.995)
+    // Free it once a whole trip through both lines was under the floor.
+    let released = v.send.to == 0.0
+    v.quiet = if peak < (if released { 1e-5f32 } else { 1e-7f32 }) { v.quiet + n } else { 0 }
+    let trip = if s.time[0] > s.time[1] { s.time[0] } else { s.time[1] }
+    if v.quiet.to_f64() > trip + 3840.0 {
+        if released && v.out.to != 0.0 {
+            aim(mut v.out, 0.0)
+        } else if !released || at_rest(v.out, 0.0) {
+            let level = v.send.to
+            halt(mut v)
+            v.send = still(level)
+        }
+    } else if at_rest(v.out, 0.0) {
+        halt(mut v) // its place was asked for
+    }
+}
+
+/// The block's repeats, into `out`, which comes as zeros. `key`: the clean guitar, for the ducking.
+priv fn delay_run(mut d: Delay, s: [f32], x: [f32], key: [f32], mut out: [f32]) needs { M } {
+    let release = 1.0 - M.exp(-1000.0 / (s[DLY_DUCK_MS] * RATE))
+    let ducks = s[DLY_DUCK] > 0.0
+    let i: u64 = 0
+    while i < x.len() {
+        let end = std.num.min(i + CHUNK, x.len())
+        if ducks && end / 2 <= key.len() {
+            let env = d.env
+            for k in i / 2..end / 2 {
+                let up = key[k].abs() - env
+                env += up * (if up > 0.0 { 0.01 } else { release }) // 2 ms up
+            }
+            d.env = env
+        }
+        let db = 20.0 * M.log10(more(d.env, 1e-6))
+        delay_chunk(mut d, s, x[i..end], db, mut out[i..end])
+        i = end
+    }
+}
+
+priv fn delay_chunk(mut d: Delay, s: [f32], x: [f32], db: f32, mut out: [f32]) needs { M } {
+    if d.waiting != 0 && d.voices[d.waiting - 1].live == 0 {
+        let k = d.waiting - 1
+        begin(mut d.voices[k], d.sound, d.level)
+        d.cur = k
+        d.waiting = 0
+    }
+    let any = false
+    for k in 0..VOICES {
+        voice_chunk(mut d.voices[k], x, mut out)
+        any = any || d.voices[k].live != 0
+    }
+    // Ducking: full `duck_db` at the threshold, none 12 dB under it.
+    let t = (db - s[DLY_DUCK_AT] + 12.0) / 12.0
+    let u = if t < 0.0 { 0.0f32 } else if t > 1.0 { 1.0f32 } else { t }
+    let to = (if s[DLY_DUCK] > 0.0 { M.pow(10.0, -s[DLY_DUCK] * u * u * (3.0 - 2.0 * u) / 20.0) } else { 1.0 }).to_f64()
+    let at = if (to - d.duck.at).abs() < 1e-4 { to } else { d.duck.at + 0.3 * (to - d.duck.at) }
+    slide(mut d.duck, at, x.len() / 2)
+    if any && (d.duck.at != 1.0 || d.duck.step != 0.0) {
+        for f in 0..out.len() / 2 {
+            let g = go(mut d.duck).to_f32()
+            out[2 * f] *= g
+            out[2 * f + 1] *= g
+        }
+    }
+    d.duck.at = at
+}

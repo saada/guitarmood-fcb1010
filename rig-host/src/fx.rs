@@ -213,7 +213,7 @@ impl Fx {
     fn library(path: &std::path::Path, max_frames: usize) -> Option<library::Library> {
         match library::Library::load(path, max_frames) {
             Ok(l) => {
-                eprintln!("rigd: effects: level, double and modulation from Blood ({})", path.display());
+                eprintln!("rigd: effects: level, double, modulation and delay from Blood, the reverb in Rust ({})", path.display());
                 Some(l)
             }
             Err(e) => {
@@ -326,11 +326,11 @@ impl Fx {
                 a.store(v.to_bits(), Ordering::Relaxed);
             }
         }
+        if self.blood.as_mut().is_some_and(|b| b.just_died()) {
+            self.mirror.fell_back.store(true, Ordering::Relaxed);
+        }
         let blood = self.blood.as_mut().is_some_and(|b| b.front(&self.s, l, r));
         if !blood {
-            if self.blood.as_ref().is_some_and(|b| b.dead()) {
-                self.mirror.fell_back.store(true, Ordering::Relaxed);
-            }
             self.level(l, r);
             for (l, r) in l.chunks_mut(CTRL).zip(r.chunks_mut(CTRL)) {
                 self.double.run(l, r, &self.s);
@@ -368,12 +368,44 @@ impl Fx {
         if self.ret.is(0.0) {
             // The tuner: silence, and nothing left to come back when it closes.
             self.delay.kill();
+            if let Some(b) = &mut self.blood {
+                b.kill();
+            }
             self.reverb.kill_one();
             return;
         }
         if !self.tuner && self.ret.v == 0.0 {
             while self.reverb.kill_one() {}
         }
+        let [dl, dr] = &mut self.dly;
+        let blood = self.blood.as_mut().is_some_and(|b| b.delay(&self.s, l, r, key, &mut dl[..n], &mut dr[..n]));
+        if !blood {
+            self.repeats(l, r, key);
+            if let Some(b) = &mut self.blood {
+                let [dl, dr] = &mut self.dly;
+                b.let_down(&mut dl[..n], &mut dr[..n]);
+            }
+        }
+        let [dl, dr] = &mut self.dly;
+        let (dl, dr) = (&mut dl[..n], &mut dr[..n]);
+        let [wl, wr] = &mut self.wet;
+        let (wl, wr) = (&mut wl[..n], &mut wr[..n]);
+        wl.copy_from_slice(dl);
+        wr.copy_from_slice(dr);
+        let from = (self.from_delay, if self.s[REV_ON] > 0.5 { self.s[REV_DLY] } else { self.from_delay });
+        self.from_delay = from.1;
+        self.reverb.run(l, r, dl, dr, from, wl, wr);
+        let open = self.ret.is(1.0);
+        for i in 0..n {
+            let g = if open { 1.0 } else { self.ret.next() };
+            l[i] += g * wl[i];
+            r[i] += g * wr[i];
+        }
+    }
+
+    /// The delay's repeats alone, into `dly`.
+    fn repeats(&mut self, l: &[f32], r: &[f32], key: &[f32]) {
+        let n = l.len();
         let release = 1.0 - (-1000.0 / (self.s[DLY_DUCK_MS] * SR)).exp();
         let [dl, dr] = &mut self.dly;
         let (dl, dr) = (&mut dl[..n], &mut dr[..n]);
@@ -390,19 +422,6 @@ impl Fx {
             }
             let db = 20.0 * self.env.max(1e-6).log10();
             self.delay.run(&l[at..to], &r[at..to], &mut dl[at..to], &mut dr[at..to], &self.s, db);
-        }
-        let [wl, wr] = &mut self.wet;
-        let (wl, wr) = (&mut wl[..n], &mut wr[..n]);
-        wl.copy_from_slice(dl);
-        wr.copy_from_slice(dr);
-        let from = (self.from_delay, if self.s[REV_ON] > 0.5 { self.s[REV_DLY] } else { self.from_delay });
-        self.from_delay = from.1;
-        self.reverb.run(l, r, dl, dr, from, wl, wr);
-        let open = self.ret.is(1.0);
-        for i in 0..n {
-            let g = if open { 1.0 } else { self.ret.next() };
-            l[i] += g * wl[i];
-            r[i] += g * wr[i];
         }
     }
 

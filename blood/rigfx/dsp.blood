@@ -6,6 +6,8 @@ extern service M {
     fn sin(x: f32) -> f32 = "sinf"
     fn cos(x: f32) -> f32 = "cosf"
     fn pow(x: f32, y: f32) -> f32 = "powf"
+    fn exp(x: f32) -> f32 = "expf"
+    fn log10(x: f32) -> f32 = "log10f"
 }
 
 priv const TAU: f32 = 6.2831855

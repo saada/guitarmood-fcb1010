@@ -462,26 +462,36 @@ fn the_cycle_length_does_not_change_the_sound() {
 fn a_trap_in_the_blood_effects_leaves_the_rust_ones_playing() {
     let preset = json!([{"pc": 0, "level": {"db": 3, "low_cut_hz": 90, "mid_db": 4}, "double": {"mode": "wide"}, "mod": {"mode": "ce1"},
                          "delay": {"type": "tape", "time": 220, "feedback": 0.4}}]);
-    let (mut fx, mut rust) = (section(preset.clone(), &[]), section(preset, &[]));
-    rust.blood = None;
-    if fx.blood.is_none() {
-        eprintln!("no RIGD_FX_LIB: skipped");
-        return;
-    }
     let x = guitar(48000 * 3);
     let k = 100; // the block that traps
-    let got = play_with(&mut fx, &x, B, |fx, i| if i == k { fx.blood.as_mut().unwrap().trip() });
-    let want = play(&mut rust, &x);
-    assert!(fx.blood.as_ref().unwrap().dead() && fx.mirror.fell_back.load(Ordering::Relaxed));
     let step = |x: &[f32]| x.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
-    for side in 0..2 {
-        let (got, want) = (&got[side], &want[side]);
-        assert!(got.iter().all(|v| v.is_finite()));
-        assert_eq!(got[..k * B], want[..k * B], "before the trap it's the Rust effects bit for bit");
-        assert!(step(&got[k * B - 1..]) <= 1.5 * step(want), "a click: {} against {}", step(&got[k * B - 1..]), step(want));
-        let late = got.len() - 24000;
-        let off = got[late..].iter().zip(&want[late..]).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
-        println!("side {side}: worst step {:.4} (Rust alone {:.4}), and 1.4 s later {:.1} dB from it", step(&got[k * B - 1..]), step(want), db(off));
-        assert!(rms(&got[late..]) > 0.5 * rms(&want[late..]), "the effects are gone");
+    for which in [1, 2] {
+        let (mut fx, mut rust) = (section(preset.clone(), &[]), section(preset.clone(), &[]));
+        rust.blood = None;
+        if fx.blood.is_none() {
+            eprintln!("no RIGD_FX_LIB: skipped");
+            return;
+        }
+        let mut told = 0;
+        let got = play_with(&mut fx, &x, B, |fx, i| {
+            told += fx.mirror.fell_back.swap(false, Ordering::Relaxed) as u32;
+            if i == k {
+                fx.blood.as_mut().unwrap().trip(which);
+            }
+        });
+        let want = play(&mut rust, &x);
+        assert!(fx.blood.as_ref().unwrap().dead() && told == 1, "one line in the log");
+        for side in 0..2 {
+            let (got, want) = (&got[side], &want[side]);
+            assert!(got.iter().all(|v| v.is_finite()));
+            assert!(got[..k * B] == want[..k * B], "before the trap it's the Rust effects bit for bit");
+            // the first 2 ms, where the two paths meet, and the whole rest
+            let (seam, there, all) = (step(&got[k * B - 1..k * B + 96]), step(&want[k * B - 1..k * B + 96]), step(want));
+            let late = got.len() - 24000;
+            println!("trap in {}, side {side}: worst step at the seam {seam:.4} (Rust alone {there:.4}, its worst anywhere {all:.4}), peak after {:.3} (Rust {:.3}), level at the end {:+.2} dB",
+                     ["the front", "the delay"][which as usize - 1], got[k * B..].iter().fold(0.0f32, |m, v| m.max(v.abs())), want[k * B..].iter().fold(0.0f32, |m, v| m.max(v.abs())), db(rms(&got[late..]) / rms(&want[late..])));
+            assert!(step(&got[k * B - 1..]) <= 1.5 * all, "a click");
+            assert!((db(rms(&got[late..]) / rms(&want[late..]))).abs() < 1.0, "the effects are gone");
+        }
     }
 }

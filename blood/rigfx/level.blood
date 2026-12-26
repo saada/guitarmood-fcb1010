@@ -2,10 +2,10 @@
 namespace rigfx
 
 /// The bell (a TPT state-variable filter). At 0 dB it is the signal itself.
-@repr(C) @derive(Copy)
+@repr(C)
 pub struct Mid { pub db: f32, pub hz: f32, pub q: f32, pub c: [Slide; 4], pub z: [f32; 4] }
 
-@repr(C) @derive(Copy)
+@repr(C)
 pub struct Level { pub gain: Lin, pub low: Cut, pub mid: Mid }
 
 priv fn near(v: f32, to: f32, tol: f32) -> f32 { if (to - v).abs() < tol { to } else { v + 0.04 * (to - v) } }

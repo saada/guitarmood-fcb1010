@@ -5,10 +5,11 @@
 namespace rigfx
 
 /// Raise it with every change to an entry's shape or to the parameter order. rigd refuses any other.
-priv const ABI: u32 = 2
+priv const ABI: u32 = 3
 
 /// The scene's parameters, in the order of rig-host/src/fx/params.rs.
 priv const PARAMS: u64 = 45
+priv const BPM: u64 = 0
 priv const LEVEL_DB: u64 = 1
 priv const LEVEL_LC: u64 = 2
 priv const MID_DB: u64 = 3
@@ -25,6 +26,24 @@ priv const MOD_ON: u64 = 13
 priv const MOD_MODE: u64 = 14
 /// Then depth, mix, feedback and width.
 priv const MOD_RATE: u64 = 15
+priv const DLY_ON: u64 = 20
+priv const DLY_TYPE: u64 = 21
+priv const DLY_PATTERN: u64 = 22
+priv const DLY_MS_L: u64 = 23
+priv const DLY_MS_R: u64 = 24
+priv const DLY_DIV_L: u64 = 25
+priv const DLY_DIV_R: u64 = 26
+priv const DLY_FB: u64 = 27
+priv const DLY_DB: u64 = 28
+priv const DLY_LC: u64 = 29
+priv const DLY_HC: u64 = 30
+priv const DLY_DUCK: u64 = 31
+priv const DLY_DUCK_AT: u64 = 32
+priv const DLY_DUCK_MS: u64 = 33
+priv const DLY_MOD_MS: u64 = 34
+priv const DLY_MOD_HZ: u64 = 35
+priv const DLY_DRIVE: u64 = 36
+priv const DLY_BAL: u64 = 37
 
 /// The longest block, in samples of both sides.
 priv const MOST: u64 = 16384
@@ -35,9 +54,11 @@ pub struct State {
     level: Level
     double: Double
     mod: Mod
+    delay: Delay
     /// A test's request: trap in the middle of the next block.
     trip: u32
     x: [f32; 16384]
+    y: [f32; 16384]
 }
 
 @export("fx_abi")
@@ -49,22 +70,24 @@ pub fn params() -> u64 { PARAMS }
 @export("fx_size")
 pub fn size() -> u64 { std.mem.size_of<State>() }
 
-/// `st` comes as zeros.
+/// `st` comes as zeros, `s` as the parameters' defaults.
 @export("fx_init")
-pub fn init(mut st: State) -> u32 {
+pub fn init(mut st: State, s: [f32]) -> u32 {
     st.level.gain = Lin { v: 1.0, to: 1.0, step: 0.0, left: 0 }
     st.level.low = cut(false, true)
     double_init(mut st.double)
     mod_init(mut st.mod)
+    delay_init(mut st.delay, s)
     1
 }
 
 /// A new scene, or a knob that moved in it.
 @export("fx_apply")
-pub fn apply(mut st: State, s: [f32], _fresh: u32) -> u32 {
+pub fn apply(mut st: State, s: [f32], fresh: u32) -> u32 {
     provide { M } {
         aim(mut st.level.gain, gain(s[LEVEL_DB]))
         set(mut st.level.low, s[LEVEL_LC])
+        delay_set(mut st.delay, s, fresh != 0)
     }
     1
 }
@@ -89,16 +112,43 @@ pub fn front(mut st: State, s: [f32], mut l: [f32], mut r: [f32]) -> u32 {
         }
     }
     for i in 0..n {
-        if st.trip != 0 && i == n / 2 { assert false }
+        if st.trip == 1 && i == n / 2 { assert false }
         l[i] = st.x[2 * i]
         r[i] = st.x[2 * i + 1]
     }
     1
 }
 
-/// For the test of rigd's way out: the next block traps half done.
+/// The delay's repeats alone, into `dl` and `dr`. `key`: the clean guitar, for the ducking. -> 1, or 0 after a trap.
+@export("fx_delay")
+pub fn delay(mut st: State, s: [f32], l: [f32], r: [f32], key: [f32], mut dl: [f32], mut dr: [f32]) -> u32 {
+    let n = l.len()
+    assert r.len() == n && dl.len() == n && dr.len() == n && 2 * n <= MOST && s.len() == PARAMS
+    for i in 0..n {
+        st.x[2 * i] = l[i]
+        st.x[2 * i + 1] = r[i]
+        st.y[2 * i] = 0.0
+        st.y[2 * i + 1] = 0.0
+    }
+    provide { M } { delay_run(mut st.delay, s, st.x[0..2 * n], key, mut st.y[0..2 * n]) }
+    for i in 0..n {
+        if st.trip == 2 && i == n / 2 { assert false }
+        dl[i] = st.y[2 * i]
+        dr[i] = st.y[2 * i + 1]
+    }
+    1
+}
+
+/// The tuner opened: nothing is left to come back when it closes.
+@export("fx_kill")
+pub fn kill(mut st: State) -> u32 {
+    provide { M } { delay_kill(mut st.delay) }
+    1
+}
+
+/// For the test of rigd's way out: the next call of fx_front (1) or fx_delay (2) traps half done.
 @export("fx_trip")
-pub fn trip(mut st: State) -> u32 {
-    st.trip = 1
+pub fn trip(mut st: State, which: u32) -> u32 {
+    st.trip = which
     1
 }
