@@ -18,6 +18,7 @@ context.modules = [
   { name = libpipewire-module-client-node }
   { name = libpipewire-module-access }
   { name = libpipewire-module-link-factory }
+  { name = libpipewire-module-profiler }
 ]
 context.objects = [
   { factory = metadata args = { metadata.name = default } }

@@ -4,12 +4,12 @@
 namespace audio
 
 /// rig L, rig R, DI, print L, print R.
-priv const CHANNELS: u64 = 5
+pub const CHANNELS: u64 = 5
 /// The longest block, in frames.
 priv const MOST: u64 = 8192
 /// Orders to the audio thread. Its answer to HALT is the frames it lost, after the last sample of the take.
-priv const ROLL: u64 = 1
-priv const HALT: u64 = 2
+pub const ROLL: u64 = 1
+pub const HALT: u64 = 2
 
 /// Added to the thread's number by the first block, which `thread_ready` must come before, on the same thread.
 priv const FIRST_BLOCK: u64 = 4294967296

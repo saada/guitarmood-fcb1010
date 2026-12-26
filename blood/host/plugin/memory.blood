@@ -2,7 +2,7 @@
 /// a Blood value: every block comes from `calloc` and is freed by hand.
 namespace host.plugin
 
-extern service C {
+pub shareable extern service C {
     fn calloc(n: u64, size: u64) -> u64 = "calloc";
     fn realloc(p: u64, size: u64) -> u64 = "realloc";
     fn free(p: u64) = "free";

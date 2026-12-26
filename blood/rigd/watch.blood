@@ -1,0 +1,56 @@
+/// What happens when an audio callback never returns (rig-host/src/watch.rs, experiments D131): nothing else would end it, so
+/// after a second in one cycle this ends the process, and systemd starts rigd again. All of this rigd is Blood, so the new
+/// one can't leave a part out: it hands over to the Rust rigd that RIGD_RUST names, or doesn't play.
+namespace rigd
+
+shareable extern service End {
+    fn prctl(what: i32, value: u64) -> i32 = "prctl"
+    fn abort() = "abort"
+}
+
+priv const LOOK_MS: i64 = 100
+/// Looks in a row that find the same cycle still running. Looks, not a clock: a sleeping laptop is one look.
+priv const LOOKS: u32 = 10
+priv const SET_DUMPABLE: i32 = 4
+
+struct Watched { name: str, beat: u64 }
+
+/// One client as the watching thread sees it.
+@derive(Copy)
+struct Look { last: u64 = 0, same: u32 = 0 }
+
+/// -> whether it's stuck: odd is inside a cycle.
+priv fn Look.at(mut l: Look, now: u64) -> bool {
+    l.same = if now % 2 == 1 && now == l.last { l.same + 1 } else { 0 }
+    l.last = now
+    l.same >= LOOKS
+}
+
+priv fn watch(clients: Vec<Watched>, note: str, me: str, stop: std.sync.WaitFlag) needs { End, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let looks: Vec<Look> = Vec.filled(clients.len(), Look {})
+    while !stop.is_set() {
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+        for i in 0..clients.len() {
+            if !looks[i].at(word_at(clients[i].beat)) { continue }
+            std.sys.Stdio.eprintln("rigd: ${clients[i].name}'s audio callback has been stuck for 1 s: ending rigd, so it can start again")
+            std.sys.Fs.write_atomic(note, std.bytes.of_str(me)) ?? ()
+            // no core dump: it takes seconds, and TONE3000's memory holds the owner's sign-in
+            let _ = End.prctl(SET_DUMPABLE, 0)
+            End.abort()
+        }
+    }
+}
+
+/// What tells this build from the next.
+priv fn build_of(path: str) -> str needs { std.sys.Fs } {
+    let s = (try std.sys.Fs.stat(path)).ok()
+    if s is .Some(s) { "$path ${s.len} ${s.modified.ns}\n" } else { "$path\n" }
+}
+
+test "only a cycle that stays inside is stuck" {
+    let l = Look {}
+    for _ in 0..1000u64 { assert(!l.at(0)) }
+    for i in 0..1000u64 { assert(!l.at(2 * i + 1)) }
+    for _ in 0..LOOKS - 1 { assert(!l.at(1999)) }
+    assert(l.at(1999))
+}

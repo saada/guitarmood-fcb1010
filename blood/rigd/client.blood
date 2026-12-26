@@ -5,6 +5,9 @@ namespace rigd
 extern service Live {
     fn own_name(c: std.ffi.MutPtr<audio.Client>) -> std.ffi.CStr = "jack_get_client_name"
     fn on_click(c: std.ffi.MutPtr<audio.Client>, f: std.ffi.CFn<fn(u32, mut Metronome) -> i32>, m: std.ffi.MutPtr<Metronome>) -> i32 = "jack_set_process_callback"
+    fn on_thread(c: std.ffi.MutPtr<audio.Client>, f: std.ffi.CFn<fn(std.ffi.MutPtr<Seat>) -> ()>, s: std.ffi.MutPtr<Seat>) -> i32 = "jack_set_process_thread"
+    @c_symbol("rigd_play")
+    fn play() -> std.ffi.CFn<fn(std.ffi.MutPtr<Seat>) -> ()>
     @c_symbol("rigd_click")
     fn click() -> std.ffi.CFn<fn(u32, mut Metronome) -> i32>
 }
@@ -21,12 +24,16 @@ priv fn port(c: std.ffi.MutPtr<audio.Client>, name: std.ffi.CStr, way: u64) -> u
     p.raw()
 }
 
-/// 17 (EEXIST) is a link that's there already.
-priv fn link(c: std.ffi.MutPtr<audio.Client>, from: str, to: str) needs { audio.Jack, std.sys.Stdio } {
-    let code = provide { std.mem.Arena } {
+/// -> 0, or why not. 17 (EEXIST) is a link that's there already.
+priv fn try_link(c: std.ffi.MutPtr<audio.Client>, from: str, to: str) -> i32 needs { audio.Jack } {
+    provide { std.mem.Arena } {
         let a = (try std.ffi.CStr.from_str(from)).ok()
         let b = (try std.ffi.CStr.from_str(to)).ok()
         if a is .Some(f) { if b is .Some(t) { audio.Jack.link(c, f, t) } else { -1 } } else { -1 }
     }
-    if code != 0 { std.sys.Stdio.eprintln("rigd: can't link $from -> $to: $code") }
+}
+
+priv fn link(c: std.ffi.MutPtr<audio.Client>, from: str, to: str) needs { audio.Jack, std.sys.Stdio } {
+    let code = try_link(c, from, to)
+    if code != 0 { std.sys.Stdio.eprintln("rigd: can't link $from -> $to: error (code=$code) connecting port $from to port $to, perhaps the source or destination port is not part of an active client") }
 }
