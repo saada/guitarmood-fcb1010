@@ -1,6 +1,6 @@
 /// The metronome: a click on the record's own beats at whatever speed it plays, in LEARN and GIG. `rigd metronome` strikes
 /// it beside the record. A port of `metronome_bridge.py`: which beats to ask for and when, and the switch's state. The app
-/// owns the clock (monotonic seconds), the process and the files. The sounds themselves are `metronome.py`'s.
+/// owns the clock (monotonic seconds), the process and the files. The sounds are `listen`'s.
 namespace learning.metronome
 
 /// Milliseconds between `Msg.Tick`s while the metronome is on.
@@ -139,11 +139,9 @@ priv fn between(beats: Vec<f64>, lo: f64, hi: f64) -> Vec<f64> {
 
 // ---- the switch
 
-/// A sound to choose, and its word on the panel.
-pub struct Sound { key: str, word: str }
-
-/// What there is to choose from: the first sound is the usual one, and `gains` are the levels' dB from level 1 up.
-pub struct Kit { sounds: Vec<Sound>, gains: Vec<f64>, level: u64 }
+/// The switch's levels are 1 to 5, and 3 is the usual one.
+pub const LEVELS: i64 = 5
+const LEVEL_START: i64 = 3
 
 /// What plays: `what` changes with the player's owner (LEARN's or GIG's), the rest is its loop.
 @derive(Eq)
@@ -199,7 +197,6 @@ pub struct State {
     playing: bool = false
     error: str = ""
 
-    priv kit: Kit
     priv chosen_at: Option<f64> = .None
     priv process: Process = .None
     priv again_at: Option<f64> = .None
@@ -214,23 +211,18 @@ pub struct State {
     priv still: u64 = 0
 }
 
-pub fn State.new(kept: learning.json.Value, kit: Kit) -> State {
-    let c = choices(kept, kit)
-    State { mode: c.0, sound: c.1.clone(), level: c.2, kit: kit.clone(), follower: Follower.new(1.0) }
+pub fn State.new(kept: learning.json.Value) -> State {
+    let c = choices(kept)
+    State { mode: c.0, sound: c.1.clone(), level: c.2, follower: Follower.new(1.0) }
 }
 
 /// The kept choices. One that can't be is the usual one.
-priv fn choices(kept: learning.json.Value, kit: Kit) -> (Mode, str, u64) {
-    let sound = kit.sounds[0].key.clone()
-    if kept.text_at("click_sound") is .Some(name) && known(kit, name) { sound = name.clone() }
-    let level = kit.level.to_i64()
+priv fn choices(kept: learning.json.Value) -> (Mode, str, u64) {
+    let sound = listen.DEFAULT_SOUND.clone()
+    if kept.text_at("click_sound") is .Some(name) && listen.sounds().contains(name) { sound = name.clone() }
+    let level = LEVEL_START
     if kept.get("click_level") is .Some(v) { level = learning.sections.whole_number(v) ?? level }
-    (mode_of(kept.text_at("click") ?? "off"), sound, std.num.clamp(level, 1, kit.gains.len().to_i64()).to_u64())
-}
-
-priv fn known(kit: Kit, sound: str) -> bool {
-    for s in kit.sounds { if s.key == sound { return true } }
-    false
+    (mode_of(kept.text_at("click") ?? "off"), sound, std.num.clamp(level, 1, LEVELS).to_u64())
 }
 
 pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
@@ -239,20 +231,20 @@ pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
         .Toggle => choose_mode(mut s, if s.mode == .On { Mode.Off } else { Mode.On }, at, mut out),
         .SetOn(yes) => choose_mode(mut s, if yes { Mode.On } else { Mode.Off }, at, mut out),
         .SetSound(name) => {
-            if known(s.kit, name) {
+            if listen.sounds().contains(name) {
                 s.sound = name.clone()
                 s.chosen_at = .Some(at)
                 out.push(.Keep { action: "click-sound", word: name.clone() })
             }
         },
         .SetLevel(n) => {
-            s.level = std.num.clamp(n, 1, s.kit.gains.len().to_i64()).to_u64()
+            s.level = std.num.clamp(n, 1, LEVELS).to_u64()
             s.chosen_at = .Some(at)
             out.push(.Keep { action: "click-level", word: "${s.level}" })
         },
         .Kept(kept) => {
             if s.chosen_at is .Some(t) && at - t < CHOSEN_S { return out }
-            let c = choices(kept, s.kit)
+            let c = choices(kept)
             s.mode = c.0
             s.sound = c.1.clone()
             s.level = c.2
@@ -340,7 +332,7 @@ priv fn tick(mut s: State, playing: Option<Playing>, at: f64, mut out: Vec<Effec
     let (jumped, hits) = s.follower.poll(at, p.position.map({ move x => x - lag }), s.beats.at, s.beats.loops)
     if jumped { out.push(.Tell("clear")) }
     let behind = position_lag(p.speed)
-    let gain = std.f64.pow(10.0, s.kit.gains[s.level - 1] / 20.0)
+    let gain = std.f64.pow(10.0, listen.level_db(s.level.to_i64()) / 20.0)
     for h in hits { out.push(.Tell(hit_line(h.t - behind, s.beats.ones.contains(learning.num.round_to(h.beat, 3)), gain))) }
 }
 

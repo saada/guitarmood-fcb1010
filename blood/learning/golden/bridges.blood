@@ -52,9 +52,7 @@ fn written(all: Vec<learning.metronome.Effect>) -> Vec<Vec<str>> {
 }
 
 fn run_metronome(c: MetronomeCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
-    let kit = learning.metronome.Kit { sounds: [], gains: [-12.0, -6.0, 0.0, 3.0, 6.0], level: 3 }
-    for s in ["wood", "stick", "bell", "click"] { kit.sounds.push(learning.metronome.Sound { key: s.clone(), word: "" }) }
-    let state = learning.metronome.State.new(learning.json.parse(c.kept)?, kit)
+    let state = learning.metronome.State.new(learning.json.parse(c.kept)?)
     let grids: Vec<learning.grid.Grid> = []
     for g in c.grids { grids.push(learning.grid.of_json(learning.json.parse(g)?)) }
     let view: Option<MetronomeView> = .None
