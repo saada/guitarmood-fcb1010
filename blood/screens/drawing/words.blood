@@ -1,0 +1,39 @@
+/// The logic's words in capitals (for the pedal and the phone) as a screen says them: Ui.qml's `calm`.
+namespace drawing
+
+/// "OPEN THE GUITAR INPUT" gives "Open the guitar input"; words with small letters already stay as they are.
+pub fn calm(words: str) -> str {
+    let b = std.bytes.of_str(words)
+    let caps = false
+    for i in 0..b.len() {
+        if b[i] >= 'a' && b[i] <= 'z' { return words.clone() }
+        if i > 0 && is_cap(b[i]) && is_cap(b[i - 1]) { caps = true }
+    }
+    if !caps { return words.clone() }
+    let out = ""
+    let n: u64 = 0
+    while n < words.len() {
+        let end = n
+        while end < words.len() && (is_cap(b[end]) || b[end] >= '0' && b[end] <= '9') { end += 1 }
+        if end == n {
+            end += 1
+            while end < words.len() && b[end] & 0xC0 == 0x80 { end += 1 }  // a whole character
+            out.push(words[n..end])
+        } else {
+            let w = words[n..end].clone()
+            let low = w.lower()
+            out.push(if low == "studio" { "Studio" } else if low == "youtube" { "YouTube" } else if kept(low) { w } else if n == 0 { "${w[0..1]}${low[1..low.len()]}" } else { low })
+        }
+        n = end
+    }
+    out
+}
+
+priv fn is_cap(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+/// Names that stay in capitals.
+priv fn kept(w: str) -> bool {
+    if w == "fcb1010" || w == "midi" || w == "usb" || w == "exp" || w == "cpu" { return true }
+    if !w.starts_with("sw") || w.len() < 3 { return false }
+    for i in 2..w.len() { if w.byte(i) < '0' || w.byte(i) > '9' { return false } }
+    true
+}

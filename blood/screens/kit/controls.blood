@@ -92,6 +92,13 @@ pub fn item<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, name: str, ix: u64, lit:
     v.row_at(name, ix, ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center, style: st }) { mut v => body(mut v) }
 }
 
+/// A whole box to press: draw it in this group first. Only the pointer's tint and the focus edge show.
+pub fn over<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, label: str, w: f64, h: f64, radius: f64, move msg: Msg) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.c.bright.alpha(0.07))), pressed_bg: .Some(color(t.c.bright.alpha(0.07))), border_w: 3.0, border: .Some(ui.Color.clear()), pressed_border: .Some(color(t.c.bright)),
+        radius: radius.to_f32(), font: ui.Font.sized(0.0, 0u8), text_align: .Some(.Center) })
+    v.button_box("press", label, pt(w), pt(h), st, move msg)
+}
+
 /// One line of text to type in.
 pub fn field<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, value: str, send: (move str) -> Msg) {
     let u = t.ui
@@ -275,10 +282,6 @@ pub fn page<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, s
     v.col("page", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), style: back }) { mut v =>
         v.key(.Escape, ui.Mods {}, close.clone())
         v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
-            if t.skin == .Forge {
-                let hot = v.style(ui.Style { bg: .Some(color(t.c.accent)) })
-                v.rect("bar", ui.Box { w: pt(6.0), h: pt(u.headline), style: hot })
-            }
             word(mut v, t, "title", title, .Headline, t.c.bright, true)
             v.describe_heading()
             say(mut v, t, "sub", sub, .Body, t.c.foreground)

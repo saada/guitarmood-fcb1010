@@ -6,7 +6,7 @@
 |---|---|---|
 | `drawing` | every number and color: `theme.blood`, places, curves, wrapping, charts | no |
 | `kit` | `kit.blood` draws at a place (the highway); `controls.blood` has the controls and lays pages out | yes |
-| `highway`, `pages` | State, Msg, `update`, `draw` | through `kit` first |
+| `highway`, `pages` | what's drawn, and what it asks | through `kit` first |
 
 ## Rules
 1. **One theme, two looks.** `drawing.Theme.new(.Forge or .Plain, w, h, still)` once a frame. Sizes come from `t.ui`, colors from `t.c`,
@@ -29,6 +29,7 @@ From `blood/`, with `BLOOD_CC` set to the `clang-wgpu` wrapper beside wgpu-nativ
 ```
 blood build screens.highway.main --release -o OUT/highway
 OUT/highway screens/highway/demo.json shot OUT.png 12.3 forge        # or today; add -still for reduced motion
+python3 screens/highway/judge.py OUT/highway                          # both looks, 25 s, fails at a p99 of 8 ms
 python3 screens/highway/bench.py OUT/highway screens/highway/demo.json 600 10.5 forge
 python3 screens/highway/cost.py OUT/highway screens/highway/demo.json 20.5 forge draws.so    # draw calls and CPU a frame
 blood build screens.pages.main --release -o OUT/pages
@@ -39,11 +40,38 @@ None opens a window. The bench draws every frame in full, waits for the GPU, and
 ## The two highways
 - `today.blood`: HighwayView.qml as it is (`screens/pictures/today-over-blood.png`, today's on top).
 - `forge.blood`: notes are steel that heats on its way to the anvil, a hit strikes sparks, and a combo takes the metal from cold iron to
-  white hot. A note is its string's color; the next one has the only white edge.
+  white hot. A plate keeps its string's color to the anvil, and its heat is the light behind it; the next one has the only white edge.
 
-## The pages
-History, Progress, Get started (called Setup, as today) and Doctor, with made-up data, and `controls` with every piece of the kit.
-Their `asked` says what the host should do. Not joined to `blood/window` yet, and the steps' words can't be selected to copy.
+## Plugging the screens into the app
+A screen draws state that the ported logic made, and sends messages. It never touches a file, the rig or a thread. The app keeps the
+state, hands `draw` the theme, and does what comes back:
+
+| Screen (`screens.pages`) | State | Draw | Messages |
+|---|---|---|---|
+| Board | `Board { snap: applogic.rig.Snapshot, since, unset }` | `b.draw(t, mut v)` | `Ask` |
+| History | `history.Panel` (`history.on` in `blood/window` fills it) | `draw_history(p, t, mut v)` | `Ask` |
+| Doctor | `Doctor { verdict: applogic.doctor.diagnose(facts), drops, now, latency_ms, busy, said }` | `d.draw(t, mut v)` | `Ask` |
+| Setup | `Start { data: onboarding.look(phones) }` | `s.draw(t, mut v)` | `StartMsg`; `s.on(msg)` gives the `Ask`s |
+| Progress | `Progress { data: learning.progress_screen.State, current }` | `p.draw(t, mut v)` | `ProgressMsg`; `p.on(msg)` gives the `Ask`s |
+| Highway (`screens.highway`) | `State.new(view, played, w, h)`, then `skin`, `still`, `lights` | `draw_today` or `draw_forge` | `Msg`; `s.update(msg)` |
+
+`Ask` (`pages/ask.blood`) is everything a page can want:
+
+| Ask | The app |
+|---|---|
+| `Close`, `Open { panel }` | the shell. Panels: setlist, fcb, guitars, doctor, studio, shorts, cameras, takes, phone, vibe, drops |
+| `Undo { id }`, `UndoLast`, `RedoLast` | `history.on(mut panel, store, moment, ask)` on the file lane; then show `said` and run `effects` |
+| `Check`, `Skip { id, on }`, `Dismiss { on }` | `onboarding.look`, `.skip`, `.dismiss`, then `look` again; `.seen()` when Setup opens |
+| `Fix { action }`, `Recheck` | the doctor's action by name, with `busy` set until it ends; new facts |
+| `Press { sw }`, `Job { key }`, `Bank { number }`, `NewSong { bank, sw }` | what the foot's press does, a practice or gig job, another bank, Vibe for an empty switch |
+
+Set `since` to the seconds since the last press while it's under half a second, so the switch answers. The board has no gear knobs,
+covers or "On the record" line yet. `made_up.blood` shows how each state is built.
+
+## Nothing cut
+`kit.cuts(scene, w, h)` finds words and buttons cut by the window or their group, or closer than 4 px to its edge. `ui.lint_layout` can't:
+it reads layout nodes, and text at a place (`kit.text`) isn't one. The picture programs fail on either, and the tests run both on every
+page in both looks at five sizes, and check that each Tab stop has the bright edge. Add a new screen to `faults` in `pages/tests.blood`.
 
 ## Today's QML in `ui`
 | QML | Here |

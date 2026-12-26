@@ -1,98 +1,92 @@
-/// DoctorView.qml: one cause and one fix in plain words, the signal from guitar to headphones, and what was checked.
+/// DoctorView.qml: one cause and one fix in plain words, the signal from guitar to headphones, and what was checked. The verdict is
+/// `applogic.doctor.diagnose`'s, the drops `applogic.drops`' log.
 namespace screens.pages
 
-pub struct Finding { tone: drawing.Tone, headline: str, fix: str, action: str = "", label: str = "" }
-pub struct Stage { name: str, words: str, tone: drawing.Tone }
-pub struct Drop { kind: str, title: str, ago: str, tone: drawing.Tone }
+/// `busy` is the fix that's running, and `said` what the last one did. `now` is the clock the drops were logged by.
+pub struct Doctor { verdict: applogic.doctor.Verdict, drops: Vec<applogic.drops.Entry> = [], now: f64 = 0.0, latency_ms: Option<f64> = Option.None, busy: str = "", said: str = "" }
 
-pub enum DoctorMsg { Fix { action: str }, Again, Log, Close }
+priv fn level_tone(level: str) -> drawing.Tone { match level { "ok" => .Good, "warn" => .Warn, "bad" => .Bad, "stop" => .Bad, _ => .Calm } }
 
-/// The first finding is the verdict. `busy` is the fix that's running.
-pub struct Doctor { findings: Vec<Finding>, chain: Vec<Stage>, checks: Vec<Stage>, drops: Vec<Drop>, latency: str = "", busy: str = "", said: str = "", asked: str = "" }
-
-pub fn Doctor.update(mut s: Doctor, move m: DoctorMsg) {
-    match move m {
-        .Fix { action } => {
-            s.asked = "fix $action"
-            s.busy = move action
-        },
-        .Again => s.asked = "recheck",
-        .Log => s.asked = "open drops",
-        .Close => s.asked = "close",
-    }
+/// How long ago, in one unit.
+pub fn since(s: f64) -> str {
+    let n = std.num.max(0, s.to_i64())
+    if n < 60 { "$n s" } else if n < 3600 { "${n / 60} min" } else if n < 86400 { "${n / 3600} h" } else { "${n / 86400} d" }
 }
 
-pub fn Doctor.draw(s: Doctor, t: drawing.Theme, mut v: ui.View<DoctorMsg>) {
+pub fn Doctor.draw(s: Doctor, t: drawing.Theme, mut v: ui.View<Ask>) {
     let c = t.c
     let u = t.ui
     let w = kit.inner(t)
+    let tone = level_tone(s.verdict.top.level)
+    let latency = if s.latency_ms is .Some(x) { if x < 10.0 { "${drawing.round(x * 10.0).to_i64() / 10}.${drawing.round(x * 10.0).to_i64() % 10} ms" } else { "${drawing.round(x).to_i64()} ms" } } else { "" }
     kit.page(mut v, t, "Doctor", "", .Close, { mut v =>
-        let f = s.findings[0]
-        kit.panel(mut v, t, "verdict", "", .Some(f.tone)) { mut v =>
+        let f = s.verdict.top
+        kit.panel(mut v, t, "verdict", "", .Some(tone)) { mut v =>
             let big: kit.Role = if kit.narrow(t) { .Title } else { .Headline }
             v.row("head", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
-                kit.mark(mut v, t, "mark", f.tone, kit.px(t, big))
+                kit.mark(mut v, t, "mark", tone, kit.px(t, big))
                 kit.say(mut v, t, "headline", f.headline, big, c.bright, true)
             }
             kit.say(mut v, t, "fix", f.fix, .Large, c.bright)
-            let all: Vec<kit.Choice<DoctorMsg>> = []
-            if f.action != "" { all.push(kit.Choice { label: if s.busy == f.action { "Working…" } else { f.label.clone() }, look: kit.Btn { primary: true, tone: if f.tone == .Bad { .Bad } else { .Calm }, off: s.busy != "" }, msg: DoctorMsg.Fix { action: f.action.clone() } }) }
-            all.push(kit.Choice { label: "Check again", look: kit.Btn {}, msg: DoctorMsg.Again })
+            let all: Vec<kit.Choice<Ask>> = []
+            if f.action != "" { all.push(kit.Choice { label: if s.busy == f.action { "Working…" } else { drawing.calm(f.action_label) }, look: kit.Btn { primary: true, tone: if tone == .Bad { .Bad } else { .Calm }, off: s.busy != "" }, msg: Ask.Fix { action: f.action.clone() } }) }
+            all.push(kit.Choice { label: "Check again", look: kit.Btn {}, msg: Ask.Recheck })
             kit.buttons(mut v, t, "actions", all, w - 2.0 * u.gap_l)
             kit.say(mut v, t, "said", s.said, .Body, c.light)
         }
         v.row("signal", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
             kit.heading(mut v, t, "words", "The signal, guitar to headphones")
-            if s.latency != "" { kit.word(mut v, t, "latency", s.latency, .Body, c.light) }
+            if latency != "" { kit.word(mut v, t, "latency", latency, .Body, c.light) }
         }
-        kit.grid(mut v, "chain", s.chain.len(), drawing.columns(w, 150.0, u.gap_xs, 6), u.gap_xs) { mut v, i =>
-            let x = s.chain[i]
-            let face = if x.tone == .Bad { c.red.alpha(0.18).on(c.background) } else { c.lighter }
+        kit.grid(mut v, "chain", s.verdict.chain.len(), drawing.columns(w, 150.0, u.gap_xs, 6), u.gap_xs) { mut v, i =>
+            let x = s.verdict.chain[i]
+            let face = if level_tone(x.level) == .Bad { c.red.alpha(0.18).on(c.background) } else { c.lighter }
             let st = v.style(ui.Style { bg: .Some(kit.color(face)), radius: u.radius_m.to_f32(), pad: kit.pad(u.gap_s, u.gap_s) })
             v.col("stage", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: st }) { mut v =>
-                kit.say(mut v, t, "name", x.name, .Label, c.light)
+                kit.say(mut v, t, "name", drawing.calm(x.stage), .Label, c.light)
                 state(x, t, mut v, true)
             }
         }
-        if s.findings.len() > 1 { kit.heading(mut v, t, "also", "Also") }
-        for i in 1..std.num.min(4, s.findings.len()) {
-            let a = s.findings[i]
+        if s.verdict.findings.len() > 1 { kit.heading(mut v, t, "also", "Also") }
+        for i in 1..std.num.min(4, s.verdict.findings.len()) {
+            let a = s.verdict.findings[i]
             kit.item(mut v, t, "finding", i, false) { mut v =>
-                kit.mark(mut v, t, "mark", a.tone, u.title)
+                kit.mark(mut v, t, "mark", level_tone(a.level), u.title)
                 v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                     kit.say(mut v, t, "headline", a.headline, .Large, c.bright, true)
                     kit.say(mut v, t, "fix", a.fix, .Body, c.light)
-                    if kit.narrow(t) && a.action != "" { kit.button(mut v, t, "do", a.label, kit.Btn { off: s.busy != "" }, .Fix { action: a.action.clone() }) }
+                    if kit.narrow(t) && a.action != "" { kit.button(mut v, t, "do", drawing.calm(a.action_label), kit.Btn { off: s.busy != "" }, .Fix { action: a.action.clone() }) }
                 }
-                if !kit.narrow(t) && a.action != "" { kit.button(mut v, t, "do", a.label, kit.Btn { off: s.busy != "" }, .Fix { action: a.action.clone() }) }
+                if !kit.narrow(t) && a.action != "" { kit.button(mut v, t, "do", drawing.calm(a.action_label), kit.Btn { off: s.busy != "" }, .Fix { action: a.action.clone() }) }
             }
         }
         kit.heading(mut v, t, "checked", "What I checked")
-        kit.grid(mut v, "checks", s.checks.len(), drawing.columns(w, 420.0, u.gap_l, 2), u.gap_s) { mut v, i =>
+        kit.grid(mut v, "checks", s.verdict.checks.len(), drawing.columns(w, 420.0, u.gap_l, 2), u.gap_s) { mut v, i =>
             v.row("check", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
-                kit.mark(mut v, t, "mark", s.checks[i].tone, u.body_large)
-                v.col("name", ui.Box { w: kit.pt(u.dp(150.0)), h: .Hug }) { mut v => kit.say(mut v, t, "words", s.checks[i].name, .Body, c.bright) }
-                kit.say(mut v, t, "words", s.checks[i].words, .Body, c.light)
+                kit.mark(mut v, t, "mark", level_tone(s.verdict.checks[i].level), u.body_large)
+                v.col("name", ui.Box { w: kit.pt(u.dp(150.0)), h: .Hug }) { mut v => kit.say(mut v, t, "words", s.verdict.checks[i].name, .Body, c.bright) }
+                kit.say(mut v, t, "words", s.verdict.checks[i].words, .Body, c.light)
             }
         }
         v.row("last", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
             kit.heading(mut v, t, "words", "Last drops and cuts")
-            kit.button(mut v, t, "log", "Open the log", kit.Btn { small: true }, .Log)
+            kit.button(mut v, t, "log", "Open the log", kit.Btn { small: true }, .Open { panel: "drops" })
         }
         if s.drops.len() == 0 { kit.say(mut v, t, "nothing", "Nothing logged.", .Body, c.light) }
         for i in 0..std.num.min(3, s.drops.len()) {
             v.row_at("drop", i, ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
-                kit.word(mut v, t, "kind", s.drops[i].kind, .Body, c.tone(s.drops[i].tone), true)
-                kit.say(mut v, t, "title", s.drops[i].title, .Body, c.light)
-                kit.word(mut v, t, "ago", "${s.drops[i].ago} ago", .Label, c.quiet)
+                let e = s.drops[i].event
+                kit.word(mut v, t, "kind", drawing.calm(e.kind.upper()), .Body, if e.kind == "cut" { c.red } else { c.yellow }, true)
+                kit.say(mut v, t, "title", if e.clues.len() > 0 { "${e.title}, ${e.clues[0]}" } else { e.title }, .Body, c.light)
+                kit.word(mut v, t, "ago", "${since(s.now - e.t)} ago", .Label, c.quiet)
             }
         }
     }, { mut _v => })
 }
 
-priv fn state(x: Stage, t: drawing.Theme, mut v: ui.View<DoctorMsg>, bold: bool) {
+priv fn state(x: applogic.doctor.Stage, t: drawing.Theme, mut v: ui.View<Ask>, bold: bool) {
     v.row("state", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_xs.to_f32(), align: .Center }) { mut v =>
-        kit.mark(mut v, t, "mark", x.tone, t.ui.body_large)
+        kit.mark(mut v, t, "mark", level_tone(x.level), t.ui.body_large)
         kit.say(mut v, t, "words", x.words, .Body, t.c.bright, bold)
     }
 }

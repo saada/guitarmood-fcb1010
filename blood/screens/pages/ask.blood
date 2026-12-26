@@ -1,0 +1,26 @@
+/// What the pages want from the app. A page only draws its state: the app does what's asked, brings the state up to date and draws again.
+/// docs/blood-screens.md has the table of who does what.
+namespace screens.pages
+
+@derive(Eq)
+pub enum Ask {
+    Close
+    /// Another panel, by the name `onboarding` and the doctor use: "guitars", "studio", "drops", ...
+    Open { panel: str }
+    /// History: `history.on` with the ask of the same name.
+    Undo { id: str }
+    UndoLast
+    RedoLast
+    /// Setup: look at the files again, skip a step or take that back, and the reminder.
+    Check
+    Skip { id: str, on: bool }
+    Dismiss { on: bool }
+    /// The doctor: run a fix (`applogic.doctor.Finding.action`), or look again.
+    Fix { action: str }
+    Recheck
+    /// The board: a switch (what the foot's press does), a practice or gig job, another bank, or a song for an empty switch.
+    Press { sw: u64 }
+    Job { key: str }
+    Bank { number: u64 }
+    NewSong { bank: u64, sw: u64 }
+}

@@ -197,7 +197,14 @@ priv fn label(kind: str) -> str {
     b.to_str() catch { std.Malformed { .. } => kind.clone() }
 }
 
-priv fn row(m: std.json.Value, now: f64) -> std.json.Value needs { Libc } fails { Broken } {
+/// One line of the panel. `action` is its button, "" when it was undone already; `restarts` says that button restarts the rig.
+@derive(Eq)
+pub struct history.Row { id: str, kind: str = "", label: str = "", title: str, when: str, ago: str, undone: bool = false, is_undo: bool = false, action: str = "", pr: str = "", restarts: bool = false }
+
+/// What the panel shows. `undo_title` and `redo_title` are what the two buttons would do, "" for nothing.
+pub struct history.Panel { rows: Vec<history.Row> = [], busy: str = "", message: str = "", undo_title: str = "", redo_title: str = "" }
+
+priv fn row(m: std.json.Value, now: f64) -> history.Row needs { Libc } fails { Broken } {
     let .Some(t) = (m.get_view("t") ?? std.json.Value.Null).as_f64() else { fail Broken { what: "no t" } }
     let kind = text(m, "kind")?
     let undone = truthy(m, "undone_by")
@@ -206,18 +213,23 @@ priv fn row(m: std.json.Value, now: f64) -> std.json.Value needs { Libc } fails 
         .Some(p) => p.as_str() ?? p.encode(),
         .None => "",
     } }
+    history.Row { id: text(m, "id")?, kind: kind, label: label(kind), title: text(m, "title")?, when: when(t), ago: ago(t, now), undone: undone, is_undo: is_undo,
+        action: if undone { "" } else if is_undo { "Redo" } else { "Undo" }, pr: pr, restarts: !cell_or_file(m)? }
+}
+
+priv fn row_json(r: history.Row) -> std.json.Value {
     let o = std.json.object()
-    o.push("id", string(text(m, "id")?))
-    o.push("kind", string(kind))
-    o.push("label", string(label(kind)))
-    o.push("title", string(text(m, "title")?))
-    o.push("when", string(when(t)))
-    o.push("ago", string(ago(t, now)))
-    o.push("undone", flag(undone))
-    o.push("isUndo", flag(is_undo))
-    o.push("action", string(if undone { "" } else if is_undo { "Redo" } else { "Undo" }))
-    o.push("pr", string(pr))
-    o.push("restarts", flag(!cell_or_file(m)?))
+    o.push("id", string(r.id))
+    o.push("kind", string(r.kind))
+    o.push("label", string(r.label))
+    o.push("title", string(r.title))
+    o.push("when", string(r.when))
+    o.push("ago", string(r.ago))
+    o.push("undone", flag(r.undone))
+    o.push("isUndo", flag(r.is_undo))
+    o.push("action", string(r.action))
+    o.push("pr", string(r.pr))
+    o.push("restarts", flag(r.restarts))
     o.finish()
 }
 
@@ -268,34 +280,64 @@ priv fn done(mut c: Ctx, r: std.json.Value) fails { Broken } {
     effect(mut c, "restart", "")
 }
 
-fn history.turn(mut t: Turn, before: str) needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } {
-    let s = if before == "" { history.State {} } else { std.json.decode<history.State>(before) catch { std.json.Bad { .. } => fail Broken { what: "history's state" } } }
-    let c = Ctx { store: env_path("GUITARMOOD_HISTORY", "~/.local/state/guitarmood/history", true), now: t.now.clone(), ns: t.ns,
-        hex: t.hex.clone(), message: s.message.clone(), busy: s.busy.clone(), signals: [], effects: [] }
-    match t.slot.clone() {
-        "start" => {},
-        "refresh" => {},
-        "undo" => undo(mut c, t.arg_str(0))?,
-        "undoLast" => match last_undoable(entries(c.store))? {
+/// What a screen asks of the store. `Done` answers `Effect.revert_install`, with {"restart": true} or {"error": ".."}.
+pub enum history.Ask { Look, Undo { id: str }, UndoLast, RedoLast, Done { answer: std.json.Value } }
+
+/// When it happens: seconds as JSON shows them, nanoseconds, and four hex digits of chance for a new entry's name.
+pub struct history.Moment { now: std.json.Value, ns: u64, hex: str }
+
+/// What the app must do after an ask: show `said`, and run each effect: revert_install ID, after KIND (section or guitar), restart.
+pub struct history.Out { said: Vec<str>, effects: Vec<(str, str)> }
+
+/// Where the store is.
+pub fn history.store() -> str needs { std.sys.Env } { env_path("GUITARMOOD_HISTORY", "~/.local/state/guitarmood/history", true) }
+
+/// Does what `ask` says to the store at `store`, and brings the panel up to date.
+pub fn history.on(mut p: history.Panel, store: str, at: history.Moment, ask: history.Ask) -> history.Out needs { std.sys.Fs, Libc } fails { Broken } {
+    let c = Ctx { store: store.clone(), now: at.now.clone(), ns: at.ns, hex: at.hex.clone(), message: p.message.clone(), busy: p.busy.clone(), signals: [], effects: [] }
+    match ask {
+        .Look => {},
+        .Undo { id } => undo(mut c, id)?,
+        .UndoLast => match last_undoable(entries(c.store))? {
             .Some(m) => undo(mut c, text(m, "id")?)?,
             .None => say(mut c, "Nothing to undo."),
         },
-        "redoLast" => match last_redoable(entries(c.store))? {
+        .RedoLast => match last_redoable(entries(c.store))? {
             .Some(m) => undo(mut c, text(m, "id")?)?,
             .None => say(mut c, "Nothing to redo."),
         },
-        "done" => done(mut c, t.arg(0))?,
-        _ => fail Broken { what: "no slot ${t.slot}" },
+        .Done { answer } => done(mut c, answer)?,
     }
     let all = entries(c.store)
-    let rows: Vec<std.json.Value> = []
-    for m in all { rows.push(row(m, t.time())?) }
-    t.set("entries", list(rows))
-    t.set("busy", string(c.busy))
-    t.set("message", string(c.message))
-    t.set("undoTitle", string(match last_undoable(all)? { .Some(m) => text(m, "title")?, .None => "" }))
-    t.set("redoTitle", string(match last_redoable(all)? { .Some(m) => without_undo(text(m, "title")?), .None => "" }))
-    for x in c.signals { t.emit("said", [string(x)]) }
-    for e in c.effects { t.ask("app.${e.0}", [string(e.1)]) }
-    t.state = std.json.encode(history.State { message: c.message, busy: c.busy })
+    let rows: Vec<history.Row> = []
+    for m in all { rows.push(row(m, at.now.as_f64() ?? 0.0)?) }
+    p.rows = move rows
+    p.busy = c.busy.clone()
+    p.message = c.message.clone()
+    p.undo_title = match last_undoable(all)? { .Some(m) => text(m, "title")?, .None => "" }
+    p.redo_title = match last_redoable(all)? { .Some(m) => without_undo(text(m, "title")?), .None => "" }
+    history.Out { said: c.signals.clone(), effects: c.effects.clone() }
+}
+
+fn history.turn(mut t: Turn, before: str) needs { std.sys.Fs, std.sys.Env, Libc } fails { Broken } {
+    let s = if before == "" { history.State {} } else { std.json.decode<history.State>(before) catch { std.json.Bad { .. } => fail Broken { what: "history's state" } } }
+    let p = history.Panel { message: s.message.clone(), busy: s.busy.clone() }
+    let ask: history.Ask = match t.slot.clone() {
+        "start" => .Look,
+        "refresh" => .Look,
+        "undo" => .Undo { id: t.arg_str(0) },
+        "undoLast" => .UndoLast,
+        "redoLast" => .RedoLast,
+        "done" => .Done { answer: t.arg(0) },
+        _ => fail Broken { what: "no slot ${t.slot}" },
+    }
+    let out = history.on(mut p, history.store(), history.Moment { now: t.now.clone(), ns: t.ns, hex: t.hex.clone() }, ask)?
+    t.set("entries", list([row_json(r) for r in p.rows]))
+    t.set("busy", string(p.busy))
+    t.set("message", string(p.message))
+    t.set("undoTitle", string(p.undo_title))
+    t.set("redoTitle", string(p.redo_title))
+    for x in out.said { t.emit("said", [string(x)]) }
+    for e in out.effects { t.ask("app.${e.0}", [string(e.1)]) }
+    t.state = std.json.encode(history.State { message: p.message, busy: p.busy })
 }

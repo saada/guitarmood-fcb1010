@@ -7,6 +7,7 @@ pub enum Msg { Zoom { by: i64 }, Speed { by: i64 }, More, Tab, SongAt { t: f64 }
 pub struct State {
     view: drawing.View
     played: Vec<drawing.Played>
+    /// The window's size.
     w: f64, h: f64
     now: f64 = 0.0
     speed: f64 = 1.0
@@ -35,9 +36,15 @@ pub fn State.new(move view: drawing.View, move played: Vec<drawing.Played>, w: f
     State { view: view, played: played, w: w, h: h, marks: Vec.filled(n, drawing.Mark.Open) }
 }
 
+/// Today's look keeps clear of the window's edges; the forge runs to them and keeps its own words clear.
+pub fn State.edge(s: State) -> f64 { if s.skin == .Plain { drawing.Tokens.new(s.w, s.h).gap_s } else { 0.0 } }
+/// The room to draw in: the window, less its edges.
+pub fn State.wide(s: State) -> f64 { s.w - 2.0 * s.edge() }
+pub fn State.high(s: State) -> f64 { s.h - 2.0 * s.edge() }
+
 priv const ZOOMS: [f64; 8] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]
 
-pub fn State.room(s: State) -> drawing.Room { drawing.Room.new(s.w, s.h, s.view.song, s.zoom) }
+pub fn State.room(s: State) -> drawing.Room { drawing.Room.new(s.wide(), s.high(), s.view.song, s.zoom) }
 
 pub fn State.update(mut s: State, m: Msg) {
     match m {
@@ -81,6 +88,16 @@ pub fn State.update(mut s: State, m: Msg) {
 }
 
 pub fn State.accuracy(s: State) -> f64 { if s.seen == 0 { -1.0 } else { 100.0 * s.hits.to_f64() / s.seen.to_f64() } }
+
+/// Whether a note of the chord was judged already. Its bar goes then: a note can be struck a little early, and the bar would cross it.
+pub fn State.touched(s: State, b: drawing.Bracket) -> bool {
+    let i = drawing.first_from(s.view.gems, b.t - 0.001)
+    while i < s.view.gems.len() && s.view.gems[i].t <= b.t + 0.001 {
+        if s.marks[i] != .Open && s.view.gems[i].s >= b.lo && s.view.gems[i].s <= b.hi { return true }
+        i += 1
+    }
+    false
+}
 
 /// The combo's heat, still going out after a slip.
 pub fn State.heat(s: State) -> f64 { std.f64.max(drawing.heat(s.streak), drawing.cooling(drawing.heat(s.broke), s.now - s.broke_at)) }

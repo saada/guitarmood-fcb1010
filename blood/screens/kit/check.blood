@@ -1,0 +1,67 @@
+/// What `ui.lint_layout` doesn't look at: text and buttons cut by the window or by their group. It reads layout nodes, and text drawn at
+/// a place (`kit.text`) isn't one; it also trusts a fixed size, so a button wider than its place passes.
+namespace kit
+
+pub struct Cut { words: str, why: str, x: f64, y: f64 }
+
+/// The least room between words or a button and the window's edge.
+pub const EDGE: f64 = 4.0
+
+/// Everything cut, or too near the window's edge. In a group that clips (`kit.place(.., true)`) things slide in and out sideways, so there
+/// only a cut at the top or the bottom counts.
+pub fn cuts<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64) -> Vec<Cut> {
+    let out: Vec<Cut> = []
+    let d = w.slab.v.decl
+    let s = w.slab.shown
+    for p in d.paint_texts {
+        let i = p.node.to_u64()
+        if s.alpha[i] <= 0.02 || p.color_a <= 0.02 { continue }
+        let words = letters(d.bytes.view_of(), p.byte_off.to_u64(), p.byte_len.to_u64())
+        let box = s.presented[i]
+        let px = p.size_pt.to_f64()
+        let long = ink_width(words, px)
+        let room = p.w.to_f64() - long
+        let x = box.x.to_f64() + p.x.to_f64() + (if p.align & 3 == 0 { 0.0 } else if p.align & 3 == 1 { room / 2.0 } else { room })
+        let mid = box.y.to_f64() + p.y.to_f64() + p.h.to_f64() / 2.0
+        let up = px * 0.39  // a capital's top and, for the letters that hang, a g's foot, from the line's middle
+        let down = px * (if hangs(words) { 0.57 } else { 0.37 })
+        let clips = s.style[i].clip_children
+        if clips && (x + long < box.x.to_f64() || x > (box.x + box.w).to_f64()) { continue }
+        let top = if clips { std.f64.max(0.0, box.y.to_f64()) } else { EDGE }
+        let foot = if clips { std.f64.min(high, (box.y + box.h).to_f64()) } else { high - EDGE }
+        let scrolls = in_scroll(w, i)
+        let why = if !scrolls && mid - up < top { "cut or crowded at the top" } else if !scrolls && mid + down > foot { "cut or crowded at the bottom" }
+            else if !clips && x < EDGE { "cut or crowded at the left" } else if !clips && x + long > wide - EDGE { "cut or crowded at the right" } else { "" }
+        if why != "" { out.push(Cut { words: words, why: why.clone(), x: x, y: mid }) }
+    }
+    for i in 0..d.len() {
+        let button = d.kind[i] is ui.engine.Kind.Button
+        if s.alpha[i] <= 0.02 || !button && !(d.kind[i] is ui.engine.Kind.Text) || d.text_len[i] == 0 { continue }
+        let r = s.presented[i]
+        let words = letters(d.bytes.view_of(), d.text_at[i].to_u64(), d.text_len[i].to_u64())
+        let scrolls = in_scroll(w, i)
+        let why = if r.x.to_f64() < EDGE { "cut or crowded at the left" } else if (r.x + r.w).to_f64() > wide - EDGE { "cut or crowded at the right" }
+            else if !scrolls && r.y.to_f64() < EDGE { "cut or crowded at the top" } else if !scrolls && (r.y + r.h).to_f64() > high - EDGE { "cut or crowded at the bottom" }
+            else if button && d.font[i].size_pt.to_f64() > 0.0 && ink_width(words, d.font[i].size_pt.to_f64()) > r.w.to_f64() { "wider than its button" } else { "" }
+        if why != "" { out.push(Cut { words: words, why: why.clone(), x: r.x.to_f64(), y: r.y.to_f64() }) }
+    }
+    out
+}
+
+priv fn letters(all: [u8], from: u64, n: u64) -> str { std.text.from_utf8_slice(all[from..from + n]) catch { std.Malformed { .. } => "?" } }
+
+priv fn hangs(s: str) -> bool {
+    for b in std.bytes.of_str(s) { if b == 'g' || b == 'j' || b == 'p' || b == 'q' || b == 'y' || b == ',' || b == '/' { return true } }
+    false
+}
+
+priv fn in_scroll<Msg>(w: ui.Scene<Msg>, node: u64) -> bool {
+    let d = w.slab.v.decl
+    let i = node
+    if d.kind[i] is ui.engine.Kind.Scroll { return true }
+    while d.parent[i] != ui.NO_NODE {
+        i = d.parent[i].to_u64()
+        if d.kind[i] is ui.engine.Kind.Scroll { return true }
+    }
+    false
+}

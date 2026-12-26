@@ -3,5 +3,5 @@ Package {
     name: "screens.pages"
     entry: "screens.pages.main"
     caps: [.Fs, .Env, .Stdio]
-    deps: [Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "ui", allow_ffi: true }]
+    deps: [Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "applogic" }, Dep { name: "learning" }, Dep { name: "window", caps: [.Fs, .Env], allow_ffi: true }, Dep { name: "ui", allow_ffi: true }]
 }

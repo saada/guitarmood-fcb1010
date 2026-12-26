@@ -164,7 +164,7 @@ priv fn plates(s: State, g: Stage, mut v: ui.View<Msg>, first: u64, end: u64) {
     }
     for b in s.view.brackets {
         let ahead = b.t - s.now
-        if ahead < 0.0 || ahead > f.ahead { continue }
+        if ahead < 0.0 || ahead > f.ahead || s.touched(b) { continue }
         let p = f.spot(ahead)
         let w = f.lane_h * 0.34 * p.k
         let top = f.y(b.lo.to_f64(), p.k)
@@ -199,7 +199,7 @@ priv fn struck(s: State, g: Stage, mut v: ui.View<Msg>, i: u64) {
     let b = f.plate(q, 1.0, gap_px(g, s, i, 1.0))
     let pop = 1.0 + drawing.spring(age, 1.6 * g.look.m.kick)
     let y = f.y(q.s.to_f64(), 1.0)
-    kit.fill(mut v, kit.at(f.hit_x - b.w * pop / 2.0, y - b.h * pop / 2.0, b.w * pop, b.h * pop), g.look.c.hot(1.0).alpha(left), b.radius)
+    kit.framed(mut v, kit.at(f.hit_x - b.w * pop / 2.0, y - b.h * pop / 2.0, b.w * pop, b.h * pop), g.look.c.string(q.s).alpha(left), b.radius, 2.0 * b.frame, g.look.c.hot(1.0).alpha(left))
     kit.text(mut v, "${q.f}", kit.at(f.hit_x - b.w, y - b.h / 2.0, 2.0 * b.w, b.h), kit.Ink { px: b.px, color: g.look.c.ink.alpha(left), bold: true, align: .Center, scale: pop })
     let mark = s.marks[i]
     if mark != .Hit { kit.fill(mut v, kit.at(if mark == .Early { f.hit_x - b.w / 2.0 - 14.0 } else { f.hit_x + b.w / 2.0 + 6.0 }, y - b.h * 0.4, 8.0, b.h * 0.8), mark.word_color(), 4.0) }
@@ -226,9 +226,10 @@ priv fn plate(s: State, g: Stage, mut v: ui.View<Msg>, i: u64) {
     if q.req && mark == .Open && (q.t - s.next).abs() < 0.035 { kit.fill(mut v, kit.at(left - 3.0, top - 3.0, b.w + 6.0, b.h + b.thick + 6.0), c.bright, b.radius + 3.0) }
     kit.fill(mut v, kit.at(left, top, b.w, b.h + b.thick), hue, b.radius)
     let dark = b.small || slow
-    let face = if slow { c.selection } else if dark { drawing.blend(hue.alpha(0.16).on(c.background), c.face(hue, 1.0), warm) } else { c.face(hue, warm) }
+    let (own, on) = c.face(hue, warm, dark)
+    let face = if slow { c.selection } else { own }
     kit.fill(mut v, kit.at(left + b.frame, top + b.frame, b.w - 2.0 * b.frame, b.h - 2.0 * b.frame), face, std.f64.max(1.0, b.radius - b.frame))
-    let ink = if slow { c.light } else if dark && warm < 0.45 { c.bright } else { c.ink }
+    let ink = if slow { c.light } else { on }
     kit.text(mut v, "${q.f}", kit.at(x - b.w, top, 2.0 * b.w, b.h), kit.Ink { px: b.px, color: ink, bold: true, align: .Center })
     if slow { kit.slash(mut v, x, y, b.w * 1.25, std.f64.max(3.0, b.h * 0.09), if mark == .Wrong { mark.word_color() } else { g.steel(0.7) }) }
     if q.tech && b.h > 24.0 {
@@ -275,8 +276,8 @@ pub fn draw_forge(s: State, mut v: ui.View<Msg>, glow: bool) {
         v.canvas("lines", all) { mut c, _t => lines(s, g, mut c) }
         kit.place(mut v, "hot", whole_, true) { mut v => hot(s, g, mut v, first, end) }
         kit.place(mut v, "anvil", whole_, true) { mut v => anvil(s, g, mut v) }
+        if !s.still { v.canvas("sparks", all) { mut c, _t => sparks(s, g, mut c) } }  // they fly out from behind the plate
         kit.place(mut v, "struck", whole_, true) { mut v => for i in first..end { struck(s, g, mut v, i) } }
-        if !s.still { v.canvas("sparks", all) { mut c, _t => sparks(s, g, mut c) } }
         kit.place(mut v, "plates", whole_, true) { mut v => plates(s, g, mut v, first, end) }
         if s.bare { return }
         kit.place(mut v, "hud", whole_, false) { mut v => hud(s, g, mut v) }

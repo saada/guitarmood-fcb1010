@@ -34,26 +34,117 @@ test "Escape closes the question first, then the page" {
 
 test "Undo asks for the newest, and nothing while it's busy" {
     let s = made_history()
-    let w = ui.Scene.open<HistoryMsg>(512, 1200.0, 700.0)
+    let w = ui.Scene.open<Ask>(512, 1200.0, 700.0)
     let sh = ui.FakeShell {}
-    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
-    w.input_with(mut s, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
-    assert s.asked == "undo last"
-    s.asked = ""
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => draw_history(s, look(), mut v) }
+    w.input_with(mut asked, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, { _a, mut v => draw_history(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    w.input_with(mut asked, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true, shift: true } }, { _a, mut v => draw_history(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked.len() == 2 && asked[0] == .UndoLast && asked[1] == .RedoLast
     s.busy = "Undoing"
     w.invalidate()
-    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.draw(look(), mut v) }
-    w.input_with(mut s, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, { s, mut v => s.draw(look(), mut v) }, { mut s, move m, move c => { s.update(move m); move c } })
-    assert s.asked == ""
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => draw_history(s, look(), mut v) }
+    w.input_with(mut asked, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, { _a, mut v => draw_history(s, look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked.len() == 2
 }
 
-test "Setup opens on the first step to do, and Skip goes on to the next" {
+test "Setup opens on the next step, and Skip asks and goes on" {
     let s = made_start(false)
-    assert s.steps[s.at].id == "pedal" && s.count() == (7, 10)
-    s.update(.Skip)
-    assert s.steps[2].skipped && s.at == 3 && s.asked == "skip pedal true" && next_step(s.steps) == 4
-    s.update(.Go { i: 99 })
-    assert s.at == s.steps.len() - 1
+    assert s.shown() == 2 && s.data.steps[2].id == "pedal" && s.data.done == 7 && s.data.total == 10
+    assert s.on(.Skip) == [Ask.Skip { id: "pedal", on: true }] && s.shown() == 3
+    assert s.on(.Go { i: 99 }).is_empty() && s.shown() == s.data.steps.len() - 1
+    s.on(.Go { i: 11 })
+    assert s.on(.Skip) == [Ask.Skip { id: "youtube", on: false }] && s.shown() == 11
+    assert Start { data: onboarding.Shown {} }.shown() == 0
 }
 
-test "minutes read as words" { assert minutes(0.4) == "0 min" && minutes(89.0) == "89 min" && minutes(90.0) == "1.5 h" && minutes(1284.0) == "21.4 h" && minutes(120.0) == "2 h" }
+test "Progress charts the picked Section, then Practice's, then the first" {
+    let s = made_progress()?
+    assert s.shown() == .Some(0)
+    s.current = "seven-string-scales"
+    let .Some(d) = s.data.summary else { assert false; return }
+    assert d.sections[s.shown() ?? 99].id == "seven-string-scales"
+    assert s.on(.Pick { id: "night-study-intro" }).is_empty() && d.sections[s.shown() ?? 99].id == "night-study-intro"
+    assert s.on(.Ask(.Close)) == [Ask.Close]
+}
+
+test "words" {
+    assert minutes(0.4) == "0 min" && minutes(89.0) == "89 min" && minutes(90.0) == "1.5 h" && minutes(1284.0) == "21.4 h" && minutes(120.0) == "2 h"
+    assert plain_name("night-study-solo") == "Night study solo" && plain_name("Solo") == "Solo" && plain_name("Verse - 2") == "Verse - 2" && plain_name("solo") == "solo"
+    assert since(3.0) == "3 s" && since(7200.0) == "2 h" && since(-4.0) == "0 s"
+    let t = learning.progress.Totals { passes: 9, minutes: 1.0, days: 1, week_minutes: 1.0, old: 3, rescored: 1 }
+    assert rule_note(t, 2).ends_with("rule only: 1 pass from before it was scored again from its recording. 3 passes from an older rule count in minutes and the streak only: 2 are waiting to be scored again (with the rig up and Practice idle), 1 no longer has its recording.")
+}
+
+// ---- every page, in both looks, small and large: nothing cut, and the keyboard's place always shows
+
+priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
+    let out: Vec<str> = []
+    let sizes: [(f64, f64); 5] = [(420.0, 800.0), (600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    let skins: [drawing.Skin; 2] = [.Plain, .Forge]
+    let one = Lit { s: move s, t: look() }
+    for z in sizes { for skin in skins {
+        one.t = drawing.Theme.new(skin, z.0, z.1)
+        let at = "$name ${z.0.to_i64()} ${if skin == .Plain { "plain" } else { "forge" }}"
+        let w = ui.Scene.open<Msg>(4096, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(one, mut sh, ui.OutlineText {}, draw)
+        for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { out.push("$at: ${f.rule.slug()} ${f.detail}") }
+        for c in kit.cuts(w, z.0, z.1) { out.push("$at: ${c.words} ${c.why}") }
+        let bright = kit.color(one.t.c.bright)
+        for n in 0..16u64 {
+            w.input_with(mut one, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c })
+            let edge = false
+            for i in 0..w.slab.shown.id.len() { if w.slab.shown.id[i] == w.eph.focus && w.slab.shown.style[i].border_w >= 1.5 && w.slab.shown.style[i].pressed_border is .Some(e) { if e == bright { edge = true } } }
+            if !edge { out.push("$at: no edge on Tab stop $n") }
+        }
+    } }
+    out
+}
+
+test "no page cuts a word, and every Tab stop has the bright edge" {
+    let none: Vec<str> = []
+    assert faults<history.Panel, Ask>("history", made_history()) { x, mut v => draw_history(x.s, x.t, mut v) } == none
+    assert faults<Progress, ProgressMsg>("progress", made_progress()?) { x, mut v => x.s.draw(x.t, mut v) } == none
+    assert faults<Start, StartMsg>("start", made_start(false)) { x, mut v => x.s.draw(x.t, mut v) } == none
+    assert faults<Doctor, Ask>("doctor", made_doctor()) { x, mut v => x.s.draw(x.t, mut v) } == none
+    assert faults<Board, Ask>("board", made_board("")) { x, mut v => x.s.draw(x.t, mut v) } == none
+    assert faults<Board, Ask>("board job", made_board("job")) { x, mut v => x.s.draw(x.t, mut v) } == none
+    assert faults<Controls, ControlsMsg>("controls", Controls {}) { x, mut v => x.s.draw(x.t, mut v) } == none
+}
+
+test "a switch on the board does what the foot's press does" {
+    let b = made_board("")
+    assert pressed(b.snap, b.snap.foot.cells[1]) == .Some(.Press { sw: 2 }) && pressed(b.snap, b.snap.foot.cells[4]) == .Some(.NewSong { bank: 2, sw: 5 })
+    let j = made_board("job")
+    assert pressed(j.snap, j.snap.foot.cells[0]) == .Some(.Job { key: "start" })
+    assert pressed(j.snap, sw(5, "empty", "", "—", "", false)) is .None
+    assert job_mark("▶ ■") == ("play", "Play") && job_mark("■ STOP") == ("stop", "Stop") && job_mark("FASTER") == ("", "Faster")
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let asked: Vec<Ask> = []
+    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("sw3").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("up").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    assert asked == [Ask.Press { sw: 3 }, Ask.Bank { number: 3 }]
+}
+
+test "the sound's name is the biggest thing on the board, whatever it's called" {
+    let names: [str; 3] = ["Night Lead", "Paper Lanterns Over the Harbor", "Up"]
+    let sizes: [(f64, f64); 3] = [(900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    for name in names { for z in sizes {
+        let b = made_board("")
+        b.snap.switches[0].label = name.clone()
+        let w = ui.Scene.open<Ask>(4096, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(b, mut sh, ui.OutlineText {}) { b, mut v => b.draw(drawing.Theme.new(.Forge, z.0, z.1), mut v) }
+        let r = drawing.BoardRoom.new(z.0, z.1, kit.LINE)
+        let big: f64 = 0.0
+        let other: f64 = 0.0
+        for p in w.slab.v.decl.paint_texts {
+            let mine = p.node.to_u64() == 0 && p.y.to_f64() >= r.name.y - 1.0 && p.y.to_f64() < r.by.y - 1.0
+            if mine { big = std.f64.max(big, p.size_pt.to_f64()) } else { other = std.f64.max(other, p.size_pt.to_f64()) }
+        }
+        assert big >= 1.4 * other && big >= z.1 * 0.07
+    } }
+}

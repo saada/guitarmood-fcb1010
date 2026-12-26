@@ -40,9 +40,9 @@ fn said(s: State) -> (str, drawing.Rgba) {
 priv fn rows(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>, here: i64, coming: i64) {
     let u = look.ui
     let c = look.c
-    let gap = if s.w >= u.dp(720.0) { u.gap_l } else { u.gap_s }
+    let gap = if s.wide() >= u.dp(720.0) { u.gap_l } else { u.gap_s }
     let acc_w = drawing.round(u.stage * 3.2)
-    let acc_x = s.w - acc_w
+    let acc_x = s.wide() - acc_w
     let run_x = acc_x - gap - drawing.round(u.stage * 2.7)
     let room = (run_x - 2.0 * gap) / 2.0
     let pip = std.f64.max(5.0, u.dp(8.0))
@@ -102,7 +102,7 @@ priv fn bed(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>)
     let top = r.lanes.y
     let past = c.background.alpha(0.55).on(c.darker)
     kit.fill(mut v, kit.at(r.names_w, top, r.hit_x - r.names_w, r.lanes.h), past)
-    let right = s.w - edge
+    let right = s.wide() - edge
     for i in 0..s.view.bars.len() {  // every other bar a shade lighter
         if i % 2 == 0 { continue }
         let a = std.f64.max(r.names_w, r.x(s.view.bars[i].t, s.now))
@@ -209,7 +209,7 @@ priv fn gem(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>,
     if q.tech_h > 0.0 {
         let px = drawing.tech_px(q.tech_h)
         let b = drawing.tech_box(q, kit.ink_width(s.view.techs[i], px))
-        let at = kit.at(x + b.x, y + b.y, b.w, b.h)
+        let at = kit.at(x + b.x, std.f64.max(1.0, y + b.y), b.w, b.h)  // on the top string it stays under the ribbon
         kit.fill(mut v, at, faded(c.bright, q.alpha, under), b.h / 2.0)
         kit.text(mut v, s.view.techs[i], at, kit.Ink { px: px, color: faded(c.darker, q.alpha, under), bold: true, align: .Center })
     }
@@ -223,7 +223,7 @@ priv fn ribbon(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Ms
         let h = s.view.hands[i]
         let q = r.hand(h.t0, h.t1)
         let x = r.x(h.t0, s.now) - r.names_w + q.x
-        if x > s.w || x + q.w < 0.0 { continue }
+        if x > s.wide() || x + q.w < 0.0 { continue }
         let lit = coming == i.to_i64()
         kit.framed(mut v, drawing.Rect { x: x, ..q }, c.yellow.alpha(if lit { 0.34 } else { 0.10 }).on(c.darker), q.h / 2.0, u.line, c.yellow.alpha(if lit { 1.0 } else { 0.45 }).on(c.darker))
         let label = span(h.lo, h.hi)
@@ -243,7 +243,7 @@ priv fn bar_row(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<M
     let u = look.ui
     for b in s.view.bars {
         let x = r.x(b.t, s.now) - r.names_w
-        if x < -90.0 || x > s.w { continue }
+        if x < -90.0 || x > s.wide() { continue }
         kit.text(mut v, "${b.n}", kit.at(x + u.gap_xs, 0.0, 90.0, r.ribbon_h),
             kit.Ink { px: std.f64.max(drawing.MIN_FONT, drawing.round(r.ribbon_h * 0.62)), color: c.light, bold: true, tracking: u.tracking })
     }
@@ -251,7 +251,7 @@ priv fn bar_row(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<M
     for n in s.view.chords {
         let w = kit.ink_width(n.name, px, u.tracking)
         let x = r.x(n.t, s.now) - r.names_w + (if n.on_bar { u.gap_xs + r.ribbon_h * 1.5 } else { -w / 2.0 })
-        if x < -w || x > s.w || n.clear * r.pps <= w * 1.6 + 2.0 * u.gap_s + (if n.on_bar { r.ribbon_h * 1.5 } else { 0.0 }) { continue }
+        if x < -w || x > s.wide() || n.clear * r.pps <= w * 1.6 + 2.0 * u.gap_s + (if n.on_bar { r.ribbon_h * 1.5 } else { 0.0 }) { continue }
         kit.text(mut v, n.name, kit.at(x, 0.0, w + 20.0, r.ribbon_h), kit.Ink { px: px, color: c.bright.alpha(if n.req { 1.0 } else { 0.5 }).on(c.darker), bold: true, tracking: u.tracking })
     }
 }
@@ -292,20 +292,22 @@ pub fn draw_today(s: State, mut v: ui.View<Msg>) {
     let (here, coming) = hands(s, r)
     let back = v.style(ui.Style { bg: .Some(kit.color(look.c.background)) })
     v.stack("highway", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
-        if !s.bare { rows(s, r, look, mut v, here, coming) }
-        bed(s, r, look, mut v)
-        light(s, r, look, mut v)
-        kit.place(mut v, "ribbon", kit.at(r.names_w, r.road.y, s.w - r.names_w, r.ribbon_h), true) { mut v => ribbon(s, r, look, mut v, here, coming) }
-        // its own group: triangles are drawn over their group's text, and light never crosses a number
-        kit.place(mut v, "hits", kit.at(r.names_w, r.lanes.y, s.w - r.names_w, r.lanes.h), true) { mut v => if !s.still { rings(s, r, look, mut v) } }
-        kit.place(mut v, "tape", kit.at(r.names_w, r.lanes.y, s.w - r.names_w, r.lanes.h), true) { mut v => tape(s, r, look, mut v) }
-        kit.place(mut v, "bars", kit.at(r.names_w, r.lanes.y + r.lanes.h, s.w - r.names_w, r.ribbon_h), true) { mut v => bar_row(s, r, look, mut v) }
-        if s.bare { return }
-        let tab = 36.0
-        kit.place(mut v, "tab", kit.at(s.w - tab, r.chips_y - 1.0, tab, 28.0), false) { mut v => kit.button(mut v, look, "tab", "Tab", kit.Btn { small: true }, .Tab) }
-        kit.place(mut v, "tools", kit.at(0.0, r.tools_y, s.w, look.ui.touch), false) { mut v =>
-            v.row("row", ui.Box { w: .Fill, h: .Fill, gap: look.ui.gap_l.to_f32(), align: .Center, justify: .Center }) { mut v =>
-                steppers(s, look, mut v, r.bars)
+        kit.place(mut v, "inside", kit.at(s.edge(), s.edge(), s.wide(), s.high()), false) { mut v =>
+            if !s.bare { rows(s, r, look, mut v, here, coming) }
+            bed(s, r, look, mut v)
+            light(s, r, look, mut v)
+            kit.place(mut v, "ribbon", kit.at(r.names_w, r.road.y, s.wide() - r.names_w, r.ribbon_h), true) { mut v => ribbon(s, r, look, mut v, here, coming) }
+            // its own group: triangles are drawn over their group's text, and light never crosses a number
+            kit.place(mut v, "hits", kit.at(r.names_w, r.lanes.y, s.wide() - r.names_w, r.lanes.h), true) { mut v => if !s.still { rings(s, r, look, mut v) } }
+            kit.place(mut v, "tape", kit.at(r.names_w, r.lanes.y, s.wide() - r.names_w, r.lanes.h), true) { mut v => tape(s, r, look, mut v) }
+            kit.place(mut v, "bars", kit.at(r.names_w, r.lanes.y + r.lanes.h, s.wide() - r.names_w, r.ribbon_h), true) { mut v => bar_row(s, r, look, mut v) }
+            if s.bare { return }
+            let tab = kit.button_width(look, "Tab", true)
+            kit.place(mut v, "tab", kit.at(s.wide() - tab, r.chips_y - 1.0, tab, drawing.MIN_TOUCH), false) { mut v => kit.button(mut v, look, "tab", "Tab", kit.Btn { small: true }, .Tab) }
+            kit.place(mut v, "tools", kit.at(0.0, r.tools_y, s.wide(), look.ui.touch), false) { mut v =>
+                v.row("row", ui.Box { w: .Fill, h: .Fill, gap: look.ui.gap_l.to_f32(), align: .Center, justify: .Center }) { mut v =>
+                    steppers(s, look, mut v, r.bars)
+                }
             }
         }
     }
