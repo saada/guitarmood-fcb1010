@@ -238,6 +238,29 @@ pub fn last_chars(s: str, n: u64) -> str {
     if n + 1 >= at.len() { s.clone() } else { s[at[at.len() - 1 - n]..s.len()].clone() }
 }
 
+/// A letter's capital as it starts a word: "SS", what ß makes, is "Ss" there.
+priv fn capital(up: str) -> str {
+    let at = char_starts(up)
+    let out = ""
+    let done = false
+    for i in 1..at.len() {
+        let c = up[at[i - 1]..at[i]].clone()
+        let low = lower(c)
+        out.push(if done { low } else { c })
+        if c != low { done = true }
+    }
+    out
+}
+
+/// How many characters.
+pub fn chars(s: str) -> u64 { char_starts(s).len() - 1 }
+
+/// `s[n:]`, counted in characters.
+pub fn after(s: str, n: u64) -> str {
+    let all = chars(s)
+    if n >= all { "" } else { last_chars(s, all - n) }
+}
+
 /// `s.title()` (`every`) or `s.capitalize()`: a letter is a capital at the start of a word, small inside it.
 priv fn cased(s: str, every: bool) -> str {
     let at = char_starts(s)
@@ -245,10 +268,10 @@ priv fn cased(s: str, every: bool) -> str {
     let inside = false
     for i in 1..at.len() {
         let c = s[at[i - 1]..at[i]].clone()
-        let up = std.text.upper(c)
-        let low = std.text.lower(c)
+        let up = upper(c)
+        let low = lower(c)
         let first = if every { !inside } else { i == 1 }
-        out.push(if first { up } else { low })
+        out.push(if first { capital(up) } else { low })
         inside = up != low
     }
     out
@@ -407,3 +430,31 @@ pub fn put(mut ps: Vec<Pair>, key: str, move val: Val) {
 pub fn without(ps: Vec<Pair>, key: str) -> Vec<Pair> { ps.filter { p => p.key != key } }
 
 pub fn fields(v: Val) -> Vec<Pair> { if v is .Obj(ps) { ps.clone() } else { [] } }
+
+/// `int(v)` for what JSON holds, or why Python refuses it.
+pub fn whole_of(v: Val) -> i64 fails { NotWhole } {
+    match v {
+        .Int(i) => i,
+        .Num(x) => x.to_i64(),
+        .Bool(b) => if b { 1 } else { 0 },
+        .Str(s) => std.num.parse_i64(s.trim()) catch { _ => fail NotWhole { why: "invalid literal for int() with base 10: ${quoted(s)}" } },
+        .Null => fail NotWhole { why: "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'" },
+        .List(_) => fail NotWhole { why: "int() argument must be a string, a bytes-like object or a real number, not 'list'" },
+        .Obj(_) => fail NotWhole { why: "int() argument must be a string, a bytes-like object or a real number, not 'dict'" },
+    }
+}
+
+pub struct NotWhole { why: str }
+
+/// Letters whose capital is several letters; the standard library maps one letter to one.
+const LONG_CAPITALS: [(str, str); 23] = [("ß", "SS"), ("ŉ", "ʼN"), ("ǰ", "J̌"), ("ΐ", "Ϊ́"), ("ΰ", "Ϋ́"), ("և", "ԵՒ"), ("ẖ", "H̱"), ("ẗ", "T̈"), ("ẘ", "W̊"), ("ẙ", "Y̊"), ("ẚ", "Aʾ"), ("ﬀ", "FF"), ("ﬁ", "FI"), ("ﬂ", "FL"), ("ﬃ", "FFI"), ("ﬄ", "FFL"), ("ﬅ", "ST"), ("ﬆ", "ST"), ("ﬓ", "ՄՆ"), ("ﬔ", "ՄԵ"), ("ﬕ", "ՄԻ"), ("ﬖ", "ՎՆ"), ("ﬗ", "ՄԽ")]
+
+/// `s.upper()`.
+pub fn upper(s: str) -> str {
+    let out = std.text.upper(s)
+    for c in LONG_CAPITALS { if out.contains(c.0) { out = out.replace(c.0, c.1) } }
+    out
+}
+
+/// `s.lower()`: İ keeps its dot as a letter of its own.
+pub fn lower(s: str) -> str { std.text.lower(s.replace("İ", "i̇")) }

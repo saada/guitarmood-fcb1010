@@ -151,11 +151,11 @@ pub fn found_val(f: Found) -> filming.py.Val {
 pub fn title_from(id: str, names: Vec<str>) -> str {
     let words = id.replace("-", " ").trim().clone()
     for n in names {
-        if !std.text.lower(n).starts_with(words) || n.len() < words.len() { continue }
-        let rest = n[words.len()..n.len()].clone()
+        if !filming.py.lower(n).starts_with(words) { continue }
+        let rest = filming.py.after(n, filming.py.chars(words))
         let c = filming.py.first_chars(rest, 1)
-        let letter = std.text.upper(c) != std.text.lower(c) || (!c.is_empty() && c.byte(0) >= '0' && c.byte(0) <= '9')
-        if !letter { return n[0..words.len()].clone() }
+        let letter = filming.py.upper(c) != filming.py.lower(c) || (!c.is_empty() && c.byte(0) >= '0' && c.byte(0) <= '9')
+        if !letter { return filming.py.first_chars(n, filming.py.chars(words)) }
     }
     id.clone()
 }
@@ -168,7 +168,7 @@ priv fn before(a: Song, b: Song) -> Ordering {
     let y = place(b)
     for i in 0..x.len() { if x[i] != y[i] { return x[i].cmp(y[i]) } }
     if a.card.gate.progress != b.card.gate.progress { return filming.py.by_value(b.card.gate.progress, a.card.gate.progress) }
-    std.text.cmp(std.text.lower(a.title), std.text.lower(b.title))
+    std.text.cmp(filming.py.lower(a.title), filming.py.lower(b.title))
 }
 
 priv fn place(s: Song) -> Vec<i64> {

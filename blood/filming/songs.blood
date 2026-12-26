@@ -13,7 +13,7 @@ pub fn read_tags(told: str, path: str) -> filming.py.Val fails { filming.files.R
     let album = ""
     if f.at("tags") is .Some(t) {
         for p in filming.py.fields(t) {
-            match std.text.lower(p.key) {
+            match filming.py.lower(p.key) {
                 "title" => title = t.text_at(p.key),
                 "artist" => artist = t.text_at(p.key),
                 "album" => album = t.text_at(p.key),
@@ -41,7 +41,7 @@ priv fn size(path: str) -> Option<u64> needs { std.sys.Fs } {
 
 priv fn ending(path: str) -> str {
     let name = std.path.file_name(path) ?? ""
-    std.text.lower(name[filming.files.stem(name).len()..name.len()])
+    filming.py.lower(name[filming.files.stem(name).len()..name.len()])
 }
 
 /// Copies a file into the library, named by its title. The same file again is the same song. -> its id, and whether its
@@ -84,7 +84,7 @@ pub struct Album { name: str, artist: str = "", album: str = "" }
 
 /// A title for matching: lower case, without "(Remastered 2015)", "- Live", punctuation or a leading "the".
 pub fn plain(told: str) -> str {
-    let low = std.text.lower(told)
+    let low = filming.py.lower(told)
     let i: u64 = 0
     let kept = ""
     let from: u64 = 0

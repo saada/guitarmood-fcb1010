@@ -24,7 +24,7 @@ pub struct Spec {
 pub fn role_of(spec: Spec) -> str {
     let role = spec.role.clone() ?? ""
     if role == "fretboard" || role == "picking" || role == "wide" { return role }
-    let name = std.text.lower(spec.name.clone() ?? "")
+    let name = filming.py.lower(spec.name.clone() ?? "")
     if name.contains("fret") || name.contains("neck") { "fretboard" } else if name.contains("pick") { "picking" } else { "wide" }
 }
 
@@ -95,7 +95,7 @@ pub fn snapshot_args(spec: Spec, tmp: str, timeout: f64) -> Vec<Vec<str>> {
 /// Why a snapshot failed, from ffmpeg's error text.
 pub fn snapshot_why(stderr: str) -> str {
     let told = stderr.trim().clone()
-    let last = if told.is_empty() { "no picture" } else { std.text.lower(filming.py.last_line(told)) }
+    let last = if told.is_empty() { "no picture" } else { filming.py.lower(filming.py.last_line(told)) }
     if last.contains("busy") { return "busy (recording a Take?)" }
     if last.contains("timed out") || last.contains("timeout") { return "no picture yet: is the phone streaming?" }
     if last.contains("no such file") { return "not plugged in" }
@@ -117,7 +117,7 @@ pub fn problem(specs: Vec<Spec>) -> Option<str> {
     let ports: Vec<i64> = []
     for spec in specs {
         let given = spec.name.clone() ?? ""
-        let name = std.text.lower(given.trim())
+        let name = filming.py.lower(given.trim())
         if !good_name(name) {
             let shown = if spec.name is .None { "None" } else { filming.py.quoted(given) }
             return .Some("an Angle's name is lowercase letters, digits and dashes, not $shown")
@@ -137,4 +137,75 @@ pub fn problem(specs: Vec<Spec>) -> Option<str> {
         names.push(name)
     }
     .None
+}
+
+// ---------------------------------------------------------------- angles.json
+
+pub struct Bad { why: str }
+
+priv fn word(v: filming.py.Val) -> str {
+    match v { .Str(s) => s.clone(), .Bool(b) => if b { "True" } else { "False" }, .Null => "None", .Int(i) => "$i", .Num(x) => filming.py.repr(x), _ => filming.py.dumps(v) }
+}
+
+/// An entry of angles.json as the recorder and the render read it: numbers may be written as text ("90").
+pub fn spec_of(v: filming.py.Val) -> Spec fails { filming.py.NotWhole } {
+    let s = Spec {}
+    let texts_: Vec<str> = ["name", "kind", "role", "crop", "device", "size", "audio"]
+    for k in texts_ {
+        let .Some(x) = v.at(k) else { continue }
+        let t: Option<str> = .Some(word(x))
+        match k { "name" => s.name = t, "kind" => s.kind = t, "role" => s.role = t, "crop" => s.crop = t, "device" => s.device = t, "size" => s.size = t, _ => s.audio = t }
+    }
+    if v.truth_at("rotate") { s.rotate = .Some(filming.py.whole_of(v.at("rotate") ?? .Null)?) }
+    if v.at("port") is .Some(x) { s.port = .Some(filming.py.whole_of(x)?) }
+    if v.at("latency_ms") is .Some(x) { s.latency_ms = .Some(filming.py.whole_of(x)?) }
+    if v.at("fps") is .Some(x) { s.fps = .Some(filming.py.whole_of(x)?) }
+    s
+}
+
+priv fn empty(v: filming.py.Val) -> bool { match v { .Null => true, .Str(s) => s.is_empty(), _ => false } }
+
+/// The entries as they're written: checked one by one, blanks left out, names in lowercase, ports as numbers.
+pub fn cleaned(specs: Vec<filming.py.Val>) -> Vec<filming.py.Val> fails { Bad, filming.py.NotWhole } {
+    let out: Vec<filming.py.Val> = []
+    let names: Vec<str> = []
+    let ports: Vec<i64> = []
+    for given in specs {
+        let ps = filming.py.fields(given).filter { p => !empty(p.val) }
+        let now: filming.py.Val = .Obj(ps.clone())
+        let told = match now.at("name") { .Some(v) => word(v), .None => "" }
+        let name = filming.py.lower(told.trim())
+        if !good_name(name) {
+            let shown = match now.at("name") { .None => "None", .Some(v) => if v is .Str(s) { filming.py.quoted(s) } else { word(v) } }
+            fail Bad { why: "an Angle's name is lowercase letters, digits and dashes, not $shown" }
+        }
+        if names.contains(name) { fail Bad { why: "two Angles are called '$name'" } }
+        filming.py.put(mut ps, "name", filming.py.text(name))
+        let kind = now.text_at("kind")
+        if kind == "srt" {
+            let port: i64 = if now.truth_at("port") { filming.py.whole_of(now.at("port") ?? .Null)? } else { 0 }
+            filming.py.put(mut ps, "port", .Int(port))
+            if ports.contains(port) || port <= 1024 || port >= 65536 { fail Bad { why: "Angle '$name': port $port is taken or out of range (1025-65535)" } }
+            ports.push(port)
+        }
+        if now.at("rotate") is .Some(r) {
+            let turn = filming.py.whole_of(r)?
+            if turn != 0 && turn != 90 && turn != 180 && turn != 270 { fail Bad { why: "Angle '$name': rotate is 0, 90, 180 or 270" } }
+        }
+        if kind != "srt" && kind != "v4l2" { fail Bad { why: "angle '$name': kind must be one of ['srt', 'v4l2']" } }
+        if kind == "v4l2" && now.at("device") is .None { fail Bad { why: "V4l2Angle.__init__() missing 1 required positional argument: 'device'" } }
+        let count: Option<filming.py.Val> = if kind == "srt" { now.at("latency_ms") } else { now.at("fps") }
+        if count is .Some(x) { filming.py.whole_of(x)? }
+        names.push(name)
+        out.push(.Obj(ps))
+    }
+    out
+}
+
+/// Checks every entry and writes angles.json in one go. -> the entries as written.
+pub fn save(path: str, specs: Vec<filming.py.Val>) -> Vec<filming.py.Val> needs { std.sys.Fs } fails { Bad, filming.py.NotWhole, std.sys.IoError } {
+    let out = cleaned(specs)?
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str("${filming.py.pretty(.List(out.clone()))}\n"))?
+    out
 }

@@ -167,3 +167,74 @@ priv fn of_thumb(c: std.json.Cursor) -> filming.py.Val fails { std.json.Bad } {
         .None => .Null,
     }
 }
+
+@derive(std.Json)
+struct Add { name: str, size: u64, title: str }
+
+@derive(std.Json)
+struct Songs {
+    texts: Vec<str> = []
+    text: str = ""
+    title: str = ""
+    songs: Vec<Add> = []
+    recipes: Vec<filming.songs.Recipe> = []
+    albums: Vec<filming.songs.Album> = []
+    board: Vec<filming.songs.Slot> = []
+    asks: Vec<Vec<str>> = []
+}
+
+priv fn specs_in(c: std.json.Cursor) -> Vec<filming.py.Val> fails { std.json.Bad } {
+    let v = filming.py.parse(std.text.from_utf8_slice(c.raw()?) catch { std.Malformed { .. } => "", _ => ? }) ?? .Null
+    if v.at("specs") is .Some(.List(xs)) { xs.clone() } else { [] }
+}
+
+/// angles.json, the songs and the words of titles.
+priv fn of_songs(f: str, c: std.json.Cursor) -> filming.py.Val needs { std.sys.Fs } fails { std.json.Bad, std.sys.IoError, std.Malformed } {
+    if f == "angles.save" {
+        let path = "$ROOT/shorts/angles.json"
+        let got = filming.angles.save(path, specs_in(c)?) catch { filming.angles.Bad { why } => return filming.py.text(why), filming.py.NotWhole { why } => return filming.py.text(why), _ => ? }
+        return .List([.List(got), filming.py.text(std.sys.Fs.read_text(path)?)])
+    }
+    if f == "angles.rotate" {
+        let spec = filming.angles.spec_of(specs_in(c)?[0]) catch { filming.py.NotWhole { why } => return filming.py.text(why), _ => ? }
+        return filming.py.text(filming.angles.vertical_filter(spec, 1080, 1920))
+    }
+    let s = c.decode<Songs>()?
+    match f {
+        "py.title" => filming.py.texts([filming.py.title(s.text), filming.py.capitalize(s.text)]),
+        "pipe.short" => filming.py.texts([filming.pipeline.short_name(s.text, s.title), filming.board.title_from(filming.py.lower(s.title).replace(" ", "-"), [s.text.clone()])]),
+        "songs.plain" => filming.py.texts(s.texts.map { t => filming.songs.plain(t) }),
+        "songs.suggest" => {
+            let out: Vec<filming.py.Val> = []
+            for a in s.asks { out.push(filming.songs.suggest_sound(a[0], a[1], a[2], s.recipes, s.albums, s.board) ?? .Null) }
+            .List(out)
+        },
+        _ => {
+            if std.sys.Fs.exists(ROOT)? { std.sys.Fs.remove_tree(ROOT)? }
+            std.sys.Fs.make_dir_all("$ROOT/in")?
+            let at = filming.files.Studio { records: "$ROOT/records", shorts: "$ROOT/shorts" }
+            let out: Vec<filming.py.Val> = []
+            for a in s.songs {
+                let text = ""
+                for _ in 0..a.size { text.push("x") }
+                std.sys.Fs.write("$ROOT/in/${a.name}", std.bytes.of_str(text))?
+                if a.name.starts_with("ready") {
+                    std.sys.Fs.make_dir_all("$ROOT/records/backing")?
+                    for k in ["no-guitar", "no-guitar-no-vocals"] { std.sys.Fs.write("$ROOT/records/backing/ready.$k.flac", [])? }
+                }
+                let r = filming.songs.add_song(at, "$ROOT/in/${a.name}", a.title) catch {
+                    filming.files.Refused { why } => {
+                        out.push(filming.py.text(why))
+                        continue
+                    },
+                    _ => ?,
+                }
+                out.push(.List([filming.py.text(r.0), .Bool(r.1)]))
+            }
+            let tree: Vec<filming.py.Pair> = []
+            put_tree(mut tree, "")?
+            std.sys.Fs.remove_tree(ROOT)?
+            .List([.List(out), .Obj(tree)])
+        },
+    }
+}
