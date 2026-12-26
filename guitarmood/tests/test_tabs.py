@@ -168,6 +168,79 @@ def test_a_guitar_pro_5_file_through_pyguitarpro():
     assert [t["name"] for t in r["tracks"]] == ["Lead guitar", "Rhythm guitar"] and r["pick"] == 1
     assert r["tracks"][1]["tuning_name"] == "C standard" and r["tracks"][1]["notes"] > 60
 
+# Writes made-up Guitar Pro files with PyGuitarPro and reads them with tabs.py. A song = bars of voices of beats of
+# {string: fret, or "t" for a tied note}; None is an empty beat, which takes no time. Prints every fret read.
+TIES = r"""
+import json, sys
+import guitarpro as gp
+sys.path.insert(0, sys.argv[1])
+import tabs
+read = {}
+for name, (ext, bars) in json.loads(sys.argv[3]).items():
+    song = gp.Song(title=name, tracks=[], measureHeaders=[])
+    track = gp.Track(song, name="Guitar", strings=[gp.GuitarString(i + 1, m) for i, m in enumerate([64, 59, 55, 50, 45, 40])], measures=[])
+    track.channel = gp.MidiChannel(channel=0, effectChannel=1)
+    song.tracks.append(track)
+    for k, voices in enumerate(bars):
+        head = gp.MeasureHeader(number=k + 1, start=960 + 3840 * k)
+        song.addMeasureHeader(head)
+        m = gp.Measure(track, head)
+        track.measures.append(m)
+        for v, beats in enumerate(voices):
+            at = head.start
+            for notes in beats:
+                b = gp.Beat(m.voices[v], duration=gp.Duration(value=4), start=at,
+                            status=gp.BeatStatus.empty if notes is None else gp.BeatStatus.normal if notes else gp.BeatStatus.rest)
+                m.voices[v].beats.append(b)
+                at += 0 if notes is None else 960
+                for s, f in (notes or {}).items():
+                    b.notes.append(gp.Note(b, value=0 if f == "t" else f, string=int(s),
+                                           type=gp.NoteType.tie if f == "t" else gp.NoteType.normal))
+    path = f"{sys.argv[2]}/{name}.{ext}"
+    gp.write(song, path)
+    # one voice at a time: _voices joins the two for drawing
+    tabs._voices = lambda beats: beats
+    read[name] = [[[{n["s"]: [n["f"], n["tie"]] for n in b["notes"]} for b in bar if b["voice"] == v + 1] for v in range(2)]
+                  for bar in tabs.read(path)["tracks"][0]["bars"]]
+print(json.dumps(read))
+"""
+
+T = "t"
+TIED = {  # name: (written, the frets its ties hold in order: by bar, voice, beat, string)
+    # each last beat looks like an earlier one while it is read: PyGuitarPro gave these the older fret
+    "one_string": ([[[{1: 0}, {1: T}, {1: 5}, {1: T}]]], [0, 5]),
+    "three_strings": ([[[{1: 3, 2: 5, 3: 5}, {1: T, 2: T, 3: T}, {1: 7, 2: 8, 3: 9}, {1: T, 2: T, 3: T}]]], [3, 5, 5, 7, 8, 9]),
+    "one_held_of_two": ([[[{1: 2, 2: 3}, {1: 9, 2: T}, {1: 4, 2: 6}, {1: 9, 2: T}]]], [3, 6]),
+    "tie_after_tie": ([[[{2: 7}, {2: T}, {2: T}, {2: T}]]], [7, 7, 7]),
+    "over_a_rest": ([[[{1: 4}, {}, {2: 6}, {1: T}]]], [4]),
+    "over_the_bar_line": ([[[{1: 0}, {1: 2}, {1: 3}, {1: 12}]], [[{1: T}, {1: 5}, {1: T}, {1: 8}]], [[{1: T}, {1: T}, {2: 1}, {1: T}]]],
+                          [12, 5, 8, 8, 8]),
+    "over_an_empty_bar": ([[[{3: 9}, {}, {}, {}]], [[{}, {}, {}, {}]], [[{3: T}, {3: 2}, {3: T}, {}]]], [9, 2]),
+    "an_empty_beat_at_the_same_time": ([[[{1: 0}, {1: T}, None, {1: 5}, None, {1: T}]]], [0, 5]),
+}
+TIED_BY_VOICE = {
+    "both_voices": ([[[{1: 0}, {1: T}, {1: 5}, {1: T}], [{6: 0}, {6: T}, {6: 3}, {6: T}]]], [0, 5, 0, 3]),
+    # the same string at the same time in both voices: each voice holds its own note
+    "voices_apart": ([[[{1: 5}, {1: T}, {1: 7}, {1: T}], [{1: 8}, {1: T}, {1: 10}, {1: T}]],
+                      [[{1: T}, {}, {}, {}], [{1: T}, {}, {}, {}]]], [5, 7, 8, 10, 7, 10]),
+}
+
+
+def test_a_tied_note_keeps_the_fret_it_holds(tmp_path):
+    """A GP3-5 file doesn't store a tied note's fret, and PyGuitarPro can give it an older one (or 0)."""
+    if not shutil.which("uv"):
+        pytest.skip("no uv")
+    want = {f"{n}_{ext}": (ext, *w) for ext in ("gp3", "gp4", "gp5") for n, w in (TIED | (TIED_BY_VOICE if ext == "gp5" else {})).items()}
+    out = subprocess.run(["uv", "run", "--quiet", "--no-project", "--with-requirements", tabs.__file__, "python", "-c", TIES,
+                          str(Path(tabs.__file__).parent), str(tmp_path), json.dumps({n: w[:2] for n, w in want.items()})],
+                         capture_output=True, text=True, timeout=300, check=False)
+    if out.returncode != 0 and "Traceback" not in out.stderr:
+        pytest.skip(f"PyGuitarPro not installable here: {out.stderr.strip()[-200:]}")
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    held = {n: [b[s][0] for bar in got[n] for v in bar for b in v for s in sorted(b) if b[s][1]] for n in want}
+    assert held == {n: w[2] for n, w in want.items()}
+
 
 MXL = """<?xml version="1.0"?>
 <score-partwise version="4.0"><work><work-title>Mx</work-title></work>

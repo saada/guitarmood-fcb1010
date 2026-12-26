@@ -220,12 +220,17 @@ def read_gp345(path):
     for t in song.tracks:
         tuning = [s.value for s in sorted(t.strings, key=lambda s: s.number)]
         tb = []
+        held = [{}, {}]  # per voice, the last fret on each string
         for m in t.measures:
             out = []
             for vi, v in enumerate(m.voices[:2]):
                 for b in v.beats:
                     if b.status == gp.BeatStatus.empty:
                         continue
+                    # A tied note's fret isn't in the file: it's the one held on its string. PyGuitarPro 0.11 looks it
+                    # up by the beat's value, so a look-alike beat earlier in the bar gives it an older fret, or 0.
+                    frets = [held[vi].get(n.string, 0) if n.type == gp.NoteType.tie else n.value for n in b.notes]
+                    held[vi].update((n.string, f) for n, f in zip(b.notes, frets))
                     d = b.duration
                     tup = [d.tuplet.enters, d.tuplet.times] if d.tuplet.enters != d.tuplet.times else None
                     techs = []
@@ -237,7 +242,7 @@ def read_gp345(path):
                         tempo = eff.mixTableChange.tempo.value
                     ns = []
                     grace = False
-                    for n in b.notes:
+                    for n, fret in zip(b.notes, frets):
                         e = n.effect
                         nt = []
                         if e.hammer:
@@ -280,7 +285,7 @@ def read_gp345(path):
                             nt.append(f"g{e.grace.fret}")
                         if n.type == gp.NoteType.dead:
                             nt.append("x")
-                        ns.append({"s": n.string, "f": n.value, "tie": n.type == gp.NoteType.tie, "techs": nt, "bend": bend})
+                        ns.append({"s": n.string, "f": fret, "tie": n.type == gp.NoteType.tie, "techs": nt, "bend": bend})
                     rest = b.status == gp.BeatStatus.rest or not ns
                     out.append(dict(_beat((b.start - m.start) / 960.0, _dur(d.value, int(d.isDotted) + int(getattr(d, "isDoubleDotted", False)), tup),
                                           d.value, int(d.isDotted), tup, rest, grace, techs, ns, tempo), voice=vi + 1))
