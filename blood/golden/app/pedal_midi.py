@@ -16,6 +16,11 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runner/side"))
+import leave  # noqa: E402
+
+leave.nothing()
+
 import rtmidi
 
 app, source = Path(sys.argv[1]).resolve(), Path(__file__).resolve().parents[3]
@@ -82,7 +87,10 @@ def connected():
 
 
 try:
-    a, b = run([*old, "ports"]), run([*new, "ports"])
+    for _ in range(20):  # other programs' ports come and go, even between two looks: once the list holds still, the two agree
+        a, b = run([*old, "ports"]), run([*new, "ports"])
+        if a[:2] == b[:2] == run([*old, "ports"])[:2]:
+            break
     ok("ports", a[:2] == b[:2] and tag in a[1], (a, b))
     port = [x for x in json.loads(b[1])["out"] if tag in x]
     ok("the stand-in is one port", len(port) == 1, port)

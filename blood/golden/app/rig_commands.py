@@ -20,6 +20,11 @@ import time
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runner/side"))
+import leave  # noqa: E402
+
+leave.nothing()
+
 STAND_IN = '''#!PYTHON -S
 import json, os, sys, time, subprocess, shutil
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]

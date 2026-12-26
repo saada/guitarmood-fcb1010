@@ -1,8 +1,9 @@
 #!/bin/bash
 # A Take's sound recorded by Practice's Python and by `guitarmood take`, side by side on made-up audio, and everything that can go wrong with
-# one: take.sh SCRATCH GUITARMOOD RIGD [late CONFIG_FOLDER]. SCRATCH is a new folder; GUITARMOOD has its -film beside it (blood/build-app).
+# one: take.sh SCRATCH GUITARMOOD RIGD [lost|late|taps CONFIG_FOLDER]. SCRATCH is a new folder; GUITARMOOD has its -film beside it (blood/build-app).
 # It all runs in a box without network, devices, the owner's home or their sound server: PipeWire is one of its own (audio/private.sh) and rigd's
-# client on the ALSA sequencer has a name of its own. `late` counts the cycles that come late with three amps at 512, with and without a Take;
+# client on the ALSA sequencer has a name of its own. `late` counts the cycles that come late with three amps at 512, with and without a Take,
+# and `taps` with the doctor's two taps on the sound, and with those and a Take;
 # CONFIG_FOLDER is what host/plugin/golden/tone3000/rig.py made.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../../.." && pwd)
@@ -13,7 +14,7 @@ clang -O2 -o "$s/bin/guitar" "$repo/blood/rigd/check/guitar.c" -ljack -lasound -
 more=()
 lib=$(ldd "$app" | sed -n "s/.*libwgpu_native.so => \([^ ]*\) .*/\1/p") # the window's, which a program loads whatever it does
 [ -z "$lib" ] || more=(--ro-bind "$(dirname "$lib")" "$(dirname "$lib")")
-if [ "$what" = late ]; then
+if [ "$what" = late ] || [ "$what" = taps ]; then
     read -r load _ </proc/loadavg
     [ "${load%.*}" -lt 3 ] || { echo "refused: the load is $load, not under 3"; exit 2; }
     more+=(--ro-bind "$(realpath "$5")" /t/rig --ro-bind "$(readlink -f "$HOME/.clap/TONE3000.clap")" /t/T.clap --ro-bind "$HOME/.cache/tone3000-rig" /cache

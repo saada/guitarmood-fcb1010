@@ -61,7 +61,9 @@ priv fn verdict(dir: str, short: Option<i64>) -> Option<filming.pipeline.Verdict
     if raw.truth_at("problems") && raw.at("problems") is .Some(l) {
         if l is .List(xs) { for x in xs { problems.push(problem(x)) } } else { problems.push(problem(l)) }
     }
-    .Some(filming.pipeline.Verdict { ok: raw.truth_at("ok"), problems })
+    let lost = filming.shortview.lost_of(filming.files.read_json("$dir/take.json") ?? .Null)
+    if lost > 0.0 { problems.push(filming.shortview.lost_says(lost)) }
+    .Some(filming.pipeline.Verdict { ok: raw.truth_at("ok") && lost <= 0.0, problems })
 }
 
 priv fn upload(dir: str) -> Option<filming.pipeline.Video> needs { std.sys.Fs } {

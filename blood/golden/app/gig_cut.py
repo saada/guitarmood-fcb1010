@@ -67,7 +67,7 @@ def main():
             time.sleep(3)
             desk.picture("killed-after-the-last-note")
             ok("the score is kept", runs() == 1, runs())
-            button = lambda: desk.pixels("60,660 4x4")
+            button = lambda: desk.pixels("60,622 4x4")
             orange = button()
             desk.key("Return")
             time.sleep(3)

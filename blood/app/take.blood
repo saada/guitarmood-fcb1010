@@ -14,6 +14,10 @@ namespace app
 const TAKE_WHOLE: u8 = 0
 const TAKE_NEVER: u8 = 1
 const TAKE_CUT: u8 = 4
+/// Sound is missing in the middle, whether it reached the end or not.
+const TAKE_LOST: u8 = 5
+/// How far the WAVs may be behind this program's own clock: it sees the start and the stop up to 0.1 s apart.
+const TAKE_BEHIND_S: f64 = 0.25
 /// What the three WAVs take: 2, 1 and 2 channels of 32-bit float at 48 kHz.
 const TAKE_BYTES_S: f64 = 960000.0
 /// Left free on the disk for the end of the files, the cameras' too.
@@ -136,20 +140,52 @@ priv fn finished(dir: str, before: Vec<WasThere>) -> Vec<str> needs { std.sys.Fs
     }
 }
 
-/// The host's files into the Take, on the same disk without a copy, and into its take.json.
-priv fn gathered(session: str, r: Rolling) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
-    let names = finished(session, r.before)?
-    if !std.sys.Fs.exists("${r.dir}/take.json")? { return } // it went to the trash meanwhile: the session keeps the files
+/// Seconds of sound missing from a Take. `frames`: what rigd says it lost. `heard`: how long this program saw it record, or 0: the old rigd
+/// doesn't count what the sound server left out. A Take is never shorter than that, unless sound is missing.
+fn lost_s(frames: i64, heard: f64, long: f64) -> f64 {
+    let behind = heard - long
+    std.f64.max(frames.to_f64() / 48000.0, if behind > TAKE_BEHIND_S { behind } else { 0.0 })
+}
+
+/// How long the dry guitar's WAV is.
+priv fn long_in(dir: str, names: Vec<str>) -> f64 needs { std.sys.Fs } {
+    let s = 0.0
+    for n in names { if n.contains("rig-DI-") { s = (std.num.max(size_at("$dir/$n"), TAKE_HEAD) - TAKE_HEAD).to_f64() / 192000.0 } }
+    s
+}
+
+/// What rigd lost of the take with these files, once it has written that it's over.
+priv fn Place.frames_lost(r: Place, names: Vec<str>) -> i64 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    if r.host == .Qtractor || r.pid() is .None { return 0 }
+    for _ in 0..20u64 {
+        let v = filming.py.parse(std.sys.Fs.read_text("${r.dir()}/rigd/state.json") ?? "") ?? .Null
+        if !v.truth_at("recording") {
+            if v.at("take") is .Some(.List(xs)) { for x in xs { if x is .Str(f) && names.contains(std.path.file_name(f) ?? f) { return v.int_at("lost") ?? 0 } } }
+        }
+        doze(100)
+    }
+    0
+}
+
+/// The host's files into the Take, on the same disk without a copy, and into its take.json. -> the seconds of sound missing in them.
+priv fn gathered(r: Place, left: Rolling, heard: f64) -> f64 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let session = r.dir()
+    let names = finished(session, left.before)?
+    if !std.sys.Fs.exists("${left.dir}/take.json")? { return 0.0 } // it went to the trash meanwhile: the session keeps the files
     for n in names {
-        let to = "${r.dir}/$n"
+        let to = "${left.dir}/$n"
         if std.sys.Fs.exists(to)? { continue }
         let (code, _, _) = ran(["ln", "--", "$session/$n", to.clone()])
         if code != 0 { let _ = std.sys.Fs.copy_file("$session/$n", to)? }
     }
-    let info = filming.files.read_object("${r.dir}/take.json") catch { filming.files.Broken { .. } => return }
+    let info = filming.files.read_object("${left.dir}/take.json") catch { filming.files.Broken { .. } => return 0.0 }
     let ps = filming.py.fields(info)
     filming.py.put(mut ps, "audio", filming.py.texts(names))
-    std.sys.Fs.write_atomic("${r.dir}/take.json", std.bytes.of_str("${filming.py.pretty(.Obj(ps))}\n"))?
+    let lost = if names.is_empty() { 0.0 } else { lost_s(r.frames_lost(names), heard, long_in(left.dir, names)) }
+    // only then, so any other Take is as Python writes it
+    if lost > 0.0 { filming.py.put(mut ps, "lost_s", .Num(filming.py.round_to(lost, 3))) }
+    std.sys.Fs.write_atomic("${left.dir}/take.json", std.bytes.of_str("${filming.py.pretty(.Obj(ps))}\n"))?
+    lost
 }
 
 // ---------------------------------------------------------------- the note on the disk
@@ -194,15 +230,15 @@ priv fn Place.records(r: Place) -> Option<bool> needs { std.sys.Fs } {
 }
 
 /// Finishes a Take, `ours` or one whose program died: the host stops recording, and the Take gets what there is.
-priv fn finish_left(r: Place, fd: std.os.Fd, shorts: str, ours: bool) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError, Broken } {
+priv fn finish_left(r: Place, fd: std.os.Fd, shorts: str, ours: bool, heard: f64, mut lost: f64) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError, Broken } {
     let .Some(left) = note_in(std.sys.Fs.read_text("$shorts/film/.recording") ?? "") else { return "" }
     if r.take_port().is_some() && (ours || (r.records() ?? true)) { r.take_mmc(["01", "07"])? }
-    gathered(r.dir(), left)?
+    lost = gathered(r, left, heard)?
     write_note(fd, "")?
     let .Some(info) = (try filming.files.read_object("${left.dir}/take.json")).ok() else { return "" }
-    let s = 0.0
-    for n in filming.files.names_in(left.dir, [".wav"]) { if n.contains("rig-DI-") { s = (std.num.max(size_at("${left.dir}/$n"), TAKE_HEAD) - TAKE_HEAD).to_f64() / 192000.0 } }
-    left_says(info.int_at("take") ?? 0, (info.at("section") ?? .Null).text_at("name"), s, (room_on(r.dir()) ?? TAKE_SPARE) < TAKE_SPARE)
+    let s = long_in(left.dir, filming.files.names_in(left.dir, [".wav"]))
+    let said = left_says(info.int_at("take") ?? 0, (info.at("section") ?? .Null).text_at("name"), s, (room_on(r.dir()) ?? TAKE_SPARE) < TAKE_SPARE)
+    if lost > 0.0 { "$said. ${filming.shortview.lost_says(lost)}" } else { said }
 }
 
 /// What the app says of a Take whose programs died.
@@ -293,7 +329,7 @@ priv fn section_in(dir: str) -> learning.sections.Section needs { std.sys.Fs } f
 }
 
 /// Why it ended before the Section did, or "".
-priv fn rolled(r: Place, mut m: learning.mpv.Mpv, signals: std.sys.SignalWatcher, host: Option<u64>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Signals } fails { std.sys.IoError } {
+priv fn rolled(r: Place, mut m: learning.mpv.Mpv, signals: std.sys.SignalWatcher, host: Option<u64>, mut since: u64) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Signals } fails { std.sys.IoError } {
     let began = std.sys.Clock.now()
     let looked = began
     let told = began
@@ -307,6 +343,7 @@ priv fn rolled(r: Place, mut m: learning.mpv.Mpv, signals: std.sys.SignalWatcher
         let now = std.sys.Clock.now()
         let on = r.records()
         heard = heard || (on ?? false)
+        if since == 0 && on == .Some(true) { since = now }
         // twice, or a state file that can't be read for a moment would end it
         quiet = if heard && on == .Some(false) { quiet + 1 } else { 0u64 }
         if quiet > 1 {
@@ -324,7 +361,8 @@ priv fn rolled(r: Place, mut m: learning.mpv.Mpv, signals: std.sys.SignalWatcher
     }
 }
 
-priv fn take_one(dir: str, counts: bool) -> str needs { std.sys.Host } fails { std.sys.IoError, Broken, learning.mpv.NoPlayer } {
+/// -> why it ended early, or "", and the seconds of sound that are missing.
+priv fn take_one(dir: str, counts: bool) -> (str, f64) needs { std.sys.Host } fails { std.sys.IoError, Broken, learning.mpv.NoPlayer } {
     // from the first line on: a program started in the background was told to ignore an interrupt
     let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
     defer std.sys.Signals.close(move signals) ?? ()
@@ -332,7 +370,8 @@ priv fn take_one(dir: str, counts: bool) -> str needs { std.sys.Host } fails { s
     let shorts = std.path.parent(std.path.parent(std.path.parent(dir) ?? "") ?? "") ?? ""
     let .Some(note) = hold_note(shorts)? else { fail Broken { what: "A Take is recording already" } }
     defer std.sys.Fs.close_quiet(move note)
-    let _ = finish_left(r, note, shorts, false)?
+    let lost = 0.0
+    let _ = finish_left(r, note, shorts, false, 0.0, mut lost)?
     let s = section_in(dir)?
     if r.take_port().is_none() { fail Broken { what: "The rig is off: start it, then record" } }
     if r.records() ?? false { fail Broken { what: "The rig is recording something else already" } }
@@ -344,6 +383,7 @@ priv fn take_one(dir: str, counts: bool) -> str needs { std.sys.Host } fails { s
     let why = ""
     let trouble = ""
     let began = false
+    let since: u64 = 0
     try {
         if !r.wire_song() { std.sys.Stdio.eprintln("The song isn't reaching the Take's own track") }
         if std.sys.Signals.try_recv(signals)?.is_some() { fail Broken { what: "stopped" } }
@@ -354,15 +394,17 @@ priv fn take_one(dir: str, counts: bool) -> str needs { std.sys.Host } fails { s
         r.go_on()
         r.take_mmc(["02"])?
         m.pause(false)?
-        why = rolled(r, mut m, signals, host)?
+        why = rolled(r, mut m, signals, host, mut since)?
     } catch {
         Broken { what } => { trouble = what.clone() }
         learning.mpv.NoPlayer { why: w } => { trouble = w.clone() }
         std.sys.IoError { path, kind } => { trouble = "$path: $kind" }
     }
+    // while the host still records. When it stopped by itself, nobody knows when
+    let heard = if since == 0 || (why != "" && why != "stopped") || trouble != "" { 0.0 } else { (std.sys.Clock.now() - since).to_f64() / 1.0e9 }
     learning.mpv.close(move m, socket)
     // whatever went wrong, the host stops, and what it has is the Take's
-    let _ = finish_left(r, note, shorts, true) catch {
+    let _ = finish_left(r, note, shorts, true, heard, mut lost) catch {
         Broken { what } => {
             if trouble == "" { trouble = what.clone() }
             ""
@@ -373,10 +415,10 @@ priv fn take_one(dir: str, counts: bool) -> str needs { std.sys.Host } fails { s
         }
     }
     // once it has begun it's a Take, whatever went wrong. A note that's still there says it isn't finished
-    if trouble != "" && began { return if (room_on(r.dir()) ?? TAKE_SPARE) < TAKE_SPARE { "The disk is full: this Take ends there" } else { trouble } }
+    if trouble != "" && began { return (if (room_on(r.dir()) ?? TAKE_SPARE) < TAKE_SPARE { "The disk is full: this Take ends there" } else { trouble }, lost) }
     if trouble != "" { fail Broken { what: trouble } }
     if why == "The rig isn't recording" { fail Broken { what: why } }
-    why
+    (why, lost)
 }
 
 fn take_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
@@ -390,11 +432,18 @@ fn take_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
             let r = place_of(presets.cli.Places { rigs: "", home: presets.cli.env("HOME") })
             let .Some(note) = hold_note(args[1])? else { return TAKE_WHOLE }
             defer std.sys.Fs.close_quiet(move note)
-            let said = finish_left(r, note, args[1], false)?
+            let lost = 0.0
+            let said = finish_left(r, note, args[1], false, 0.0, mut lost)?
             if said != "" { say(said) }
             return TAKE_WHOLE
         }
-        why = take_one(args[0], args.contains("count-in"))?
+        let (ended, lost) = take_one(args[0], args.contains("count-in"))?
+        why = ended
+        if lost > 0.0 {
+            let says = filming.shortview.lost_says(lost)
+            std.sys.Stdio.eprintln(if why == "" || why == "stopped" { says } else { "$why. $says" })
+            return TAKE_LOST
+        }
         if why != "" { std.sys.Stdio.eprintln(why) }
         return if why == "" { TAKE_WHOLE } else { TAKE_CUT }
     } catch {

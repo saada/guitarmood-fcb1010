@@ -101,26 +101,50 @@ test "guitars: a take is heard, measured, kept and sent, and thrown away when no
     assert asks(r.hear(line("ear7", "{\"phase\": \"kept\", \"view\": $view}"), here(false))) == "end ear7"
 }
 
-test "the pedal's setup never sends: a dry run says how much it would be, and the test hears the router" {
+test "the pedal's setup sends only after a yes that names the port, and its test hears that port alone" {
     let h = here(true)
     let r = PedalRoom {}
-    assert asks(r.hear(.Shown(true), h)) == "read ports /proc/asound/seq/clients"
-    let list = "Client info\n  cur  clients : 3\n\nClient   0 : \"System\" [Kernel Legacy]\n  Port   0 : \"Timer\" (Rwe-) [In/Out]\nClient  14 : \"Midi Through\" [Kernel]\n  Port   0 : \"Midi Through Port-0\" (RWe-)\nClient  24 : \"USB Example\" [Kernel]\n  Port   0 : \"USB Example MIDI 1\" (RWeX)\n"
-    assert ports_in(list) == ["Midi Through:Midi Through Port-0 14:0", "USB Example:USB Example MIDI 1 24:0"]
-    assert asks(r.hear(.Text { key: "ports", text: list, error: "" }, h)) == ""
-    assert r.page is .Some(a) && a.port == "USB Example:USB Example MIDI 1 24:0"
+    assert asks(r.hear(.Shown(true), h)) == "run ports: rig ports"
+    let _ = r.hear(line("ports", "{\"in\": [], \"out\": [\"Midi Through:Midi Through Port-0 14:0\", \"USB Example:USB Example MIDI 1 24:0\", \"Other:Other MIDI 1 28:0\"]}"), h)
+    assert r.page is .Some(a) && a.port == "USB Example:USB Example MIDI 1 24:0" && a.ports.len() == 2
     let _ = r.on(.Do(.Goto("receive")), h)
+    // a press that skips the question, and a question that's cancelled or left
     assert asks(r.on(.Do(.Send), h)) == ""
-    assert r.page is .Some(b) && b.step == "receive" && b.busy == "" && b.message.ends_with("bytes for USB Example. Nothing was sent to the pedal")
-    // nothing is heard before the test
-    let _ = r.hear(.Router("event 0,2|cc 0 27 5"), h)
-    assert r.page is .Some(c) && c.pressed.is_empty()
-    let _ = r.on(.Do(.Goto("test")), h)
-    for sw in 1..=10u64 { let _ = r.hear(.Router("event 0,$sw|pc 0 5;cc 0 80 1"), h) }
-    for x in ["event 1,1|-", "event -|cc 0 27 0", "event -|whammy dive 1 -3.0 0.5 127", "event -|volume 1 -", "event -|volume 126 0.0", "status links 1 1"] { let _ = r.hear(.Router(x.clone()), h) }
-    assert r.page is .Some(d) && d.passed && d.foreign == ""
-    assert asks(r.on(.Do(.Goto("done")), h)) == "run pedal-done: rigwork /h /r pedal-done guide USB Example:USB Example MIDI 1 24:0"
+    assert asks(r.on(.AskSend, h)) == "" && r.asks
+    assert asks(r.on(.DontSend, h)) == "" && !r.asks
+    assert asks(r.on(.Do(.Send), h)) == ""
+    let _ = r.on(.AskSend, h)
+    let _ = r.on(.Do(.SetPort("Other:Other MIDI 1 28:0")), h)
+    assert !r.asks && asks(r.on(.Do(.Send), h)) == ""
+    let _ = r.on(.AskSend, h)
+    let _ = r.hear(.Shown(false), h)
+    assert !r.asks
+    let _ = r.on(.AskSend, h)
+    assert asks(r.on(.Do(.Send), h)) == "run send: rig send --port Other --yes"
+    // once: it's busy now
+    assert asks(r.on(.AskSend, h)) == "" && !r.asks
+    let _ = r.hear(.Ended { key: "send", code: 1, err: "x\n--port 'Other' matched 2 of: a, b\n" }, h)
+    assert r.page is .Some(b) && b.step == "receive" && b.busy == "" && b.message == "Couldn't send: --port 'Other' matched 2 of: a, b"
+    let _ = r.on(.AskSend, h)
+    let _ = r.on(.Do(.Send), h)
+    let _ = r.hear(line("send", "{\"sent\": 2352, \"port\": \"Other\"}"), h)
+    let _ = r.hear(.Ended { key: "send", code: 0, err: "" }, h)
+    assert r.page is .Some(c) && c.step == "save" && c.message == ""
+    assert asks(r.on(.Do(.Goto("test")), h)) == "keep ear: rig monitor --port Other --json"
+    let _ = r.hear(line("ear", "{\"kind\": \"pc\", \"ch\": 1, \"num\": 7}"), h)
+    assert r.page is .Some(d) && d.foreign.starts_with("The pedal sent Program Change 7 on channel 1")
+    for sw in 1..=10u64 { let _ = r.hear(line("ear", "{\"kind\": \"pc\", \"ch\": 16, \"num\": $sw, \"bank\": 0, \"sw\": $sw}"), h) }
+    let _ = r.hear(line("ear", "{\"kind\": \"pc\", \"ch\": 16, \"num\": 10, \"bank\": 1, \"sw\": 1}"), h)
+    for cc in [7u64, 27] { for v in [0u64, 127] { let _ = r.hear(line("ear", "{\"kind\": \"cc\", \"ch\": 1, \"num\": $cc, \"val\": $v}"), h) } }
+    assert r.page is .Some(e) && e.passed && e.foreign == ""
+    assert asks(r.on(.Do(.Goto("done")), h)) == "end ear; run pedal-done: rigwork /h /r pedal-done guide Other:Other MIDI 1 28:0"
     assert asks(r.hear(line("pedal-done", "{\"error\": \"full\"}"), h)) == "say The setup wasn't saved: full"
+    // left in the middle of the test, and an ear that dies
+    let _ = r.on(.Do(.Goto("test")), h)
+    assert asks(r.hear(.Shown(false), h)) == "end ear"
+    let _ = r.on(.Do(.Goto("test")), h)
+    let _ = r.hear(.Ended { key: "ear", code: 1, err: "unplugged" }, h)
+    assert r.page is .Some(f) && f.message == "Couldn't listen to the pedal: unplugged"
 }
 
 test "without the rig the pedal's setup looks at nothing" {
@@ -530,6 +554,19 @@ test "an undone install starts the rig again on the checkout as it is now, and o
     assert !on(mut s, .Came { answer: e.clone() }).any({ w => w is .Runner { ask: .Rig(_) } })
     s.here.rig = true
     assert on(mut s, .Came { answer: e.clone() }).any({ w => w is .Runner { ask: .Rig(.Restart { press: "", pull: true }) } })
+}
+
+test "only the installed app, in its user's own home and with no trial about it, may leave the laptop" {
+    let entry = shell.install.entry("/opt/x/guitarmood window rig=1 repo=/r guard=/opt/x/guitarmood-guard")
+    let me = "/opt/x/guitarmood"
+    assert why_inside(me, entry, "/home/made", "/home/made", []) == ""
+    assert why_inside(me, entry, "/tmp/scratch", "/home/made", []) != ""
+    assert why_inside(me, entry, "", "", []) != ""
+    assert why_inside("/tmp/build/guitarmood", entry, "/home/made", "/home/made", []) != ""
+    assert why_inside("x/guitarmood", entry, "/home/made", "/home/made", []) != ""
+    assert why_inside(me, "", "/home/made", "/home/made", []) != ""
+    assert why_inside(me, shell.install.entry(shell.install.python_launch("/u/uv", "/r/guitarmood")), "/home/made", "/home/made", []) != ""
+    assert why_inside(me, entry, "/home/made", "/home/made", ["TONE3000_NO_LIVE"]).starts_with("TONE3000_NO_LIVE is set")
 }
 
 test "an empty switch opens Vibe on that switch, and what's typed already stays" {

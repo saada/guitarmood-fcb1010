@@ -17,6 +17,38 @@ priv fn list_at(v: filming.py.Val, key: str) -> Vec<filming.py.Val> { if v.at(ke
 
 priv fn part_of(v: filming.py.Val, key: str) -> filming.py.Val { if v.at(key) is .Some(.Obj(ps)) { .Obj(ps.clone()) } else { .Obj([]) } }
 
+/// Seconds of sound that a Take is missing: the laptop was too busy while it recorded. Only such a Take has the number.
+pub fn lost_of(info: filming.py.Val) -> f64 { info.num_at("lost_s") ?? 0.0 }
+
+/// "2.4 s", or for less than a tenth "a moment".
+pub fn lost_says(s: f64) -> str { "Lost ${if s < 0.1 { "a moment" } else { "${filming.py.fx(s, 1)} s" }} of sound: the laptop was too busy" }
+
+/// A check never finds that by itself, so it's put into every verdict on the Take.
+priv fn with_loss(q: filming.py.Val, s: f64) -> filming.py.Val {
+    if s <= 0.0 { return q.clone() }
+    let ps = filming.py.fields(q)
+    let problems: Vec<filming.py.Val> = [filming.py.text(lost_says(s))]
+    for x in list_at(q, "problems") { problems.push(x.clone()) }
+    let checks: Vec<filming.py.Val> = [.Obj([
+        filming.py.pair("id", filming.py.text("lost")), filming.py.pair("label", filming.py.text("Whole sound")), filming.py.pair("level", filming.py.text("fail")),
+        filming.py.pair("detail", filming.py.text(lost_says(s))), filming.py.pair("fix", filming.py.text("Record the Take again")),
+    ])]
+    for x in list_at(q, "checks") { checks.push(x.clone()) }
+    filming.py.put(mut ps, "ok", .Bool(false))
+    filming.py.put(mut ps, "problems", .List(problems))
+    filming.py.put(mut ps, "checks", .List(checks))
+    .Obj(ps)
+}
+
+test "a Take that lost sound is never good, whatever its check says" {
+    let q = filming.py.parse("{\"ok\": true, \"problems\": [], \"warnings\": [], \"checks\": [{\"id\": \"a\", \"level\": \"ok\"}]}") ?? .Null
+    assert filming.py.dumps(with_loss(q, 0.0)) == filming.py.dumps(q) && qc_brief(.Some(q.clone())).text_at("state") == "ok"
+    let bad = with_loss(q, 2.44)
+    assert qc_brief(.Some(bad.clone())).text_at("state") == "fail" && qc_brief(.Some(bad.clone())).text_at("line").contains("Lost 2.4 s of sound")
+    assert list_at(bad, "checks").len() == 2 && list_at(bad, "checks")[0].text_at("level") == "fail"
+    assert lost_says(0.01).starts_with("Lost a moment of sound") && lost_of(.Null) == 0.0
+}
+
 /// The saved check, marked stale when the Short was rendered again after it or the rules changed.
 pub fn load_qc(dir: str) -> Option<filming.py.Val> needs { std.sys.Fs } {
     let q = filming.files.read_json("$dir/qc.json")?
@@ -25,7 +57,7 @@ pub fn load_qc(dir: str) -> Option<filming.py.Val> needs { std.sys.Fs } {
     let before = q.text_at("rendered")
     let ps = filming.py.fields(q)
     filming.py.put(mut ps, "stale", .Bool(q.int_at("rule") != .Some(RULE) || (!rendered.is_empty() && !before.is_empty() && before != rendered)))
-    .Some(.Obj(ps))
+    .Some(with_loss(.Obj(ps), lost_of(filming.files.read_json("$dir/take.json") ?? .Null)))
 }
 
 priv fn summary(q: filming.py.Val) -> str {
@@ -61,13 +93,16 @@ pub fn describe(t: filming.py.Val) -> filming.py.Val needs { std.sys.Fs } {
     if is_full(yt) {
         up = .Obj([filming.py.pair("url", get(yt, "url", filming.py.text(""))), filming.py.pair("privacy", get(yt, "privacy", filming.py.text("private"))), filming.py.pair("comment", .Bool(yt.truth_at("comment_id"))), filming.py.pair("thumbnail", .Bool(yt.truth_at("thumbnail")))])
     }
-    .Obj([
+    let lost = lost_of(t)
+    let ps: Vec<filming.py.Pair> = [
         filming.py.pair("dir", filming.py.text(dir)), filming.py.pair("name", get(t, "name", filming.py.text(""))), filming.py.pair("section", get(t, "section", filming.py.text(""))), filming.py.pair("take", or_val(t, "take", .Int(0))),
         filming.py.pair("recorded", or_val(t, "recorded", filming.py.text(std.path.file_name(dir) ?? dir))), filming.py.pair("seconds", or_val(t, "seconds", .Int(0))), filming.py.pair("keeper", .Bool(t.truth_at("is_current_keeper"))), filming.py.pair("kept", .Bool(t.truth_at("keeper"))),
         filming.py.pair("angles", filming.py.texts(angles)), filming.py.pair("dropped", .List(list_at(t, "dropped"))), filming.py.pair("short", or_val(t, "short", filming.py.text(""))), filming.py.pair("thumb", filming.py.text(url(t.text_at("thumb")))),
         filming.py.pair("preview", .Bool(filming.board.modified("$dir/preview.wav") is .Some(_))), filming.py.pair("job", if t.truth_at("job") { .Obj(job_view(part_of(t, "job"))) } else { .Null }), filming.py.pair("warnings", .List(warnings)),
-        filming.py.pair("qc", if t.truth_at("short") { qc_brief(load_qc(dir)) } else { .Null }), filming.py.pair("youtube", up),
-    ])
+        filming.py.pair("qc", if lost > 0.0 { qc_brief(.Some(with_loss(.Obj([]), lost))) } else if t.truth_at("short") { qc_brief(load_qc(dir)) } else { .Null }), filming.py.pair("youtube", up),
+    ]
+    if lost > 0.0 { ps.push(filming.py.pair("lost_s", .Num(lost))) }
+    .Obj(ps)
 }
 
 priv fn is_full(v: filming.py.Val) -> bool { !filming.py.fields(v).is_empty() }
@@ -164,4 +199,14 @@ pub fn short_view(dir: str, job: Option<filming.py.Val>, tags: filming.py.Val) -
         filming.py.pair("meta", .Obj([filming.py.pair("title", filming.py.text(filled.0.title)), filming.py.pair("description", filming.py.text(filled.0.description)), filming.py.pair("tags", filming.py.text(std.text.join(filled.0.tags, ", ")))])),
         filming.py.pair("meta_error", filming.py.text(filled.1)), filming.py.pair("edited", .Bool(filming.board.modified("$dir/upload.json") is .Some(_))), filming.py.pair("youtube", up),
     ])
+}
+
+/// What an upload would send of this Take, as one word: the video, its picture, its words and its Section. Another one when any changed.
+pub fn mark(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = ""
+    for name in ["short.mp4", "thumb.jpg", "upload.json", "take.json"] {
+        let there = std.sys.Fs.exists("$dir/$name")?
+        all.push("$name ${if there { std.enc.hex_str(std.crypto.sha256(std.sys.Fs.read("$dir/$name")?)) } else { "-" }}\n")
+    }
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(all)))
 }

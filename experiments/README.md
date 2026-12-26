@@ -8440,9 +8440,29 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result: late cycles** (d146/late.csv), at a load of 2.1 to 2.8: 0 of 3,746 cycles with a Take and 0 of 3,746 without, no client over 5.2 ms, and 3.73 ms against 3.79 for the slowest hundredth.
   **The first run missed the limit**: one cycle was late as the player was wired in, before the host recorded. The made-up interface had a clock of its own, so the wiring joined two; the
   owner's player and rig share one interface, and now the bench's do. That run also had another program's busy loops beside it, at a load of 4 to 6.
+- **A very busy laptop.** With the word that keeps a Take going (D148), at a load of 6.6 from other programs' builds: 359 of 1,873 cycles late in one of two runs with a Take, and that Take 2.4 s short of its 25 s.
+  At a load of 2.8 the other had 0 late and was whole. Again on a quiet laptop, with the engine as merged in #162: 0 late of 3,746 with a Take, 0 without, both Takes whole. So it was the load.
+  But a Take can come out short, and then the app has to say so: rigd now counts what the sound server leaves out, by the server's own clock, and the recorder compares the files with its own.
+  With rigd frozen for 1.0 s in a Section of 6 s, the Take says "Lost 1.0 s of sound" (0.992 s measured), when it's kept too, and with both programs dead when the app opens again. It has failed among the Takes, in the
+  Short's check and on the phone, and FILM never picks it. `take.sh ... lost`: 16 checks, 0 wrong. Without either count: 11 wrong of the first 14. With the recorder's clock alone, all it has beside the Rust rigd: still said, but up to 0.3 s too low,
+  not at all under 0.25 s, and not when both programs died. Qtractor as the host counts nothing.
 - **Not measured.** A real interface, the cameras beside it, Qtractor as the host.
 
-## D147 — A Take whose programs all died ends by itself, and the app says so when it opens
+## D147 — The doctor's two taps make no cycle late, alone or beside a Take
+
+- **Question.** GuitarMood in Blood listens to the guitar and to the rig all the while (`app/silence.blood`). Does that cost the rig a cycle, also while a Take is recorded?
+- **Said before it ran.** With three amps at 512: 0 late cycles, no client over 7 ms, under 0.5 ms more in the slowest hundredth than the rig alone, the cycle stays at 512, and both taps
+  take under 2 % of a core.
+- **Method.** `blood/golden/app/take.sh ... taps CONFIG_FOLDER`: D146's box, an audio server of its own without devices, the Blood rigd, and the real `guitarmood doctor tap in|out`, each
+  with its `pw-record`. 20 s a run, 1,873 cycles.
+- **Result** (d147/taps.csv). **The first bench missed the limit**: one cycle was late in one of its two runs with a Take. It was 32 ms into the look, as the Take's player joined, and the
+  taps only began 2 s in. The order was also the wrong way round: on the owner's rig the taps run first. In the owner's order, with both beginnings counted: 0 late in all seven runs, no
+  client over 3.3 ms, at most 1.2 % of a core for the taps, and no more time in the slowest hundredth than alone (2.87 to 3.45 ms against 3.46).
+- **Conclusion.** The taps stay on. A Take's beginning can cost a cycle now and then: 1 of 6 beginnings here, and one in D146, where the made-up interface's second clock was held to be the
+  reason. This one had one clock, so that isn't all of it. It comes before the host records.
+- **Not measured.** A real interface, the desktop's session manager, a load over 3, the Rust rigd.
+
+## D148 — A Take whose programs all died ends by itself, and the app says so when it opens
 
 - **Question.** When GuitarMood and its recorder both die, rigd recorded until the app opened again (D146), for hours and until the disk was full. Can the recording side end it, without cutting what others record?
 - **Said before it ran.** `guitarmood take` tells rigd every 5 s to go on (`F0 7D 02 F7`, which the Rust rigd and Qtractor pass over). A take that has heard it ends 30 s after the last one, after
@@ -8450,6 +8470,5 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Method.** `blood/golden/app/take.sh` as in D146, both programs killed with -9 each time, on a disk of 2.7 GB. The 15 minutes are 2 s there (`RIGD_TAKE_MOST`); the 30 s and the 2 GB are the real ones.
 - **Result.** 87 checks, 0 wrong. Nobody there: it ended after 30.6 s and was still recording at 20 s. At the longest Take and on a full disk it ended too. Each Take was whole, with the guitar's own samples to
   its end, and the app said once what happened. A Section of 33 s with the recorder there ran to its end, and a recording started by plain MMC was still going after 33 s.
-- **Late cycles: not settled.** One run, with other programs starting beside it: 0 late of 1,873 with the first Take (load 2.8), and 359 late of 1,873 with the second (load 6.6), where the Take also came out
-  2.4 s short. It has to be run again on a quiet laptop.
+- **Late cycles.** The numbers after this change are in D146.
 - **Not measured.** 15 real minutes, a real interface. The Rust rigd and Qtractor as the host still record until the app opens.

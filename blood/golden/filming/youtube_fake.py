@@ -1,7 +1,7 @@
 """A made-up YouTube for the tests, on 127.0.0.1 only. The same script of answers drives youtube.py (Fake, in Python) and
 the Blood port (the server below), and both keep the same log: each call, its words and its body.
 
-    python3 youtube_fake.py PORT_FILE TOKEN_FILE      (ends when its parent does)
+    python3 youtube_fake.py PORT_FILE TOKEN_FILE [SITE]     (ends when its parent does; SITE: how it calls itself in an upload's address)
 
 The server also says whether each request carried the token in its header alone, and whether any program's command line
 shows it. POST /script sets the answers, GET /log reads the log."""
@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
 
-DEFAULT = {"videos.list": [[200, {"items": [{"processingDetails": {"processingStatus": "succeeded"}}]}]], "playlists.list": [[200, {"items": []}]], "playlists.insert": [[200, {"id": "PL1"}]],
+DEFAULT = {"channels.list": [[200, {"items": []}]], "videos.list": [[200, {"items": [{"processingDetails": {"processingStatus": "succeeded"}}]}]], "playlists.list": [[200, {"items": []}]], "playlists.insert": [[200, {"id": "PL1"}]],
            "playlistItems.insert": [[200, {"id": "PI1"}]], "commentThreads.insert": [[200, {"id": "C1"}]], "thumbnails.set": [[200, {}]], "videos.update": [[200, {}]]}
 
 
@@ -106,11 +106,11 @@ def fail(step):
     raise HttpError(*step)
 
 
-NAMES = {("GET", "videos"): "videos.list", ("PUT", "videos"): "videos.update", ("GET", "playlists"): "playlists.list", ("POST", "playlists"): "playlists.insert", ("POST", "playlistItems"): "playlistItems.insert",
+NAMES = {("GET", "channels"): "channels.list", ("GET", "videos"): "videos.list", ("PUT", "videos"): "videos.update", ("GET", "playlists"): "playlists.list", ("POST", "playlists"): "playlists.insert", ("POST", "playlistItems"): "playlistItems.insert",
          ("POST", "commentThreads"): "commentThreads.insert", ("POST", "thumbnails/set"): "thumbnails.set"}
 
 
-def serve(port_file, token_file):
+def serve(port_file, token_file, site=""):
     token = Path(token_file).read_text().strip()
     st = SimpleNamespace(s=None, got=b"", total=0, wrong=[], echo=False)
 
@@ -167,7 +167,7 @@ def serve(port_file, token_file):
                 st.total = int(self.headers["X-Upload-Content-Length"])
                 st.s.log.append(["videos.insert", q, json.loads(body)])
                 if not self.step(up.pop(0) if up else "go"):
-                    self.reply(200, {}, Location="/session/1")
+                    self.reply(200, {}, Location=f"{site}/session/1")
                 return None
             if url.path == "/session/1":
                 first = self.headers["Content-Range"].split(" ")[1].split("/")[0]
@@ -205,4 +205,4 @@ def serve(port_file, token_file):
 
 
 if __name__ == "__main__":
-    serve(*sys.argv[1:3])
+    serve(*sys.argv[1:4])

@@ -430,7 +430,7 @@ priv fn drive(mut h: Hub, mut c: Conn, fd: i32) -> bool needs { std.sys.Net, std
                 let line = remote.action_line(c.inbox.view_of()[0..n])
                 c.inbox.consume(n)
                 match line {
-                    .Some(l) => if h.presses.take(ms()) { ask(mut h, mut c, fd, .Asking, "ask", l) } else { answer_text(mut c, 200, "application/json", FAST) },
+                    .Some(l) => if h.presses.take(ms()) { ask(mut h, mut c, fd, .Asking, "ask", "${remote.who(c.key)} $l") } else { answer_text(mut c, 200, "application/json", FAST) },
                     .None => answer_text(mut c, 400, "application/json", "{\"ok\": false, \"error\": \"bad request\"}"),
                 }
             }

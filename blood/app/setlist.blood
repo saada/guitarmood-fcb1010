@@ -1,14 +1,16 @@
 /// The banks. It has the real ones: the board says them.
 namespace app
 
-pub struct SetlistRoom { pub page: Option<Vec<applogic.rig.BankCard>> = .None, now: u64 = 0, stream: SleeveStream = SleeveStream {}, pub covers: Vec<screens.pages.Cover> = [] }
+pub struct SetlistRoom { pub page: Option<Vec<applogic.rig.BankCard>> = .None, now: u64 = 0, stream: SleeveStream = SleeveStream {}, pub covers: Vec<screens.pages.Cover> = [], fetched: bool = false }
 
 /// What a preset's picture is called on the board (applogic's `cover`).
 priv fn sleeve_name(preset: str) -> str { "cover:$preset" }
 
-/// The albums' covers, from the files already here (install.blood): once, when the window opens.
-fn SetlistRoom.start(_r: SetlistRoom, here: Here) -> Vec<Act> {
+/// The albums' covers, from the files already here (install.blood), when the window opens. Then the missing ones are fetched, and if any came
+/// the files are read once more. One that doesn't come changes nothing.
+fn SetlistRoom.start(mut r: SetlistRoom, here: Here) -> Vec<Act> {
     if here.repo == "" { return [] }
+    r.stream = SleeveStream {}
     [.Keep { key: "covers", argv: [here.me.clone(), "covers", "pictures", here.repo.clone(), "$SLEEVE"], how: runner.How { raw: true, quiet: true } }]
 }
 
@@ -61,6 +63,11 @@ pub fn SetlistRoom.hear(mut r: SetlistRoom, h: Heard, here: Here) -> Vec<Act> {
     match h {
         .Bytes { bytes, .. } => return r.stream.bytes(bytes),
         .Pictured { key, image } => r.pictured(key, image),
+        .Ended { key: "covers", .. } if !r.fetched => {
+            r.fetched = true
+            return [.Run { key: "covers-fetch", argv: ["nice", "-n", "19", here.me.clone(), "covers", "fetch", here.repo.clone()], folder: "", limit_ms: 0 }]
+        }
+        .Line { key: "covers-fetch", text } => if text.contains(" fetched, ") && !text.starts_with("0 ") { return r.start(here) },
         _ => {}
     }
     if h is .Shown(true) | .Board { if here.snap is .Some(s) {

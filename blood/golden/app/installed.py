@@ -12,6 +12,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runner/side"))
+import leave  # noqa: E402
+
+leave.nothing()
+
 REPO = Path(__file__).resolve().parents[3]
 APP, SCRATCH = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 BIN = SCRATCH / "bin"
@@ -145,13 +150,13 @@ folder.mkdir(parents=True)
 left = "import json; print(json.dumps([len(covers.albums()), [f\"  {r['artist']} – {r['album']}\" for r in covers.missing()], [covers.slug(r) for r in covers.missing()]]))"
 for have in (0, 5):
     n, names, slugs = json.loads(python(home, left)[1])
-    r = blood(home, "covers")
+    r = blood(home, "covers", "missing")
     ok(f"covers: the same are missing with {have} there", r[0] == 1 and r[1].splitlines() == [f"{n} presets, {len(names)} covers missing in {folder}", *names], (r[1][:300], names[:3]))
     for i, s in enumerate(slugs[:5]):
         (folder / f"{s}{'.png' if i % 2 else '.jpg'}").write_text("a picture")
 for s in json.loads(python(home, left)[1])[2]:
     (folder / f"{s}.jpg").write_text("a picture")
-r = blood(home, "covers")
+r = blood(home, "covers", "missing")
 ok("and none with all there", r[0] == 0 and " 0 covers missing" in r[1], r)
 
 # the old names
@@ -168,5 +173,27 @@ for w in ("knobs", "knobs.py"):
 for w in ("guitar_match", "guitar_match.py", "studio", "rigsim.py"):
     r = blood(home, w, *(["--nothing"] if w == "rigsim.py" else []))
     ok(f"{w} is in it", "guitarmood shot OUT" not in r[2] and (r[1] or r[2] or w == "studio"), r)
+# studio_analysis's words, and nothing else's
+a, b = blood(home, "studio_analysis.py", "overview", "nosuch"), blood(home, "listen", "overview", "nosuch")
+ok("studio_analysis.py overview is listen's", a == b and a[0] == 1 and a[2].startswith("listen: "), (a, b))
+for w in ([], ["bars", "x"], ["score", "x", "y", "1"], ["separate", "x", "y"]):
+    r = blood(home, "studio_analysis", *w)
+    ok(f"studio_analysis {w} says its four words", r[0] == 2 and r[1].count("\n  studio_analysis ") == 4 and "listen" not in r[1], r)
+
+# tune with no uv anywhere: the sheet is changed, and what didn't run is said
+copy = SCRATCH / "tuned"
+shutil.copytree(REPO / "rigs", copy / "rigs", ignore=shutil.ignore_patterns(".tune-history"))
+sheet = (copy / "rigs/tone.csv").read_text()
+NONE = SCRATCH / "no-programs"
+NONE.mkdir()
+bare = env(home) | {"RIG_REPO": str(copy), "PATH": str(NONE)}
+for words, after in ((["@clean", "fatter"], "has the change"), (["--undo"], "is back as it was")):
+    r = subprocess.run([OWN, "tone3000", "tune", *words], env=bare, cwd=SCRATCH, capture_output=True, text=True)
+    ok(f"tune {words[0]} without uv says the render didn't run", r.returncode == 0 and r.stdout.count("Not run: the render") == 1 and after in r.stdout and "preset(s) changed" in r.stdout, r)
+    ok("and the sheet is what it says", ((copy / "rigs/tone.csv").read_text() == sheet) == (words[0] == "--undo"))
+(NONE / "uv").write_text("#!/bin/sh\nexit 3\n")
+(NONE / "uv").chmod(0o755)
+r = subprocess.run([OWN, "tone3000", "tune", "@clean", "fatter"], env=bare, cwd=SCRATCH, capture_output=True, text=True)
+ok("a render that fails is said too", r.returncode == 0 and "Not finished: the render" in r.stdout, r)
 print(f"{checks} checks, {wrong} wrong")
 sys.exit(1 if wrong else 0)

@@ -43,6 +43,9 @@ context.modules = [
 ]
 CONF
 cp "$dir/client.conf" "$dir/jack.conf"
+# pw-record and pw-play are streams, which convert: the players that use jack.conf don't have this
+sed -i 's|^context.spa-libs = {|& audio.convert.* = audioconvert/libspa-audioconvert audio.adapt = audioconvert/libspa-audioconvert|; s|^context.modules = \[|&\n  { name = libpipewire-module-adapter }|' "$dir/client.conf"
+echo 'stream.properties = { adapter.auto-port-config = { mode = dsp monitor = false position = preserve } }' >>"$dir/client.conf" # a session manager's work, and there's none
 SPA_PLUGIN_DIR=/usr/lib/spa-0.2:$dir pipewire -c private.conf 2>"$dir/server.log" & server=$!
 for _ in $(seq 50); do [ -S "$dir/pipewire-0" ] && break; sleep 0.1; done
 [ -S "$dir/pipewire-0" ] || { cat "$dir/server.log"; exit 1; }

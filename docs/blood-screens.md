@@ -190,6 +190,7 @@ after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s 
   screen, never to a log. Record and
   Discard are Film's program with one Take (`guitarmood-film … one SECTION`). Its sound, and that of FILM IT's Takes, is `guitarmood take`
   (`app/take.blood`): it plays the Section once, has the host record, and links the three WAVs into the Take. With the rig off both say so.
+  A Take that lost sound, because the laptop was too busy, has `lost_s` in its take.json: red among the Takes, failed in its check and on the phone, never FILM's best (D146).
   A Take that nobody looks after ends by itself: Blood's rigd stops it 30 s after the last word from `guitarmood take`, after 15 minutes (practice.py has
   no limit), or with under 2 GB free. The Take up to there is kept, and the window says so when it opens next. `rig record` and practice.py say no such word,
   so rigd records on for them as before. The Rust rigd and Qtractor don't know the word: there a Take still ends when the app opens.

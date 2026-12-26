@@ -1,0 +1,14 @@
+bench,run,taps,take,cycles,late_as_listed,worst_client_ms,slowest_hundredth_ms,rigd_cpu_percent,load
+first: Take before the look; taps 2 s in,alone1,0,0,1873,0,4.33,3.42,64,2.1
+first: Take before the look; taps 2 s in,taps1,1,0,1873,0,3.13,3.66,69,1.7
+first: Take before the look; taps 2 s in,both1,1,1,1873,2,3.23,3.55,70,1.9
+first: Take before the look; taps 2 s in,both2,1,1,1873,0,4.43,3.56,74,3.0
+first: Take before the look; taps 2 s in,taps2,1,0,1873,0,3.88,2.90,62,2.4
+first: Take before the look; taps 2 s in,alone2,0,0,1873,0,4.07,2.79,62,2.1
+owner's order: taps first; Take 2 s in,alone1,0,0,1873,0,3.26,3.46,69,2.5
+owner's order: taps first; Take 2 s in,taps1,1,0,1873,0,3.02,2.95,64,2.4
+owner's order: taps first; Take 2 s in,take1,0,1,1873,0,2.91,2.97,65,2.3
+owner's order: taps first; Take 2 s in,both1,1,1,1873,0,2.96,2.87,65,2.0
+owner's order: taps first; Take 2 s in,take2,0,1,1873,0,2.94,2.88,65,1.6
+owner's order: taps first; Take 2 s in,both2,1,1,1873,0,3.05,3.35,67,1.9
+owner's order: taps first; Take 2 s in,taps2,1,0,1873,0,2.69,3.45,66,1.6
