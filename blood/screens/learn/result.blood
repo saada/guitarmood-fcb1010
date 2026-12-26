@@ -42,11 +42,16 @@ pub fn cost_words(b: applogic.highway.BarCost) -> str {
     "Bar ${b.bar + 1}: ${std.text.join(w, ", ")}"
 }
 
+/// A best is a win, whatever its number.
+pub fn Result.tone(s: Result) -> drawing.Tone {
+    if s.r.accuracy >= 90 || s.r.new_best && !s.partial { .Good } else if s.r.accuracy >= 70 { .Warn } else { .Bad }
+}
+
 /// Everything but the title, `w` wide.
 pub fn Result.draw<Msg: std.Clone>(s: Result, t: drawing.Theme, mut v: ui.View<Msg>, w: f64, wrap: (Ask) -> Msg) {
     let u = t.ui
     let c = t.c
-    let tone: drawing.Tone = if s.r.accuracy >= 90 { .Good } else if s.r.accuracy >= 70 { .Warn } else { .Bad }
+    let tone = s.tone()
     let at: Vec<str> = []
     if s.r.speed is .Some(x) { at.push("$x % speed") }
     if s.levels { at.push("level ${s.r.level}") }

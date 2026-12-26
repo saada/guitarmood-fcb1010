@@ -31,8 +31,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
     let name = args[a]
     let t = drawing.Theme.new(if args[a + 1] == "forge" { .Forge } else { .Plain }, std.num.parse_f64(args[a + 2])?, std.num.parse_f64(args[a + 3])?)
     provide { ui.WindowHost } {
-        let found: Option<Vec<ui.LayoutFinding>> = if name.starts_with("gig") { shoot<Gig, GigMsg>(t, args[a + 4], gig_named(name, t), { mut g, lights => if g.road is .Some(r) { let x = r.clone(); x.lights = lights; g.road = .Some(move x) } }) { x, mut v => x.s.draw(x.t, mut v) } }
-            else if name.starts_with("games") { shoot<Games, GamesMsg>(t, args[a + 4], games_named(name), { mut _g, _l => }) { x, mut v => x.s.draw(x.t, mut v) } }
+        let found: Option<Vec<ui.LayoutFinding>> = if name.starts_with("gig") { shoot<Gig, GigMsg>(t, args[a + 4], gig_named(name, t), { mut g, lights => g.lights = lights; if g.road is .Some(r) { let x = r.clone(); x.lights = lights; g.road = .Some(move x) } }) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("games") { shoot<Games, GamesMsg>(t, args[a + 4], games_named(name), { mut g, l => g.lights = l }) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("gear") { shoot<Gear, GearMsg>(t, args[a + 4], made_gear(), { mut _g, _l => }) { x, mut v => x.s.draw(x.t, mut v) } }
             else if name.starts_with("ask") { shoot<Ask, AskMsg>(t, args[a + 4], made_ask(if name == "ask" { "" } else { name[4..].clone() }), { mut _g, _l => }) { x, mut v => ask_alone(x.s, x.t, mut v) } }
             else { Option<Vec<ui.LayoutFinding>>.None }
@@ -53,6 +53,10 @@ priv fn gig_named(name: str, t: drawing.Theme) -> Gig {
         "gig-play" => made_song(t, 40),
         "gig-paused" => { let g = made_song(t, 40); let _ = g.update(.Do(.Pause)); g },
         "gig-end" => made_end(t),
+        // the same end 1.5 s on, and as a new record
+        "gig-done" => { let g = made_end(t); g.now += 1.5; g },
+        "gig-record" => { let g = made_end(t); if g.s.result is .Some(r) { let x = r.clone(); x.new_record = true; x.record_before_text = "9,200"; g.s.result = .Some(move x) }; g.now += 1.45; g },
+        "gig-mile" => { let g = made_song(t, 14); g.now = g.mile_at + 0.12; g },
         _ => made_gig(),
     }
 }
@@ -62,6 +66,8 @@ priv fn games_named(name: str) -> Games {
         "games-card" => { let g = made_games(.Hunt); let _ = g.update(.Do(.Pick(.Hunt))); g },
         "games-count" => { let g = made_games(.Hunt); let _ = g.update(.Do(.Pick(.Hunt))); let _ = g.update(.Do(.Go)); let _ = g.update(.Do(.Listening)); g },
         "games-hunt" => made_round(.Hunt, 2.0),
+        "games-hit" => { let g = made_round(.Hunt, 2.0); g.now.mono = g.hit_at + 0.12; g.slip_at = 0.0; g },
+        "games-record" => { let g = made_round(.Pocket, 9.0); let _ = g.update(.Stop); if g.s.end is .Some(e) { let x = e.clone(); x.new_best = true; g.s.end = .Some(move x) }; g.now.mono += 1.3; g },
         "games-pocket" => made_round(.Pocket, 9.0),
         "games-shapes" => made_round(.Shapes, 2.0),
         "games-end" => { let g = made_round(.Hunt, 2.0); let _ = g.update(.Stop); g },

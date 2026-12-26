@@ -40,6 +40,7 @@ Workspace {
         "tabs/cli",
         "listen",
         "listen/golden",
+        "songwork",
         "listen/cli",
         "listen/studio",
         "quiet",
@@ -62,14 +63,15 @@ Workspace {
         "screens/kit",
         "screens/highway",
         "screens/pages",
-        "screens/songs",
         "screens/learn",
+        "screens/songs",
         "screens/drawing/golden",
         "presets/bench",
         "presets/sim",
         "screens/play",
         "screens/rig",
         "screens/film",
+        "playing",
     ]
     toolchain: "0.0.23"
 }

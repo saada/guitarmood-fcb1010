@@ -1,0 +1,8 @@
+/// What Gig reads and keeps in files: the songs, one song made ready, and the Section made from its hardest stretch. The window runs it
+/// as a program of its own (`guitarmood play ...`), so nothing there waits for a file.
+Package {
+    name: "playing"
+    deps: [
+        Dep { name: "applogic" }, Dep { name: "live_levels" }, Dep { name: "learning" }, Dep { name: "tabs" }, Dep { name: "filming" }, Dep { name: "listen" }, Dep { name: "drawing" }
+    ]
+}

@@ -8297,3 +8297,18 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Why, probably:** the test links each new player to the "guitar" after the player starts. Five starts each: 11, 32, 21, 7 and 21 ms of silence in Python, 0, 22, 22, 11 and 0 in Blood, so it happens on both sides. None came near 95 ms; the load was about 14 in that run and 5 here. The other two failures (load 5) weren't looked into.
 - **Deliberate break:** saving a press without starting the loop again fails 31 of 82.
 - **Not measured:** the drill, a speed change by hand during a pass, a real guitar, the click by ear, the rig itself.
+
+## D139 — D137's failures were the test's own, and hear first, the mixer, beats, the drill and speed by hand match too
+
+*Code:* `blood/golden/learning/check_session.py` (`late`, `edges`, `speeds`, `drill`, `mixing`, `beat`; each rule was committed before its first run).
+
+- **Question:** what put a sound at one recording's start and not the other's (D137)? And do the rest of Practice's controls match, live?
+- **The late link, proven:** with the player linked 0, 100 or 200 ms late on purpose, the silence at a recording's start follows: 9, 81, 192, 11, 85, 192 ms in Blood and 0, 75, 181, 11, 95, 187 in Python. With an ear that's there first, and which the player links to itself, it's 0 ms in all four starts.
+- **The poll, proven:** in eight passes of one loop on each side, a recording holds the end of the note before when it starts early enough, 3 of 8 in Python and 5 of 8 in Blood wherever the cut was more than about 140 ms early. One cut time splits all 16. The sides' starts don't differ (p = 0.78).
+- **D137 again,** with that ear and places counted from the first note due: 82 checks, 0 wrong.
+- **Speed by hand:** 32 changes in one pass (100 % to 50, to 120, to 90, with both ends pressed once too often) and ten at once in the next: 22 checks, 0 wrong. The changed pass took 7,360 and 7,358 ms, nothing was scored for it, and no note was lost.
+- **Hear first, the guide and the mixer:** each part a steady tone, so its level can be read in what was played. 12 mixes in the same order, each part within 0.5 dB: 44 checks, 0 wrong.
+- **Finding the beat** on made-up drums (Blood's `listen grid` beside `studio_analysis.py`): 12 checks, 0 wrong. **The drill:** 52 checks, 0 wrong.
+- **Repairs to the test on the way, its rules unchanged:** the test's Blood driver waited for the old step's place after a restart, so its presses came a second late (in D137 too, where it didn't show). The tones were read without a window, so the notes leaked in. Presses waited for the scorer, whose speed differs. And `beat` didn't notice a loop that never started again, until it was broken on purpose.
+- **Deliberate breaks:** the guide's level not sent 8 of 44 wrong, the speed not sent 11 of 22, the drill not looping 6 of 52, no new start once the beat is found 1 of 12.
+- **Not measured:** a real guitar or record, the sound by ear, the rig itself, and more than one or two runs of each. Other builds ran at the same time (load 5 to 13).

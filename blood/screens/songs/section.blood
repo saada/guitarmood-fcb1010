@@ -1,0 +1,203 @@
+/// STUDIO's Section editor: the markers and their rules (StudioView.qml's), what the Section starts on, and Ask Claude.
+namespace screens.songs
+
+/// The Section being made or changed. A marker below zero isn't set.
+pub struct Draft { id: str = "", name: str = "", cue: f64 = -1.0, first: f64 = -1.0, end: f64 = -1.0, bpm: f64 = 0.0, remove: str = "guitar" }
+@derive(Copy)
+pub enum Marker { Cue, First, End }
+
+/// The least of a song the waveform shows, in seconds.
+const NEAREST: f64 = 3.0
+/// A Short can't be longer.
+const SHORT: f64 = 55.0
+
+pub fn Draft.whole(d: Draft) -> bool { d.first >= 0.0 && d.end > d.first }
+pub fn Draft.at(d: Draft, m: Marker) -> f64 { match m { .Cue => d.cue, .First => d.first, .End => d.end } }
+/// Two bars, or four seconds without a tempo.
+priv fn Draft.run_in(d: Draft) -> f64 { if d.bpm > 0.0 { 2.0 * 4.0 * 60.0 / d.bpm } else { 4.0 } }
+
+pub fn Studio.long(s: Studio) -> f64 { s.s.song.num_at("duration") ?? 0.0 }
+
+/// Moves a marker, onto the nearest steady beat unless `free`. The others keep their order around it.
+pub fn Studio.mark(mut s: Studio, m: Marker, at: f64, free: bool) {
+    let long = s.long()
+    let t = drawing.clamp(at, 0.0, long)
+    if !free { t = s.s.snap(t) }
+    let d = s.draft.clone()
+    match m {
+        .Cue => { d.cue = if d.first >= 0.0 { std.f64.min(t, d.first) } else { t } }
+        .First => {
+            d.first = t
+            if d.cue < 0.0 || d.cue > t { d.cue = s.s.snap(std.f64.max(0.0, t - d.run_in())) }
+            if d.end >= 0.0 && d.end <= t { d.end = std.f64.min(long, t + 1.0) }
+        }
+        .End => { d.end = if d.first >= 0.0 { std.f64.max(t, d.first + 0.5) } else { t } }
+    }
+    s.draft = d
+}
+
+pub fn Studio.whole_song(mut s: Studio) {
+    s.from = 0.0
+    s.to = std.f64.max(1.0, s.long())
+}
+pub fn Studio.zoom_in(mut s: Studio) {
+    let d = s.draft
+    if !d.whole() { return }
+    let from = if d.cue >= 0.0 { d.cue } else { d.first }
+    let room = (d.end - from) * 0.12 + 2.0
+    let a = std.f64.max(0.0, from - room)
+    s.from = a
+    s.to = std.f64.min(std.f64.max(1.0, s.long()), a + std.f64.max(NEAREST, d.end + 2.0 * room - from))
+}
+
+/// A saved Section, by its id.
+pub fn Studio.saved(s: Studio, id: str) -> Option<filming.py.Val> {
+    for x in values(s.s.song, "sections") { if id != "" && x.text_at("id") == id { return .Some(x.clone()) } }
+    .None
+}
+pub fn Studio.load(mut s: Studio, id: str) {
+    let .Some(x) = s.saved(id) else { return }
+    let cue = x.num_at("cue") ?? 0.0
+    s.draft = Draft { id: id.clone(), name: x.text_at("name"), cue, first: x.num_at("first_note") ?? cue, end: x.num_at("end") ?? cue, bpm: x.num_at("bpm") ?? 0.0, remove: if x.text_at("remove") == "" { "guitar" } else { x.text_at("remove") } }
+    s.moved = ""
+    s.zoom_in()
+}
+
+priv fn shift(by: f64) -> str { "${if by >= 0.0 { "+" } else { "-" }}${filming.py.fx(by.abs(), 2)} s" }
+/// Claude's markers become a new Section's, each on the beat where that's steady.
+pub fn Studio.propose(mut s: Studio) {
+    let .Some(r) = s.s.ask.at("result") else { return }
+    let first = r.num_at("first_note") ?? -1.0
+    let end = r.num_at("end") ?? -1.0
+    if first < 0.0 || end <= first { return }
+    let d = Draft { name: r.text_at("name"), bpm: r.num_at("bpm") ?? 0.0, first: s.s.snap(first), end: s.s.snap(end), remove: if r.text_at("remove") == "" { "guitar" } else { r.text_at("remove") } }
+    d.cue = s.s.snap(std.f64.max(0.0, d.first - d.run_in()))
+    let words: Vec<str> = []
+    if d.first != first { words.push("first note ${shift(d.first - first)}") }
+    if d.end != end { words.push("end ${shift(d.end - end)}") }
+    s.moved = std.text.join(words, ", ")
+    s.draft = d
+    s.zoom_in()
+}
+/// Claude's answer fills an empty Section by itself, once, when the beats to put it on are there.
+pub fn Studio.notice(mut s: Studio) {
+    let id = s.s.ask.text_at("id")
+    if s.s.ask.text_at("state") != "done" || id == s.applied || s.s.grid.text_at("state") == "loading" { return }
+    s.applied = id
+    if !s.draft.whole() { s.propose() }
+}
+
+/// What `filming.desk` saves.
+pub fn Draft.edit(d: Draft) -> filming.py.Val {
+    .Obj([filming.py.pair("id", filming.py.text(d.id)), filming.py.pair("name", filming.py.text(d.name)), filming.py.pair("cue", .Num(d.cue)), filming.py.pair("first_note", .Num(d.first)),
+        filming.py.pair("end", .Num(d.end)), filming.py.pair("remove", filming.py.text(d.remove)), filming.py.pair("bpm", .Num(d.bpm))])
+}
+
+// ---- drawn
+
+/// The markers, one a line, then what to hear and what the Backing leaves out.
+pub fn Studio.editor(s: Studio, t: drawing.Theme, w: f64, mut v: ui.View<StudioMsg>) {
+    let d = s.draft
+    let u = t.ui
+    kit.panel(mut v, t, "edit", if d.id == "" { "New Section" } else { "Change this Section" }, .None) { mut v =>
+        kit.field(mut v, t, "name", "Name this Section", d.name) { move x => .Name { s: move x } }
+        for r in [(Marker.Cue, "cue", "Cue"), (.First, "first", "First note"), (.End, "end", "End")] {
+            let x = d.at(r.0)
+            let place = if x < 0.0 { "" } else { match s.s.place(x) { "bar" => ", on a bar", "beat" => ", on a beat", _ => "" } }
+            v.col(r.1, ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+                kit.say(mut v, t, "at", "${r.2}: ${if x < 0.0 { "not set" } else { "${filming.studio.fmt(x)}$place" }}", .Body, if x < 0.0 { t.c.quiet } else { t.c.tone(marker_tone(r.0)) }, true)
+                let all: Vec<kit.Choice<StudioMsg>> = []
+                add(mut all, "Set here", kit.Btn { primary: x < 0.0 }, .Mark { m: r.0, t: s.s.play.num_at("pos") ?? 0.0, free: false })
+                add(mut all, "0.1 s earlier", kit.Btn { off: x < 0.0 }, .Mark { m: r.0, t: x - 0.1, free: true })
+                add(mut all, "0.1 s later", kit.Btn { off: x < 0.0 }, .Mark { m: r.0, t: x + 0.1, free: true })
+                add(mut all, "On the beat", kit.Btn { off: x < 0.0 || s.s.snap(x) == x }, .Mark { m: r.0, t: x, free: false })
+                kit.buttons(mut v, t, "move", all, w)
+            }
+        }
+        if d.whole() {
+            let long = d.end - d.first
+            let over = long > SHORT
+            kit.say(mut v, t, "long", "${filming.py.fx(long, 1)} s from the first note${if over { ". That's over 55 s: too long for a Short" } else { "" }}", .Label, if over { t.c.yellow } else { t.c.light })
+        }
+        let all: Vec<kit.Choice<StudioMsg>> = []
+        let from = if d.cue >= 0.0 { d.cue } else { d.first }
+        add(mut all, "From the cue", kit.Btn { off: !d.whole() }, ask(.Play { from, to: d.end }))
+        add(mut all, "Last 4 s", kit.Btn { off: !d.whole() }, ask(.Play { from: std.f64.max(d.first, d.end - 4.0), to: d.end + 1.5 }))
+        add(mut all, "Zoom to it", kit.Btn { off: !d.whole() }, .Zoom)
+        add(mut all, "Whole song", kit.Btn {}, .Whole)
+        kit.buttons(mut v, t, "hear", all, w)
+        kit.say(mut v, t, "removes", "Its Backing leaves out", .Label, t.c.light)
+        let all: Vec<kit.Choice<StudioMsg>> = []
+        add(mut all, "Guitar", kit.Btn { on: d.remove == "guitar", tone: .Info }, .Remove { what: "guitar" })
+        add(mut all, "Guitar and vocals", kit.Btn { on: d.remove == "guitar+vocals", tone: .Info }, .Remove { what: "guitar+vocals" })
+        kit.buttons(mut v, t, "remove", all, w)
+        if d.id != "" {
+            let all: Vec<kit.Choice<StudioMsg>> = []
+            add(mut all, "New Section", kit.Btn {}, .Fresh)
+            add(mut all, "Delete", kit.Btn { tone: .Bad }, .Delete)
+            kit.buttons(mut v, t, "other", all, w)
+        }
+    }
+}
+pub fn marker_tone(m: Marker) -> drawing.Tone { match m { .Cue => .Calm, .First => .Info, .End => .Warn } }
+
+priv fn semitones(n: i64) -> str { "${n.abs()} semitone${if n.abs() == 1 { "" } else { "s" }}" }
+
+/// The preset and pitch shift that practice and filming start this Section on.
+pub fn Studio.starts_on(s: Studio, t: drawing.Theme, w: f64, mut v: ui.View<StudioMsg>) {
+    let x = s.saved(s.draft.id)
+    let hint = s.s.song.at("suggested") ?? .Null
+    let sound = if x is .Some(y) { y.at("sound") ?? .Null } else { hint.clone() }
+    let bent = if x is .Some(y) { y.truth_at("hasPitch") } else { false }
+    let pitch = if x is .Some(y) && bent { y.int_at("pitch_st") ?? 0 } else { 0 }
+    let named = sound.text_at("name")
+    let words = if named == "" { "No preset, so it plays on whatever is on" } else { "$named (bank ${sound.int_at("bank") ?? 0} SW${sound.int_at("switch") ?? 0})${if x.is_none() { ", suggested. Save the Section to keep it" } else { "" }}" }
+    if bent { words.push(", pitch ${if pitch > 0 { "+" } else if pitch < 0 { "-" } else { "" }}${semitones(pitch)}") }
+    let down = hint.int_at("record_st") ?? 0
+    if down != 0 { words.push(". The record is ${semitones(down)} down") }
+    kit.panel(mut v, t, "starts", "The sound it starts on", .None) { mut v =>
+        kit.say(mut v, t, "words", words, .Body, t.c.bright)
+        if x is .Some(_) {
+            let id = s.draft.id
+            let all: Vec<kit.Choice<StudioMsg>> = []
+            add(mut all, "Use what's playing", kit.Btn {}, ask(.SetSound { section: id.clone(), sound: .Playing { now: s.playing.clone() } }))
+            if hint.text_at("name") != "" { add(mut all, "Use the suggested one", kit.Btn {}, ask(.SetSound { section: id.clone(), sound: .Suggested })) }
+            add(mut all, "No preset", kit.Btn { off: named == "" }, ask(.SetSound { section: id.clone(), sound: .Whatever }))
+            add(mut all, "Pitch down", kit.Btn { off: pitch <= -12 }, ask(.SetPitch { section: id.clone(), semitones: .Some(pitch - 1) }))
+            add(mut all, "Pitch up", kit.Btn { off: pitch >= 12 }, ask(.SetPitch { section: id.clone(), semitones: .Some(pitch + 1) }))
+            add(mut all, "Pitch as in the tuning", kit.Btn { off: !bent }, ask(.SetPitch { section: id.clone(), semitones: .None }))
+            kit.buttons(mut v, t, "all", all, w)
+        }
+    }
+}
+
+/// A part in the owner's words, and what Claude makes of it.
+pub fn Studio.find(s: Studio, t: drawing.Theme, w: f64, mut v: ui.View<StudioMsg>) {
+    let a = s.s.ask
+    let state = a.text_at("state")
+    let r = a.at("result") ?? .Null
+    kit.panel(mut v, t, "find", "Ask Claude for a part", .None) { mut v =>
+        kit.field(mut v, t, "part", "Name the part, like “the solo”", s.part) { move x => .Part { s: move x } }
+        let all: Vec<kit.Choice<StudioMsg>> = []
+        if state == "running" { add(mut all, "Cancel", kit.Btn { tone: .Bad }, ask(.CancelAsk)) } else { add(mut all, "Ask Claude", kit.Btn { primary: true, off: s.part.trim().is_empty() }, ask(.Ask { part: s.part.clone() })) }
+        if state == "done" { add(mut all, "Use Claude's markers", kit.Btn {}, .Propose) }
+        kit.buttons(mut v, t, "all", all, w)
+        if state == "" { return }
+        let part = a.text_at("part")
+        let words = "Cancelled."
+        if state == "running" {
+            let n = a.int_at("elapsed") ?? 0
+            words = "Claude is looking for “$part”: ${n / 60}:${filming.py.two(n % 60)}"
+            if a.at("log") is .Some(.List(xs)) && xs.len() > 0 && xs[xs.len() - 1] is .Str(l) { words.push(". $l") }
+        } else if state == "done" {
+            let sure = r.text_at("confidence")
+            words = "“$part” (${if sure == "" { "?" } else { sure }}): ${filming.studio.fmt(r.num_at("first_note") ?? 0.0)} to ${filming.studio.fmt(r.num_at("end") ?? 0.0)}"
+            if s.moved != "" { words.push(" (moved onto the beat: ${s.moved})") }
+            words.push(". ${r.text_at("why")}")
+        } else if state == "failed" { words = "Claude couldn't place “$part”: ${a.text_at("error")}" }
+        v.row("said", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32() }) { mut v =>
+            kit.mark(mut v, t, "mark", match state { "done" => .Good, "failed" => .Bad, "running" => .Info, _ => .Calm }, t.ui.body)
+            kit.say(mut v, t, "words", words, .Body, t.c.bright)
+        }
+    }
+}

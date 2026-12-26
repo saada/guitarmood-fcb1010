@@ -1,0 +1,70 @@
+/// `songs serve REPO` reads things to do from stdin, a JSON object a line, and does them in order until stdin closes.
+/// `songs one REPO JSON` does one, for the slow ones, which run beside the rest.
+/// `songs worker REPO` makes the queued Backings.
+///
+/// Each answer is the asked object's `do` with what came of it, and `error` ("" when it went well).
+namespace songwork
+
+const USAGE: str = "usage: songs serve REPO | songs one REPO JSON | songs worker REPO"
+
+/// Where everything is, and this program as a worker's command.
+pub struct Place { at: filming.files.Studio, section: str, repo: str, me: Vec<str>, tags: Map<str, filming.py.Val> = Map.new() }
+
+pub struct Refused { why: str }
+
+pub fn field(key: str, move v: filming.py.Val) -> filming.py.Pair { filming.py.pair(key, v) }
+pub fn words(s: str) -> filming.py.Val { filming.py.text(s) }
+
+/// One thing to do, and what came of it.
+pub fn Place.answer(mut p: Place, asked: filming.py.Val) -> filming.py.Val needs { std.sys.Host } {
+    let out: Vec<filming.py.Pair> = [field("do", words(asked.text_at("do")))]
+    for k in ["song", "section", "part", "id"] { if asked.at(k) is .Some(v) { out.push(field(k, v.clone())) } }
+    let error = ""
+    try { for x in p.act(asked.text_at("do"), asked)? { filming.py.put(mut out, x.key, x.val.clone()) } } catch {
+        Refused { why } => { error = why.clone() }
+        filming.files.Refused { why } => { error = why.clone() }
+        tabs.Error.NotATab(why) => { error = why.clone() }
+        tabs.Error.NoTrack { track, of } => { error = "no track $track: the file has $of" }
+        tabs.Error.NoNotes => { error = "no track with notes in this file" }
+        std.sys.IoError { path, kind } => { error = "$path: $kind" }
+    }
+    out.push(field("error", words(error)))
+    .Obj(out)
+}
+
+priv fn Place.act(mut p: Place, name: str, x: filming.py.Val) -> Vec<filming.py.Pair> needs { std.sys.Host } fails { Refused, filming.files.Refused, tabs.Error, std.sys.IoError } {
+    if name.starts_with("notes") || name.starts_with("tab") { p.notes(name, x)? } else { p.studio(name, x)? }
+}
+
+priv fn say(v: filming.py.Val) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("${filming.py.dumps(v)}\n")? }
+
+/// The command line without the program's name. `me` is what starts it again, up to its name.
+pub fn command(args: Vec<str>, me: Vec<str>) -> u8 needs { std.sys.Host } {
+    if args.len() < 2 {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let section = tabs.expand(std.sys.Env.var("SHORTS_SECTION") ?? "~/Music/fcb-rig/shorts/section.json")
+    let p = Place { at: listen.studio(), section, repo: args[1].clone(), me: me.clone() }
+    try {
+        if args[0] == "worker" { std.sys.Stdio.write_out("${listen.worker(p.at, p.repo)?}\n")? } else if args[0] == "one" && args.len() == 3 {
+            say(p.answer(filming.py.parse(args[2]) ?? .Null))?
+        } else if args[0] == "serve" {
+            let lines = std.io.StdinLineReader.new(std.io.Options {})
+            loop {
+                let next = lines.next_line() catch { _ => return 1 }
+                let .Some(line) = next else { break }
+                if !line.trim().is_empty() { say(p.answer(filming.py.parse(line) ?? .Null))? }
+            }
+        } else {
+            std.sys.Stdio.eprintln(USAGE)
+            return 2
+        }
+    } catch { std.sys.IoError { path, kind } => {
+        std.sys.Stdio.eprintln("songs: $path: $kind")
+        return 1
+    } }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { command(std.os.args(), [std.sys.Fs.resolve("/proc/self/exe") ?? "songs"]) }

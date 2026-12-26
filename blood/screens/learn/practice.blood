@@ -1,6 +1,6 @@
 /// Practice (LearnStage.qml and ShortsPanel.qml): while the loop runs, the speed and the last score in stage type and little else;
 /// stopped, what to set up. Its numbers are `learning.coach`'s and `applogic.state.learn_view`'s.
-/// Not here: the stem mixer, the guide's level and the metronome's sound.
+/// Not here: the metronome's sound.
 namespace screens.learn
 
 pub enum PracticeMsg { Do(Ask), Bar { i: u64 }, Explain }
@@ -17,6 +17,12 @@ pub struct Practice {
     /// The first bar of a loop being picked.
     from: Option<u64> = .None
     explain: bool = false
+    /// `learning.panel.mixer`'s, once the app has looked for the stems.
+    mixer: Option<learning.panel.Mixer> = .None
+    /// "Hear it, then play": whose turn the pass going round is.
+    turn: Option<learning.player.Turn> = .None
+    /// The beat is being looked for.
+    finding: bool = false
 }
 
 /// The stage's numbers from the coaching and the plan. `said` is the last thing Practice said.
@@ -125,6 +131,7 @@ priv fn Practice.stage(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg
     kit.page(mut v, t, "Practice", s.view.name, do_(.Close), { mut v =>
         keys(mut v, pct, looping, true, do_)
         kit.say(mut v, t, "plan", s.plan, .Title, if s.view.rec { c.red } else { c.accent })
+        if s.turn is .Some(x) { big(mut v, t, "turn", if x == .Hear { "Listen: the record's guitar" } else { "Your turn: play it" }, w, u.stage * kit.LINE, u.stage * 0.7, if x == .Hear { c.light } else { c.accent }) }
         v.row("numbers", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32(), align: .End }) { mut v =>
             v.col("speed", ui.Box { w: kit.pt(half), h: .Hug }) { mut v =>
                 big(mut v, t, "value", "$pct %", half, high, u.hero * 1.4, c.bright)
@@ -231,12 +238,13 @@ priv fn Practice.setup(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg
             kit.tabs(mut v, t, "click", ["No click", "Count me in", "Click all along"], if s.coach.click == "on" { 2 } else if s.coach.click == "count-in" { 1 } else { 0 }, in_) { i =>
                 do_(.Click { mode: if i == 2 { "on" } else if i == 1 { "count-in" } else { "off" } })
             }
-            kit.toggle(mut v, t, "first", "Hear it, then play", s.coach.hear_first, do_(.HearFirst { on: !s.coach.hear_first }))
+            kit.toggle(mut v, t, "first", "Hear it first, then play", s.coach.hear_first, do_(.HearFirst { on: !s.coach.hear_first }))
+            if s.mixer is .Some(m) { mix(m, t, mut v, in_) }
         }
         kit.heading(mut v, t, "bars-title", "Bars")
         if s.coach.bars.is_empty() {
-            kit.say(mut v, t, "bars-none", if s.coach.grid { "No bars found in this Section." } else { "The bars show once the beat is found." }, .Body, c.light)
-            if !s.coach.grid { kit.buttons(mut v, t, "find", [choice("Find the bars", .FindBars)], w) }
+            kit.say(mut v, t, "bars-none", if s.finding { "Finding the beat. The first time takes a minute." } else if s.coach.grid { "No bars found in this Section." } else { "The bars show once the beat is found." }, .Body, c.light)
+            if !s.coach.grid && !s.finding { kit.buttons(mut v, t, "find", [choice("Find the bars", .FindBars)], w) }
         } else {
             strip(s, t, mut v, w, false)
             kit.say(mut v, t, "picking", if s.from is .Some(a) { "The loop starts at bar ${a + 1}. Now its last bar." } else if looping { "Looping ${s.view.where_words}." } else { "Pick a first and a last bar to loop them. A percentage is the notes missed." }, .Body, c.light)
@@ -250,6 +258,22 @@ priv fn Practice.setup(s: Practice, t: drawing.Theme, mut v: ui.View<PracticeMsg
         let what: Ask = if s.view.plan == "paused" { .Plan { what: "resume" } } else if s.view.plan == "running" { .Plan { what: "next" } } else { .Open { panel: "plan" } }
         kit.buttons(mut v, t, "actions", [choice("Practice (P)", .Play, true, !some), choice(plan, what), choice("Next Section", .Next)], w)
     })
+}
+
+/// A level for each part of the Backing, or what the mixer still needs.
+priv fn mix(m: learning.panel.Mixer, t: drawing.Theme, mut v: ui.View<PracticeMsg>, w: f64) {
+    if !m.on {
+        kit.say(mut v, t, "mix-why", plain(m.why).replace("(STUDIO makes them)", "(the Studio makes them)"), .Body, t.c.light)
+        return
+    }
+    let cols: u64 = if w >= t.ui.dp(560.0) { 2 } else { 1 }
+    let wide = ((w - (cols - 1).to_f64() * t.ui.gap_l) / cols.to_f64()).floor()
+    kit.grid(mut v, "mix", m.parts.len(), cols, t.ui.gap_l) { mut v, i =>
+        let part = m.parts[i].part.clone()
+        kit.say(mut v, t, "name", "${if part == "guitar" { "The record's guitar" } else { m.parts[i].label.clone() }}, ${m.parts[i].level} %", .Body, t.c.bright)
+        kit.slider(mut v, t, "fader", m.parts[i].label, m.parts[i].level.to_f64(), 0.0, 100.0, 5.0, wide) { x => do_(.Mix { part: part.clone(), level: x.to_i64() }) }
+    }
+    if m.custom { kit.buttons(mut v, t, "mix-reset", [choice("As the Backing was made", .MixReset)], w) }
 }
 
 /// How the last pass went, in words.

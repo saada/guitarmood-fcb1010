@@ -22,6 +22,9 @@ pub enum Ask {
     Trainer { on: bool }
     HearFirst { on: bool }
     FindBars
+    /// The stem mixer: "guitar", "drums", "bass" or "vocals" in percent, or every part as the Backing was made.
+    Mix { part: str, level: i64 }
+    MixReset
     /// The next Section, or this one.
     Next
     Pick { id: str }
@@ -42,7 +45,7 @@ pub enum Ask {
 }
 
 pub const SLOWEST: i64 = 50
-pub const FASTEST: i64 = 100
+pub const FASTEST: i64 = 120
 
 /// The speed one press away.
 pub fn stepped(pct: i64, by: i64) -> i64 { std.num.clamp(pct + by, SLOWEST, FASTEST) }
@@ -54,6 +57,19 @@ pub fn say(words: str) -> str {
     if out == words { return out }
     for w in low { out = out.replace(w.0, w.1) }
     out
+}
+/// Words for the owner, without the notebook's numbers ("(D71)"): a plan saved by the Python has them.
+pub fn plain(words: str) -> str {
+    let out = words.clone()
+    loop {
+        let a = out.find(" (D") ?? out.len()
+        if a == out.len() { return out }
+        let long = out[a..out.len()].find(")") ?? 0
+        let digits = long > 3
+        for i in 3..long { let c = std.bytes.of_str(out)[a + i]; if c < '0' || c > '9' { digits = false } }
+        if !digits { return out }
+        out = "${out[0..a]}${out[a + long + 1..out.len()]}"
+    }
 }
 pub fn parts(words: str) -> Vec<str> {
     let out: Vec<str> = []

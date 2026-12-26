@@ -426,7 +426,11 @@ priv fn Screen.asked(mut s: Screen, a: screens.pages.Ask) -> Vec<Work> {
         .Bank { number } => s.did(.LoadBank { bank: number.to_i64() }),
         .NewSong { .. } => [s.not_yet("Vibe")],
         .AddPedal => turn(mut s, .Nav { msg: .Vibe { kind: "pedal", at: "" } }),
-        _ => [s.not_yet("That")],
+        // named one by one, so a new Ask doesn't compile until it's answered here
+        .Turn { .. } => [s.not_yet("Turning a knob on the board")],
+        .TunerOff | .Shift { .. } | .SetA4 { .. } => [s.not_yet("The tuner's buttons")],
+        .Click | .ClickSound { .. } | .ClickLevel { .. } => [s.not_yet("The metronome")],
+        .Say { .. } | .Before | .HoldBefore { .. } | .Now | .Shipped | .ToneUndo => [s.not_yet("Tone's words")],
     }
 }
 

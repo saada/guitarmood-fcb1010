@@ -158,6 +158,12 @@ pub fn Live.fit(mut s: Live, t: drawing.Theme) {
     s.road.speed = (s.view.speed ?? 100).to_f64() / 100.0
 }
 
+/// The band the notes ride through, for `kit.faults`.
+pub fn Live.band(s: Live, t: drawing.Theme) -> drawing.Rect {
+    let r = s.road.road()
+    kit.at(r.x, r.y + s.top(t), r.w, r.h)
+}
+
 pub fn Live.draw(s: Live, t: drawing.Theme, mut v: ui.View<LiveMsg>) {
     let u = t.ui
     let c = t.c
