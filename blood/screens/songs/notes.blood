@@ -32,6 +32,8 @@ pub struct Notes {
     bars: Vec<tabs.DrawnBar> = []
     names: Vec<str> = []
     zoom: f64 = 1.0
+    /// How high the place is where the lines scroll, once it was drawn. None of them is cut at its foot then.
+    room: f64 = 0.0
     /// The note being corrected, or where a new one would go.
     picked: str = ""
     spot: Option<(f64, i64)> = .None
@@ -208,35 +210,78 @@ priv fn choice(mut to: Vec<kit.Choice<NotesMsg>>, label: str, look: kit.Btn, m: 
 pub fn Notes.draw(s: Notes, t: drawing.Theme, mut v: ui.View<NotesMsg>) {
     let u = t.ui
     let w = kit.inner(t)
-    let real = if s.s.view is .Some(x) { x.from_tab } else { false }
-    let live = s.playing().is_some()
+    let name = if s.s.view is .Some(x) { x.name.clone() } else { "" }
     v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        kit.page(mut v, t, "Tab", if s.s.view is .Some(x) { x.name.clone() } else { "" }, .Back, { mut v =>
-            keys(s, mut v)
-            if s.adding { kit.file_box(mut v, t, "file", "Paste the path of a tab: Guitar Pro 3 to 8, or MusicXML", s.path, "Read it", w, { move x => .Path { s: move x } }, .Take) }
-            s.tools(t, w, real, mut v)
-            if !live { s.source(t, w, real, mut v) }
-            if s.bars.is_empty() {
-                if s.s.status.contains("STUDIO") {
-                    let lone = s.s.status.starts_with("No Section")
-                    kit.nothing(mut v, t, if lone { "No Section yet" } else { "No notes for this song yet" }, if lone { "Mark a part of a song in the Studio, and its tab is here." } else { "They come from the record's guitar alone, which a Backing makes. The Studio makes one." }, if lone { "Mark a Section" } else { "Make a Backing" }, .Studio)
-                } else { kit.panel(mut v, t, "none", "", .None) { mut v =>
-                    kit.say(mut v, t, "words", if s.s.status != "" { s.s.status.clone() } else if s.s.importing { "Reading the tab…" } else { "No notes here" }, .Body, t.c.light)
-                } }
-            } else {
-                s.tab(t, w, mut v)
-                s.pass(t, mut v)
+        if s.has_fold(t) {
+            // the tools stay, and only the lines of bars scroll under them
+            let back = v.style(ui.Style { bg: .Some(kit.color(t.c.background)), pad: kit.pad(kit.margin(t), u.gap_l) })
+            v.col("page", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), style: back }) { mut v =>
+                v.key(.Escape, ui.Mods {}, .Back)
+                kit.head(mut v, t, "Tab", name, .Back)
+                s.above(t, w, mut v)
+                v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    s.tab(t, w, mut v)
+                    s.pass(t, mut v)
+                }
+                s.foot(t, w, mut v)
             }
-        }, { mut v =>
-            // how the tab lies on the record is said once, in the box over it
-            let told = !s.editing() && real && off(s.about) && s.s.message.starts_with("Tab: ") && s.s.message.contains("aligned")
-            kit.say(mut v, t, "words", if told { "Pick a note to correct it, or an empty place on a string to add one." } else { s.words(real, kit.narrow(t)) }, .Label, if s.editing() { t.c.bright } else { t.c.light })
-            let all: Vec<kit.Choice<NotesMsg>> = []
-            choice(mut all, if real { "Another tab…" } else { "Import a tab…" }, kit.Btn { primary: !real, on: s.adding }, .PickFile)
-            if real { choice(mut all, "Use the guess", kit.Btn {}, tell(.RemoveTab)) }
-            kit.buttons(mut v, t, "foot", all, w)
-        })
+        } else {
+            kit.page(mut v, t, "Tab", name, .Back, { mut v =>
+                s.above(t, w, mut v)
+                if s.bars.is_empty() { s.empty(t, mut v) } else {
+                    s.tab(t, w, mut v)
+                    s.pass(t, mut v)
+                }
+            }, { mut v => s.foot(t, w, mut v) })
+        }
         if s.s.picker is .Some(p) { s.tracks(t, p, mut v) }
+    }
+}
+
+/// Whether the bars have a place of their own to scroll in. On a low window the tools scroll with them.
+pub fn Notes.has_fold(s: Notes, t: drawing.Theme) -> bool { !s.bars.is_empty() && t.ui.h >= 520.0 }
+
+priv fn Notes.real(s: Notes) -> bool { if s.s.view is .Some(x) { x.from_tab } else { false } }
+
+/// What's over the bars.
+priv fn Notes.above(s: Notes, t: drawing.Theme, w: f64, mut v: ui.View<NotesMsg>) {
+    keys(s, mut v)
+    if s.adding { kit.file_box(mut v, t, "file", "Paste the path of a tab: Guitar Pro 3 to 8, or MusicXML", s.path, "Read it", w, { move x => .Path { s: move x } }, .Take) }
+    s.tools(t, w, s.real(), mut v)
+    if s.playing().is_none() { s.source(t, w, s.real(), mut v) }
+}
+
+priv fn Notes.empty(s: Notes, t: drawing.Theme, mut v: ui.View<NotesMsg>) {
+    if s.s.status.contains("STUDIO") {
+        let lone = s.s.status.starts_with("No Section")
+        kit.nothing(mut v, t, if lone { "No Section yet" } else { "No notes for this song yet" }, if lone { "Mark a part of a song in the Studio, and its tab is here." } else { "They come from the record's guitar alone, which a Backing makes. The Studio makes one." }, if lone { "Mark a Section" } else { "Make a Backing" }, .Studio)
+    } else { kit.panel(mut v, t, "none", "", .None) { mut v =>
+        kit.say(mut v, t, "words", if s.s.status != "" { s.s.status.clone() } else if s.s.importing { "Reading the tab…" } else { "No notes here" }, .Body, t.c.light)
+    } }
+}
+
+priv fn Notes.foot(s: Notes, t: drawing.Theme, w: f64, mut v: ui.View<NotesMsg>) {
+    let real = s.real()
+    // how the tab lies on the record is said once, in the box over it
+    let told = !s.editing() && real && off(s.about) && s.s.message.starts_with("Tab: ") && s.s.message.contains("aligned")
+    let all: Vec<kit.Choice<NotesMsg>> = []
+    choice(mut all, if real { "Another tab…" } else { "Import a tab…" }, kit.Btn { primary: !real, on: s.adding }, .PickFile)
+    if real { choice(mut all, "Use the guess", kit.Btn {}, tell(.RemoveTab)) }
+    let words = if told { "Pick a note to correct it, or an empty place on a string to add one." } else { s.words(real, kit.narrow(t)) }
+    let ink = if s.editing() { t.c.bright } else { t.c.light }
+    if kit.narrow(t) {
+        v.col("last", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_m.to_f32() }) { mut v =>
+            kit.say(mut v, t, "words", words, .Label, ink)
+            kit.buttons(mut v, t, "foot", all, w)
+        }
+        return
+    }
+    // beside the buttons: the bars get the height of a line
+    let wide = t.ui.gap_s * (all.len() - 1).to_f64() + 1.0
+    for x in all { wide += kit.button_width(t, x.label) }
+    v.row("last", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_m.to_f32(), align: .Center }) { mut v =>
+        v.col("does", ui.Box { w: kit.pt(wide), h: .Hug }) { mut v => kit.buttons(mut v, t, "foot", all, wide) }
+        kit.say(mut v, t, "words", words, .Label, ink)
     }
 }
 

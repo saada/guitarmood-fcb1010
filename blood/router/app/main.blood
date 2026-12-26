@@ -167,10 +167,16 @@ priv fn play(mut c: router.alsa.Client, state: str, hooks: bool, news: std.sync.
     say_links(links)
     if links.rig { catch_up(mut c, state, mut known)? }
     let check_at = router.alsa.seconds() + 1.0
+    let spoke = false
     loop {
         if std.sys.Signals.try_recv(signals)?.is_some() { return }
         if c.back.is_some() { catch_up(mut c, state, mut known)? }
-        for b in c.step(hooks)? { say("event ${b.text()}") }
+        for b in c.step(hooks)? {
+            say("event ${b.text()}")
+            // a press on the screen is an event too: this one came from the pedal, in GuitarMood's layout
+            if hooks && b.at.is_some() && !spoke { say("status pedal") }
+            if b.at.is_some() { spoke = true }
+        }
         if news.try_recv() is .Ok(item) {
             match item {
                 .Layout(l) => {

@@ -222,6 +222,10 @@ to a thing), `picture`, `big`, and `file_box` with `paths` (a pasted file path).
 it reads layout nodes, and text at a place (`kit.text`) isn't one. The picture programs fail on either, and the tests run both on every
 page in both looks at five sizes, and check that each Tab stop has the bright edge. Add a new screen to `faults` in `pages/tests.blood`.
 
+A place that scrolls says so: after each frame `kit.fold` finds the ones with more below what shows, and `Screen.draw` lays "More" and a fade over
+their foot (`kit.more_below`). A page needs nothing for it, but its content has to be `.Hug`: a `.Fill` row in a scroll can't be scrolled to its end.
+The tab goes further: `drawing.folds` leaves space so that no line of bars is cut at the foot, and `Notes.fit` draws a little smaller when that shows one more.
+
 ## Today's QML in `ui`
 | QML | Here |
 |---|---|

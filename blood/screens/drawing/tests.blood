@@ -348,3 +348,52 @@ test "the pedal's strip: from 900 high both rows or one while playing, from 600 
         for sw in 1..6u64 { assert r.cell(sw).y >= 0.0 && r.cell(sw).y + r.cell(sw).h <= h }
     } }
 }
+
+/// What the pedal's switches are called at most: the shipped presets, and the pedal's own jobs.
+const SWITCHES: [str; 14] = ["I&W Clean", "ToT Clean", "Images and Words", "Train of Thought", "Octavarium", "Every Breath You Take", "Def Leppard Pyromania", "Def Leppard Hysteria", "Satan 50 Low Tuned", "Bohemian Rhapsody", "Sweet Child O' Mine", "This Charming Man", "Who's Crying Now", "Whole Lotta Love"]
+
+test "no switch's name is cut on the pedal at 1200, not on its switch and not on the strip" {
+    provide { std.sys.Host } {
+    let u = Tokens.new(1200.0, 700.0)
+    let r = BoardRoom.new(1200.0, 700.0, 1.32).cell(1)
+    let line = u.label * 1.32
+    let slim = line_cells(u)[0]
+    let left = slim.w - u.gap_s - slim_from(u, 1)
+    for n in SWITCHES {
+        let f = fitted(n, r.w - 2.0 * u.gap_s, r.h - 2.0 * line - 2.0 * u.gap_xs, u.stage * 1.1, u.label, 0.6, 1.32)
+        assert !std.text.join(f.lines, " ").contains("…")
+        let s = slim_name(n, left, slim.h - 2.0, u.label, 0.6)
+        if std.text.join(s.lines, " ") != n { std.sys.Stdio.eprintln("$n: $left") }
+        assert std.text.join(s.lines, " ") == n && s.px >= MIN_FONT && s.lines.len().to_f64() * s.px * SLIM_LINE <= slim.h
+    }
+    // a size that fits the words exactly keeps their last letter
+    let w: f64 = 60.0
+    while w < 400.0 {
+        for n in SWITCHES {
+            let f = fitted(n, w, 200.0, 60.0, 4.0, 0.6, 1.32)
+            if f.px > 4.0 { assert !std.text.join(f.lines, " ").contains("…") }
+        }
+        w += 0.37
+    }
+    }
+}
+
+test "a line under a word has whole parts only, and lines of bars show whole" {
+    let parts: Vec<str> = ["100 Hz +15 dB → +16 dB", "250 Hz body +1 dB → +2 dB"]
+    assert whole_parts(parts, 60) == "100 Hz +15 dB → +16 dB, 250 Hz body +1 dB → +2 dB"
+    assert whole_parts(parts, 40) == "100 Hz +15 dB → +16 dB" && whole_parts(parts, 10) == ""
+    let high: Vec<f64> = [200.0, 200.0, 210.0, 150.0]
+    assert whole_lines(high, 390.0, 10.0) == 2 && whole_lines(high, 389.0, 10.0) == 1 && whole_lines(high, 900.0, 0.0) == 4
+    assert folds(high, 390.0, 10.0) == [0.0, 0.0, 0.0, 0.0]
+    let f = folds(high, 300.0, 10.0)
+    assert f == [100.0, 100.0, 90.0, 0.0]
+    // every line that starts on a page ends on it
+    for room in [250.0f64, 420.0, 500.0] {
+        let f = folds(high, room, 0.0)
+        let y: f64 = 0.0
+        for i in 0..high.len() {
+            assert (y / room).floor() == ((y + high[i] - 0.01) / room).floor()
+            y += high[i] + f[i]
+        }
+    }
+}

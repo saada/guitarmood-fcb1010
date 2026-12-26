@@ -134,7 +134,8 @@ priv fn faders(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View<A
             let each = col >= kit.ink_width("4 kHz ", u.caption)
             if each || i % 2 == 0 {
                 let room = if each { col } else { std.f64.min(col * 2.0, 2.0 * std.f64.min(mid, w - mid)) }
-                small(t, mut v, f.label, kit.at(mid - room / 2.0, high - 2.0 * line, room, line), u.caption, c.light, .Center, false)
+                let name = if kit.ink_width(f.label, u.caption) > room { f.label.replace("release", "rel.") } else { f.label.clone() }
+                small(t, mut v, name, kit.at(mid - room / 2.0, high - 2.0 * line, room, line), u.caption, c.light, .Center, false)
                 small(t, mut v, if kit.ink_width(f.text, u.caption) > room { f.text.replace(" ", "").replace("dB", "") } else { f.text }, kit.at(mid - room / 2.0, high - line, room, line), u.caption, if moved { c.bright } else { c.quiet }, .Center, moved)
             }
         }
@@ -162,7 +163,7 @@ priv fn vocabulary(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.Vi
             let inside = each - 2.0 * u.gap_s
             let px = drawing.fit_px(kit.chars(x.word), inside, high - line - u.gap_s, u.title * 1.2, u.label, kit.ADVANCE, kit.LINE)
             kit.text(mut v, x.word, kit.at(u.gap_s, u.gap_xs, inside, high - line - 1.5 * u.gap_s), kit.Ink { px: px, color: if x.ok { c.bright } else { c.quiet }, bold: true, align: .Center })
-            let does = if busy { "one moment" } else if !x.ok { x.reason.clone() } else { std.text.join(x.diff, ", ") }
+            let does = if busy { "one moment" } else if !x.ok { x.reason.clone() } else { drawing.whole_parts(x.diff, (inside / (u.caption * kit.ADVANCE) + 1.0e-6).floor().to_u64()) }
             small(t, mut v, does, kit.at(u.gap_s, high - line - u.gap_s, inside, line), u.caption, c.light, .Center, false)
             if can { kit.over(mut v, t, "${x.word}: ${x.why}", each, high, u.radius_m, .Say { word: x.word.clone() }) }
         }

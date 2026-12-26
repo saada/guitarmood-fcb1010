@@ -28,9 +28,10 @@ pub fn Notes.under(s: Notes, l: Line, x: f64, y: f64) -> Option<Hit> {
 
 /// Every line of bars; while it plays, the line being played comes first, so it stays in sight.
 pub fn Notes.tab(s: Notes, t: drawing.Theme, w: f64, mut v: ui.View<NotesMsg>) {
-    let lines = s.lines(t, w)
+    let lines = s.fit(t, w)
     let from: u64 = 0
     if s.playing().is_some() { for i in 0..lines.len() { if lines[i].bars[0].t0 <= s.s.position + 0.001 { from = i } } }
+    let rest = drawing.folds([lines[i].size.high for i in from..lines.len()], s.room, t.ui.gap_m)
     for i in from..lines.len() {
         let l = lines[i]
         v.stack_at("line", i, ui.Box { w: kit.pt(w), h: kit.pt(l.size.high) }) { mut v =>
@@ -53,6 +54,7 @@ pub fn Notes.tab(s: Notes, t: drawing.Theme, w: f64, mut v: ui.View<NotesMsg>) {
             }
             s.heads(t, l, mut v)
         }
+        if s.room > 0.0 && rest[i - from] > 0.0 { v.stack_at("rest", i, ui.Box { w: .Fill, h: kit.pt(rest[i - from]) }) { mut _v => } }
     }
 }
 /// What Enter picks on a line: its first note.

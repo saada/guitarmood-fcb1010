@@ -211,6 +211,13 @@ priv fn show(o: Options, mut a: App, mut lanes: Lanes, answers: std.sync.Channel
             if now != was { std.sys.Stdio.eprintln(now) }
             was = now
         }
+        if r.find_slot(ui.app.MAIN) is .Some(at) {
+            let taken = r.take_slot(at)
+            if move taken is .Some(slot) {
+                if a.s.folded(kit.fold(slot.session.scene)) { changed = true }
+                r.restore_slot(at, move slot)
+            }
+        }
         if changed { r.invalidate_all() }
     }
     0

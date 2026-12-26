@@ -303,6 +303,22 @@ pub fn progress<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, part: f64,
     }
 }
 
+/// A page's first line: its name, what it's about and Close.
+pub fn head<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, sub: str, close: Msg, shut: bool = false) {
+    let u = t.ui
+    // a name too long for the row wraps, and what's beside it goes under it, so Close always has its place
+    let left = inner(t) - (if shut { 0.0 } else { button_width(t, "Close") + u.gap_m })
+    let long = ink_width(title, px(t, .Headline)) > left
+    let under = sub != "" && ink_width(title, px(t, .Headline)) + u.gap_m + ink_width(sub, px(t, .Body)) > left
+    v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
+        if long { say(mut v, t, "title", title, .Title, t.c.bright, true) } else { word(mut v, t, "title", title, .Headline, t.c.bright, true) }
+        v.describe_heading()
+        if sub != "" && !under { say(mut v, t, "sub", sub, .Body, t.c.foreground) } else if !long { v.spacer("gap", .Fill, pt(1.0)) }
+        if !shut { button(mut v, t, "close", "Close", Btn {}, close.clone()) }
+    }
+    if under { say(mut v, t, "sub", sub, .Body, t.c.foreground) }
+}
+
 /// A screen: its name and `Close` always on top, `foot` always at the bottom, and the middle scrolls. Escape closes it.
 /// `shut`: it can't close now, so it has no `Close`.
 @inline
@@ -312,17 +328,7 @@ pub fn page<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, title: str, s
     let back = v.style(ui.Style { bg: if clear { Option.None } else { .Some(color(t.c.background)) }, pad: pad(margin(t), u.gap_l) })
     v.col("page", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), style: back }) { mut v =>
         if !shut { v.key(.Escape, ui.Mods {}, close.clone()) }
-        // a name too long for the row wraps, and what's beside it goes under it, so Close always has its place
-        let left = inner(t) - (if shut { 0.0 } else { button_width(t, "Close") + u.gap_m })
-        let long = ink_width(title, px(t, .Headline)) > left
-        let under = sub != "" && ink_width(title, px(t, .Headline)) + u.gap_m + ink_width(sub, px(t, .Body)) > left
-        v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), align: .Center }) { mut v =>
-            if long { say(mut v, t, "title", title, .Title, t.c.bright, true) } else { word(mut v, t, "title", title, .Headline, t.c.bright, true) }
-            v.describe_heading()
-            if sub != "" && !under { say(mut v, t, "sub", sub, .Body, t.c.foreground) } else if !long { v.spacer("gap", .Fill, pt(1.0)) }
-            if !shut { button(mut v, t, "close", "Close", Btn {}, close.clone()) }
-        }
-        if under { say(mut v, t, "sub", sub, .Body, t.c.foreground) }
+        head(mut v, t, title, sub, close, shut)
         v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32() }) { mut v => body(mut v) }
         foot(mut v)
     }

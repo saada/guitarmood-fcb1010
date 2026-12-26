@@ -236,3 +236,42 @@ pub fn Held.next<Msg>(mut h: Held, w: ui.Scene<Msg>) -> Option<ui.Id> {
     h.open = first.is_some()
     first
 }
+
+/// The places of the last frame that scroll and have more below what shows, and how high the page's own one is.
+pub struct Fold { more: Vec<drawing.Rect> = [], high: f64 = 0.0 }
+
+pub fn fold<Msg>(w: ui.Scene<Msg>) -> Fold {
+    let out = Fold {}
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        if !(d.kind[i] is ui.engine.Kind.Scroll) || i >= w.slab.shown.presented.len() { continue }
+        let r = w.slab.shown.presented[i]
+        if d.parent[i] != ui.NO_NODE && d.id[i] == d.id[d.parent[i].to_u64()].child("body") { out.high = r.h.to_f64() }
+        let .Some(range) = w.scroll_range((r.x + r.w / 2.0), (r.y + r.h / 2.0)) else { continue }
+        // under a dialog, another one answers for the place
+        if range.key != d.id[i].bits || (range.most - w.scroll_of(d.id[i])) < 8.0 { continue }
+        out.more.push(at(r.x.to_f64(), r.y.to_f64(), r.w.to_f64(), r.h.to_f64()))
+    }
+    out
+}
+
+/// "More" at the foot of a place that scrolls: what's cut there fades out, and an arrow says it goes on.
+pub fn more_below<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, r: drawing.Rect) {
+    let c = t.c
+    let u = t.ui
+    let h = std.f64.min(drawing.round(u.caption * LINE * 1.9), r.h)
+    let clear = c.background.alpha(0.0)
+    let solid = c.background
+    let top = r.y + r.h - h
+    quad(mut v, [(r.x, top), (r.x + r.w, top), (r.x + r.w, top + h * 0.45), (r.x, top + h * 0.45)], [clear, clear, solid, solid])
+    fill(mut v, at(r.x, top + h * 0.45, r.w, h * 0.55), solid)
+    let px = u.caption
+    let words = ink_width("More", px) + 2.0
+    let k = px * 0.5
+    let x = r.x + (r.w - words - u.gap_s - 2.0 * k) / 2.0
+    let line = px * LINE
+    text(mut v, "More", at(x, r.y + r.h - line, words, line), Ink { px: px, color: c.bright, bold: true })
+    let ax = x + words + u.gap_s
+    let ay = r.y + r.h - line / 2.0 - k / 2.0
+    quad(mut v, [(ax, ay), (ax + 2.0 * k, ay), (ax + k, ay + k), (ax, ay)], [c.accent, c.accent, c.accent, c.accent])
+}

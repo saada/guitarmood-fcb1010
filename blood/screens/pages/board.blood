@@ -288,18 +288,21 @@ priv fn slim_cell(b: Board, t: drawing.Theme, mut v: ui.View<Ask>, sw: u64, r: d
     let (shape, word) = if x.kind == "job" { job_mark(x.label) } else { ("", x.label.clone()) }
     kit.place(mut v, "sw$sw", r, false) { mut v =>
         kit.framed(mut v, kit.at(0.0, 0.0, r.w, r.h), f.face, u.radius_s, 2.0, f.edge)
-        let line = u.label * kit.LINE
-        let y = (r.h - line) / 2.0
+        // one that's on has its light under its number, so its name keeps the whole width
+        let line = u.label * drawing.SLIM_LINE
         let number = kit.ink_width("$sw", u.label)
+        let led = std.f64.max(7.0, u.dp(8.0))
+        let y = if x.on { (r.h - line - led - 1.0) / 2.0 } else { (r.h - line) / 2.0 }
         kit.text(mut v, "$sw", kit.at(u.gap_s, y, number + 2.0, line), kit.Ink { px: u.label, color: if x.on { f.mine } else { c.quiet }, bold: true })
-        let from = u.gap_s + number + u.gap_s
-        let led = std.f64.max(8.0, u.dp(10.0))
-        let end = r.w - u.gap_s - (if x.on { led + u.gap_xs } else { 0.0 })
-        if x.on { kit.fill(mut v, kit.at(r.w - u.gap_s - led, (r.h - led) / 2.0, led, led), f.mine, led / 2.0) }
+        if x.on { kit.fill(mut v, kit.at(u.gap_s + (number - led) / 2.0, y + line + 1.0, led, led), f.mine, led / 2.0) }
+        let from = drawing.slim_from(u, sw)
+        let end = r.w - u.gap_s
         let glyph = if shape == "" { 0.0 } else { u.label + u.gap_xs }
         let ink = if f.none || f.dim { c.quiet } else if x.on { c.bright } else { c.light }
         if shape != "" { mark_shape(mut v, shape, from, (r.h - u.label) / 2.0, u.label, ink, c.red) }
-        small(t, mut v, if f.none { "—" } else if x.known { word } else { "$word ?" }, kit.at(from + glyph, y, end - from - glyph, line), u.label, ink, .Left, x.on)
+        let name = drawing.slim_name(if f.none { "—" } else if x.known { word } else { "$word ?" }, end - from - glyph, r.h - 2.0, u.label, kit.ADVANCE)
+        let step = name.px * drawing.SLIM_LINE
+        for i in 0..name.lines.len() { kit.text(mut v, name.lines[i], kit.at(from + glyph, (r.h - step * name.lines.len().to_f64()) / 2.0 + step * i.to_f64(), end - from - glyph, step), kit.Ink { px: name.px, color: ink, bold: x.on }) }
         if pressed(b.snap, x) is .Some(ask) { kit.over(mut v, t, press_words(sw, x, word, f.none), r.w, r.h, u.radius_s, ask.clone()) }
     }
 }

@@ -274,7 +274,8 @@ test "the Short's own buttons" {
 test "every button of a camera changes that camera, and Save writes them" {
     let s = made_cameras("empty")
     let actions = foot().child("actions")
-    assert only(cams(s, [.Activate { id: spot(actions, 0) }])) is .Some(.AddPhone)
+    let none = body().child("foot").child("actions")
+    assert only(cams(s, [.Activate { id: spot(none, 0) }])) is .Some(.AddPhone)
     let full = made_cameras("")
     assert only(cams(full, [.Activate { id: spot(actions, 0) }])) is .Some(.Save) && only(cams(full, [.Activate { id: spot(actions, 1) }])) is .Some(.AddPhone)
     let usb = cams(full, [.Activate { id: spot(actions, 2) }])

@@ -484,3 +484,24 @@ test "the strip says what SW1 and SW4 do while the metronome has them, and what 
     b.click = .None
     assert [b.at_foot(1).label, b.at_foot(4).label] == was
 }
+
+test "the Doctor says one thing: a mixer without the input is no warning beside All good, and is one when the guitar isn't linked" {
+    let v = made_doctor().verdict
+    v.top.level = "ok"
+    v.checks = [applogic.doctor.Check { name: "Guitar into the rig", level: "ok", words: "linked" }, applogic.doctor.Check { name: "Input in the mixer", level: "warn", words: "not found in PipeWire" }]
+    assert checked(v)[1].level == "off" && checked(v)[0].level == "ok"
+    v.checks[0].level = "bad"
+    assert checked(v)[1].level == "warn"
+    v.checks[0].level = "ok"
+    v.top.level = "bad"
+    assert checked(v)[1].level == "warn"
+}
+
+test "Setup knows a pedal that's connected, and a press ends its step" {
+    let a = applogic.onboarding.Step { id: "pedal", group: "play", group_title: "TO PLAY", title: "Set up the FCB1010", why: "", how: "", action: "fcb", label: "", required: true, next: true, detail: "not set up yet" }
+    let d = onboarding.Shown { steps: [a, applogic.onboarding.Step { id: "guitar", next: false, ..a.clone() }], total: 2 }
+    assert with_pedal(d, false).steps[0].detail == "not set up yet" && with_pedal(d, true).steps[0].detail == PEDAL_THERE && !with_pedal(d, true).steps[0].done
+    assert pedal_open(d)
+    pedal_done(mut d)
+    assert !pedal_open(d) && d.done == 1 && !d.steps[0].next && d.steps[1].next
+}
