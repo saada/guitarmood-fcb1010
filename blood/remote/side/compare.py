@@ -224,6 +224,9 @@ def main():
                 known, a = known + 1, b
             if data in broken and a != b and [x[0] for x in b] in ([], ["HTTP/1.1 400"]) and not phones[1].calls:
                 strict, a = strict + 1, b
+            # a request that names no address, or another one: the new server goes no further
+            if data in broken and b and b"answers only to its own address" in b[-1][2] and a[:len(b) - 1] == b[:-1] and not phones[1].calls[len(b) - 1:]:
+                strict, a, phones[0].calls[:] = strict + 1, b, phones[1].calls
             check(data, (a, phones[0].calls), (b, phones[1].calls))
         # the stream: the first state, each change, and its end when the server stops
         got = []

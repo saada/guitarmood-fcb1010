@@ -563,6 +563,14 @@ def phone(desk):
     c = life.Case("phone")
     plug(c)
     takes = takes_of(c)
+    library(c)
+    # Film's own program, with a stand-in for what plays a Section and records the rig: it ends when the case says so
+    home, sh = Path(c.env["HOME"]), c.dir / "made-up-rig"
+    sh.write_text(f'#!/bin/sh\ncp "{takes[0]}/Rig Print-1.wav" "$1/" 2>/dev/null || cp "{takes[1]}/Rig Print-1.wav" "$1/"\necho "$1" >"{c.dir}/rolling"\nwhile [ ! -e "{c.dir}/section-over" ]; do sleep 0.05; done\n')
+    sh.chmod(0o755)
+    (home / ".config/guitarmood").mkdir(parents=True, exist_ok=True)
+    (home / ".config/guitarmood/film-place.json").write_text(json.dumps({"shorts": f"{home}/Music/fcb-rig/shorts", "records": f"{home}/Projects/shorts/records", "cache": f"{home}/.cache/guitarmood",
+                                                                         "trash": f"{home}/.local/share/Trash", "rig": [str(sh)]}))
     try:
         m = Mood(desk, "phone", "open=phone", case=c, made_up=False)
         ok("the phone page opens, off", m.until("rig live", 15) and m.until("at phone |", 3) and scan(desk) == "", m.at())
@@ -624,6 +632,50 @@ def phone(desk):
         ok("Tone follows for the phone without its screen", act("tone_open")["ok"] and c.wait("Tone", lambda: (now()["tone"] or {}).get("live"), 5), str(now()["tone"])[:300])
         ok("a word that isn't there is refused", "no word" in act("tone_word", "purple")["error"])
         ok("Film can't start before its checks", "Open FILM IT first" in act("film", "start")["error"] or "The rig isn't running" in act("film", "start")["error"], str(act("film", "start")))
+        c.wait("Practice has its Section", lambda: now()["current"], 8)
+        ok("no Take to discard", act("discard")["error"] == "No Take to discard")
+        ok("Record on the phone starts a Take", act("record")["ok"])
+        c.wait("it records, and the phone shows it", lambda: (now()["take"] or {}).get("state") == "recording" and (c.dir / "rolling").exists(), 8)
+        dropped = Path((c.dir / "rolling").read_text().strip())
+        ok("Discard throws it away", act("discard")["ok"] and c.wait("it's gone", lambda: not dropped.exists() and now()["take"] is None, 8))
+        (c.dir / "rolling").unlink()
+        ok("the next one", act("record")["ok"])
+        c.wait("records", lambda: (now()["take"] or {}).get("state") == "recording" and (c.dir / "rolling").exists(), 8)
+        fresh = Path((c.dir / "rolling").read_text().strip())
+        (c.dir / "section-over").touch()
+        c.wait("at the Section's end it waits for the owner", lambda: (now()["take"] or {}).get("state") == "pending", 8)
+        ok("undecided until then", json.loads((fresh / "take.json").read_text())["keeper"] is False)
+        ok("Keep keeps it", act("record")["ok"] and c.wait("it's the keeper", lambda: json.loads((fresh / "take.json").read_text())["keeper"] is True and now()["take"] is None, 8))
+        c.wait("and it's in the phone's Takes", lambda: any(x["keeper"] and x["recorded"] == json.loads((fresh / "take.json").read_text())["recorded"][:len(x["recorded"])] for x in now()["takes"]), 8)
+        # a phone gone wild: presses, wrong codes and pages, as fast as they go
+        def busy():
+            a = Path(f"/proc/{m.p.pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return (int(a[11]) + int(a[12])) / os.sysconf("SC_CLK_TCK")
+        used, began, over = busy(), time.monotonic(), threading.Event()
+
+        def wild(path, body):
+            while not over.is_set():
+                try:
+                    ask_phone(port, path, me if body else "", body)
+                except OSError:
+                    pass
+        crew = [threading.Thread(target=wild, args=x, daemon=True) for x in [("/api/action?t=paired", '{"action": "refresh", "arg": ""}')] * 4 + [("/?c=" + "0" * 32, None)] * 4]
+        for x in crew:
+            x.start()
+        time.sleep(1)
+        before = c.log().count("preset ")
+        t = time.monotonic()
+        c.client.event_output(ProgramChangeEvent(channel=0, value=9), port=c.port)
+        c.client.drain_output()
+        c.wait("the pedal's press meanwhile", lambda: c.log().count("preset ") > before, 3)
+        pressed = time.monotonic() - t
+        time.sleep(3)
+        share = (busy() - used) / (time.monotonic() - began)
+        over.set()
+        for x in crew:
+            x.join(8)
+        print(f"beside a phone gone wild: the window takes {share:.0%} of a core, and the pedal's press reaches the rig in {pressed * 1000:.0f} ms")
+        ok("a phone gone wild doesn't hold the window or the rig up", share < 0.25 and pressed < 0.1, f"{share:.0%}, {pressed:.3f} s")
         ok("the laptop's own screen stayed where it was", "at phone |" in m.at(), m.at())
         ok("no pitch moved", " pitch " not in c.log(), "")
         desk.picture("phone-on")
@@ -831,6 +883,36 @@ def repair(desk):
         desk.picture("repair-done")
         ok("two presses, two builds of this app's helper alone", (d / "asked").read_text() == f"{APP} film\n" * 2)
         ok("the helper is there", (d / "guitarmood-film").exists())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+    finally:
+        APP = real
+
+
+def repair_real(desk):
+    """Repair as the owner would press it: the real blood/build-app, in a scratch HOME with an empty cache. Only by name: it takes minutes."""
+    global APP
+    real, d = APP, SCRATCH / "real-repair"
+    d.mkdir()
+    shutil.copy2(real, d / "guitarmood")
+    (SCRATCH / "home/.local").mkdir(parents=True, exist_ok=True)
+    (SCRATCH / "home/.local/opt").symlink_to(Path.home() / ".local/opt")  # the compiler, only read
+    APP = d / "guitarmood"
+    try:
+        m = Mood(desk, "repair-real", "open=film", f"repo={BLOOD.parent}", made_up=False)
+        ok("Film opens", m.until("at film |", 6), m.at())
+        time.sleep(0.5)
+        desk.click(*REPAIR)
+        began = time.monotonic()
+        while time.monotonic() - began < 380 and not (d / "guitarmood-film").exists():
+            time.sleep(0.5)
+        print(f"the repair took {time.monotonic() - began:.0f} s")
+        time.sleep(3)
+        desk.picture("repair-real")
+        ok("the helper is there", (d / "guitarmood-film").exists(), str(list(d.iterdir())))
+        r = subprocess.run([str(d / "guitarmood-film"), f"home:{SCRATCH}/home", "sections"], capture_output=True, text=True, timeout=20)
+        ok("and it answers", "sections" in r.stdout, r.stdout[:200] + r.stderr[:200])
+        ok("nothing else was built", sorted(x.name for x in d.iterdir()) == ["guitarmood", "guitarmood-film"], str(list(d.iterdir())))
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
     finally:

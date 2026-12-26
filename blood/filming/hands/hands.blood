@@ -925,9 +925,12 @@ priv fn session(at: Place, from: str, id: str) needs { std.sys.Fs, std.sys.Proce
     }
 }
 
+priv fn one_is(n: i64, state: str, name: str) needs { std.sys.Stdio } { tell([p("one", .Obj([p("n", .Int(n)), p("state", t(state)), p("name", t(name))]))]) }
+
 /// One Take, as Practice's Record starts it (`practice.py`'s `_record_press`): to the Section's end, or until a word ends it. One that
 /// ran to the end waits for its word: "stop" or "next" keeps it, and "redo" throws it away, into the trash.
 priv fn one(at: Place, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { No, filming.files.Broken, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${at.shorts}/film")?  // where the words come
     let _ = heard(at)
     if at.rig.is_empty() { fail No { why: NO_RIG } }
     let section = match section_of(at, id) { .Ok(x) => x.clone(), .Err(_) => fail No { why: "Choose a Section first" } }
@@ -935,16 +938,15 @@ priv fn one(at: Place, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clo
     let got = take(at, mut s, 1, section)?
     if got.failed { fail No { why: "The rig stopped, so this Take wasn't kept" } }
     let n = s.takes[0].take.to_i64()
-    let say = { state: str => tell([p("one", .Obj([p("n", .Int(n)), p("state", t(state)), p("name", t(s.name))]))]) }
     let then = got.then.clone()
-    if then == "" { say("pending") }
+    if then == "" { one_is(n, "pending", s.name) }
     while then == "" {
         std.sys.Clock.sleep(std.time.millis(100))
         then = match heard(at) { "stop" | "next" => "keep", "redo" => "discard", _ => "" }
         if then == "discard" { let _ = delete(at, got.dir, stamp("%Y-%m-%dT%H:%M:%S")?)? }
     }
     if then == "keep" { keep(got.dir)? }
-    say(if then == "keep" { "kept" } else { "discarded" })
+    one_is(n, if then == "keep" { "kept" } else { "discarded" }, s.name)
 }
 
 // ---------------------------------------------------------------- publishing, to a stand-in
