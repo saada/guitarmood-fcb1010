@@ -1,5 +1,5 @@
 #!/bin/bash
-# blood/check-all [NAME...]: every package's unit tests and its golden comparison, six at a time, one line each.
+# blood/check-all [NAME...]: every package's unit tests and its golden comparison, JOBS at a time (3), one line each.
 # Ends with 1 if anything failed, and says what. `-v` also prints what each failure said.
 #
 # A golden comparison is a program that reads the answers the old code gave and compares the port's. Add a line below for a
@@ -95,7 +95,7 @@ while IFS='|' read -r p entry args; do
     [ -n "$p" ] && asked "$p" || continue
     jobs+=("$n $p golden $entry $args"); n=$((n + 1))
 done <<<"$GOLDEN"
-printf '%s\n' "${jobs[@]}" | xargs -P 6 -I{} bash -c 'one {}'
+printf '%s\n' "${jobs[@]}" | xargs -P "${JOBS:-3}" -I{} bash -c 'one {}'
 
 bad=()
 [ ${#want[@]} = 0 ] && { ./port-table --check >"$T/table" 2>&1 && word="ok  " || { word=FAIL; bad+=(docs); }; printf '%s %-12s %s\n' "$word" docs "$(tail -n 1 "$T/table")"; }
