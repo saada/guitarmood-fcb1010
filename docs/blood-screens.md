@@ -204,6 +204,8 @@ after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s 
 
 `golden/app/window.py APP GUARD SCRATCH only NAME...` runs single cases, and `only sheet` or `only sheet_forge` takes a picture of every live
 screen.
+`only full` and `only full_forge` (full.py, about 4 minutes each) do the same with a life in it, all made up: songs, Takes, scores, a week of practice, a preset playing and sound coming in,
+each place 1200 and 600 wide. Their sheets are `screens/pictures/full-plain.png` and `full-forge.png`.
 
 ## What the window's loop owes the kit
 `ui` gives the keyboard only to controls that show, so two things need the `Scene`:

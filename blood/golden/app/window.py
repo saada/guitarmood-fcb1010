@@ -44,9 +44,9 @@ import pitch as files  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
-PHONE_ON = (90, 669)
+PHONE_ON, PHONE_OFF = (91, 176), (90, 669)
 VIBE_FIELD, VIBE_INSTALL = (200, 192), (130, 632)
-KEY_FIELD, CONNECT = (290, 429), (108, 464)
+KEY_FIELD, CONNECT = (290, 398), (108, 436)
 REPAIR = (100, 632)
 SECTION_LATER, SECTION_SAVE = (883, 442), (245, 669)
 checks, wrong = 0, []
@@ -831,7 +831,7 @@ def phone(desk):
         ok("the laptop's own screen stayed where it was", "at phone |" in m.at(), m.at())
         ok("no pitch moved", " pitch " not in c.log(), "")
         desk.picture("phone-on")
-        desk.click(*PHONE_ON)
+        desk.click(*PHONE_OFF)
         time.sleep(1.0)
         ok("off: no code, no server", scan(desk) == "" and not any(x.split()[1].endswith(f":{port:04X}") and x.split()[3] == "0A" for x in Path("/proc/net/tcp").read_text().splitlines()[1:]))
         words = m.log.read_text() + c.log()
@@ -1711,7 +1711,7 @@ def guitar(desk):
         ok("Guitars opens on the rig", m.until("at guitars |") and m.until("rig live", 15) and m.until("pedal true", 8), m.at())
         time.sleep(0.8)
         desk.picture("guitar-before")
-        desk.click(128, 669)  # Match this guitar
+        desk.click(700, 266)  # Match this guitar
         time.sleep(1.5)
         desk.picture("guitar-measured")
         before = c.log()
@@ -1721,7 +1721,7 @@ def guitar(desk):
         kept = json.loads((home / "jp70.json").read_text()) if (home / "jp70.json").exists() else {}
         ok("the match is kept", kept.get("calibration", {}).get("quality") == "good", kept)
         ok("and the rig has it", c.log()[len(before):].count(" midi ") >= 7 or "aseqsend" in c.log()[len(before):], c.log()[-300:])
-        desk.click(702, 345)  # Measure noise
+        desk.click(702, 385)  # Measure noise
         time.sleep(1.0)
         desk.picture("guitar-noise")
         ok("the gate is kept", "threshold_db" in json.loads((home / "jp70.json").read_text()).get("gate", {}))

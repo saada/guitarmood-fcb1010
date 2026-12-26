@@ -93,6 +93,10 @@ pub fn Home.draw(s: Home, t: drawing.Theme, mut v: ui.View<HomeMsg>) {
 }
 priv fn open(label: str, panel: str, primary: bool) -> kit.Choice<HomeMsg> { kit.Choice { label: label.clone(), look: kit.Btn { primary: primary }, msg: HomeMsg.Open { panel: panel.clone() } } }
 
+/// Whether a Section's name says its song already: "Glass Harbor: Intro" and "glass-harbor".
+fn names(section: str, song: str) -> bool { plain(song) != "" && plain(section).starts_with(plain(song)) }
+priv fn plain(s: str) -> str { std.text.lower(s).replace("-", "").replace("_", "").replace(" ", "") }
+
 /// The Sections: a tap picks one, and the picked one has what to do with it.
 priv fn Home.parts(s: Home, t: drawing.Theme, mut v: ui.View<HomeMsg>, w: f64) {
     if s.sections.is_empty() { return }
@@ -106,7 +110,7 @@ priv fn Home.parts(s: Home, t: drawing.Theme, mut v: ui.View<HomeMsg>, w: f64) {
         kit.card(mut v, t, "section", i, on, x.name, .Hug, .Pick { id: x.id.clone() }) { mut v =>
             v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                 kit.say(mut v, t, "name", x.name, .Large, t.c.bright, true)
-                kit.say(mut v, t, "song", x.song, .Body, t.c.light)
+                if !names(x.name, x.song) { kit.say(mut v, t, "song", x.song, .Body, t.c.light) }
             }
             if x.clean is .Some(n) { kit.word(mut v, t, "clean", "Clean at $n %", .Label, t.c.green) }
         }
@@ -136,4 +140,9 @@ priv fn song_words(t: drawing.Theme, mut v: ui.View<HomeMsg>, title: str, why: s
         kit.say(mut v, t, "why", why, .Body, t.c.light)
         kit.say(mut v, t, "does", does, .Body, ink, true)
     }
+}
+
+test "a song that the Section's name has already isn't said twice" {
+    assert names("Glass Harbor: Intro", "glass-harbor") && names("Paper Lanterns: Solo", "paper lanterns")
+    assert !names("Solo", "glass-harbor") && !names("Intro", "") && !names("Glass", "glass-harbor")
 }

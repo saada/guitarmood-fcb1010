@@ -89,16 +89,25 @@ pub fn Plan.draw(s: Plan, t: drawing.Theme, mut v: ui.View<PlanMsg>) {
             }
         }
         steps<PlanMsg>(p.steps, s.st.states, s.open, t, mut v, true) { i => PlanMsg.Why { i: i } }
-    }, { mut v =>
-        kit.say(mut v, t, "pedal", if s.st.state == "paused" { "Resume sets this step up again where you left it." } else if going { "On the pedal, SW5 is the next step and SW1 pauses." } else { "" }, .Body, c.light)
-        let all: Vec<kit.Choice<PlanMsg>> = []
-        if s.st.state == "running" { add(mut all, "Next step", .Plan { what: "next" }, true) }
-        if s.st.state == "paused" { add(mut all, "Resume", .Plan { what: "resume" }, true) }
-        if over { add(mut all, "Done for today", .Done, true) }
-        if !going && !p.steps.is_empty() { add(mut all, if over { "New plan" } else { "Start" }, .Plan { what: "start" }, !over) }
-        if going { add(mut all, "Stop", .Plan { what: "stop" }, false) }
-        if !all.is_empty() { kit.buttons(mut v, t, "actions", all, w) }
-    })
+        if !going { s.acts(t, mut v) }
+    }, { mut v => if going { s.acts(t, mut v) } })
+}
+
+/// Under a plan that hasn't started, and always in sight while one runs.
+fn Plan.acts(s: Plan, t: drawing.Theme, mut v: ui.View<PlanMsg>) {
+    let c = t.c
+    let w = kit.inner(t)
+    let p = s.st.plan
+    let going = s.st.state == "running" || s.st.state == "paused"
+    let over = s.st.state == "done" || s.st.state == "stopped"
+    kit.say(mut v, t, "pedal", if s.st.state == "paused" { "Resume sets this step up again where you left it." } else if going { "On the pedal, SW5 is the next step and SW1 pauses." } else { "" }, .Body, c.light)
+    let all: Vec<kit.Choice<PlanMsg>> = []
+    if s.st.state == "running" { add(mut all, "Next step", .Plan { what: "next" }, true) }
+    if s.st.state == "paused" { add(mut all, "Resume", .Plan { what: "resume" }, true) }
+    if over { add(mut all, "Done for today", .Done, true) }
+    if !going && !p.steps.is_empty() { add(mut all, if over { "New plan" } else { "Start" }, .Plan { what: "start" }, !over) }
+    if going { add(mut all, "Stop", .Plan { what: "stop" }, false) }
+    if !all.is_empty() { kit.buttons(mut v, t, "actions", all, w) }
 }
 
 priv fn add(mut to: Vec<kit.Choice<PlanMsg>>, label: str, what: Ask, primary: bool) { to.push(kit.Choice { label: label.clone(), look: kit.Btn { primary: primary }, msg: PlanMsg.Do(what.clone()) }) }

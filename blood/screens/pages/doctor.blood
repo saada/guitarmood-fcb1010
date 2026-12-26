@@ -64,7 +64,7 @@ pub fn Doctor.draw(s: Doctor, t: drawing.Theme, mut v: ui.View<Ask>) {
         kit.grid(mut v, "checks", s.verdict.checks.len(), drawing.columns(w, 420.0, u.gap_l, 2), u.gap_s) { mut v, i =>
             v.row("check", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
                 kit.mark(mut v, t, "mark", level_tone(s.verdict.checks[i].level), u.body_large)
-                v.col("name", ui.Box { w: kit.pt(u.dp(150.0)), h: .Hug }) { mut v => kit.say(mut v, t, "words", s.verdict.checks[i].name, .Body, c.bright) }
+                v.col("name", ui.Box { w: kit.pt(u.dp(200.0)), h: .Hug }) { mut v => kit.say(mut v, t, "words", s.verdict.checks[i].name, .Body, c.bright) }
                 kit.say(mut v, t, "words", s.verdict.checks[i].words, .Body, c.light)
             }
         }
