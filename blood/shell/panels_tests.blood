@@ -1,48 +1,37 @@
 namespace shell
 
-priv fn measure() -> shell.measure.Measure { shell.measure.Measure { active: "boden" } }
-
-test "a calibration listens until enough was played, is analysed, and is kept only when asked" {
-    let m = measure()
-    assert shell.measure.on(mut m, .StartCalibration { guitar: "" }) == [shell.measure.Do.Record { who: .Calibration }, .Refresh]
-    assert shell.measure.on(mut m, .StartCalibration { guitar: "x" }) == []
-    assert shell.measure.on(mut m, .MeasureNoise { guitar: "" }) == []
-    assert shell.measure.on(mut m, .Heard { who: .Calibration, elapsed: 40.0, played: 29.9 }) == []
-    assert shell.measure.on(mut m, .Heard { who: .Calibration, elapsed: 41.0, played: 30.0 }) == [shell.measure.Do.StopRecord { who: .Calibration }]
-    assert shell.measure.on(mut m, .ApplyCalibration { mode: "level", name: "" }) == []
-    assert shell.measure.on(mut m, .RecorderEnded { who: .Calibration, any: true }) == [shell.measure.Do.Analyse { who: .Calibration, guitar: "boden" }]
-    let _ = shell.measure.on(mut m, .CancelCalibration)
-    let _ = shell.measure.on(mut m, .Analysed { who: .Calibration, error: "" })
-    assert m.calibration == .Done
-    assert shell.measure.on(mut m, .SaveToneReference) == []
-    assert shell.measure.on(mut m, .ApplyCalibration { mode: "tone", name: " New one " }) == [shell.measure.Do.SaveMatch { guitar: "boden", mode: "tone", name: "New one" }]
-    assert shell.measure.on(mut m, .Saved { who: .Calibration, guitar: "new-one", error: "" }) == [shell.measure.Do.SendGuitar, .Refresh]
-    assert m.active == "new-one" && m.calibration == .Off
+test "a calibration listens until enough was played, and its take is analyzed once" {
+    let l = shell.listen.Listen {}
+    assert shell.listen.on(mut l, .Start(.Calibration)) == [shell.listen.Do.Record(.Calibration)]
+    assert shell.listen.on(mut l, .Start(.Calibration)) == [] && shell.listen.on(mut l, .Start(.Noise)) == []
+    assert shell.listen.on(mut l, .Heard { who: .Calibration, elapsed: 40.0, played: 29.9 }) == []
+    assert shell.listen.on(mut l, .Heard { who: .Calibration, elapsed: 41.0, played: 30.0 }) == [shell.listen.Do.StopRecord(.Calibration)]
+    assert shell.listen.on(mut l, .Heard { who: .Calibration, elapsed: 41.1, played: 30.1 }) == []
+    assert shell.listen.on(mut l, .RecorderEnded { who: .Calibration, any: true }) == [shell.listen.Do.Analyse(.Calibration)]
+    assert shell.listen.on(mut l, .Cancel(.Calibration)) == [] && shell.listen.on(mut l, .Start(.Calibration)) == []
+    assert shell.listen.on(mut l, .Analysed(.Calibration)) == [shell.listen.Do.Over { who: .Calibration, why: "" }]
+    assert shell.listen.on(mut l, .Start(.Calibration)) == [shell.listen.Do.Record(.Calibration)]
 }
 
-test "a noise measure saves itself, and a cancelled or silent one saves nothing" {
-    let m = measure()
-    let _ = shell.measure.on(mut m, .MeasureNoise { guitar: "" })
-    assert shell.measure.on(mut m, .Heard { who: .Noise, elapsed: 3.0, played: 0.0 }) == [shell.measure.Do.StopRecord { who: .Noise }]
-    let _ = shell.measure.on(mut m, .RecorderEnded { who: .Noise, any: true })
-    assert shell.measure.on(mut m, .Analysed { who: .Noise, error: "" }) == [shell.measure.Do.SaveGate { guitar: "boden" }]
-    assert shell.measure.on(mut m, .Saved { who: .Noise, guitar: "boden", error: "" }) == [shell.measure.Do.SendGuitar, .Refresh]
-    let _ = shell.measure.on(mut m, .MeasureNoise { guitar: "" })
-    let _ = shell.measure.on(mut m, .CancelNoise)
-    assert shell.measure.on(mut m, .RecorderEnded { who: .Noise, any: true }) == [shell.measure.Do.Refresh] && m.noise == .Off
-    let _ = shell.measure.on(mut m, .MeasureNoise { guitar: "" })
-    let _ = shell.measure.on(mut m, .RecorderEnded { who: .Noise, any: false })
-    assert m.noise == .Failed { why: "no audio came in from the guitar input" }
+test "a cancelled take and a silent one aren't analyzed" {
+    let l = shell.listen.Listen {}
+    let _ = shell.listen.on(mut l, .Start(.Noise))
+    assert shell.listen.on(mut l, .Heard { who: .Noise, elapsed: 3.0, played: 0.0 }) == [shell.listen.Do.StopRecord(.Noise)]
+    let _ = shell.listen.on(mut l, .Cancel(.Noise))
+    assert shell.listen.on(mut l, .RecorderEnded { who: .Noise, any: true }) == [shell.listen.Do.Over { who: .Noise, why: "cancelled" }]
+    let _ = shell.listen.on(mut l, .Start(.Noise))
+    assert shell.listen.on(mut l, .RecorderEnded { who: .Noise, any: false }) == [shell.listen.Do.Over { who: .Noise, why: shell.listen.NOTHING }]
 }
 
 test "closing stops every recorder, and nothing listens after it" {
-    let m = measure()
-    let _ = shell.measure.on(mut m, .Tuner { on: true })
-    let _ = shell.measure.on(mut m, .StartCalibration { guitar: "" })
-    assert shell.measure.on(mut m, .Closing) == [shell.measure.Do.StopRecord { who: .Calibration }, .StopRecord { who: .Tuner }]
-    assert shell.measure.on(mut m, .Closing) == []
-    let _ = shell.measure.on(mut m, .RecorderEnded { who: .Calibration, any: true })
-    for x in [shell.measure.Msg.Tuner { on: true }, .StartCalibration { guitar: "" }, .MeasureNoise { guitar: "" }] { assert shell.measure.on(mut m, x) == [] }
+    let l = shell.listen.Listen {}
+    for who in [shell.listen.Who.Tuner, .Noise, .Calibration] { assert shell.listen.on(mut l, .Start(who)) == [shell.listen.Do.Record(who)] }
+    assert shell.listen.on(mut l, .Closing) == [shell.listen.Do.StopRecord(.Calibration), .StopRecord(.Noise), .StopRecord(.Tuner)]
+    assert shell.listen.on(mut l, .Closing) == []
+    for who in [shell.listen.Who.Tuner, .Noise, .Calibration] {
+        let _ = shell.listen.on(mut l, .RecorderEnded { who, any: true })
+        assert shell.listen.on(mut l, .Start(who)) == []
+    }
 }
 
 test "a vibe is looked at every second while it runs, and an install restarts once" {

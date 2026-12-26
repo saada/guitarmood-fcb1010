@@ -10,7 +10,6 @@ left at the end is found whoever started it. A watcher counts routers and hosts 
 import os
 import re
 import signal
-import struct
 import subprocess
 import sys
 import tempfile
@@ -232,18 +231,114 @@ def own_programs(c):
     time.sleep(0.2)
     c.ask("end deaf")
     c.until('Ended { id: deaf, code: -1')
-    (c.dir / "sound").write_bytes(struct.pack("<3f", 0.5, -0.25, 1.0))
-    c.ask(f"listen rec /usr/bin/cat {c.dir}/sound")
-    c.until("Ended { id: rec, code: 0")
-    c.check("Sound { id: rec, samples: [0.5, -0.25, 1" in c.news(), "the recorder's samples")
-    c.ask("keep none /nowhere/x")
-    c.until('Ended { id: none,')
     c.ask("after bell 50")
     c.until('Fired { 0: bell }')
     c.ask("keep b /usr/bin/sleep 50")
     time.sleep(0.2)
     c.ask("close")
     c.ends(p)
+    c.empty(0.5)
+
+
+def script(c, name, text):
+    f = c.dir / name
+    f.write_text("#!/bin/sh\n" + text)
+    f.chmod(0o755)
+    return f
+
+
+def started_or_not(c):
+    p = c.start()
+    c.until("engine: starting")
+    c.ask("keep slow /usr/bin/sleep 50")
+    c.until("Started { 0: slow }")
+    c.check("Ended { id: slow" not in c.news(), "it still runs")
+    # its last words and its end come after the start, however short it was
+    for i in range(5):
+        c.ask(f"keep s{i} /usr/bin/echo word{i}")
+        c.until(f"Ended {{ id: s{i}, code: 0")
+        news = c.news()
+        c.check(0 < news.find(f"Started {{ 0: s{i} }}") < news.find(f"word{i}") < news.find(f"Ended {{ id: s{i},"), "started, said, ended")
+    c.ask(f"keep own {script(c, 'own', 'exit 127')}")
+    c.until("Ended { id: own, code: 127")
+    c.check("Started { 0: own }" in c.news(), "one that ends with 127 did start")
+    (c.dir / "text").write_text("not a program")
+    for i in range(40):
+        c.ask(f"keep e{i} {script(c, 'words', 'echo last words >&2; exit 3')}")
+    for i in range(40):
+        c.until(f"Ended {{ id: e{i}, code: 3, err: last words")
+    for how in ("keep", "raw", "camera"):
+        for name, path in (("none", "/nowhere/x"), ("plain", c.dir / "text"), ("word", "no-such-command")):
+            c.ask(f"{how} {how}-{name} {path}")
+            c.until(f"Ended {{ id: {how}-{name}, code: -1")
+            c.check(f"Started {{ 0: {how}-{name} }}" not in c.news(), f"{how} {name} never started")
+    c.live()
+    c.ask("close")
+    c.ends(p)
+    c.empty(0.5)
+
+
+def raw_bytes(c):
+    """Everything a recorder says, as it is: not text, no line ends, some of it just before its end."""
+    p = c.start()
+    c.live()
+    data = bytes(range(256)) * 12000 + b"\n\xff\x00"
+    (c.dir / "sound").write_bytes(data)
+    c.ask(f"raw rec /usr/bin/cat {c.dir}/sound")
+    c.until("Ended { id: rec, code: 0")
+    got = [x.split() for x in c.news().splitlines() if x.startswith("Bytes rec ")]
+    c.check(sum(int(x[2]) for x in got) == len(data), f"{sum(int(x[2]) for x in got)} bytes of {len(data)}")
+    c.check(sum(int(x[3]) for x in got) == sum(data), "the bytes themselves")
+    c.check("Line { id: rec" not in c.news() and "Started { 0: rec }" in c.news(), "no lines")
+    c.ask("close")
+    c.ends(p)
+    c.empty(0.5)
+
+
+def camera(c):
+    """Ended so that it can close its file, wherever the end comes from; killed with all it started when it won't."""
+    good = script(c, "camera", f"trap 'echo whole > {c.dir}/$1; exit 0' INT\necho half > {c.dir}/$1\npwd; nice\nwhile :; do sleep 0.05; done\n")
+    deaf = script(c, "deaf", "trap '' INT\nsleep 50 &\nsleep 50\nsleep 50\n")
+    count = script(c, "count", f"trap 'exit 0' INT\nwhile :; do echo x >> {c.dir}/ticks; sleep 0.02; done\n")
+    p = c.start()
+    c.live()
+    c.ask(f"camera a {good} a.mp4")
+    c.until("Line { id: a, text: 19 }")
+    c.check("Line { id: a, text: /dev/shm }" in c.news(), "its folder")
+    c.ask("end a")
+    c.until("Ended { id: a, code: 0")
+    c.check((c.dir / "a.mp4").read_text() == "whole\n", "a whole file")
+    c.ask(f"camera b {deaf}")
+    c.until("Started { 0: b }")
+    c.wait("what it started", lambda: sum("sleep 50" in x for x in ours(c.dir).values()) == 2)
+    c.ask("end b")
+    c.until("Ended { id: b, code: -1")
+    c.wait("the deaf one is gone with its own", lambda: not any("sleep 50" in x for x in ours(c.dir).values()), 1)
+    c.ask(f"camera w {count}")
+    size = lambda: len((c.dir / "ticks").read_text()) if (c.dir / "ticks").exists() else 0  # noqa: E731
+    c.wait("work", lambda: size() > 5)
+    c.ask("pause w on")
+    time.sleep(0.3)
+    was = size()
+    time.sleep(0.3)
+    c.check(size() == was, "it stands still")
+    c.ask("pause w off")
+    c.wait("it goes on", lambda: size() > was)
+    c.ask("pause w on")
+    time.sleep(0.2)
+    c.ask("end w")
+    c.until("Ended { id: w, code: 0", limit=3)
+    c.ask(f"camera last {good} last.mp4")
+    c.until("Line { id: last, text: 19 }")
+    os.kill(p.pid, signal.SIGKILL)
+    p.wait()
+    c.wait("the file is whole after a crash too", lambda: (c.dir / "last.mp4").read_text() == "whole\n", 3)
+    c.check(not any("camera" in x for x in ours(c.dir).values()) or c.wait("the camera is off", lambda: not any("camera" in x for x in ours(c.dir).values()), 1), "off")
+    (c.dir / "asks").write_text("")
+    q = c.start()
+    c.until("Joined the running rig")
+    c.ask("close")
+    c.ends(q)
     c.empty(0.5)
 
 
@@ -286,6 +381,25 @@ def second_launch(c):
     c.check(a.poll() is None, "the first one stays")
     a.send_signal(signal.SIGTERM)
     c.ends(a)
+    c.empty(0.5)
+
+
+def router_from_before(c):
+    """Another program has the router's name: ours waits, and takes over once it's gone."""
+    layout = REPO / "blood/golden/router/layout.json"
+    old = subprocess.Popen([ROUTER, "--hooks", "--layout", str(layout), "--pedal", "nobody", "--own", c.own, "--rig", "nobody"],
+                           env=c.env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=open(c.dir / "stderr", "a"))
+    c.wait("the old router", lambda: f'"{c.own}"' in CLIENTS.read_text())
+    p = c.start()
+    c.until("another router is running")
+    c.until("engine: live,")
+    time.sleep(2.5)
+    c.check(sum(x.startswith(ROUTER) for x in ours(c.dir).values()) == 1, "ours waits")
+    old.kill()
+    old.wait()
+    c.plays()
+    c.ask("close")
+    c.ends(p)
     c.empty(0.5)
 
 
@@ -332,8 +446,9 @@ def at(moment, fault, how):
     def run(c):
         p = c.start(faults=fault)
         c.wait(moment, lambda: moment in c.log())
-        if how == "kill":
-            os.kill(p.pid, signal.SIGKILL)
+        if how != "close":
+            # "end": the whole process group, as when a session ends
+            (os.kill if how == "kill" else os.killpg)(p.pid, signal.SIGKILL)
             p.wait()
             c.empty()
         else:
@@ -378,11 +493,11 @@ def stuck_host(c):
 
 CASES = {
     "start, play, close": start_play_close, "signals": signals, "every child crashes": children_crash, "the window's own programs": own_programs,
-    "rest and play again": rest_and_play, "restart": restart, "a second launch": second_launch, "killed while live": killed_live,
+    "started or not": started_or_not, "raw bytes": raw_bytes, "a camera": camera, "rest and play again": rest_and_play, "restart": restart, "a second launch": second_launch, "a router from before": router_from_before, "killed while live": killed_live,
     "killed while live, guarded": killed_live_guarded, "closed, guarded": closed_guarded,
     "no unit": fails("no-unit", "made up"), "the host ends at once": fails("rigd-fails", "did not come up"),
     "no session": fails("session-fails", "made-up mistake"), "no presets": presets_fail, "a stuck host": stuck_host,
-    **{f"{how} {name}": at(moment, fault, how) for how in ("close", "kill") for name, moment, fault in (
+    **{f"{how} {name}": at(moment, fault, how) for how in ("close", "kill", "end") for name, moment, fault in (
         ("in the presets", "presets", ["presets-slow"]), ("in the session", "session", ["session-slow"]),
         ("as the unit starts", "systemd-run", ["slow-unit"]), ("as the host starts", " rigd ", ["half"]))},
 }

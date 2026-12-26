@@ -56,7 +56,7 @@ The port matches the old behavior unless an entry says otherwise.
 
 The page is plain HTTP, and the token is in its address (`?t=`). Anyone who can read the network's traffic, the phone's history or
 a photo of the QR code can press switches, and watch and delete Takes, until the remote is turned off. On a home Wi-Fi with a
-password that is few people. On a venue's or a hotel's it can be anyone. The Blood server has the same exposure.
+password that is few people. On a venue's or a hotel's it can be anyone. The Blood server has the same exposure in its `token` mode.
 
 | Option | Stops | Doesn't stop | Costs |
 |---|---|---|---|
@@ -67,8 +67,8 @@ password that is few people. On a venue's or a hotel's it can be anyone. The Blo
 | A private network between phone and laptop (WireGuard, Tailscale) | listening, and strangers reaching the page at all | | an app on the phone |
 
 Recommended: the first two together. They need nothing on the phone, and end what a leaked address is worth. Against someone
-listening, only the last two help: until then, turn the remote off on a network that isn't yours. Nothing here is built yet, and
-the live server is unchanged.
+listening, only the last two help: until then, turn the remote off on a network that isn't yours. The Blood server has
+both, behind its `pair` line (blood/remote/README.md). The live server is unchanged.
 
 ## `app.py` and `engine.py`, starting and closing
 
