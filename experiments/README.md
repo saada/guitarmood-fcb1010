@@ -8170,3 +8170,43 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **A library that is missing, has no `fx_abi`, or has another version:** rigd says so in its log and plays all in Rust.
 - **Not covered:** a loop that never ends isn't a trap, so nothing catches it. The allocation count sees rigd's allocator, not Blood's or the C library's. Nothing ran on the live rig, and no realtime test was run with the library.
 - **Careful:** the double and the modulation went in as one commit.
+
+## D130 — The reverb in Blood too, -138.5 dBFS from Rust's at worst, and the whole library in a paced realtime run
+
+*Data:* `d130/`: `reverb.csv`, `parity-blood.csv`, `parity-rust.csv`, `pace.csv`, `cpu.csv`. *Code:* `blood/rigfx/{fft,reverb}.blood`, `rigd fx pace` (`rig-host/src/fx/bench.rs`), `d130/{reverb.py,pace.py,heap.c}`. Limits, written before the paced runs: `d130/limits.txt`.
+
+- **Question:** does a Blood reverb with its own Fourier transform stay within the plan's -120 dBFS of Rust's, and is the whole library fit for a trial on the live rig?
+- **Method:** the same convolver plan as Rust (512-frame parts for the first 8192 samples, 4096-frame parts spread over the cycles). Left and right go through one complex transform instead of two real ones. Predelay, cuts, send and room changes keep Rust's arithmetic.
+- **Result, the reverb:** 31 of the owner's presets with their own impulse responses, and six runs with another preset every 0.31 or 0.7 s in mid-tail: at worst -144.5 dBFS (peak), in both. On D126's synthetic cases at worst -138.5, with every effect on. The control, Rust with the reverb 0.00007 dB louder, ends at -119.0 and fails.
+- **Everything else** is still bit for bit: 0 samples differ in the 24 renders without reverb. This branch's default Rust build: 0 in all 29.
+- **Result, realtime** (SCHED_FIFO 83, 60 s each, all effects, Blood and Rust in random order every period, with preset, lead, knob and tuner changes), in microseconds:
+
+| frames (period) | language | calls | median | p99 | p99.9 | worst | over 10 % of the period | late |
+|---|---|---|---|---|---|---|---|---|
+| 1024 (21,333) | Blood | 2,718 | 401 | 702 | 838 | 1,139 | 0 | 0 |
+| | Rust | 2,718 | 467 | 799 | 948 | 1,181 | 0 | 0 |
+| 128 (2,667) | Blood | 21,750 | 63 | 314 | 381 | 543 | 641 | 0 |
+| | Rust | 21,750 | 77 | 331 | 420 | 1,329 | 742 | 0 |
+
+  Both sizes pass all four limits. At 1024 the slow-call limit could only be "no more than Rust", as `limits.txt` says.
+- **Heap:** 0 calls on the audio thread after warm-up. The library makes one on its first call from a new thread, for its per-thread state, so one per start. The count covers malloc and its family, mmap, munmap, madvise and mprotect.
+- **CPU:** other jobs were using the machine, and one build's runs differed up to fivefold, so only the fastest of three runs a build is worth reading: all in series 0.0060 of a cycle for main's 0.0076, true-stereo reverb 0.0039 for 0.0063. `cpu.csv` has every run.
+- **The level block** in the default Rust build: main's single loop is back, and the fastest run is main's 0.0004 again (D129: 0.0006). In Blood it was level with main already.
+- **The phaser,** one try: its feedback limiter now stays in one register. It still takes 0.0009 for main's 0.0008, one step of the table. Each sample waits for four filters in a row on the sample before it, so there is little to run side by side. That is our reading, not a measurement. Left there.
+- **A trap** with a reverb sounding: as in D129, Rust's effects play on, no click, one log line. The block took 102-246 us.
+- **If audio code never returns** (read from the config and rigd's source, not tried): in any language, the effects, a plugin or a TONE3000 alike, that thread spins at FIFO 83 and rigd's sound stops until rigd is killed. Nothing ends it: `rt.time` has no limit, `sched_rt_runtime_us` equals the period (so the kernel's realtime cap is off), and rigd's unit has neither a watchdog nor `Restart`. rigd's main loop goes on and logs nothing. Closing the rig probably hangs too, until systemd kills it.
+- **Smallest guard, proposed and not built:** each of rigd's three audio callbacks stores the time when it starts and 0 when it ends. The main loop, which wakes every 10 ms anyway, logs the callback's name and calls `abort()` when one has been inside for over 1 s. With `Restart=on-failure` on the unit, the rig is back after its normal loading time. About 20 lines, but they change the live app for every build, and `Restart` needs a check against how GuitarMood closes the rig.
+- **Not covered:** the live rig, PipeWire's own thread, TONE3000 beside it, the owner's ears, runs over 60 s.
+
+## D131 — A stuck audio callback ends rigd after a second, and it comes back with the Rust effects
+
+*Data:* `d131/runs.csv`. *Code:* `rig-host/src/watch.rs`, `RIGD_RESTART` in `qtractor_rig.py`.
+
+- **Question:** D130 found that audio code which never returns silences the rig until someone kills rigd. Can rigd notice, restart once and not walk into it again, without ever firing on a healthy rig?
+- **How it works:** each callback adds 1 to an atomic when it starts and 1 when it ends, with no lock, allocation or clock. A thread outside the audio looks every 100 ms. After ten looks in a row that find the same call still running, it logs which callback and aborts, without a core dump. It counts looks, not time, so a night's sleep is one look. It covers TONE3000 and the other plugins too, not only Blood. Only `rigd run` has it, never the offline commands.
+- **Coming back:** `up` now starts the unit with `Restart=on-abnormal`, at most three starts in five minutes. A config error or a missing audio server is no reason to restart. Before rigd uses a Blood library it leaves a note, `fx-lib-in-use`, beside its config, and removes it when it's told to stop. A start that finds the note plays Rust, and says so. So a crash or a power cut with the library on also means Rust next time. A library built anew, or a deleted note, gives it another try.
+- **Method:** the real rigd with its three TONE3000s in a private PipeWire (own runtime folder, scratch HOME, dummy clock, silent input), under a throwaway unit with the generated settings.
+- **Result, a deliberately endless Blood effect:** abort about 1.0 s after the hang (the hang's moment is worked out from its call count). rigd was up again, in Rust, 4.9 s after the abort: about 6 s without sound.
+- **Result, false alarms: none** in 180 preset changes in 12 s, 4 s of a graph standing still, and 12 freezes of 1.5 s as a sleeping laptop makes them. The unit test covers a callback that is running at every look, but a different one each time, and one just under the limit.
+- **Restart limit:** after two more kills it stayed down.
+- **Not simulated:** a real suspend and wake with the audio interface, unplugging the interface, a machine so short of memory that a callback waits over 1 s for the disk (that would fire), GuitarMood open during a restart. From its code the pedal's router finds the new rigd by itself, but the song has to be picked again. A take being recorded at that moment isn't closed.
