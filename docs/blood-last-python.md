@@ -17,8 +17,8 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `qtractor_rig.py build` | Session and rigd's config | `guitarmood rig build`, the live one (golden/app/rig_commands.py) | No preset has a tail today, so the live build's WAVs are only covered by pedal/golden | done |
 | systemd unit `rigd` | The audio host, Rust, started by `systemd-run` | `rigd/`, chosen with `host blood` (rigd/check/live.sh) | The owner's trial by ear | blood-rigd |
 | `fcb_router.py`, inside the app | The pedal's addresses to the rig's messages | `router/` (golden/router/make.py); the window's reads `guitarmood rig layout` | The owner's trial | here |
-| `practice.py` in the router, `coach_worker.py`, `live_judge.py` | Learn's player, capture and scoring | `learning/`, `listen/` (golden/learning/check_session.py, golden/listen/check_listen.py) | The room | blood-live-learn |
-| `metronome.py` | The click | `listen/metronome.blood` (golden/listen/make.py), rigd's own | The room | blood-live-learn |
+| `practice.py` in the router, `coach_worker.py`, `live_judge.py` | Learn's player, capture and scoring | `learning/`, `listen/` (golden/learning/check_session.py, golden/listen/check_listen.py) | A real guitar; its room is golden/app/learn.py | done |
+| `metronome.py` | The click | `listen/metronome.blood` (golden/listen/make.py), rigd's own | By ear; its room is golden/app/learn.py alone | done |
 | `gig.py`, `minigames.py` | Gig and the mini-games | `applogic/`, `playing/` (golden/app/gig.py, golden/app/games.py) | Adding a tab file from Gig | blood-live-play |
 | `filming.py`, `render.py`, `qc.py`, `angles.py`, `cues.py`, `pipeline.py` | Film, render, check, queue | `filming/`, run as `guitarmood-film` (golden/filming/make.py) | Real cameras | blood-live-film |
 | `youtube.py` | Sign-in, status, upload | `guitarmood youtube auth`, `status`, `setup-help` against a made-up Google (golden/app/youtube_signin.py); the upload in `filming/youtube.blood` against a stand-in (golden/filming/youtube_fake.py) | Publishing: `filming/youtube.blood` has no way to the real site yet. Takes' Sign in runs `auth`. The owner's own sign-in | here |
@@ -26,9 +26,9 @@ Who: *here* means nobody else has it, so it's done on `blood-last-python`. The o
 | `tone_bridge`, `turns`, `gear`, `knobs.py` | Knobs and words | `guitarmood tone serve`, `guitarmood knobs` (golden/app/tone.py, golden/presets/cli.py) | Turning them on the real rig | blood-all |
 | `calibrate`, `silence`, `tuner`, `guitar_match` | Listening to the guitar | `rigapp/` (golden/rigapp/make.py), `guitarmood guitar` (golden/app/guitar.py) | A real guitar | done |
 | `health`, `drops`, `doctor` | `pw-top`, the journal, causes and fixes | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the doctor's room (`app/doctor.blood`) | A real laptop's faults | done |
-| `vibe.py`, `retune.py`, `guitars.py` | Vibe, pitch shift, guitars | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the rooms | Connecting TONE3000 from Vibe | here |
-| `fcb_setup.py` | Sets up a new pedal through `rig.py ports`, `send`, `monitor` | `rigapp/setup.blood`, its screen | Its buttons aren't joined to the commands below | here |
-| `remote.py`, `remote.html` | The phone page | the server and pairing, `remote/` (remote/side/compare.py), and its room, on this laptop's own address only | Opening it to the Wi-Fi; pressing a switch, filming and Takes from the phone | here |
+| `vibe.py`, `retune.py`, `guitars.py` | Vibe, pitch shift, guitars | the logic (golden/rigapp/make.py, golden/applogic/make.py), and the rooms | Connect has only met a made-up TONE3000 (golden/app/window.py connect) | done |
+| `fcb_setup.py` | Sets up a new pedal through `rig.py ports`, `send`, `monitor` | `rigapp/setup.blood`, its screen | Its Send is a dry run on purpose: `guitarmood rig send --port` writes to a pedal | owner |
+| `remote.py`, `remote.html` | The phone page | the server and pairing, `remote/` (remote/side/compare.py), and its room (golden/app/phone_acts.py, golden/app/window.py phone) | A real phone on the Wi-Fi | owner |
 | `history.py` | Undo | files and cells (pedal/golden/make_files.py); an installed tone, `guitarmood vibe revert` (golden/app/taken_back.py with real git, golden/app/window.py taken_back) | GitHub itself: `gh` is a stand-in in both | done |
 | `covers.py` | Downloads album art once at the start | names and folders, `rigapp/covers.blood`; the board and the setlist show what's on the disk (golden/app/window.py covers) | The downloads. A song's own cover comes from its file (golden/app/window.py paying) | here |
 | `theme.py` | The desktop's colors, followed live | `shell/theme.blood` (golden/shell/make_shell.py) | Nothing reads it: the window has its own two palettes | owner |
@@ -72,11 +72,9 @@ Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `bia
 ## What's left before the Python can go, in order
 
 1. **Publishing a Short** (here): `filming/youtube.blood` over `curl`, as the sign-in is, then `publish` and `finish` as commands.
-2. **What the app still says isn't connected:** the pedal setup's buttons (the commands are there) and connecting TONE3000 from Vibe.
-   Tone's words, the tuner's and the metronome's buttons work on their own pages; the message is only left for made-up pages.
-   The doctor doesn't read the kernel's or PipeWire's journal yet (USB cuts), doesn't watch for silence while the guitar plays, and
-   doesn't write the drop log itself.
-3. **The phone page** beyond this laptop: opening it to the Wi-Fi, and a switch, filming and Takes from the phone.
+2. **The doctor:** it doesn't read the kernel's or PipeWire's journal yet (USB cuts), doesn't watch for silence while the guitar plays,
+   and doesn't write the drop log itself. "Isn't connected" is only left on made-up pages.
+3. **The phone page** on a real phone: every check keeps it on 127.0.0.1.
 4. **Covers** that aren't on the disk: the downloads, against a stand-in.
 5. **Commands:** `studio_analysis.py`'s old words, `tune` without `rigsim.py`, and `bootstrap.sh`, which calls three Python scripts and cargo.
 6. **A look at everything at once:** all of `golden/app` on one build with no Python on the PATH.
