@@ -4,7 +4,7 @@ the metronome's page, today's plan, and the end of the day. On window.py's priva
     python golden/app/learn.py APP GUARD SCRATCH [pedal|alone|one]      (as window.py; under a minute)
 
 `pedal`: the pedal's Learn bank with the drill, wait mode, and the end of the day.
-`alone`: the metronome without a record and with one, by its keys, with a stand-in for its audio client. How it sounds is check_session.sh's `alone`.
+`alone`: the metronome without a record and with one, by its keys, with a stand-in for its audio client. How it sounds isn't checked here.
 `one`: one thing plays at a time (app/one_plays.blood): Practice, a song in Gig and Practice again, counted as players that aren't paused.
 """
 

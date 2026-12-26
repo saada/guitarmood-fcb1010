@@ -32,6 +32,7 @@ every check that ran the old code beside the new:
 | The Rust rigd and Blood's on the same guitar, sample by sample; the metronome; the start of the Rust one after a crash (`rigd/check/{all,quiet,metronome,fallback}.sh`) | D135, D146 and D151 in the notebook. `rigd/check/{live,stops,endure}.sh` play Blood's alone |
 | Both effect sections over the whole table (`golden/effects/full.sh`), and the DSP library against Rust's (`dsp/parity`) | Three renders kept bit for bit (`golden/effects/kept.json`) |
 | The CLAP and LV2 hosts with real plugins and three real amps (`host/plugin/golden/compare.sh`, `tone3000/`) | Nothing. `box.sh`, `endure.sh` and `take.sh late` or `taps` need a folder that `tone3000/rig.py` made, so they need commit `137b513` first |
+| Every preset, the command line, the downloads and the sign-in, and rigsim with the real TONE3000 (`golden/presets/{real,cli,web,sim,play}.py`) | The kept answers (`golden/presets/*.json`); all 39 presets gave rigsim.py's numbers three times before it went |
 | The router against `fcb_router.py` on a live sequencer | The recorded trace, and `runner/side/life.py` |
 | The rig's commands, pedal MIDI, tones, guitars, phone, covers, publishing, recorders, Studio and listening against the Python's | The kept answers, and `golden/app/window.py`, which presses the same things in the real window with stand-ins |
 | The screens against the QML, picture by picture | The kept drawings (`golden/window`) and each screen's own tests |

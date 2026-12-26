@@ -16,20 +16,5 @@ Texts are `json.dumps` with its default separators, keys in the order Python hol
 | `build.json` | `captures`: catalog records and files. `builds`: a preset and its bytes' length and CRC (in full when short). Block ids are `id0`, `id1`... in the order made. `stages`: the IRs that move out of the preset, as mix, labels, and each side's length and CRC of its doubles. `tails` false is `T3K_DAW_TAILS=0`. `files` are local file blocks' files; `board` is the pedal's layout |
 | `check.json` | `rigs`: a preset and `validate`'s mistakes. `lines`: a `record` and its `record_line`. `adopted`: a running rigd's `fx` state and the MIDI |
 
-`real.py SCRATCH BLOOD` is the check on the real thing: every preset of `rigs/` with its real captures, built by both and compared
-byte for byte. Its output holds the owner's captures, so it stays in the scratch folder.
-
-`cli.py SCRATCH PROGRAM CACHE PACKS` runs the command line (`presets.cli`) and the old programs side by side in two scratch repos:
-their words, exit codes and files, builds at three TUNINGs with rigd playing a downshift, writes cut off halfway, and times.
-
-`web.py SCRATCH PROGRAM` does the same for the catalog, the downloads and the sign-in, against a server on this machine with
-made-up tokens, and looks for those tokens in every process's command line and environment while curl runs.
-
-`bench.py SCRATCH GOLDEN MATCH [WAV ...]` compares the measuring code (`presets.bench`) with rigsim.py, guitar_match.py and quiet.py
-on made-up audio and the DI WAVs. Rounded results must be equal; samples and unrounded dB may differ by 1e-9.
-
-`sim.py SCRATCH PROGRAM CACHE PACKS` runs rigsim.py and the port (`presets.sim`) on the same commands, with a made-up plugin whose sound
-depends on every byte of its state: words, results and their names in the cache must be equal, so each finds the other's renders. TONE3000
-itself never runs. The port has no host for it: `presets/sim/render.blood` says what a host program is given and gives back. Left in
-rigsim.py: the VST3 wrapping of the state and the cache of blocks. `--jobs N` runs N hosts at once, one by default where rigsim.py takes
-every core; `jobs` checks that 1 and 4 answer the same. Rendering is refused while the rig runs (`quiet`), which rigsim.py never did.
+The checks that ran the Python beside this code (`real.py`, `cli.py`, `web.py`, `bench.py`, `sim.py`, `play.py`) went with it. What a host program for
+rigsim is given and gives back is in `presets/sim/render.blood`.

@@ -2,7 +2,7 @@
 ///
 ///     cd blood && blood run learning.play.main -- CASE.json SOCKET
 ///
-/// golden/learning/check_play.py writes the cases.
+/// check.sh beside it writes one.
 namespace learning.play
 
 @derive(std.Json)
@@ -70,6 +70,6 @@ pub fn main() -> u8 needs { std.sys.Host } {
     try { run()?; 0 } catch {
         learning.mpv.NoPlayer { why } => { std.sys.Stdio.eprintln(why); 1 },
         std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't use $path"); 1 },
-        _ => { std.sys.Stdio.eprintln("the case isn't one check_play.py writes"); 2 },
+        _ => { std.sys.Stdio.eprintln("the case isn't one check.sh writes"); 2 },
     }
 }
