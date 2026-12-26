@@ -1,0 +1,5 @@
+Package {
+    name: "filming.golden"
+    entry: "filming.golden.main"
+    deps: [Dep { name: "filming" }]
+}

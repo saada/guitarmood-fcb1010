@@ -1,0 +1,925 @@
+"""Golden data for blood/filming: inputs and answers of today's cues.py, angles.py, render.py, qc.py, filming.py,
+pipeline.py and studio.py. One case a line: {"f": function, "in": its input, "want": its answer as compact JSON text}.
+
+    PYTHONPATH=.:guitarmood/src python blood/golden/filming/make.py [--check]
+
+Everything here is made up. No command runs: subprocess is replaced by a recorder.
+"""
+import json
+import os
+import random
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+os.environ["HOME"] = tempfile.mkdtemp()
+os.environ["SHORTS_ENCODER"], os.environ["SHORTS_CODEC"] = "x264", "h264"
+sys.path.insert(0, str(HERE.parents[2]))
+import numpy as np  # noqa: E402
+
+import angles  # noqa: E402
+import cues  # noqa: E402
+import filming  # noqa: E402
+import pipeline  # noqa: E402
+import qc  # noqa: E402
+import render  # noqa: E402
+import studio  # noqa: E402
+
+R = random.Random(131)
+CASES, SPLIT = [], []  # SPLIT: where the second file starts
+RAN = []
+
+
+def record(cmd, **_):
+    RAN.append([str(c) for c in cmd])
+    return SimpleNamespace(returncode=1, stdout=b"", stderr="", args=cmd)
+
+
+def dumps(x):
+    return json.dumps(x, separators=(",", ":"), ensure_ascii=False)
+
+
+def case(f, inp, want):
+    CASES.append(json.dumps({"f": f, "in": inp, "want": dumps(want)}, separators=(",", ":"), ensure_ascii=False))
+
+
+def ran(fn, *a, **k):
+    """The commands `fn` would have run."""
+    RAN.clear()
+    try:
+        fn(*a, **k)
+    except Exception:  # noqa: BLE001 - nothing ran, so nothing was made
+        pass
+    return [list(c) for c in RAN]
+
+
+def u(a, b, d=4):
+    return round(R.uniform(a, b), d)
+
+
+def make_cues():
+    case("cues.names", {}, cues.names())
+    case("cues.words", {}, [[k, v] for k, v in cues.WORDS.items()])
+    for s in [x / 100 for x in range(40, 111)]:
+        case("cues.speed", {"x": s}, cues.speed_cue(s))
+    peaks = iter([-3.0, -0.13, -7.255, -20.0, -31.4])
+    old, cues.peak_db = cues.peak_db, lambda p: next(peaks)
+    cmds = ran(cues.render, None, "/tmp/cues")
+    cues.peak_db = old
+    n, tmp = len(cues.CHIMES), str(Path(cmds[0][-1]).parent)  # a new folder every run
+    cmds = [[a.replace(tmp, "/tmp/raw") for a in c] for c in cmds]
+    for i, c in enumerate(cmds[:n]):
+        case("cues.chime", {"i": i, "out": c[-1]}, c)
+    for c, p in zip(cmds[n:], [-3.0, -0.13, -7.255, -20.0, -31.4]):
+        case("cues.flac", {"src": c[5], "dst": c[-1], "x": p}, c)
+    for t in ("a.sink", None):
+        case("cues.play", {"target": t, "file": "/c/kept.flac"}, ["pw-play", *(["--target", t] if t else []), "/c/kept.flac"])
+
+
+SPECS = [{"name": n, "kind": "srt", "port": p, **x} for n, p, x in [
+    ("fretboard", 9001, {}), ("picking", 9002, {"rotate": 90, "crop": "left"}), ("neck-2", 12345, {"latency_ms": 80, "rotate": 180}), ("Pick", 65535, {"crop": "top"})]] + [
+    {"name": "wide", "kind": "v4l2", "device": "/dev/v4l/by-id/cam-video-index0", "size": "1920x1080", "fps": 30, "audio": "hw:CARD=CAM"},
+    {"name": "side", "kind": "v4l2", "device": "/dev/video0", "rotate": 270, "crop": "bottom", "role": "picking"},
+    {"name": "desk", "kind": "v4l2", "device": "/dev/video1", "crop": "right", "role": "nonsense", "size": "1280x720", "fps": 60},
+    {"name": "odd", "kind": "v4l2", "device": "/dev/video1", "crop": "middle"}]
+
+
+def make_angles():
+    for s in SPECS:
+        a = angles.make(s)
+        case("angles.role", s, angles.role_of(s))
+        case("angles.record", {"spec": s, "file": "/t/a.mkv"}, a.record_args(Path("/t/a.mkv")))
+        if s["kind"] == "srt":
+            case("angles.relay", s, a.relay_args())
+        for w, h in ((1080, 1920), (270, 480)):
+            case("angles.filter", {"spec": s, "w": w, "h": h}, angles.vertical_filter(s, w, h))
+        for t in (5.0, 2.5):
+            with tempfile.TemporaryDirectory() as d:
+                got = ran(angles.snapshot, s, Path(d) / "x.jpg", t)
+            tmp = got[0][-1]
+            case("angles.snapshot", {"spec": s, "tmp": "/t/.x.part.jpg", "timeout": t}, [["/t/.x.part.jpg" if c == tmp else c for c in g] for g in got])
+    for err in ("", "x\nDevice or resource BUSY", "Connection timed out\n", "a timeout", "No such file or directory", "first\nSecond Line " + "z" * 200):
+        old = subprocess.run
+        subprocess.run = lambda *a, **k: SimpleNamespace(returncode=1, stderr=err)
+        with tempfile.TemporaryDirectory() as d:
+            why = angles.snapshot(SPECS[-1], Path(d) / "x.jpg")[1]
+        subprocess.run = old
+        case("angles.why", {"text": err}, why)
+    a, b = SPECS[0], SPECS[4]
+    for specs in ([], SPECS[:3], [a, a], [a, {**a, "name": "other"}], [{**a, "port": 80}], [{**a, "port": None}], [{**a, "name": "two words"}], [{**a, "name": "-x"}],
+                  [{**a, "name": None}], [{**b, "rotate": 45}], [{**b, "kind": "ndi"}], [{**a, "name": " Wide "}, b], [{**a, "port": 1024}], [{**a, "port": 1025}],
+                  [{**a, "port": 65536}], [{**a, "rotate": 0}]):
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                angles.save(Path(d) / "angles.json", specs)
+                want = None
+            except ValueError as e:
+                want = str(e)
+        case("angles.problem", {"specs": specs}, want)
+
+
+def grids():
+    yield [], 0.0, 30.0
+    yield [], 1.5, 3.0
+    yield [1.0, 3.0], 0.0, 9.5
+    for _ in range(20):
+        bar, t0, n = R.uniform(0.7, 7.5), R.uniform(-4, 1), R.randint(3, 40)
+        g = [t0 + bar * k + R.gauss(0, 0.004) for k in range(n)]
+        if R.random() < 0.2:
+            R.shuffle(g)
+        yield g, R.choice([0.0, 0.0, u(0, 6)]), R.uniform(8, 60)
+
+
+def a_mix(n):
+    return [round(R.gauss(0, 0.2) * (0.1 if (i // 97) % 3 else 1), 4) for i in range(n)]
+
+
+def make_render():
+    for g, a, b in grids():
+        ps = render.phrases(np.array(g), a, b)
+        case("render.phrases", {"grid": g, "a": a, "b": b}, [[float(x), float(y)] for x, y in ps])
+        case("render.windows", {"grid": g, "a": a, "b": b}, [[float(x), float(y)] for x, y in render.hook_windows(np.array(g), a, b)])
+        for fg in (0.0, u(0, 1), u(0, 9)):
+            h = {"start": u(0, 20), "end": 0}
+            h["end"] = h["start"] + u(1, 2)
+            p = render.hook_plan(h, np.array(g), b, fg)
+            case("render.plan", {"hook": [h["start"], h["end"]], "grid": g, "duration": b, "first": fg}, p)
+        segs = p["segments"]
+        case("render.out", {"segments": segs, "grid": g}, [float(x) for x in render.out_downbeats(segs, np.array(g))])
+        us = [u(-1, 60) for _ in range(6)]
+        case("render.src", {"segments": segs, "us": us}, [render.src_of(segs, x) for x in us])
+    roles = ["fretboard", "picking", "wide"]
+    for _ in range(60):
+        t, ps = 0.0, []
+        for i in range(R.randint(1, 14)):
+            e = t + u(2, 7)
+            ps.append({"start": t, "end": e, "density": R.choice([0.5, 1.99, 2.0, 4.0, 5.99, 6.0, 9.0]), "steady": R.choice([0.0, 0.59, 0.6, 0.9])})
+            if R.random() < 0.3:
+                ps[-1]["role"] = R.choice(roles)
+            t = e
+        an = [{"name": f"cam{R.randint(0, 9)}{k}", "role": R.choice(roles + ["roof"]), "start": R.choice([-1.0, 0.0, u(0, t)]), "end": R.choice([t, t + 1, u(0, t)])}
+              for k in range(R.randint(1, 4))]
+        case("render.roles", {"phrases": ps}, [render.role_for(p, i, len(ps)) for i, p in enumerate(ps)])
+        case("render.cuts", {"phrases": ps, "angles": an}, [list(c) for c in render.cut_list(ps, an)])
+    case("render.cuts", {"phrases": [], "angles": []}, [])
+    old = render.onsets
+    for _ in range(3):
+        rate, di, on, t = 200, a_mix(2400), [], 0.0
+        while t < 12:
+            t += R.choice([0.11, 0.125, 0.4]) + u(0, 0.02)
+            on.append(t)
+        bounds = [(0.0, 3.25), (3.25, 6.0), (6.0, 6.2), (6.2, 13.0), (13.0, 14.0)]
+        render.onsets = lambda x, r: np.array(on)
+        case("render.features", {"bounds": bounds, "onsets": on, "di": di, "rate": rate}, render.phrase_features(bounds, np.array(di), rate))
+    render.onsets = old
+    for k in range(10):
+        wins = [(round(a, 4), round(a + 1.5, 4)) for a in np.arange(0, 20, R.choice([0.5, 1.0, 2.0])).tolist()]
+        exp = None if k % 4 == 0 else [u(0, 21) for _ in range(R.randint(0, 60))]
+        off = u(-0.1, 0.1)
+        on = [x + off + R.gauss(0, 0.03) for x in exp if R.random() < 0.8] if exp else [u(0, 21) for _ in range(R.randint(0, 50))]
+        clips = [u(0, 21) for _ in range(R.randint(0, 3))]
+        got = render.rate_hooks(wins, on, exp, clips)
+        case("render.hooks", {"windows": wins, "onsets": on, "expected": exp, "clips": clips, "a": 0.0},
+             [{k_: h[k_] for k_ in ("start", "end", "density", "expected", "hits", "missed", "share", "clipped", "score", "early")} for h in got])
+    for n in ("rig-Rig_Print-1", "Rig Print-1", "rig-DI-2", "Record Print", "rig-Record_Print-1", "DI", "audition", "Guitar DIY", "  x  ", "di.di", "Rig-Print DI"):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / f"{n}.wav").touch()
+            got = render.audio_files(d)
+        case("render.part", {"text": n}, next((k for k, v in got.items() if v), ""))
+    old, subprocess.run = subprocess.run, record
+    for a, d, ch, sr in ((0.0, None, 1, 16000), (12.3456789, 23.0, 2, 48000), (0, 1 / 3, 1, 48000)):
+        case("render.decode", {"path": "/t/x.wav", "start": a, "duration": d, "channels": ch, "rate": sr}, ran(render.decode, "/t/x.wav", a, d, ch, sr)[0])
+    case("render.index", {"path": "/t/wide.ts", "out": "/w/wide.mkv"}, ran(render._indexed, Path("/t/wide.ts"), "/w")[0])
+    lufs, wav = render.loudness, render.write_wav
+    render.write_wav = lambda p, *a, **k: p
+    for x in (-23.4, -14.0, -9.87654, -31.0005):
+        render.loudness = lambda *a, **k: (x, -1.0)
+        chain = ran(render._master, None, Path("/w"))[0]
+        case("render.master", {"x": -14.0 - x, "rate": 48000}, chain[chain.index("-af") + 1])
+    render.loudness, render.write_wav = lufs, wav
+    old_p, old_v = studio.pausable, render._VAAPI
+    studio.pausable = lambda cmd, *a, **k: (record(cmd), SimpleNamespace(returncode=0))[1]
+    for k in range(10):
+        kind, size = R.choice(["x264", "vaapi"]), R.choice([(1080, 1920), (270, 480)])
+        render.SIZE = size
+        an = {s["name"]: {"path": f"/w/{s['name']}.mkv", "offset": u(-3, 3), "spec": s} for s in SPECS}
+        shots, t = [], 0.0
+        for _ in range(R.randint(1, 7)):
+            e = t + round(R.uniform(1, 6) * 60) / 60
+            shots.append((t, e, R.choice(SPECS)["name"], u(0, 50)))
+            t = e
+        with tempfile.TemporaryDirectory() as d:
+            over = R.choice([None, "work/tab.ass", "work/it's: a.ass"])
+            tl = {"take_start": u(0, 4), "duration": t}
+            cmd = ran(render._encode, Path(d), tl, shots, an, Path("/w/master.wav"), Path(d) / "work" if False else Path(d), lambda *a: None, lambda: False, 1.0,
+                      overlay=f"{d}/{over}" if over else None, kind=kind)[0]
+            cmd = [c.replace(d, "/w") for c in cmd]
+        case("render.encode", {"shots": [{"start": a, "end": b, "src": s, "path": an[n]["path"], "offset": an[n]["offset"], "spec": an[n]["spec"]} for a, b, n, s in shots],
+                               "take_start": tl["take_start"], "duration": t, "master": "/w/master.wav", "work": "/w", "out_name": "short.mp4", "overlay": over, "kind": kind,
+                               "width": size[0], "height": size[1]}, cmd)
+    render.SIZE = (1080, 1920)
+    studio.pausable, subprocess.run = old_p, old
+
+
+def make_reach():
+    """Inputs the first round's cases didn't reach."""
+    for k in range(12):
+        n = R.randint(3, 9)
+        wins = [(2.0 + 2 * i, 3.5 + 2 * i) for i in range(n)]
+        lv = [R.choice([-3.04, -3.06, 0.0, -9.5]) for _ in wins]  # the same playing in every window: only the level tells them apart
+        on = [a + d for a, _ in wins for d in (0.1, 0.4, 0.9)]
+        exp = None if k % 3 else [x - 0.01 for x in on]
+        got = render.rate_hooks(wins, on, exp, (), lambda a, b: lv[wins.index((a, b))])
+        case("render.levels", {"windows": wins, "onsets": on, "expected": exp, "levels": lv, "a": 0.0}, [[h["start"], h["level_db"], h["score"]] for h in got])
+    for name in ("küche", "éCRAN", "ça va-2", "ÜBER ñu", "камера", "カメラ", "o'neil", "a1b"):
+        cam = {"name": name, "shown": 3.0, "others": 1}
+        case("qc.black", {"cam": cam, "spans": [{"t": 1.0, "s": 0.2}]}, qc.check_black(name, [(1.0, 0.2)], 3.0, 1))
+        s = {"name": name, "kind": "srt", "port": 9001}
+        for ok in (True, False):
+            shot = {"ok": ok, "why": "", "thumb": "", "luma": 20.0, "gray": []}
+            case("pre.camera", {"spec": s, "shot": shot, "before": []}, filming.check_camera(s, shot, None))
+        case("angles.problem", {"specs": [s]}, f"an Angle's name is lowercase letters, digits and dashes, not {name!r}" if name != "a1b" else None)
+        case("angles.role", s, angles.role_of(s))
+    for err in ("é" * 200, "x" * 100 + "ü" * 90, "first\rlast one", "a\r\nLAST", "one\u2028two"):
+        old = subprocess.run
+        subprocess.run = lambda *a, **k: SimpleNamespace(returncode=1, stderr=err)  # noqa: B023
+        with tempfile.TemporaryDirectory() as d:
+            why = angles.snapshot(SPECS[-1], Path(d) / "x.jpg")[1]
+        subprocess.run = old
+        case("angles.why", {"text": err}, why)
+    for m in (-0.04, 0.04):
+        case("qc.balance", {"x": m, "intent": None, "source": ""}, qc.check_balance(m, None))
+        case("qc.peak", {"x": m}, qc.check_true_peak(m))
+
+
+def make_qc():
+    def st(xs):
+        return [{"t": t, "s": s} for t, s in xs]
+    inf = float("-inf")
+    for v in (None, {"width": 1080, "height": 1920, "fps": 60.0, "codec": "h264"}, {"width": 1920, "height": 1080, "rotation": 90, "fps": 60.04, "codec": "h264"},
+              {"width": 1920, "height": 1080, "fps": 29.97, "codec": "hevc"}, {"width": 720, "height": 1280, "rotation": 180, "fps": 59.94, "codec": "h264"}):
+        for a in ("aac", "opus", None):
+            case("qc.format", {"video": v, "sound": a}, qc.check_format({"video": v, "audio": {"codec": a} if a else None}))
+    for s in (None, 4.0, 24.999, 25.0, 30.0, 30.09, 30.105, 29.4, 29.5, 55.0, 55.1, 60.0, 60.01, u(20, 60)):
+        for e in (0.0, 30.0, 55.05, u(20, 60)):
+            case("qc.duration", {"x": s, "expected": e}, qc.check_duration(s, e))
+    for x in (None, -14.0, -13.0, -15.0, -14.99, -16.0, -12.0, -11.25, -30.05, u(-20, -8), u(-20, -8)):
+        case("qc.loudness", {"x": x}, qc.check_loudness(inf if x is None else x))
+    for x in (None, -3.2, -1.0, -0.8, -0.79, -0.04, 0.0, 0.01, 1.25, u(-2, 1)):
+        case("qc.peak", {"x": x}, qc.check_true_peak(inf if x is None else x))
+    for n in (None, 0, 1, 2, 9, 10, 33):
+        for hot in (0, 1, 7):
+            f = u(0, 130)
+            case("qc.clipping", {"events": n, "first": f, "hot": hot}, qc.check_clipping(None if n is None else [(0, 3)] * n, hot, first_at=f))
+    for m in (None, -4.0, -4.1, 0.0, 2.95, 4.5, 9.0, 9.3, u(-6, 12), u(-6, 12)):
+        for i in (None, 3.0, u(-3, 6), m):
+            for src in ("", "no guitar stem"):
+                case("qc.balance", {"x": m, "intent": i, "source": src}, qc.check_balance(m, i, src))
+    for _ in range(40):
+        gaps = [(u(0, 70), R.choice([0.05, 0.1, 0.15, 0.3, 0.45, 1.25])) for _ in range(R.randint(0, 3))]
+        cuts = {p: [(u(0, 70), u(0.001, 0.2)) for _ in range(R.choice([0, 0, 1, 2]))] for p in ("Rig Print", "DI")}
+        case("qc.silence", {"gaps": st(gaps), "parts": [{"name": k, "spans": st(v)} for k, v in cuts.items()]}, qc.check_silence(gaps, cuts))
+        e = [R.choice([None, -9.99, -10.0, -3.25, u(-40, 0)]) for _ in range(3)]
+        case("qc.edges", {"tail": e[0], "after": e[1], "head": e[2]}, qc.check_edges(*e))
+    for _ in range(60):
+        name, shown, others = R.choice(["fretboard", "wide", "cam-2b x", "NECK"]), R.choice([0.0, 3.5, 9.0]), R.choice([0, 1, 2])
+        cam = {"name": name, "shown": shown, "others": others}
+        dr = [(u(0, 60), R.choice([0.0, 0.004, -0.0166, 0.0167, -0.02, 0.0334, -0.05]), R.choice([7.9, 8.0, 40.0])) for _ in range(R.randint(0, 3))]
+        conf, method = R.choice([None, 0.0, 8.2, 19.9, 20.0, 46.5]), R.choice(["audio", "audio", "audio", "clock"])
+        case("qc.sync", {"cam": cam, "method": method, "confidence": conf, "drifts": [{"t": a, "lag": b, "conf": c} for a, b, c in dr]},
+             qc.check_sync(name, {"method": method, "confidence": conf}, shown, dr, others))
+        sp = [(u(0, 60), R.choice([0.05, 0.1, 0.49, 0.5, 0.75, 1.0, 2.25])) for _ in range(R.randint(0, 3))]
+        case("qc.frozen", {"cam": cam, "spans": st(sp)}, qc.check_frozen(name, sp, shown, others))
+        case("qc.black", {"cam": cam, "spans": st(sp)}, qc.check_black(name, sp, shown, others))
+        holes = R.choice([None, [], [(u(0, 60), R.choice([0.02, 0.0999, 0.1, 0.2, 0.25, 0.4]), R.randint(1, 20)) for _ in range(R.randint(1, 3))]])
+        n = R.choice([0, 100, 1000, 3000])
+        case("qc.dropped", {"cam": cam, "holes": None if holes is None else [{"t": a, "s": b, "missing": c} for a, b, c in holes], "frames": n},
+             qc.check_dropped(name, holes, n, shown, others))
+    for m in ({"kind": "plain", "rank": 0}, {"kind": "hook", "rank": 0}, {"kind": "hook", "rank": 3}):
+        for x in (None, 0.0, 0.24, 0.25, 0.4999, 0.5, 2.0, 2.04, 7.5):
+            case("qc.hook_sound", {"x": x, "made": m}, qc.check_hook_sound(x, **m))
+            for c in (None, 0.0, 2.0, 2.5):
+                for has in (True, False):
+                    case("qc.hook_guitar", {"x": x, "close": c, "has_close": has, "made": m}, qc.check_hook_guitar(x, c, has, **m))
+        for clicks in ([], [0.5, 1.0], [0.25, 0.75, 1.25, 61.5]):
+            case("qc.count_in", {"clicks": clicks, "made": m}, qc.check_count_in(clicks, **m))
+        for ex in (None, 0.4, -2.99, 3.0, -5.5, 6.0, 9.25):
+            for ms, conf in ((None, 0.0), (12.0, 1.0), (29.9, 1.5), (30.0, 2.0), (60.0, 1.49), (75.5, 3.0)):
+                j = None if ex is None else {"seam_db": u(-8, 8), "excess_db": ex}
+                case("qc.seam", {"jump": j, "beat_ms": ms, "beat_conf": conf, "made": m}, qc.check_loop_seam(j, ms, m["kind"], m["rank"], conf))
+    for t in (None, {"bars": 8, "verified": 8, "events": 91}, {"bars": 8, "verified": 3}, {"bars": 0, "verified": 0, "events": 4}):
+        case("qc.tab", {"tab": t}, qc.check_tab(t))
+    for t in (-1, 0.0, 9.99, 59.999, 60, 125.5, 3600):
+        case("qc.clock", {"x": float(t)}, qc.clock(t))
+    for ok, w, p in ((True, 0, []), (True, 2, []), (False, 1, ["Peaks clip"]), (False, 0, ["No sound", "Tab"]), (False, 0, [])):
+        case("qc.summary", {"ok": ok, "warnings": w, "problems": p}, qc.summary({"ok": ok, "warnings": ["x"] * w, "problems": p}))
+    for _ in range(12):
+        n = R.randint(20, 150)
+        cuts, t = [], 0.0
+        while t < n / 60 + 0.5:
+            e = t + u(0.2, 2)
+            cuts.append((t, e, R.choice(["wide", "fretboard"])))
+            t = e
+        mask = [R.random() < 0.9 for _ in range(n)]
+        shown = [{"a": a, "b": b, "angle": c} for a, b, c in cuts]
+        k = R.choice([1, 2, 5])
+        case("qc.spans", {"mask": mask, "cuts": shown, "fps": 60.0, "k": k}, {a: [list(x) for x in v] for a, v in qc.per_angle_spans(np.array(mask), cuts, 60, k).items()})
+        diff = [0.01 if R.random() < 0.96 else 0.5 for _ in range(n)]
+        black = [R.random() < 0.02 for _ in range(n)]
+        s = R.choice([0.05, 0.1, 0.5])
+        case("qc.freezes", {"diff": diff, "black": black, "cuts": shown, "fps": 60.0, "x": s},
+             {a: [list(x) for x in v] for a, v in qc.frozen_spans(diff, cuts, 60, s, black).items()})
+        ts, t = [], u(0, 1)
+        for _ in range(R.choice([0, 1, 2, 60])):
+            ts.append(t)
+            t += R.choice([1, 1, 1, 1, 2, 3.4]) / 30 + u(0, 0.001)
+        ws = [(u(0, 1), u(1, 3), u(0, 9)) for _ in range(2)]
+        g, shown_n = qc.frame_gaps(np.array(ts), ws)
+        case("qc.gaps", {"times": ts, "windows": [{"from": a, "to": b, "at": c} for a, b, c in ws]}, [[[float(a), b, c] for a, b, c in g], shown_n])
+
+
+def make_filming():
+    for e in (30.0, 24.99, 25.0, 55.0, 55.5, 59.5, 59.51, 12.0):
+        for fn in (None, 2.0):
+            s = {"name": "Riff A", "cue": 1.0, "end": 1.0 + e, **({"first_note": fn} if fn else {})}
+            case("pre.section", {"name": s["name"], "seconds": filming.short_seconds(s)}, filming.check_section(s))
+    for live in (True, False):
+        for st in ("", "recording", "stopping", "pending", "done"):
+            for plan in (True, False):
+                case("pre.rig", {"live": live, "state": st, "n": 2, "plan": plan}, filming.check_rig(live, {"state": st, "n": 2} if st else None, plan))
+    for _ in range(40):
+        now = 5000.0
+        ev = [{"t": now - R.choice([3.4, 89.5, 90.0, 400.0, 600.0, 601.0]), "kind": R.choice(["drop", "silence", "cut", "load"]), "count": R.choice([0, 1, 1, 4])} for _ in range(R.randint(0, 4))]
+        load = R.choice([None, 30, 69, 70, 93])
+        case("pre.drops", {"events": ev, "now": now, "load": load}, filming.check_drops(ev, now, load))
+    for specs in ([], SPECS[:2], SPECS[3:6]):
+        for secs in (20.0, 47.35):
+            for free in (3e9, 5.5e9, 8.1e9, 5e10):
+                case("pre.disk", {"free": free, "seconds": secs, "kinds": [s["kind"] for s in specs]}, filming.check_disk(free, secs, specs))
+    for _ in range(50):
+        s = R.choice(SPECS)
+        ga, gb = [R.randint(0, 255) for _ in range(24)], None
+        if R.random() < 0.7:
+            gb = [min(255, max(0, g + R.randint(-90, 90))) for g in ga] if R.random() < 0.6 else [g for g in ga]
+        shot = {"ok": R.random() < 0.8, "why": R.choice(["", "busy (recording a Take?)", "not plugged in"]), "thumb": "/t/a.jpg", "luma": R.choice([None, 20.4, 54.96, 55.0, 130.25]), "gray": ga}
+        case("pre.camera", {"spec": s, "shot": shot, "before": gb or []}, filming.check_camera(s, shot, gb))
+    case("pre.no_cameras", {}, filming.check_no_cameras())
+    names = list("BEADGBE")
+    for _ in range(70):
+        top = R.choice([4.0, 6.0, 12.0])
+        rd = {i: R.choice([u(-top, top, 2), 5.0, -10.0, 10.5]) for i in R.sample(range(7), R.choice([0, 1, 6, 7, 7]))}
+        lis = R.random() < 0.5
+        case("pre.tuning", {"readings": [{"i": i, "cents": c} for i, c in rd.items()], "names": names, "listening": lis}, filming.check_tuning(rd, names, lis))
+    for st in (None, {"clipped": 3, "peak_db": 0.0, "p95_db": -12.0, "age_s": 30}, {"clipped": 2, "peak_db": -0.05, "p95_db": -35.1, "age_s": 300}, {"clipped": 0, "peak_db": -6.25, "p95_db": -35.0, "age_s": 90}):
+        for db in (None, -40.5, -40.0, -18.5):
+            case("pre.di", {"stats": st, "strum": db}, filming.check_di(st, db))
+    for st in ({}, {"on": True}, {"on": True, "clients": 1}, {"on": True, "clients": 3}):
+        case("pre.remote", {"on": bool(st.get("on")), "clients": st.get("clients", 0)}, filming.check_remote(st))
+    for f in range(3):
+        for w in range(3):
+            case("pre.verdict", {"levels": ["fail"] * f + ["warn"] * w + ["ok"]}, filming.verdict([{"level": x} for x in ["fail"] * f + ["warn"] * w + ["ok"]]))
+    for _ in range(60):
+        ts = [{"n": k + 1, "state": R.choice(["done", "done", "stopped"]), "dropped": R.choice([[], [], ["wide"]]), "clean": R.random() < 0.5, "score": R.choice([None, 71.0, 71.5, 88.0]),
+               "timing": R.choice([None, {"within_25ms": 0.5, "abs_ms": 12.0}, {"within_25ms": 0.5}, {"within_25ms": None, "abs_ms": 9.0}])} for k in range(R.randint(0, 4))]
+        b = filming.best_take(ts)
+        case("pre.best", {"takes": ts}, filming.take_words(b) if b else None)
+
+
+def make_pipeline():
+    songs = [("riff-a", "Riff A"), ("night-song", "Night Song"), ("x", "")]
+    for _ in range(45):
+        sid, title = R.choice(songs)
+        secs = [{"id": f"s{k}", "name": R.choice([f"{title} intro", f"{title} – solo {k}", f"{title}: · part {k}", "bridge", title or "one", f"{title} -"])} for k in range(R.choice([0, 1, 1, 2, 3]))]
+        ps = []
+        for s in secs:
+            for _ in range(R.choice([0, 1, 3, 6])):
+                ps.append({"section": s["id"], "loop": R.choice([None, None, None, "bars 1-2"]), "current": R.random() < 0.8, "clean": R.random() < 0.6,
+                           "speed": R.choice([0.5, 0.55, 0.85, 1.0, 1.0, 1.0]), "score": R.choice([71.0, 64.25, 98.5, 100.0, 7.123456789])})
+        job = lambda: R.choice([None, {"state": R.choice(["waiting", "paused", "running", "failed", "done"]), "note": R.choice(["", "after the rig"]), "progress": u(0, 1), "error": R.choice(["", "no space"])}])  # noqa: E731
+        ts = [{"name": f"t{k}", "dir": f"/takes/{k}", "folder": "f", "section": "s0", "section_name": "Intro", "recorded": R.choice(["2026-01-01", "2026-02-01"]), "kept": R.random() < 0.6,
+               "short": R.choice(["", "", "/t/short.mp4"]), "qc": R.choice([None, {"ok": True, "problems": []}, {"ok": False, "problems": ["The guitar input clipped", "The sound drops out"]}, {"ok": False, "problems": []}]),
+               "youtube": R.choice([None, None, None, {"privacy": "private", "url": "https://x/1"}, {"privacy": "public", "url": "https://x/2"}]), "job": job()} for k in range(R.choice([0, 0, 0, 1, 3]))]
+        plan = R.choice([None, {"main": "s0", "state": R.choice(["ready", "running", "paused", "done"])}, {"main": "gone", "state": "ready"}])
+        ready, bj = R.random() < 0.6, job()
+        c = pipeline.song_card(sid, "/r.flac", title, "", secs, ps, ts, ready, bj, plan)
+        case("pipeline.card", {"id": sid, "title": title, "sections": secs, "passes": [{("part" if k == "loop" else k): v for k, v in p.items()} for p in ps], "takes": ts, "ready": ready, "job": bj, "plan": plan or {}},
+             {k: c[k] for k in ("gate", "stages", "lane", "next")})
+
+
+def make_studio():
+    for t in ("Night Song", "  --A/B (live) [2]  ", "***", "", "Ünder 9", "a__b"):
+        case("studio.slug", {"text": t}, studio.slug(t))
+        case("studio.glob", {"text": t + "a*b?[c]"}, studio.glob_escape(t + "a*b?[c]"))
+    for t in (0.0, 9.95, 59.94, 59.96, 60.0, 65.55, 754.25, u(0, 600)):
+        case("studio.fmt", {"x": t}, studio.fmt(t))
+
+
+def make_tab():
+    for k in range(8):
+        lo = R.randint(1, 7)
+        ns = [{"t": u(0, 9), "string": min(7, lo + R.randint(0, 3)), "fret": R.randint(-1 if k == 3 else 0, 19), "tech": R.choice(["", "", "h", "~", "{x}"])} for _ in range(0 if k == 0 else 14)]
+        segs = [{"out": 0.0, "src": 4.0, "len": 1.5}, {"out": 1.5, "src": 0.0, "len": 7.25}]
+        size, loop, bar = R.choice([(1080, 1920), (270, 480)]), k % 2 == 1, R.choice([0.0, 2.0, 1.1])
+        cap, sub = R.choice([("Night Song", "Nobody"), ("A {b}", ""), ("", "")])
+        case("tab.script", {"notes": ns, "segments": segs, "duration": 8.75, "caption": cap, "sub": sub, "w": size[0], "h": size[1], "looping": loop, "bar": bar},
+             render.tab_ass(ns, segs, 8.75, cap, sub, size, loop, bar or None)[0])
+
+
+def make_measure():
+    # exact, splice too: its double-precision fades land in single precision, far coarser than two sin()s differ
+    def snd(n, ch, loud=0.3):
+        x = np.array([[round(R.gauss(0, loud) * 4096) / 4096 for _ in range(ch)] for _ in range(n)], np.float32).reshape(n, ch)
+        for _ in range(R.randint(0, 3)):
+            a, k = R.randrange(max(1, n)), R.choice([2, 3, 8, 60])
+            x[a:a + k] = R.choice([0.0, 0.0, 1.0, 2 ** -12])
+        return x
+
+    def inp(x, rate, **kw):
+        return {"x": [float(v) for v in x.reshape(-1)], "channels": x.shape[1], "rate": rate, **kw}
+    for k in range(12):
+        ch, rate, n = R.choice([1, 2]), 400, R.choice([0, 3, 200, 250])
+        x = snd(n, ch, R.choice([0.3, 0.3, 0.0001]))
+        if k == 5:
+            x[:] = 0
+        case("sound.clips", inp(x, rate), [list(v) for v in qc.clip_events(x)])
+        case("sound.silences", inp(x, rate), [list(v) for v in qc.silent_spans(x, rate)])
+        case("sound.dropouts", inp(x, rate), [list(v) for v in qc.dropouts(x, rate)])
+        case("sound.first_loud", inp(x, rate), qc.first_loud(x, rate))
+        on = R.choice([[], [u(0, 1)]])
+        case("sound.first_sound", inp(x[:, :1], rate, onsets=on), render.first_sound(x[:, 0], np.array(on), rate))
+        if n >= 200:
+            db_ = [u(0, n / rate) for _ in range(R.randint(0, 5))]
+            case("sound.seam", inp(x, rate, window=0.1), render.seam_level_db(x, rate, 0.1))
+            case("sound.jump", inp(x, rate, window=0.1, onsets=db_), render.loop_jump(x, db_, 0.1, rate))
+            segs = [{"out": 0.0, "src": 0.25, "len": 0.2}, {"out": 0.2, "src": R.choice([0.0, -0.05]), "len": R.choice([0.3, 0.6])}][k % 2 and 1 or 0:] if k % 5 else [{"out": 0.0, "src": 0.0, "len": 0.4}]
+            if segs[0]["out"]:
+                segs = [{**segs[0], "out": 0.0}]
+            for loop in (True, False):
+                for xf in (0.05, 0.0, 0.3):
+                    y = render.splice(x, segs, 0.1, rate, xf, loop)
+                    case("sound.splice", inp(x, rate, segments=segs, pad=0.1, xfade=xf, looping=loop), [float(v) for v in y.reshape(-1)])
+    import studio_analysis
+    old = studio_analysis.features
+    for k in range(40):
+        t0, beat = u(0, 2), u(0.3, 0.8)
+        beats = [t0 + beat * i for i in range(R.choice([3, 8, 9, 120]))]
+        an = R.choice([None, {"beats": beats, "downbeats": beats[1::4]}, {"beats": beats, "downbeats": beats[1::4]}])
+        sec = {"record": "/r/x.flac", "cue": 1.0, "first_note": R.choice([beats[-1] / 2, beats[len(beats) // 2] + u(-0.1, 0.1)]), "bpm": R.choice([None, 0, 120, 97.5])}
+        start, dur = R.choice([sec["first_note"], sec["first_note"] - 0.5]), u(5, 50)
+        studio_analysis.features = lambda _: an if an else {}["none"]  # noqa: B023
+        t, src = render.bar_grid(sec, start, dur)
+        case("sound.bars", {"first": sec["first_note"], "start": start, "duration": dur, "analysis": an, "bpm": float(sec["bpm"] or 0)}, [[float(v) for v in t], src])
+    studio_analysis.features = old
+    old = subprocess.run
+    for rep in ("  Integrated loudness:\n    I:         -14.2 LUFS\n    Threshold: -24.4 LUFS\n\n  True peak:\n    Peak:       -1.1 dBFS\n",
+                "I: -70.0 LUFS\n    I:   -inf LUFS\n Peak:  -inf dBFS\n", "    I:         nan LUFS\n    Peak:   0.3 dBFS", "nothing", "I:  -3.0 LUFS\n"):
+        subprocess.run = lambda cmd, **_: (record(cmd), SimpleNamespace(stderr=rep.encode(), returncode=0))[1]  # noqa: B023
+        try:
+            got = [None if v == float("-inf") else v for v in render.loudness(path="/t/m.wav")]
+        except render.RenderError:
+            got = "nothing"
+        case("sound.loudness", {"text": rep}, got)
+    case("sound.loudness_args", {"text": "/t/m.wav"}, RAN[-1])
+    subprocess.run = record
+    for ch in (1, 2):
+        case("sound.wav_args", {"text": "/t/m.wav", "rate": 48000, "channels": ch}, ran(render.write_wav, "/t/m.wav", np.zeros((4, ch)), 48000)[0])
+    subprocess.run = old
+    for _ in range(20):
+        ev = [{"live": R.random() < 0.9, "pitched": R.random() < 0.9, "string": R.choice([None, -1, 0, 1, 1, 2]), "cents": R.choice([None, u(-20, 20, 1), u(-20, 20, 1)])} for _ in range(R.randint(0, 45))]
+        acc = {}
+        for e in ev:
+            filming.fold_tuning(acc, {"live": e["live"], "pitched": e["pitched"], "string": e["string"], "stringCents": e["cents"]})
+        case("pre.fold", {"events": ev}, [[[i, xs] for i, xs in acc.items()], [[i, c] for i, c in filming.tuning_readings(acc).items()]])
+    for _ in range(12):
+        xs = [R.choice([-30.0, -14.0, -12.5, None]) for _ in range(R.randint(0, 5))]
+        case("qc.verdict", {"xs": xs}, qc.verdict([qc.check_loudness(x) for x in xs]))
+
+
+ROOT = "/tmp/blood-filming-golden"  # both sides work in this scratch folder
+
+
+def tree():
+    return {str(p.relative_to(ROOT)): p.read_text() for p in sorted(Path(ROOT).rglob("*")) if p.is_file()}
+
+
+def make_files():
+    import shutil as sh
+
+    import history
+    import practice
+    st = {}
+    keep = (studio.RECORDS, practice.SECTION, studio.meta, studio.suggest_sound, studio.worker_alive, studio.ensure_worker, history.record, studio.time)
+    studio.RECORDS, practice.SECTION = Path(ROOT) / "records", Path(ROOT) / "shorts/section.json"
+    studio.meta, studio.suggest_sound = lambda p: {"duration": st["duration"]}, lambda s: st["suggested"]
+    studio.worker_alive, studio.ensure_worker = lambda: st["worker"], lambda s=None: False
+    studio.time = SimpleNamespace(time=lambda: st["now"])
+    history.record = lambda kind, title, paths, **k: st.update(history=title)
+    snd = [None, {"bank": 2, "switch": 3, "pc": 12, "name": "Glass “Clean” é🎸"}, {"bank": 1, "switch": 4, "pc": None, "name": ""}, {"bank": None, "switch": 1}, {"bank": 0, "switch": 5, "why": "tags"}]
+    for _ in range(10):
+        sh.rmtree(ROOT, ignore_errors=True)
+        Path(ROOT, "records").mkdir(parents=True)
+        for f in ("riff-a.flac", "night.MP3", "notes.txt"):
+            Path(ROOT, "records", f).touch()
+        ops, seen, jobs = [], [], ["riff-a", "render--x--1", "night"]
+        now = 1790000000.25
+        for _ in range(26):
+            now += u(0, 90, 3)
+            st.update(duration=R.choice([0, 200.0, 200.0, 61.5]), suggested=R.choice(snd), worker=R.random() < 0.5, now=now, history="")
+            op = R.choice(["save"] * 5 + ["sound", "sound", "delete", "queue", "queue", "write", "progress", "job", "jobs", "cancel", "remove"])
+            o = {"op": op, "now": now, "worker": st["worker"], "duration": st["duration"], "suggested": st["suggested"], "id": R.choice(jobs)}
+            sg, pg, sv, pv = R.random() < 0.5, R.random() < 0.5, R.choice(snd), R.choice([None, 0, -3, 20])
+            if op in ("save", "sound", "delete", "remove"):
+                o.update(id=R.choice(seen + ["gone"]) if R.random() < 0.6 else "", sound_given=sg, pitch_given=pg, sound=sv, pitch=pv)
+            kw = {**({"sound": sv} if sg else {}), **({"pitch_st": pv} if pg else {})}
+            try:
+                if op == "save":
+                    fn = u(0, 60)
+                    o.update(song=R.choice(["riff-a", "riff-a", "night", "night", "nope"]), name=R.choice(["Intro", "  Solo\t part 2 ", "Riff A end", "Été “fin”", "Intro", " "] if R.random() < 0.9 else ["***"]),
+                             first=fn, end=fn + R.choice([-1.0, 20.123, 30.0]), cue=R.choice([None, None, 0.0, fn - 0.505]), remove=R.choice(["guitar", "guitar+vocals", "guitar", "drums"]), bpm=R.choice([0, 0, 97.46, 120]))
+                    got = studio.save_section(o["song"], o["name"], fn, o["end"], o["cue"], o["remove"], o["id"] or None, o["bpm"] or None, **kw)
+                    seen.append(got["id"])
+                elif op == "sound":
+                    got = studio.set_section_sound(o["id"], **kw)
+                elif op == "delete":
+                    got = studio.delete_section(o["id"])
+                elif op == "remove":
+                    f = Path(ROOT, "shorts/sections", o["id"] + ".json")
+                    raw = R.choice([{}, {"backing_record": "/b/x.no-guitar-no-vocals.flac"}, {"backing": {"remove": ["vocals"]}}] + ([json.loads(f.read_text())] if f.is_file() else []))
+                    o["raw"] = raw
+                    got = studio.section_remove(raw)
+                elif op == "queue":
+                    o["kind"], o["fields"] = R.choice([("backing", {"record": "/r/é.flac"}), ("render", {"take": "/t/1", "name": "Riff · 1"})])
+                    got = studio.queue_job(o["id"], o["kind"], **o["fields"])
+                elif op == "write":
+                    o["fields"] = R.choice([{"state": "failed", "error": "no \"space\"\n"}, {"state": "done", "progress": 1.0, "made": {"a": [], "b": {}, "c": [1, 2.5, None, True]}}, {"state": "running", "started": 5}])
+                    got = studio._write_job(o["id"], **o["fields"])
+                elif op == "progress":
+                    o["x"], o["note"] = u(0, 1, 6), R.choice(["", "paused: the rig is live", "encoding"])
+                    studio._progress(o["id"], o["x"], o["note"])
+                    got = True
+                elif op == "job":
+                    got = studio.job(o["id"])
+                elif op == "jobs":
+                    got = studio.jobs()
+                else:
+                    got = studio.cancel_backing(o["id"])
+            except studio.StudioError as e:
+                got = {"refused": str(e)}
+            except studio.Cancelled:
+                got = False
+            ops.append({k: v for k, v in o.items() if v is not None})
+            ops[-1]["_got"] = [got, st["history"]]
+        want = [o.pop("_got") for o in ops]
+        case("files.studio", {"ops": ops}, [want, tree()])
+    sh.rmtree(ROOT)
+    studio.RECORDS, practice.SECTION, studio.meta, studio.suggest_sound, studio.worker_alive, studio.ensure_worker, history.record, studio.time = keep
+
+
+def make_board():
+    import shutil as sh
+    shorts, recs = f"{ROOT}/shorts", f"{ROOT}/records"
+    old = pipeline.progress.passes
+    for k in range(9):
+        sh.rmtree(ROOT, ignore_errors=True)
+        files, links, tick = [], [], [1700000000]
+
+        def put(path, text="", same=False):
+            tick[0] += 0 if same else R.choice([1, 5])
+            files.append({"path": path, "text": text if isinstance(text, str) else json.dumps(text), "mtime": tick[0]})
+        songs = R.sample(["night-song.flac", "riff-a.MP3", "x9.wav", ".hidden.flac", "notes.txt", "été.ogg", "dots.v2.flac"], R.choice([0, 4, 7, 7]))
+        for f in songs:
+            put(f"{recs}/{f}")
+            stem = f.rsplit(".", 1)[0]
+            for b in ("no-guitar", "no-guitar-no-vocals"):
+                if R.random() < 0.7:
+                    put(f"{recs}/backing/{stem}.{b}.flac")
+            if R.random() < 0.4:
+                put(f"{shorts}/backing-queue/{stem}.json", R.choice(["{broken", "[1]", {"state": R.choice(["waiting", "running", "paused", "failed", "done"]), "progress": R.choice([None, 0.255, 1]), "error": "é" * 150 + "z" * 90, "note": None}]))
+        if songs:
+            links.append({"link": f"{ROOT}/alias.flac", "target": f"{recs}/{songs[0]}"})
+        ids, ps = [], []
+        for i in range(R.choice([0, 5, 8]) if songs else 0):
+            f = R.choice(songs)
+            rec = f"{ROOT}/alias.flac" if f == songs[0] and i % 2 else f"{recs}/{f}"
+            stem = f.rsplit(".", 1)[0].replace("-", " ")
+            ids.append(f"s{i}")
+            put(f"{shorts}/sections/s{i}.json", R.choice([{"name": f"{stem.title()} part {i}", "record": rec, "order": R.randint(1, 4)}] * 6 + [{"name": f"{stem}s", "record": rec}, {"record": rec}, "nope", {"name": "é", "record": "/gone/../x.flac"}]))
+            for _ in range(R.choice([0, 2, 3, 5])):
+                ps.append({"section": f"s{i}", "loop": None, "current": True, "clean": R.random() < 0.8, "speed": R.choice([0.7, 1.0, 1.0]), "score": 80.5})
+            for t in range(R.choice([0, 0, 1, 2])):
+                d = f"{shorts}/takes/s{i}/2026-0{t + 1}"
+                put(f"{d}/take.json", R.choice([{"section": {"id": f"s{i}", "name": f"Sec {i}", "record": rec}, "recorded": f"2026-0{R.randint(1, 3)}-01", "keeper": R.random() < 0.6}] * 5 + [{"section": {"record": rec}}, "bad", {}]))
+                qc_ = {"ok": R.random() < 0.6, "problems": R.choice([[], ["Peaks clip"], [{"text": "", "message": "It froze"}, "b"], "one", None])}
+                if R.random() < 0.2:
+                    put(f"{d}/qc.json", qc_)
+                if R.random() < 0.7:
+                    put(f"{d}/short.mp4")
+                    if R.random() < 0.7 and files[-2]["path"] != f"{d}/qc.json":
+                        put(f"{d}/qc.json", R.choice([qc_, qc_, {"no": 1}, "x"]), R.random() < 0.3)
+                if R.random() < 0.3:
+                    put(f"{d}/youtube.json", R.choice([{"url": "https://x/1", "privacy": "public"}, {"url": "https://x/2"}, {}, "bad", [1]]))
+                if R.random() < 0.3:
+                    put(f"{shorts}/backing-queue/render--s{i}--2026-0{t + 1}.json", {"state": R.choice(["waiting", "running", "failed"]), "progress": 0.5, "note": "after you"})
+                if R.random() < 0.3 and not any(x["link"] == f"{shorts}/takes/s{i}/keeper" for x in links):
+                    links.append({"link": f"{shorts}/takes/s{i}/keeper", "target": f"2026-0{t + 1}"})
+        for f in files:
+            p = Path(f["path"])
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f["text"])
+            os.utime(p, (f["mtime"], f["mtime"]))
+        for x in links:
+            Path(x["link"]).parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(x["target"], x["link"])
+        pipeline.progress.passes = lambda p, ps=ps: ps
+        tags = {f.rsplit(".", 1)[0]: {"title": R.choice(["", "", "Zed", "alpha"]), "artist": R.choice(["", "Nobody"])} for f in songs}
+        plan, alive = R.choice([{}, {"main": "s0", "state": "ready"}]), R.random() < 0.5
+        paths = pipeline.Paths(Path(recs), Path(shorts) / "section.json")
+        pipeline._cache.clear(), pipeline._lib_cache.clear(), pipeline._take_cache.clear()
+        snap = pipeline.snapshot(paths, lambda f: tags[f.stem], plan, alive)
+        lib = pipeline.library(paths)
+        kept = [t["record"] for t in pipeline.takes(paths) if t["kept"]]
+        case("board.snapshot", {"files": files, "links": links, "tags": [{"id": i, **t} for i, t in tags.items()], "passes": [{("part" if a == "loop" else a): v for a, v in p.items()} for p in ps], "plan": plan, "alive": alive},
+             [snap, pipeline.hints(lib, ps, kept)])
+    for later in (-1, 0, 1):  # the check made just before, with, and just after its render
+        for name in ("Night Song live", "Night Songs", "Night Song", "Night Song2", "Night Songé", "Night Song’s end"):
+            sh.rmtree(ROOT, ignore_errors=True)
+            rec, d = f"{recs}/night-song.flac", f"{shorts}/takes/s0/t1"
+            files = [{"path": rec, "text": "", "mtime": 100}, {"path": f"{shorts}/sections/s0.json", "text": json.dumps({"name": name, "record": rec}), "mtime": 100},
+                     {"path": f"{d}/take.json", "text": json.dumps({"section": {"id": "s0", "record": rec}, "keeper": True}), "mtime": 100}, {"path": f"{d}/short.mp4", "text": "", "mtime": 100},
+                     {"path": f"{d}/qc.json", "text": '{"ok": true}', "mtime": 100 + later}]
+            for f in files:
+                Path(f["path"]).parent.mkdir(parents=True, exist_ok=True)
+                Path(f["path"]).write_text(f["text"])
+                os.utime(f["path"], (f["mtime"], f["mtime"]))
+            pipeline.progress.passes = lambda p: []
+            pipeline._cache.clear(), pipeline._lib_cache.clear(), pipeline._take_cache.clear()
+            paths = pipeline.Paths(Path(recs), Path(shorts) / "section.json")
+            snap = pipeline.snapshot(paths, None, {}, False)
+            case("board.snapshot", {"files": files, "links": [], "tags": [], "passes": [], "plan": {}, "alive": False}, [snap, pipeline.hints(pipeline.library(paths), [], [rec])])
+    pipeline.progress.passes = old
+    sh.rmtree(ROOT, ignore_errors=True)
+
+
+def make_session():
+    import practice as pm
+    import threading
+    old = (filming.time, filming.CUE_LEAD_S, render.keep, render.queue_render, render.audio_files, filming.Session._setup, filming.Session._restore_settings, filming.render_job, pm.load_section, threading.Thread, pm.section_key)
+    filming.time = SimpleNamespace(time=lambda: 1000.0, strftime=lambda f: "2026-01-02T03:04:05", sleep=lambda s: None)
+    filming.CUE_LEAD_S = 0
+    filming.Session._setup = lambda self: {"cue": 0.0}
+    filming.Session._restore_settings = lambda self: None
+    filming.render_job = lambda d: None
+    pm.load_section = lambda p: {"name": "Night Song “solo”"}
+    pm.section_key = lambda s: "k"
+    render.keep = lambda d: None
+    threading.Thread = lambda **k: SimpleNamespace(start=lambda: None)
+    for _ in range(26):
+        n_takes = R.choice([3, 3, 3, 1, 2])
+        script = [{"end": R.choice(["done"] * 6 + ["keep", "discard", "stop", "fail", "bad"]), "dropped": R.choice([[], [], ["wide", "neck", "wide"]]),
+                   "score": R.choice([None, 71.0, 64.5, 88.2, 88.2]), "clean": R.random() < 0.5, "timing": R.choice([{}, {"within_25ms": 0.75, "abs_ms": 11.5}, {"within_25ms": 0.75}]),
+                   "best": R.choice(["", "", "new best"]), "trouble": R.choice(["", "", "", "", "scorer", "di", "no onsets"]), "between": R.choice([[]] * 4 + [["discard"], ["record"], ["discard", "discard"], ["practice"], ["next"]]),
+                   "during": R.choice([[], [], [], ["next"], ["record"], ["discard"]] )} for _ in range(14)]
+        trouble = R.choice(["", "", "", "disk full"])
+        log, k = [], [0]
+
+        class P:
+            section_path, take, on, scorer = Path(ROOT) / "shorts/section.json", None, False, None
+            waiting = True
+
+            def cues(self, name):
+                log.append(["cue", name])
+
+            def _state(self):
+                return {}
+
+            def _passed(self, *a, **kw):
+                return script[k[0]]["best"]
+
+            def _record_press(self, film=None):
+                if film is None:
+                    log.append(["ask", "stop"])
+                    return "kept"
+                e = script[k[0]]
+                if e["end"] == "bad":
+                    self.take = None
+                    return "no rig"
+                self.take = {"film": film, "dir": f"/t/{k[0]}", "n": 40 + k[0], "state": "recording"}
+                return "recording"
+
+            def _discard_press(self):
+                log.append(["ask", "discard"])
+                return "dropped"
+
+            def notify(self, text):
+                log.append(["say", text, s.status(1002.5)])
+                e = script[k[0]]
+                if text.endswith("· recording"):
+                    if e["end"] == "fail":
+                        self.take = None
+                        return
+                    for a in e["during"]:
+                        log.append(["press", s.press(a)]) if a == "next" else s.press(a)
+                    then = {"keep": "keep", "discard": "discard", "stop": "keep"}.get(e["end"])
+                    if e["end"] == "stop":
+                        log.append(["press", None if s.press("practice") is None else s.message and "FILM IT stopping: the best whole Take so far is kept"])
+                    t = self.take
+                    self.take = None if False else t
+                    t["state"] = "ended"
+                    s.take_done({"dir": t["dir"], "dropped": e["dropped"], "reached_end": e["end"] == "done"}, then)
+                elif "· SW1 stops · SW2 redoes" in text:
+                    for a in e["between"]:
+                        log.append(["press", s.press(a)])
+                    k[0] += 1
+
+        p = P()
+        s = filming.Session(p, "s1", n_takes, 0.0)
+        real_save = filming.Session._save_now
+
+        def save_now(self, state, real_save=real_save, log=log):
+            real_save(self, state)
+            log.append(["file", self.record.read_text()])
+        filming.Session._save_now = save_now
+
+        def scorer(*a, **kw):
+            e = script[k[0]]
+            if e["trouble"]:
+                raise ValueError(e["trouble"])
+            return {"score": e["score"], "clean": e["clean"], "timing": e["timing"]}
+        real_score = filming.Session._score
+
+        def score(self, rec, real_score=real_score):
+            t = script[k[0]]["trouble"]
+            self.p.scorer = None if t == "scorer" else scorer
+            render.audio_files = lambda d: {"di": None if t == "di" else "/x"}
+            real_score(self, rec)
+        filming.Session._score = score
+
+        def queue(d):
+            if trouble:
+                raise ValueError(trouble)
+        render.queue_render = queue
+        log.append(["press", s.press("discard")])
+        log.append(["press", s.press("record")])
+        s._run()
+        log.append(["press", s.press("record")])
+        log.append(["end", s.status(1002.5)])
+        filming.Session._save_now, filming.Session._score = real_save, real_score
+        for row in log:
+            if len(row) == 3 or row[0] == "end":
+                row[-1].pop("job")
+        case("session.run", {"takes": n_takes, "script": script, "trouble": trouble}, log)
+    (filming.time, filming.CUE_LEAD_S, render.keep, render.queue_render, render.audio_files, filming.Session._setup, filming.Session._restore_settings, filming.render_job, pm.load_section, threading.Thread, pm.section_key) = old
+    import shutil as sh
+    sh.rmtree(ROOT, ignore_errors=True)
+
+
+# The media math's tolerances, set before the first comparison (blood/filming/golden/media.blood applies them):
+#   times, lags, confidences   1e-5 of the value, or 1e-7: numpy transforms and adds float32 frames in float32, the
+#                              port in float64, so a sum of 1025 bins differs in the seventh digit
+#   the guitar over the Backing   0.11 dB: ebur128 prints one decimal, and two loudnesses are subtracted
+#   text, counts, frames, names and every ffmpeg command   exact
+def synth(spec):
+    """The same made-up sound both sides make, in whole numbers: triangle waves that die away, over noise."""
+    n, out, seed = spec["n"], np.zeros(spec["n"], np.int64), spec["seed"]
+    for at, long, period, amp in spec["notes"]:
+        k = np.arange(min(long, n - at), dtype=np.int64)
+        q = amp * np.abs(2 * (k % period) - period) // period
+        out[at:at + len(k)] += 2 * q * (long - k) // long - amp * (long - k) // long
+    for i in range(n if spec["noise"] else 0):
+        seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+        out[i] += (seed >> 16) % (2 * spec["noise"] + 1) - spec["noise"]
+    return (out / 32768.0).astype(np.float32)
+
+
+def notes(n, rate, every=None, count=6):
+    at = [int(k * every * rate) for k in range(int(n / rate / every) + 1)] if every else [R.randrange(n) for _ in range(count)]
+    return [[a, R.randint(rate // 20, rate // 2), R.choice([37, 53, 91, 160]) * rate // 16000, R.randint(2000, 9000)] for a in at if a < n]
+
+
+def sound(n, rate, noise=60, **kw):
+    return {"n": n, "seed": R.randrange(1 << 30), "noise": noise, "notes": notes(n, rate, **kw)}
+
+
+def make_media():
+    for rate, n in ((48000, 96000), (48000, 70000), (16000, 32000), (16000, 24000), (48000, 48000), (48000, 2000), (48000, 5000)):
+        a = sound(n, rate, noise=R.choice([0, 60, 400]))
+        case("media.onsets", {"a": a, "rate": rate}, list(render.onsets(synth(a), rate)))
+    quiet_ = {"n": 9000, "seed": 1, "noise": 0, "notes": []}
+    case("media.onsets", {"a": quiet_, "rate": 48000}, list(render.onsets(synth(quiet_))))
+    for k in range(8):
+        a, rate = sound(24000, 16000), 16000
+        shift = R.choice([0, 1600, 4000, -2400])
+        b = {**a, "seed": 5, "n": R.choice([24000, 20000]), "notes": [[x[0] - shift, *x[1:]] for x in a["notes"] if 0 <= x[0] - shift < 20000]}
+        case("media.xcorr", {"a": a, "b": b, "rate": rate, "lag": R.choice([0.25, 1.0, 10.0])}, None)
+        d = json.loads(CASES.pop())
+        d["want"] = dumps(list(render.xcorr(synth(a), synth(b), rate, d["in"]["lag"])))
+        CASES.append(json.dumps(d, separators=(",", ":"), ensure_ascii=False))
+    for beat in (0.5, 0.41, 0.6667):
+        for n in (48000 * 3, 48000 * 2):
+            a = sound(n, 48000, every=beat)
+            case("media.beat", {"a": a, "rate": 48000, "beat": beat, "window": 1.0}, [list(qc.beat_phase(synth(a), 48000, beat)), list(qc.seam_beat_jump_ms(synth(a), 48000, beat, 1.0))])
+    case("media.beat", {"a": sound(1500, 48000), "rate": 48000, "beat": 0.5, "window": 1.0}, [None, None])
+    for shift in (0, 700, -900):
+        g, b = sound(48000, 48000), sound(48000, 48000, every=0.25)
+        master = np.zeros((48000, 2), np.float32)
+        back = np.stack([synth(b), synth(b) / 2], 1)
+        master[max(0, shift):48000 + min(0, shift)] = back[max(0, -shift):48000 - max(0, shift)] * np.float32(0.5)
+        master += synth(g)[:, None]
+        case("media.balance", {"a": g, "b": b, "shift": shift}, list(qc.measure_balance(master, back)))
+    make_clips()
+    make_thumbs()
+
+
+def make_clips():
+    """Tiny clips made by one ffmpeg command, the same on both sides, then read back."""
+    import shutil as sh
+    ff = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", "1"]
+    enc = ["-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p"]
+    clips = [
+        [*ff, "-f", "lavfi", "-i", "testsrc=s=90x160:r=60:d=0.7", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.8", "-c:a", "pcm_s16le", *enc, f"{ROOT}/clip.mkv"],
+        [*ff, "-f", "lavfi", "-i", "testsrc=s=90x160:r=30:d=0.3[a];color=black:s=90x160:r=30:d=0.4[b];color=gray:s=90x160:r=30:d=0.3[c];[a][b][c]concat=n=3", *enc, "-r", "60", f"{ROOT}/clip.mp4"],
+        [*ff, "-f", "lavfi", "-i", "sine=f=330:r=44100:d=0.5", "-metadata", "title=Été “x”", "-metadata", "ARTIST=Nobody", f"{ROOT}/clip.flac"],
+    ]
+    for clip in clips:
+        sh.rmtree(ROOT, ignore_errors=True)
+        Path(ROOT).mkdir()
+        subprocess.run(clip, check=True)
+        path = clip[-1]
+        p = render.probe(path)
+        got = {"probe": p, "tags": studio.meta(path)}
+        if p["audio"]:
+            for start, dur, ch, rate in ((0, None, 1, 16000), (0.21, 0.4, 2, 48000), (0.4, 1.0, 1, 48000)):
+                x = render.decode(path, start, dur, ch, rate).astype(np.float64).reshape(-1)
+                got[f"decode{rate}{ch}"] = [len(x), float(np.abs(x * 32768).astype(np.int64).sum()), float(x[len(x) // 3])]
+        if p["video"]:
+            cuts = [(0.0, 0.3, "wide"), (0.3, 0.6, "neck")]
+            v = qc.scan_video(path, cuts, Path(ROOT) / "shots", size=(54, 96), poll=0.05)
+            got["scan"] = [v["frames"], [bool(b) for b in v["black"]], [float(d) for d in v["diff"][1:]], v["shots"]]
+            got["times"] = [float(t) for t in qc.frame_times(path)]
+        else:
+            got["times"] = None
+        case("media.clip", {"make": clip}, got)
+    sh.rmtree(ROOT, ignore_errors=True)
+    old = subprocess.run
+    subprocess.run = record
+    case("media.args", {"path": "/t/é x.mp4"}, [ran(render.probe, "/t/é x.mp4")[0], ran(qc.frame_times, "/t/é x.mp4")[0]])
+    subprocess.run = old
+    real = subprocess.Popen
+
+    def popen(cmd, **_):
+        RAN.append([str(c) for c in cmd])
+        raise OSError
+    subprocess.Popen = popen
+    for cuts, shots in (([(0, 1.5, "a"), (1.5, 2.9, "b")], ROOT + "/s"), ([], ROOT + "/s"), ([(0, 1.5, "a")], "")):
+        case("media.scan_args", {"path": "/t/a.mp4", "cuts": [{"a": a, "b": b, "angle": c} for a, b, c in cuts], "shots": shots}, ran(qc.scan_video, "/t/a.mp4", cuts, shots or None)[0])
+    subprocess.Popen = real
+    sh.rmtree(ROOT, ignore_errors=True)
+
+
+def make_thumbs():
+    import shutil as sh
+    old = subprocess.run, render.decode
+    Path(ROOT).mkdir(exist_ok=True)
+    subprocess.run = record
+    for k in range(24):
+        a = sound(48000, 48000, noise=0, count=3)
+        render.decode = lambda *_a, a=a, **_k: synth(a)[:, None]
+        at = R.choice([None, None, u(0, 3)])
+        names = R.sample(["wide", "neck", "pick", "odd"], R.choice([1, 2, 3, 4]))
+        roles = {"wide": "wide", "neck": "fretboard", "pick": "picking", "odd": "other"}
+        angs = {n: {"name": n, "role": roles[n], "used": R.random() < 0.8, "start": u(0, 0.5), "end": u(0.5, 9), "offset": u(-1, 1), "path": f"/a/{n}.mkv", "spec": {"name": n, "kind": "srt", "crop": R.choice(["left", "center"]), "rotate": R.choice([0, 90])}} for n in names}
+        shots = [(0.0, 0.6, R.choice(names), u(0, 3)), (0.6, 1.4, R.choice(names), u(0, 3))]
+        (Path(ROOT) / "thumb.jpg").touch()
+        RAN.clear()
+        got = render._thumb(Path(ROOT) / "out", {"take_start": 0.5}, shots, angs, "m", Path(ROOT), at=at, out=Path(ROOT) / "o.jpg")
+        case("media.thumb", {"a": a, "at": at, "take_start": 0.5, "shots": [{"start": s[0], "end": s[1], "angle": s[2], "src": s[3]} for s in shots], "angles": list(angs.values())}, [got["time"], got["angle"], RAN[-1]])
+    subprocess.run, render.decode = old
+    sh.rmtree(ROOT, ignore_errors=True)
+
+
+def build():
+    old, subprocess.run = subprocess.run, record
+    make_cues()
+    make_angles()
+    subprocess.run = old
+    make_render()
+    for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk"):
+        if name in globals():
+            if name in ("make_reach", "make_media"):
+                SPLIT.append(len(CASES))
+            globals()[name]()
+
+
+if __name__ == "__main__":
+    build()
+    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:]}
+    if "--check" in sys.argv:
+        same = all((HERE / f).read_text() == "\n".join(c) + "\n" for f, c in half.items())
+        print("the cases match the Python" if same else "the cases differ from the Python")
+        sys.exit(0 if same else 1)
+    for f, c in half.items():
+        (HERE / f).write_text("\n".join(c) + "\n")
+        print(f"{f}: {len(c)} cases, {(HERE / f).stat().st_size} bytes")

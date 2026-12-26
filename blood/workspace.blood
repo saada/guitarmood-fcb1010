@@ -13,6 +13,8 @@ Workspace {
         "learning",
         "learning/golden",
         "applogic",
+        "filming",
+        "filming/golden",
     ]
     toolchain: "0.0.23"
 }
