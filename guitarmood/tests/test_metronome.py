@@ -136,3 +136,14 @@ def test_an_offline_render_is_not_the_owner_playing():
     assert quiet.hosting("12 /x/rigd run /x/config.json") and quiet.hosting("12 rigd -v run c.json") and quiet.hosting("12 qtractor rig.qtr")
     assert not quiet.hosting("12 [rigd] <defunct>") and not quiet.hosting("12 rigd fx bench") and not quiet.hosting("")
     assert not quiet.hosting("12 /x/rigd render cfg i in.wav out.wav") and not quiet.hosting("12 /x/rigd metronome a b")
+
+
+def test_a_silent_test_copy_is_not_the_owner_playing(monkeypatch):
+    """The layout audit refused on 2026-12-26 because of our own `--silent` rigds. A silent copy beside the owner's rig hides nothing."""
+    silent = ["12 /x/rigd run /x/config.json --silent", "13 rigd -v run c.json --silent", "14 rigd --silent run c.json"]
+    assert not any(quiet.hosting(line) for line in silent)
+    assert quiet.hosting("15 /x/rigd run /x/--silent.json"), "a file's name isn't the flag"
+    monkeypatch.delenv("RIG_BUSY_OK", raising=False)
+    for lines, up in ((silent, False), ([*silent, "16 /x/rigd run /x/config.json"], True), ([silent[0], "17 qtractor rig.qtr"], True)):
+        monkeypatch.setattr(quiet.subprocess, "run", lambda *a, lines=lines, **k: type("Out", (), {"stdout": "\n".join(lines)}))
+        assert quiet.live(every=0) is up
