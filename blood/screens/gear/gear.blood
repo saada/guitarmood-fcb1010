@@ -311,7 +311,7 @@ pub fn draw<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, t: drawing.Theme
         let top = if q.knobs.is_empty() { body.y } else if shape == .Amp { body.y } else { q.names }
         let end = if shape == .Amp && !q.knobs.is_empty() { foot.y } else if steps > 0.0 && shape != .Treadle { foot_y } else { body.y + body.h }
         let from = if steps > 0.0 && shape == .Treadle { foot.y + foot.h } else { top }
-        kit.place(mut v, "open", kit.at(0.0, from, q.w, std.f64.max(1.0, end - from)), false) { mut v => kit.over(mut v, t, "${p.face.model}, $state: open the gear", q.w, std.f64.max(1.0, end - from), 4.0 * s, msg.clone()) }
+        kit.place(mut v, "open", kit.at(0.0, from, q.w, std.f64.max(1.0, end - from)), false) { mut v => kit.over(mut v, t, "${p.face.model}, $state: open the gear", q.w, std.f64.max(1.0, end - from), 4.0 * s, msg.clone(), 0.0) }
     }
     if stomp is .Some(msg) {
         let w = std.f64.max(foot.w, drawing.MIN_TOUCH)
@@ -346,12 +346,21 @@ priv fn amp_words<Msg>(mut v: ui.View<Msg>, _t: drawing.Theme, p: Piece, c: Coat
     let brand = if p.face.brand == "" { "Amp" } else { p.face.brand.clone() }
     let face = match how { "script" => kit.SCRIPT, "slab" => kit.SLAB, "slant" => kit.SLANT, _ => kit.BOLD }
     let words = if how == "script" || how == "plain" { brand } else { upper(brand) }
-    fitted(mut v, words, a, 24.0 * s, kit.Ink { px: 0.0, color: c.logo, face: face, bold: true, tracking: if how == "wide" || how == "slab" { 1.6 * s } else { 0.0 } }, if how == "script" { 0.62 } else { 0.7 })
     let two = p.face.sub != ""
     let sub = "${if p.right { "right, " } else { "" }}${whole(p.face.sub)}"
+    let most = drawing.gear_px(s, 13.0)
+    // a name too long to stand beside the maker's goes under it, across the whole panel, so it stays big
+    let model = whole(p.face.model, 22)
+    let long = kit.chars(model).to_f64() * most * 0.6 > b.w
+    let all = b.x + b.w - a.x
+    let cut = a.h * 0.46
+    let maker = if long { kit.at(a.x, a.y, a.w, cut) } else { a }
     let high = if two { b.h * 0.54 } else { b.h }
-    fitted(mut v, p.face.model, kit.at(b.x, b.y, b.w, high), drawing.gear_px(s, 13.0), kit.Ink { px: 0.0, color: if c.lit { drawing.rgb(0xf0f1f5) } else { c.logo }, bold: true, align: .Right })
-    if two { fitted(mut v, sub, kit.at(b.x, b.y + high, b.w, b.h - high), drawing.gear_px(s, 10.0), kit.Ink { px: 0.0, color: drawing.rgb(0xbfc3cd), align: .Right }) }
+    let name = if long { kit.at(a.x, a.y + cut, all, a.h - cut) } else { kit.at(b.x, b.y, b.w, high) }
+    let under = if long { kit.at(b.x, a.y, b.w, cut) } else { kit.at(b.x, b.y + high, b.w, b.h - high) }
+    fitted(mut v, words, maker, 24.0 * s, kit.Ink { px: 0.0, color: c.logo, face: face, bold: true, tracking: if how == "wide" || how == "slab" { 1.6 * s } else { 0.0 } }, if how == "script" { 0.62 } else { 0.7 })
+    fitted(mut v, model, name, most, kit.Ink { px: 0.0, color: if c.lit { drawing.rgb(0xf0f1f5) } else { c.logo }, bold: true, align: if long { .Left } else { .Right } })
+    if two { fitted(mut v, sub, under, drawing.gear_px(s, 10.0), kit.Ink { px: 0.0, color: drawing.rgb(0xbfc3cd), align: .Right }) }
 }
 priv fn upper(s: str) -> str {
     let out: Vec<u8> = []
@@ -359,9 +368,9 @@ priv fn upper(s: str) -> str {
     std.text.from_utf8_slice(out[0..out.len()]) catch { std.Malformed { .. } => s.clone() }
 }
 
-/// `applogic.gear` cuts a label at 26 letters. What's left of a word or a list then goes too.
-pub fn whole(sub: str) -> str {
-    if kit.chars(sub) < 26 { return sub.clone() }
+/// `applogic.gear` cuts a label at 26 letters and a name at 22. What's left of a word or a list then goes too.
+pub fn whole(sub: str, most: u64 = 26) -> str {
+    if kit.chars(sub) < most { return sub.clone() }
     let cut = sub.rfind(",") ?? sub.rfind(" ") ?? return sub.clone()
     sub[..cut].clone()
 }

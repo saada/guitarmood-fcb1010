@@ -321,7 +321,7 @@ Read from each file's signals, buttons and calls to the rig on December 26, 2026
 | MiniGameCard | play `games` |
 | MiniGamesView | play `games` |
 | NotesPanel | songs `notes` |
-| Pedalboard | pages Board, with "Add pedal" at the chain's end; play `gear` |
+| Pedalboard | pages Board, with "Add pedal" at the chain's end; play `gear`; both draw each piece with `screens.gear`, whose places, rows and cable are pure numbers in `drawing/gear.blood` |
 | PipelinePanel | film `songs` |
 | PlanCard | learn `plan` |
 | ProgressChart | `kit.chart` |

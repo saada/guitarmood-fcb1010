@@ -105,8 +105,8 @@ pub fn item<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, name: str, ix: u64, lit:
 }
 
 /// A whole box to press: draw it in this group first. Only the pointer's tint and the focus edge show.
-pub fn over<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, label: str, w: f64, h: f64, radius: f64, move msg: Msg) {
-    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.c.bright.alpha(0.07))), pressed_bg: .Some(color(t.c.bright.alpha(0.07))), border_w: 3.0, border: .Some(ui.Color.clear()), pressed_border: .Some(color(t.c.bright)),
+pub fn over<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, label: str, w: f64, h: f64, radius: f64, move msg: Msg, tint: f64 = 0.07) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(color(t.c.bright.alpha(tint))), pressed_bg: .Some(color(t.c.bright.alpha(tint))), border_w: 3.0, border: .Some(ui.Color.clear()), pressed_border: .Some(color(t.c.bright)),
         radius: radius.to_f32(), font: ui.Font.sized(0.0, 0u8), text_align: .Some(.Center) })
     v.button_box("press", label, pt(w), pt(h), st, move msg)
 }
