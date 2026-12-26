@@ -207,7 +207,7 @@ Window {
         function onFilmFallback(song, section) {
             if (section) rig.shortsAction("select", section)
             win.go("learn", "options")
-            win.say("SW4 records a Take at full speed, SW4 again keeps it")
+            win.say("SW1 starts filming a Take, SW1 again stops it")
         }
         function onPreviewFallback(take, folder) { win.go("film", "takes"); takes.show(folder) }
     }
@@ -444,7 +444,7 @@ Window {
         readonly property bool tiny: Ui.level === 0 || (Ui.short && width < 1100)
         // the foot strip (D99): two rows of switches read from 2 m, about a quarter of the window, one height
         // everywhere it shows; on a short window only in the pedal's modes, where the page needs the room more
-        // (FILM's pre-flight is a whole panel: a short window gives it the room, and its footer names SW4)
+        // (FILM's pre-flight is a whole panel: a short window gives it the room, and its footer names SW1)
         readonly property bool footFull: win.page === "" && (win.mode === "play" || win.learnStage || (win.mode === "film" && !Ui.short) || win.mode === "gig")
         readonly property real footH: Math.round(Math.max(tiny ? 104 : Ui.dp(120), Math.min(Ui.dp(330), height * (tiny ? 0.34 : 0.26))))
         readonly property real footMin: Math.max(2 * Ui.minTouch + Ui.caption * 2 + 4 * Ui.gapS, Math.min(Ui.dp(140), height * 0.22))

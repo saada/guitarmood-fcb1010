@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Shapes
 import "icons.js" as Icons
 
-// A drawn icon by name (D119), instead of emoji and font glyphs that look different on every machine.
+// A drawn icon by name (D119, for D93's kit), instead of emoji and font glyphs that look different on every machine.
 //   UiIcon { name: "gear"; size: Ui.bodyLarge; color: Ui.c.accent }
 // names: gear search close check warn star star-empty play pause stop restart back menu note lock bolt trophy metronome
 //        zoom-in zoom-out camera guitar pedal mic flame arrow-left arrow-right arrow-up arrow-down
