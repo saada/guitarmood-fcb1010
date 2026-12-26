@@ -177,7 +177,8 @@ class Mood:
 
 
 # what is clicked or typed, where that must lead, and the picture's name
-BAR = {"Play": 30, "Learn": 82, "Film": 134, "Tone": 183, "Gig": 228, "History": 1103, "Doctor": 1030, "Setup": 1167}
+BAR = {"Play": 30, "Learn": 82, "Film": 134, "Tone": 183, "Gig": 228, "History": 1103, "Doctor": 860, "Setup": 1167}
+PITCH = {1200: 930, 600: 462}  # the Pitch button, with a shift or without
 TOUR = [
     (("click", "History"), "at history |", "history"),
     (("key", "Escape"), "at play |", ""),
@@ -1632,6 +1633,47 @@ def star(repo):
     return next(r for r in rows if r and r[0] == "*")[rows[0].index("pitch_st")]
 
 
+def pitch_button(desk):
+    """The bar's Pitch button in the real window, shifted and not, on a wide and a narrow one: from every place one click opens its page, and
+    neither the rig nor the sheet hears of it."""
+    places = [(("ctrl", "1"), "at play |"), (("ctrl", "2"), "at learn"), (("ctrl", "3"), "at film"), (("ctrl", "4"), "at tone |"), (("ctrl", "5"), "at gig |"), (("g",), "at guitars |"),
+              (("h",), "at history |"), (("d",), "at doctor |"), (("slash",), "at find |"), (("l",), "at setlist |")]
+    try:
+        for st in (0, -4):
+            c = life.Case(f"pitch-button{st}")
+            plug(c)
+            try:
+                repo = files.copy(c.dir)
+                files.python(c.dir, "make", HOME=str(c.dir))
+                files.python(c.dir, "set", st, HOME=str(c.dir))
+                sheet = (repo / "rigs/tone.csv").read_bytes()
+                m = Mood(desk, f"pitch-button{st}", case=c, made_up=False, repo=repo)
+                ok(f"{st}: the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+                for wide in (1200, 600):
+                    desk.tell("output", "HEADLESS-1", "resolution", f"{wide}x700")
+                    time.sleep(0.8)
+                    for keys, where in places:
+                        desk.key(*keys)
+                        ok(f"{st}, {wide}: {' '.join(keys)}", m.until(where, 4), m.at())
+                        if where == "at play |":
+                            time.sleep(0.3)
+                            desk.picture(f"pitch-button{st}-{wide}")
+                        desk.click(PITCH[wide] * 1200 // wide, 18)  # the pointer is made for 1200
+                        ok(f"{st}, {wide}, {where}: a click opens Pitch shift", m.until("at pitch |", 4), m.at())
+                        if where == "at play |":
+                            time.sleep(0.3)
+                            desk.picture(f"pitch-page{st}-{wide}")
+                        desk.key("Escape")
+                        ok(f"{st}, {wide}: Escape closes it", m.until("at ", 1) and "at pitch |" not in m.at() or time.sleep(0.3) or "at pitch |" not in m.at(), m.at())
+                ok(f"{st}: looking moved nothing", " pitch " not in c.log() and (repo / "rigs/tone.csv").read_bytes() == sheet and json.loads((c.dir / "state.json").read_text())["pitch"] == st)
+                m.p.terminate()
+                ok(f"{st}: SIGTERM ends it", m.ends(12) != "killed")
+            finally:
+                c.close()
+    finally:
+        desk.tell("output", "HEADLESS-1", "resolution", "1200x700")
+
+
 def pitch(desk):
     """The owner's pitch shift, live: the stand-in rig's MIDI port hears it, then a scratch tone.csv and made-up presets have it. A
     preset change leaves it, and the next start comes up there."""
@@ -1810,6 +1852,7 @@ def main():
             try_it(desk)
             rig(desk, result)
             pitch(desk)
+            pitch_button(desk)
             clicks(desk)
             covers(desk)
             cover_comes(desk)
