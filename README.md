@@ -242,7 +242,10 @@ it again only focuses the window, so there is never a second rig.
       unlock the whole catalog, paste a publishable key (tone3000.com/settings → API Keys) into
       the panel's **Connect** and enter the code it shows at tone3000.com/activate (OAuth device
       flow). The tokens stay in `~/.config/guitarmood/tone3000.json` (0600), and `tone3000.py` sends
-      them only to tone3000.com when a capture isn't cached. `uv run tone3000.py auth` shows the state.
+      them only to tone3000.com when a capture isn't cached, never on to a host it redirects to.
+      `uv run tone3000.py auth` shows the state. The sign-in covers capture files only: catalog lookups
+      (`search`, `models`, a tone not cached yet) use the site's public key, so if the catalog answers
+      401 they stop there, signed in or not. Cached tones still build.
   - **Search (/ or Ctrl+K, or SEARCH in the top bar):** finds any scene or song across the banks by
     song, artist, album, year, bank or preset (every word must match), and every song in
     `rigs/songs.csv` (the song recipes below: "The Trooper" finds Maiden Heavy) with its one-line
