@@ -1,0 +1,655 @@
+/// The NOTES view: a Section's part as a tab, its bars and loop, the owner's corrections, a real tab's import and the
+/// listen check. A port of `notes_bridge.py`. The notes are `tabs`', and the app reads the files and runs the programs.
+namespace learning.notes_screen
+
+/// Shown before the Section's first note, in seconds.
+pub const LEAD: f64 = 1.0
+/// A tab note this close to one the scorer missed is marked.
+const MARK_NEAR: f64 = 0.05
+const MARKED_PASSES: u64 = 3
+const CHORD_GAP: f64 = 0.03
+const MOST_BARS: u64 = 400
+
+// ---- what's shown beside the tab
+
+/// Under a solo or a lead the rhythm part isn't what's being learned: "top" shows the top line, "all" everything.
+pub fn default_part(name: str) -> str {
+    let low = name.lower()
+    for word in ["solo", "lead"] {
+        let from: u64 = 0
+        while (try low.find_from(word, from)).ok() is .Some(i) {
+            if i == 0 || !letter(low.byte(i - 1)) { return "top" }
+            from = i + 1
+        }
+    }
+    "all"
+}
+
+priv fn letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c >= 128 }
+
+/// The newest usable passes, the ones marked on the tab. `records` are newest first.
+pub fn marked_passes(records: Vec<learning.pass_marks.Record>) -> Vec<learning.pass_marks.Record> {
+    let out: Vec<learning.pass_marks.Record> = []
+    for i in 0..std.num.min(records.len(), 3 * MARKED_PASSES) {
+        if out.len() < MARKED_PASSES && learning.weak_spots.unusable(records[i]).is_none() { out.push(records[i].clone()) }
+    }
+    out
+}
+
+/// One bar of the newest pass, and what was wrong in it: "2 missed, 1 late".
+@derive(std.Json, Eq)
+pub struct PassBar { bar: i64, share: f64, bad: u64, notes: u64, label: str }
+
+/// The newest pass, bar by bar, over the bars there are.
+pub fn pass_bars(r: learning.pass_marks.Record, bars: u64) -> Vec<PassBar> {
+    let out: Vec<PassBar> = []
+    for b in learning.pass_marks.bars(r) {
+        if b.bar >= std.num.max(1, bars).to_i64() { continue }
+        let words: Vec<str> = []
+        for w in [(b.counts.missed, "missed"), (b.counts.late, "late"), (b.counts.early, "early"), (b.counts.wrong, "wrong")] {
+            if w.0 > 0 { words.push("${w.0} ${w.1}") }
+        }
+        out.push(PassBar { bar: b.bar, share: b.share, bad: b.counts.bad(), notes: b.counts.total(), label: std.text.join(words, ", ") })
+    }
+    out.sort_by({ a, b => if a.bar < b.bar { Ordering.Less } else if a.bar > b.bar { Ordering.Greater } else { Ordering.Equal } })
+    out
+}
+
+/// "20260131-184502" -> "18:45", and "" for another name.
+pub fn pass_time(stamp: str) -> str {
+    if stamp.len() != 15 || stamp.byte(8) != '-' { return "" }
+    for i in 0..15u64 { if i != 8 && !(stamp.byte(i) >= '0' && stamp.byte(i) <= '9') { return "" } }
+    "${stamp[9..11]}:${stamp[11..13]}"
+}
+
+/// Bars for a guessed tab with no beat yet: the middle gap between attacks, doubled until it's 0.3 s, is a beat, and four
+/// of those are a bar from the first note on. `times` are the notes with a place on the neck.
+pub fn guess_bars(times: Vec<f64>, end: f64) -> Vec<f64> {
+    let ts: Vec<f64> = []
+    for t in learning.num.sorted(times) {
+        let x = learning.num.round_to(t, 3)
+        if ts.is_empty() || ts[ts.len() - 1] != x { ts.push(x) }
+    }
+    if ts.len() < 2 { return [] }
+    let gaps: Vec<f64> = []
+    for i in 1..ts.len() { if ts[i] - ts[i - 1] > CHORD_GAP { gaps.push(ts[i] - ts[i - 1]) } }
+    let beat = if gaps.is_empty() { 0.5 } else { learning.num.sorted(gaps)[gaps.len() / 2] }
+    while beat < 0.3 { beat *= 2.0 }
+    let out: Vec<f64> = []
+    let t = ts[0]
+    while t < end - 0.05 && out.len() < MOST_BARS {
+        out.push(learning.num.round_to(t, 4))
+        t += 4.0 * beat
+    }
+    out
+}
+
+/// The loop's start and end in the song, or none when it isn't in these bars.
+pub fn span_of(loop_bars: Option<learning.progress.LoopBars>, bars: Vec<f64>, end: f64) -> Option<(f64, f64)> {
+    let .Some(l) = loop_bars else { return .None }
+    let n = bars.len().to_i64()
+    if l.first < 0 || l.last < l.first || l.last >= n { return .None }
+    .Some((bars[l.first.to_u64()], if l.last + 1 < n { bars[(l.last + 1).to_u64()] } else { end }))
+}
+
+/// Whether the scorer keeps missing the note at `t`.
+pub fn is_missed(t: f64, marks: Vec<f64>) -> bool {
+    for m in marks { if (t - m).abs() <= MARK_NEAR { return true } }
+    false
+}
+
+// ---- the screen
+
+/// The Section as the app read it.
+@derive(std.Json)
+pub struct View {
+    song: str
+    id: str = ""
+    name: str = ""
+    to: f64
+    speed: f64 = 0.0
+    bars: Vec<f64> = []
+    loop_bars: Option<learning.progress.LoopBars> = .None
+    verified: Vec<bool> = []
+    /// None before the song is transcribed.
+    notes: Option<Vec<tabs.TabNote>> = .None
+    /// The open strings as the tab shows them, the highest first, and the number of the first one.
+    shown: Vec<i64> = []
+    first: i64 = 1
+    /// A real tab is kept for the song, and it's what's shown.
+    has_tab: bool = false
+    from_tab: bool = false
+    /// The song has its guitar stem, and that stem is transcribed.
+    stem: bool = false
+    transcribed: bool = false
+}
+
+/// A track of a tab file, and how many notes it has.
+@derive(std.Json, Eq)
+pub struct Track { index: i64, name: str, notes: u64 }
+
+/// A tab file whose track the owner has to pick.
+@derive(std.Json, Eq)
+pub struct Picker { song: str, file: str, title: str, tracks: Vec<Track>, pick: i64 }
+
+/// What an import did.
+@derive(std.Json)
+pub struct Import { track_name: str = "", track: i64 = 0, tuning: str = "", played: i64 = 0, error_ms: Option<f64> = .None, found: Option<f64> = .None }
+
+/// One of the owner's corrections.
+pub enum Correction { Edit { id: str, edit: tabs.Edit }, Add { t: f64, string: i64, fret: i64, midi: i64 }, Verify { bar: f64, yes: bool } }
+
+pub enum Msg {
+    Open
+    Close
+    /// The Section, the speed or the bars changed elsewhere.
+    Follow
+    /// The answers to `Effect.Load`.
+    Loaded(View)
+    NoSection
+    /// The player's place in the song, 30 times a second while it's open.
+    Position(Option<f64>)
+    /// "all" or "top".
+    Part(str)
+    /// A bar's number was clicked, from 0.
+    TapBar(i64)
+    LoopAll
+    SetNote { id: str, string: i64, fret: i64 }
+    /// Semitones up or down.
+    MovePitch { id: str, by: i64 }
+    /// The same pitch a string lower (1) or higher (-1).
+    MoveString { id: str, by: i64 }
+    SetTech { id: str, tech: str }
+    Delete(str)
+    Add { t: f64, string: i64, fret: i64 }
+    ToggleVerified(i64)
+    /// `Effect.Correct` ended: the id of an added note, or why it wasn't saved.
+    Saved { added: str = "", why: Option<str> = .None }
+    /// `correct` failed: the note was taken away meanwhile.
+    Gone
+    /// A tab file, dropped or picked, and its track when that's known.
+    File { url: str, track: Option<i64> = .None }
+    PickTrack(i64)
+    CancelImport
+    /// The answer to `Effect.ReadTracks`. `keep` is the track taken last time.
+    Tracks { song: str, title: str, tracks: Vec<Track>, pick: i64, keep: Option<str> }
+    /// The answer to `Effect.Import`.
+    Imported { song: str, result: Import }
+    /// Either of them failed.
+    JobFailed { song: str, why: str }
+    /// "recorded" or "mine".
+    Mode(str)
+    Pitch(i64)
+    PitchSet(Option<str>)
+    /// Milliseconds later on the record.
+    Nudge(i64)
+    /// How far it's moved in all, in seconds.
+    Nudged { by: i64, total: f64 }
+    RemoveTab
+    Tuning(str)
+    Listen(i64)
+    StopListening
+    /// The listen check ended.
+    Listened(Option<str>)
+    /// `Effect.Transcribe` ended.
+    Transcribed { song: str, why: Option<str> }
+    /// Something the app says here: Practice's own words, or why a tab couldn't be laid on the record.
+    Said(str)
+}
+
+pub enum Effect {
+    /// Read the current Section, with `State.part_of` its part, and answer with `Msg.Loaded` or `Msg.NoSection`.
+    Load
+    /// Hear the song's notes, as quiet background work.
+    Transcribe(str)
+    /// Lay an imported tab that has only its tempo on the song's notes. `Msg.Said` when that fails.
+    Realign(str)
+    /// A Practice action. When it has words of its own, `Msg.Said` them.
+    Practice { action: str, word: str }
+    /// Read the song's corrections, `correct` them, keep the old ones in HISTORY under this title, write the new ones and
+    /// answer with `Msg.Saved`. They're read each time, because HISTORY may have put older ones back.
+    Correct { song: str, title: str, change: Correction }
+    ReadTracks { song: str, file: str }
+    Import { song: str, file: str, track: i64 }
+    /// Keep the song's tab in HISTORY under this title.
+    History { song: str, title: str }
+    /// Keep a setting of the song's tab: "mode" or "tuning".
+    Setting { song: str, name: str, word: str }
+    /// The Section's pitch shift, or none. Answer with `Msg.PitchSet`.
+    SetPitch { id: str, st: Option<i64> }
+    /// Move the tab this many milliseconds and answer with `Msg.Nudged`.
+    MoveTab { song: str, by: i64 }
+    RemoveTab(str)
+    /// Play the bar as a plucked string, then the record's guitar, and answer with `Msg.Listened`.
+    Listen { song: str, from: f64, to: f64, speed: f64 }
+    StopListening
+}
+
+pub struct State {
+    view: Option<View> = .None
+    status: str = ""
+    message: str = ""
+    part: str = "all"
+    busy: bool = false
+    importing: bool = false
+    picker: Option<Picker> = .None
+    listening: Option<i64> = .None
+    /// The player's place in the song, -1 when nothing plays.
+    position: f64 = -1.0
+    /// The id of the note `Msg.Add` just made.
+    added: str = ""
+
+    priv open: bool = false
+    priv last: Option<View> = .None
+    priv parts: Vec<(str, str)> = []
+    priv transcribing: Vec<str> = []
+    priv file: str = ""
+    priv shift: i64 = 0
+}
+
+pub fn State.new() -> State { State {} }
+
+/// The part to show of a Section: the one picked for it, else the one its name suggests.
+pub fn State.part_of(s: State, id: str, name: str) -> str {
+    for p in s.parts { if p.0 == id { return p.1.clone() } }
+    default_part(name)
+}
+
+pub fn on(mut s: State, m: Msg) -> Vec<Effect> {
+    let out: Vec<Effect> = []
+    match m {
+        .Open => {
+            s.open = true
+            out.push(.Load)
+        },
+        .Close => {
+            s.open = false
+            stop_listening(mut s, mut out)
+        },
+        .Follow => { if s.open { out.push(.Load) } },
+        .Loaded(v) => loaded(mut s, v, mut out),
+        .NoSection => {
+            s.view = .None
+            s.status = "No Section yet: make one in the STUDIO"
+        },
+        .Position(p) => {
+            let x = p ?? -1.0
+            if (x - s.position).abs() > 1e-4 { s.position = x }
+        },
+        .Part(part) => {
+            if (part != "all" && part != "top") || s.view.is_none() { return out }
+            let id = if s.view is .Some(v) { v.id.clone() } else { "" }
+            s.parts.retain({ p => p.0 != id })
+            s.parts.push((id, part.clone()))
+            out.push(.Load)
+        },
+        .TapBar(k) => tap_bar(mut s, k, mut out),
+        .LoopAll => {
+            s.message = "Loop: the whole Section"
+            out.push(.Practice { action: "loop", word: "" })
+            out.push(.Load)
+        },
+        .SetNote { id, string, fret } => set_note(mut s, id, string, fret, mut out),
+        .MovePitch { id, by } => {
+            let .Some(x) = s.note(id) else { return out }
+            if s.place(x.midi + by, if x.string == 0 { 1 } else { x.string }, x.fret) is .Some(p) { set_note(mut s, id, p.0, p.1, mut out) }
+        },
+        .MoveString { id, by } => {
+            let .Some(x) = s.note(id) else { return out }
+            if x.string == 0 { return out }
+            if s.open_note(x.string + by) is .Some(o) { set_note(mut s, id, x.string + by, x.midi - o, mut out) }
+        },
+        .SetTech { id, tech } => {
+            if s.note(id).is_none() || !is_tech(tech) { return out }
+            correct_note(s, "technique ${if tech.is_empty() { "none" } else { tech }}", id, tabs.Edit { tech: .Some(tech.clone()) }, mut out)
+        },
+        .Delete(id) => {
+            let .Some(x) = s.note(id) else { return out }
+            correct_note(s, "deleted ${x.string}/${x.fret} at ${learning.num.fixed(x.t, 2)} s", id, tabs.Edit { del: .Some(true) }, mut out)
+        },
+        .Add { t, string, fret } => {
+            s.added = ""
+            let .Some(o) = s.open_note(string) else { return out }
+            if fret < 0 || fret > tabs.FRETS { return out }
+            ask(s, "added string $string fret $fret at ${learning.num.fixed(t, 2)} s", .Add { t, string, fret, midi: o + fret }, mut out)
+        },
+        .ToggleVerified(k) => {
+            let .Some(v) = s.view.clone() else { return out }
+            if k < 0 || k >= v.bars.len().to_i64() { return out }
+            let i = k.to_u64()
+            let yes = !(i < v.verified.len() && v.verified[i])
+            ask(s, "bar ${k + 1} ${if yes { "verified" } else { "not verified" }}", .Verify { bar: v.bars[i], yes }, mut out)
+        },
+        .Saved { added, why } => {
+            s.added = added.clone()
+            if why is .Some(w) { s.message = "Tab: couldn't save ($w)" } else {
+                s.message = ""
+                out.push(.Load)
+            }
+        },
+        .Gone => { s.message = "Tab: that note isn't there any more" },
+        .File { url, track } => open_file(mut s, url, track, mut out),
+        .PickTrack(track) => {
+            let .Some(p) = s.picker.clone() else { return out }
+            if p.file.is_empty() || track < 0 { return out }
+            s.picker = .None
+            s.message = "Importing ${name_of(p.file)}, track ${track + 1}…"
+            import(mut s, p.song, p.file, track, mut out)
+        },
+        .CancelImport => {
+            s.picker = .None
+            s.message = ""
+        },
+        .Tracks { song, title, tracks, pick, keep } => {
+            job_done(mut s, song)
+            pick_track(mut s, song, title, tracks, pick, keep, mut out)
+        },
+        .Imported { song, result } => {
+            job_done(mut s, song)
+            out.push(.History { song: song.clone(), title: "Tab · $song: imported" })
+            s.message = imported_words(result)
+            out.push(.Load)
+        },
+        .JobFailed { song, why } => {
+            job_done(mut s, song)
+            s.message = "Tab: $why"
+        },
+        .Mode(mode) => {
+            if s.last is .Some(v) && (mode == "recorded" || mode == "mine") {
+                out.push(.Setting { song: v.song.clone(), name: "mode", word: mode.clone() })
+                out.push(.Load)
+            }
+        },
+        .Pitch(st) => {
+            if s.view is .Some(v) && !v.id.is_empty() {
+                s.shift = st
+                out.push(.SetPitch { id: v.id.clone(), st: if st == 0 { Option.None } else { Option.Some(st) } })
+            }
+        },
+        .PitchSet(why) => {
+            if why is .Some(w) { s.message = "Pitch: $w" } else {
+                s.message = if s.shift == 0 { "This Section plays unshifted" } else { "This Section plays pitch ${signed(s.shift)} st" }
+                out.push(.Load)
+            }
+        },
+        .Nudge(by) => { if s.last is .Some(v) && v.has_tab { out.push(.MoveTab { song: v.song.clone(), by }) } },
+        .Nudged { by, total } => {
+            s.message = "Tab moved ${signed(by)} ms (in all ${signed_ms(total * 1000.0)} ms by ear)"
+            out.push(.Load)
+        },
+        .RemoveTab => {
+            if s.last is .Some(v) && v.has_tab {
+                out.push(.History { song: v.song.clone(), title: "Tab · ${v.song}: back to the AUTO guess" })
+                out.push(.RemoveTab(v.song.clone()))
+                s.message = "Back to the AUTO guess from the record"
+                out.push(.Load)
+            }
+        },
+        .Tuning(name) => {
+            if s.last is .Some(v) && tabs.named(name).is_some() {
+                out.push(.Setting { song: v.song.clone(), name: "tuning", word: name.clone() })
+                out.push(.Load)
+            }
+        },
+        .Listen(k) => listen(mut s, k, mut out),
+        .StopListening => stop_listening(mut s, mut out),
+        .Listened(why) => {
+            s.listening = .None
+            if why is .Some(w) { s.message = "listen: $w" }
+        },
+        .Transcribed { song, why } => {
+            s.transcribing.retain({ x => x != song })
+            if why is .Some(w) {
+                s.status = "Couldn't transcribe it: $w"
+                s.busy = false
+            } else {
+                out.push(.Realign(song.clone()))
+                out.push(.Load)
+            }
+        },
+        .Said(words) => { s.message = words.clone() },
+    }
+    out
+}
+
+priv fn loaded(mut s: State, v: View, mut out: Vec<Effect>) {
+    s.status = ""
+    if v.notes.is_none() && !v.stem {
+        s.status = "No guitar stem for this song yet: its Backing (STUDIO) makes one"
+    } else if v.notes.is_none() {
+        s.status = "Transcribing the guitar part (the first time also installs the note model: a few minutes)"
+        transcribe(mut s, v.song, mut out)
+    } else if v.from_tab && v.stem && !v.transcribed {
+        s.status = "Transcribing the record's guitar, to lay the tab on it"
+        transcribe(mut s, v.song, mut out)
+    }
+    s.part = s.part_of(v.id, v.name)
+    s.busy = s.transcribing.contains(v.song) || s.importing
+    s.last = .Some(v.clone())
+    s.view = .Some(v.clone())
+}
+
+priv fn transcribe(mut s: State, song: str, mut out: Vec<Effect>) {
+    if s.transcribing.contains(song) { return }
+    s.transcribing.push(song.clone())
+    out.push(.Transcribe(song.clone()))
+}
+
+// ---- the loop
+
+/// Loops bar `k`. One already in the loop grows it a bar each side.
+priv fn tap_bar(mut s: State, k: i64, mut out: Vec<Effect>) {
+    let .Some(v) = s.view.clone() else { return }
+    let n = v.bars.len().to_i64()
+    if k < 0 || k >= n { return }
+    let first = k
+    let last = k
+    if v.loop_bars is .Some(l) && l.first <= k && k <= l.last {
+        first = std.num.max(0, l.first - 1)
+        last = std.num.min(n - 1, l.last + 1)
+    }
+    s.message = if first == last { "Loop: bar ${first + 1}" } else { "Loop: bars ${first + 1}–${last + 1}" }
+    out.push(.Practice { action: "loop", word: "$first-$last" })
+    out.push(.Load)
+}
+
+// ---- the owner's corrections
+
+priv fn is_tech(tech: str) -> bool {
+    for t in ["", "h", "p", "b", "b½", "b1½", "r", "/", "\\", "~", "pm"] { if t == tech { return true } }
+    false
+}
+
+priv fn State.note(s: State, id: str) -> Option<tabs.TabNote> {
+    if s.view is .Some(v) && v.notes is .Some(notes) { for x in notes { if x.id == id { return .Some(x.clone()) } } }
+    .None
+}
+
+/// The open note of a string as the tab shows it, or none for a string that isn't there.
+priv fn State.open_note(s: State, string: i64) -> Option<i64> {
+    let shown = tabs.owner()
+    let first: i64 = 1
+    if s.view is .Some(v) {
+        if !v.shown.is_empty() { shown = v.shown.clone() }
+        first = v.first
+    }
+    let k = string - first
+    if k < 0 || k >= shown.len().to_i64() { .None } else { .Some(shown[k.to_u64()]) }
+}
+
+/// Where a pitch goes: its own string, else the string whose fret is nearest to where the hand was.
+priv fn State.place(s: State, midi: i64, string: i64, was: i64) -> Option<(i64, i64)> {
+    if s.open_note(string) is .Some(o) && midi - o >= 0 && midi - o <= tabs.FRETS { return .Some((string, midi - o)) }
+    let best: Option<(i64, i64)> = .None
+    let hand = std.num.max(0, was)
+    for k in 1..8i64 {
+        let .Some(o) = s.open_note(k) else { continue }
+        let fret = midi - o
+        if fret < 0 || fret > tabs.FRETS { continue }
+        let nearer = if best is .Some(b) { (fret - hand).abs() < (b.1 - hand).abs() } else { true }
+        if nearer { best = .Some((k, fret)) }
+    }
+    best
+}
+
+priv fn set_note(mut s: State, id: str, string: i64, fret: i64, mut out: Vec<Effect>) {
+    let .Some(x) = s.note(id) else { return }
+    let .Some(o) = s.open_note(string) else { return }
+    if fret < 0 || fret > tabs.FRETS { return }
+    let was = if x.string == 0 { "?" } else { "${x.string}/${x.fret}" }
+    correct_note(s, "$was → string $string fret $fret", id, tabs.Edit { string: .Some(string), fret: .Some(fret), midi: .Some(o + fret) }, mut out)
+}
+
+priv fn correct_note(s: State, title: str, id: str, edit: tabs.Edit, mut out: Vec<Effect>) { ask(s, title, .Edit { id: id.clone(), edit: edit.clone() }, mut out) }
+
+priv fn ask(s: State, title: str, change: Correction, mut out: Vec<Effect>) {
+    if s.last is .Some(v) { out.push(.Correct { song: v.song.clone(), title: "Tab · ${v.name}: $title", change: change.clone() }) }
+}
+
+/// Makes the change, and gives the id of a note it added. It fails when the note was taken away meanwhile.
+pub fn correct(mut c: tabs.Corrections, change: Correction) -> str fails { tabs.Error } {
+    match change {
+        .Edit { id, edit } => {
+            tabs.edit(mut c, id, edit, .None)?
+            ""
+        },
+        .Add { t, string, fret, midi } => tabs.add(mut c, t, string, fret, 0.25, "", .Some(midi)),
+        .Verify { bar, yes } => {
+            tabs.set_verified(mut c, bar, yes)
+            ""
+        },
+    }
+}
+
+// ---- a real tab
+
+/// The path in a file:// address, or the path itself.
+pub fn local(url: str) -> str {
+    if !url.starts_with("file:") { return url.clone() }
+    let text = url[5..url.len()].clone()
+    if text.starts_with("//") {
+        let i = text.find_from("/", 2) ?? text.len()
+        text = text[i..text.len()].clone()
+    }
+    for mark in ["#", "?"] { text = text[0..text.find(mark) ?? text.len()].clone() }
+    let bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '%' && i + 2 < text.len() && hex(text.byte(i + 1)) is .Some(a) && hex(text.byte(i + 2)) is .Some(b) {
+            bytes.push_byte(16 * a + b)
+            i += 3
+        } else {
+            bytes.push_byte(text.byte(i))
+            i += 1
+        }
+    }
+    bytes.into_str_lossy()
+}
+
+priv fn hex(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    if c >= 'a' && c <= 'f' { return .Some(c - 'a' + 10) }
+    if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None }
+}
+
+priv fn name_of(path: str) -> str { std.path.file_name(path) ?? path }
+
+priv fn is_tab_file(path: str) -> bool {
+    let low = path.lower()
+    for e in [".gp3", ".gp4", ".gp5", ".gpx", ".gp", ".musicxml", ".xml", ".mxl"] { if low.ends_with(e) { return true } }
+    false
+}
+
+priv fn open_file(mut s: State, url: str, track: Option<i64>, mut out: Vec<Effect>) {
+    let path = local(url)
+    let song = if s.last is .Some(v) { v.song.clone() } else { "" }
+    if track is .Some(k) {
+        if !song.is_empty() { import(mut s, song, path, k, mut out) }
+        return
+    }
+    if song.is_empty() {
+        s.message = "Tab: no Section yet"
+        return
+    }
+    if !is_tab_file(path) {
+        s.message = "Tab: ${name_of(path)} isn't a Guitar Pro or MusicXML file"
+        return
+    }
+    s.file = path.clone()
+    s.message = "Reading ${name_of(path)}…"
+    s.importing = true
+    s.busy = true
+    out.push(.ReadTracks { song, file: path })
+}
+
+priv fn import(mut s: State, song: str, file: str, track: i64, mut out: Vec<Effect>) {
+    s.importing = true
+    s.busy = true
+    out.push(.Import { song: song.clone(), file: file.clone(), track })
+}
+
+priv fn job_done(mut s: State, song: str) {
+    s.importing = false
+    s.busy = s.transcribing.contains(song)
+}
+
+/// The only track with notes, or the one taken last time, is imported straight away. Else the owner picks.
+priv fn pick_track(mut s: State, song: str, title: str, tracks: Vec<Track>, pick: i64, keep: Option<str>, mut out: Vec<Effect>) {
+    let only: Vec<Track> = []
+    let known: Option<i64> = .None
+    for t in tracks {
+        if t.notes == 0 { continue }
+        only.push(t.clone())
+        if known.is_none() && keep == .Some(t.name.clone()) { known = .Some(t.index) }
+    }
+    if only.is_empty() {
+        s.message = "Tab: no track in that file has notes"
+        return
+    }
+    let file = s.file.clone()
+    if known.is_some() || only.len() == 1 {
+        s.message = "Importing ${name_of(file)}…"
+        import(mut s, song, file, known ?? only[0].index, mut out)
+        return
+    }
+    let name = if title.is_empty() { learning.files.stem(file) } else { title.clone() }
+    s.picker = .Some(Picker { song: song.clone(), file, title: name, tracks: tracks.clone(), pick })
+    s.message = ""
+}
+
+pub fn imported_words(r: Import) -> str {
+    let name = if r.track_name.is_empty() { "track ${r.track + 1}" } else { r.track_name.clone() }
+    let how = " · not aligned yet (the record's notes come first)"
+    if r.error_ms is .Some(ms) {
+        how = " · aligned ±${learning.num.round_int(ms)} ms, ${learning.num.round_int(100.0 * (r.found ?? 0.0))} % of its notes heard"
+    }
+    "Tab: $name, ${r.tuning}, ${r.played} bars$how"
+}
+
+priv fn signed(x: i64) -> str { if x < 0 { "$x" } else { "+$x" } }
+
+priv fn signed_ms(x: f64) -> str {
+    let n = learning.num.round_int(x.abs())
+    if x < 0.0 { "-$n" } else { "+$n" }
+}
+
+// ---- the listen check
+
+priv fn listen(mut s: State, k: i64, mut out: Vec<Effect>) {
+    let .Some(v) = s.view.clone() else { return }
+    if k < 0 || k >= v.bars.len().to_i64() { return }
+    stop_listening(mut s, mut out)
+    let i = k.to_u64()
+    s.listening = .Some(k)
+    s.message = "Bar ${k + 1}: the tab, then the record"
+    out.push(.Practice { action: "stop", word: "" })
+    out.push(.Listen {
+        song: v.song.clone(), from: v.bars[i], to: if i + 1 < v.bars.len() { v.bars[i + 1] } else { v.to }
+        speed: if v.speed == 0.0 { 1.0 } else { v.speed }
+    })
+}
+
+priv fn stop_listening(mut s: State, mut out: Vec<Effect>) {
+    if s.listening.is_some() { out.push(.StopListening) }
+    s.listening = .None
+}

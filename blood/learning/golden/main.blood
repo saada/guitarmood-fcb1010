@@ -1,7 +1,7 @@
 /// Runs the golden cases (blood/golden/learning/make*.py) through the port, prints every mismatch and counts them.
 /// Every number must be equal, floats too.
 ///
-///     cd blood && blood run learning.golden.main -- golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json golden/learning/screens.json golden/learning/bridges.json golden/learning/doctor.json SCRATCH
+///     cd blood && blood run learning.golden.main -- golden/learning/cases.json golden/learning/progress.json golden/learning/plan.json golden/learning/files.json golden/learning/today.json golden/learning/screens.json golden/learning/bridges.json golden/learning/doctor.json golden/learning/notes_screen.json golden/learning/player.json SCRATCH
 ///
 /// SCRATCH is a folder it may write in and empty.
 namespace learning.golden
@@ -335,7 +335,7 @@ priv fn run_spots(c: SpotsCase, name: str, mut t: Tally) needs { std.sys.Stdio }
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, learning.sections.SectionError } {
     let golden = std.json.decode<Golden>(std.sys.Fs.read_text(std.os.args()[0])?)?
     let t = Tally {}
-    let scratch = std.os.args()[8].clone()
+    let scratch = std.os.args()[10].clone()
     for r in golden.rounds {
         for d in 0..r.to.len() { check(mut t, learning.num.round_to(r.x, d) == r.to[d], "round ${r.x} to $d")? }
         check(mut t, learning.num.round_int(r.x) == r.int && learning.num.fixed(r.x, 1) == r.fixed, "round ${r.x}")?
@@ -351,6 +351,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     run_today_file(std.sys.Fs.read_text(std.os.args()[4])?, scratch, mut t)?
     run_bridges_file(std.sys.Fs.read_text(std.os.args()[6])?, mut t)?
     run_doctor_file(std.sys.Fs.read_text(std.os.args()[7])?, mut t)?
+    run_notes_file(std.sys.Fs.read_text(std.os.args()[8])?, mut t)?
+    run_player_file(std.sys.Fs.read_text(std.os.args()[9])?, mut t)?
     run_screens_file(std.sys.Fs.read_text(std.os.args()[5])?, scratch, mut t)?
     std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
     if t.wrong == 0 { 0 } else { 1 }
