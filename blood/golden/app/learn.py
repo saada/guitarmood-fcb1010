@@ -113,7 +113,13 @@ def pedal(desk):
         # ---- wait mode: nobody plays, so the record stands still at its first note
         soon(lambda: gig_world.Mpv(sock()).get("time-pos") is not None)
         time.sleep(0.5)
-        desk.click(590, 58)
+        waits = lambda: json.loads((shorts / "live-state.json").read_text()).get("wait") is True
+        for _ in range(4):  # a pass that just ended has its result over the highway: "Again" closes that
+            desk.click(590, 58)
+            if soon(waits, 1.0):
+                break
+            desk.click(467, 480)
+        ok("Wait for me is on", waits())
         still = lambda: gig_world.Mpv(sock()).get("pause")
         ok("it waits at a note", soon(lambda: still() is True, 9.0), (ears.said[-3:], m.at()))
         time.sleep(1.5)

@@ -15,6 +15,9 @@ const HELD_POLLS: u64 = 4
 /// mpv says it's back at a loop's start up to this long before the loop's end is heard.
 const WRAP_S: f64 = 0.45
 const LATE_S: f64 = 0.005
+/// This far off the line, on the same side, for this many polls running: a dropout made the record late, and the line starts anew.
+const SLIP_S: f64 = 0.006
+const SLIP_POLLS: i64 = 6
 const POLLS_KEPT: u64 = 400
 const TRY_AGAIN_S: f64 = 2.0
 /// A choice made here stands this long before the kept one is read again.
@@ -74,6 +77,8 @@ pub struct Follower { priv clock: learning.live_judge.SongClock, priv moving: bo
     /// A hit sounds this long before its `t`, as `hit_line` is told. The Python's follower doesn't know, and 0 is its rule: a new speed can
     /// strike a beat twice, 13 ms apart, or 27 ms late, and a beat right on the loop's start isn't struck.
     priv behind: f64 = 0.0
+    /// Polls running that were late (below 0: early) by more than `SLIP_S`.
+    priv slipped: i64 = 0
 }
 
 pub fn Follower.new(speed: f64) -> Follower { Follower { clock: learning.live_judge.SongClock.new(speed, POLLS_KEPT) } }
@@ -107,6 +112,15 @@ pub fn Follower.poll(mut f: Follower, at: f64, pos: Option<f64>, beats: Vec<f64>
     let was: Option<f64> = if f.moving { f.clock.position(at) } else { .None }
     let jumped = f.clock.poll(at, pos)
     if pos.is_some() { f.moving = true }
+    if f.behind > 0.0 && !jumped && was is .Some(w) && pos is .Some(p) {
+        let off = (w - p) / speed
+        f.slipped = if off > SLIP_S { std.num.max(f.slipped, 0) + 1 } else if off < -SLIP_S { std.num.min(f.slipped, 0) - 1 } else { 0 }
+        if f.slipped.abs() >= SLIP_POLLS {
+            f.slipped = 0
+            f.set_off(at)
+            let _ = f.clock.poll(at, pos)
+        }
+    } else { f.slipped = 0 }
     if jumped && loops is .Some(l) && was is .Some(w) && pos is .Some(p) && p < w && l.1 - w < WRAP_S * speed {
         // round the loop: its last beats are still to be heard, on the line it was on
         f.polls = 0
