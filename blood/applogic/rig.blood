@@ -1,0 +1,350 @@
+/// What the rig is doing right now, rebuilt from the FCB1010's messages: the state half of `state.py` (its module doc
+/// has the rules). The layout, the presets and the effects section's parameters come in as `Board`, so this follows
+/// whatever the board, fx and router ports give it. Not here: the screen's snapshot, the signal path and the covers.
+namespace applogic.rig
+
+const CC_VOLUME: u64 = 7
+const CC_WAH: u64 = 20
+const CC_BOOST: u64 = 22
+const CC_WAH_SWEEP: u64 = 27
+const CC_DRIVE: u64 = 80
+const CC_SELECT: u64 = 81
+const CC_LEAD: u64 = 110
+const FX_CHANNEL: u64 = 11
+const RHYTHM_DRIVE: u64 = 63
+
+/// A footswitch's job: a scene, a song, a toggle or nothing ("empty"). `key` names the scene or the toggle.
+@derive(Eq, std.Json)
+pub struct Switch { sw: u64, kind: str, key: str = "", label: str = "" }
+
+/// A bank of the pedal. The presets are what a scene bank loads on each instance.
+@derive(std.Json)
+pub struct Bank {
+    number: u64
+    title: str
+    scenes: bool = false
+    heavy: Option<u64> = .None
+    clean: Option<u64> = .None
+    harmony: Option<u64> = .None
+    switches: Vec<Switch>
+}
+
+/// A song's preset: where it is, its own switches, and whether it has settings the rig's helper must load.
+@derive(std.Json)
+pub struct Song { pc: u64, bank: u64, sw: u64, switches: Vec<Switch>, settings: bool = false }
+
+/// A preset's blocks and effects. `boost` and `drive` are its own on or off, none for an empty slot.
+/// `rhythm` and `lead` say whether the delay and the modulation play in that scene.
+@derive(std.Json)
+pub struct Preset {
+    pc: u64
+    acoustic: bool = false
+    boost: Option<bool> = .None
+    drive: Option<bool> = .None
+    rhythm: Lamps = Lamps {}
+    lead: Lamps = Lamps {}
+    lead_pedal: bool = false
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Lamps { delay: bool = false, mod: bool = false }
+
+/// The layout and the presets. `volume_db` and `travel` are the router's tables for EXP B, by CC value; `cc_delay` and
+/// `cc_mod` the effects section's switches.
+@derive(std.Json)
+pub struct Board {
+    start_bank: u64
+    start_pc: u64
+    banks: Vec<Bank>
+    songs: Vec<Song>
+    presets: Vec<Preset>
+    cc_delay: u64
+    cc_mod: u64
+    volume_db: Vec<Option<f64>>
+    travel: Vec<f64>
+}
+
+/// The effects section's switches as they play now.
+@derive(Copy, Eq, std.Json)
+pub struct Effects { lead: bool = false, delay: bool = false, mod: bool = false }
+
+/// What a message asks the helper to do.
+@derive(Copy, Eq)
+pub enum Action {
+    None
+    Song(u64)
+    Tuner(bool)
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Toggles { wah: bool = false, octaver: bool = false, harmony: bool = false, vibe: bool = false }
+
+/// The rig as the pedal's messages say it is. A scene is "" when the bank has none or it isn't known.
+@derive(Eq, std.Json)
+pub struct Rig {
+    bank: u64
+    heavy_pc: u64
+    clean_pc: Option<u64> = .None
+    harmony_pc: Option<u64> = .None
+    drive: u64 = 63
+    select: u64 = 0
+    scene: str = ""
+    song_sw: Option<u64> = .None
+    daw: Toggles = Toggles {}
+    fx: Effects = Effects {}
+    boost_presses: u64 = 0
+    drive_presses: u64 = 0
+    blocks_known: bool = true
+    tuning: bool = false
+    exp_a: Option<f64> = .None
+    exp_b: Option<f64> = .None
+    volume_db: Option<f64> = .None
+    last: str
+    last_sw: Option<u64> = .None
+    synced: bool = true
+    presses: u64 = 0
+    pedal_bank: Option<u64> = .None
+    job_sw: Option<u64> = .None
+    whammy: bool = false
+}
+
+priv fn bank_at(b: Board, number: u64) -> u64 {
+    for i in 0..b.banks.len() { if b.banks[i].number == number { return i } }
+    0
+}
+
+priv fn preset_at(b: Board, pc: u64) -> Option<u64> {
+    for i in 0..b.presets.len() { if b.presets[i].pc == pc { return .Some(i) } }
+    .None
+}
+
+priv fn song_at(b: Board, pc: u64) -> Option<u64> {
+    for i in 0..b.songs.len() { if b.songs[i].pc == pc { return .Some(i) } }
+    .None
+}
+
+priv fn lamps(b: Board, pc: u64, lead: bool) -> Effects {
+    let .Some(i) = preset_at(b, pc) else { return Effects { lead } }
+    let l = if lead { b.presets[i].lead } else { b.presets[i].rhythm }
+    Effects { lead, delay: l.delay, mod: l.mod }
+}
+
+/// The rig as a session starts. `whammy` says EXP A and SW6 are the whammy with this guitar.
+pub fn Rig.new(b: Board, whammy: bool) -> Rig {
+    let start = bank_at(b, b.start_bank)
+    let heavy = b.banks[start].heavy ?? b.start_pc
+    Rig {
+        bank: b.start_bank, heavy_pc: heavy, clean_pc: b.banks[start].clean, harmony_pc: b.banks[start].harmony,
+        scene: if b.banks[start].scenes { "rhythm" } else { "" }, fx: lamps(b, heavy, false),
+        volume_db: b.volume_db[b.volume_db.len() - 1], last: "Session start: ${b.banks[start].title}", whammy,
+    }
+}
+
+/// The bank's switches as they are for the song playing.
+pub fn Rig.row(r: Rig, b: Board) -> Vec<Switch> {
+    if song_at(b, r.heavy_pc) is .Some(i) && b.songs[i].bank == r.bank { return b.songs[i].switches.clone() }
+    b.banks[bank_at(b, r.bank)].switches.clone()
+}
+
+priv fn switch_for(r: Rig, b: Board, key: str) -> Option<Switch> {
+    for s in r.row(b) { if s.key == key { return .Some(s.clone()) } }
+    .None
+}
+
+/// A stomp on a toggle: counts it, and says so.
+priv fn pressed(mut r: Rig, b: Board, key: str, on: bool) {
+    let s = switch_for(r, b, key)
+    r.presses += 1
+    r.last_sw = match s { .Some(x) => .Some(x.sw), .None => .None }
+    let label = match s { .Some(x) => x.label.clone(), .None => "${applogic.text.upper(key[..1])}${key[1..]}" }
+    r.last = "$label ${if on { "on" } else { "off" }}"
+}
+
+/// Whether a TONE3000 block is on, or none when it isn't known or the slot is empty.
+pub fn Rig.block_on(r: Rig, b: Board, drive: bool) -> Option<bool> {
+    if !r.blocks_known { return .None }
+    let i = preset_at(b, r.heavy_pc)?
+    let own = if drive { b.presets[i].drive? } else { b.presets[i].boost? }
+    let odd = (if drive { r.drive_presses } else { r.boost_presses }) % 2 == 1
+    .Some(own != odd)
+}
+
+/// The router's decoded address: the bank the pedal is in, exactly.
+pub fn Rig.address(mut r: Rig, b: Board, bank: u64, sw: u64) {
+    r.pedal_bank = .Some(bank)
+    let jobs = bank == applogic.state.LEARN_BANK || bank == applogic.state.FILM_BANK
+    r.job_sw = if sw <= 5 && jobs { .Some(sw) } else { .None }
+    for x in b.banks { if x.number == bank { r.bank = bank; return } }
+    r.last_sw = .None
+    if !jobs { r.last = "Bank $bank SW$sw: nothing on it in the layout" }
+}
+
+/// Follows one message that reached the rig.
+pub fn Rig.feed(mut r: Rig, b: Board, m: applogic.state.Midi) -> Action {
+    match m {
+        .Program { ch, program } => {
+            match ch {
+                0 => load(mut r, b, program),
+                1 => { r.clean_pc = .Some(program); Action.None },
+                2 => { r.harmony_pc = .Some(program); Action.None },
+                _ => Action.None,
+            }
+        },
+        .Control { ch, cc, value } => {
+            if ch == FX_CHANNEL { effect(mut r, b, cc, value) }
+            if ch == 0 { control(mut r, b, cc, value) } else { Action.None }
+        },
+    }
+}
+
+priv fn load(mut r: Rig, b: Board, pc: u64) -> Action {
+    r.fx = lamps(b, pc, false)
+    r.heavy_pc = pc
+    r.boost_presses = 0
+    r.drive_presses = 0
+    r.blocks_known = true
+    r.synced = true
+    r.presses += 1
+    if song_at(b, pc) is .Some(i) {
+        let s = b.songs[i]
+        r.bank = s.bank
+        r.song_sw = .Some(s.sw)
+        r.scene = ""
+        r.last_sw = .Some(s.sw)
+        for x in b.banks[bank_at(b, s.bank)].switches { if x.sw == s.sw { r.last = "Song: ${x.label}" } }
+        return if s.settings { .Song(pc) } else { .None }
+    }
+    for x in b.banks {
+        if x.scenes && x.heavy == .Some(pc) {
+            r.bank = x.number
+            r.song_sw = .None
+            return .Song(pc)
+        }
+    }
+    .None
+}
+
+/// The effects section's absolute switches (experiments D121). A scene change sets the whole scene.
+priv fn effect(mut r: Rig, b: Board, cc: u64, value: u64) {
+    let on = value >= 64
+    let key = if cc == CC_LEAD { "lead" } else if cc == b.cc_delay { "delay" } else if cc == b.cc_mod { "mod" } else { return }
+    match key {
+        "lead" => { r.fx = lamps(b, r.heavy_pc, on) },
+        "delay" => { r.fx.delay = on },
+        _ => { r.fx.mod = on },
+    }
+    if value == (if on { 127 } else { 0 }) { pressed(mut r, b, key, on) }
+}
+
+priv fn control(mut r: Rig, b: Board, cc: u64, value: u64) -> Action {
+    let on = value > 63
+    match cc {
+        105 => { r.daw.wah = on }, // a song change's absolute states
+        106 => { r.daw.octaver = on },
+        107 => { r.daw.vibe = on },
+        116 => { r.daw.harmony = on },
+        CC_VOLUME => {
+            r.volume_db = b.volume_db[value]
+            r.exp_b = .Some(b.travel[value])
+        },
+        CC_WAH_SWEEP => { r.exp_a = .Some(value.to_f64() / 127.0) },
+        CC_DRIVE => { r.drive = value },
+        CC_SELECT => {
+            r.select = value
+            settle(mut r, b)
+        },
+        CC_BOOST => {
+            if switch_for(r, b, "boost").is_none() { r.boost_presses += 1 } // LEAD's own pedal: LEAD speaks for it
+            else if on { block(mut r, b, false) }
+        },
+        _ => { if on { return toggle(mut r, b, cc) } },
+    }
+    .None
+}
+
+priv fn block(mut r: Rig, b: Board, drive: bool) {
+    if drive { r.drive_presses += 1 } else { r.boost_presses += 1 }
+    let on = r.block_on(b, drive) ?? false
+    pressed(mut r, b, if drive { "drive" } else { "boost" }, on)
+}
+
+/// A press of a toggle that sends 127 every time.
+priv fn toggle(mut r: Rig, b: Board, cc: u64) -> Action {
+    match cc {
+        CC_WAH => {
+            if r.whammy { return .None } // SW6 arms the whammy, and the router reports that
+            r.daw.wah = !r.daw.wah
+            let on = r.daw.wah
+            pressed(mut r, b, "wah", on)
+            .None
+        },
+        21 => {
+            r.daw.octaver = !r.daw.octaver
+            let on = r.daw.octaver
+            pressed(mut r, b, "octaver", on)
+            .None
+        },
+        25 => {
+            r.daw.harmony = !r.daw.harmony
+            let on = r.daw.harmony
+            pressed(mut r, b, "harmony", on)
+            .None
+        },
+        92 => {
+            r.daw.vibe = !r.daw.vibe
+            let on = r.daw.vibe
+            pressed(mut r, b, "vibe", on)
+            .None
+        },
+        23 => {
+            block(mut r, b, true)
+            .None
+        },
+        28 => tuner(mut r, b, "tuner"),
+        // a preset without an `fx` section still sends these, and today's code takes them for the tuner's switch
+        // (docs/blood-old-bugs.md)
+        26 => tuner(mut r, b, "lead"),
+        24 => tuner(mut r, b, "delay"),
+        31 => tuner(mut r, b, "mod"),
+        _ => .None,
+    }
+}
+
+priv fn tuner(mut r: Rig, b: Board, key: str) -> Action {
+    r.tuning = !r.tuning
+    let on = r.tuning
+    pressed(mut r, b, key, on)
+    r.last = if on { "Tuner on: rig muted" } else { "Tuner off: playing" }
+    .Tuner(on)
+}
+
+/// CC 81 ends every scene switch's burst, so the scene is decided here.
+priv fn settle(mut r: Rig, b: Board) {
+    let bank = b.banks[bank_at(b, r.bank)]
+    if !bank.scenes { return }
+    if r.select > 63 {
+        let acoustic = false
+        if r.clean_pc is .Some(pc) && preset_at(b, pc) is .Some(i) { acoustic = b.presets[i].acoustic }
+        r.scene = if acoustic { "acoustic" } else { "clean" }
+    } else {
+        r.scene = if r.drive == 72 { "solo" } else if r.drive == 48 { "crunch" } else { "rhythm" }
+    }
+    r.presses += 1
+    r.synced = true
+    for s in bank.switches {
+        if s.key == r.scene {
+            r.last_sw = .Some(s.sw)
+            r.last = s.label.clone()
+            return
+        }
+    }
+}
+
+/// Joins a rig that was already running: its toggles are known, and what only a fresh press can tell isn't.
+pub fn Rig.adopt(mut r: Rig, daw: Toggles, tuning: bool) {
+    r.daw = daw
+    r.tuning = tuning
+    r.blocks_known = false
+    r.synced = false
+    r.last = "Joined a running rig: press a scene switch to sync"
+}

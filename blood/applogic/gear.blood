@@ -1,0 +1,305 @@
+/// How an amp, a cab or a pedal looks on the pedalboard, read from its capture's label: the real thing's colours and
+/// the knob positions the label records. A port of `gear.py`'s label reading. The pedals whose knobs turn live (the
+/// delay, the room, rigd's effects) need knobs.py's ranges, so they wait for that port.
+namespace applogic.gear
+
+/// A knob at `value`, 0 to 10, and what's printed under it.
+@derive(Eq, std.Json)
+pub struct Knob { name: str, value: f64, text: str }
+
+/// A piece of gear. Which fields matter depends on the function that made it.
+@derive(Eq, std.Json)
+pub struct Face {
+    brand: str = ""
+    model: str
+    sub: str = ""
+    body: str
+    panel: str = ""
+    ink: str
+    logo: str = ""
+    speakers: u64 = 0
+    eq: Vec<f64> = []
+    full_rig: bool = false
+    knobs: Vec<Knob> = []
+}
+
+/// Names split by "|", any of which marks the look; "=" asks for a whole word.
+priv struct Look { names: str, brand: str, body: str, panel: str, ink: str }
+
+priv fn look(names: str, brand: str, body: str, panel: str, ink: str) -> Look {
+    Look { names: names.clone(), brand: brand.clone(), body: body.clone(), panel: panel.clone(), ink: ink.clone() }
+}
+
+priv fn pedals() -> Vec<Look> { [
+    look("TS808|TS9|OD808|Tube Screamer|TubeScreamer", "Ibanez", "#3c8d4f", "", "#f2f2e6"),
+    look("=SD-1", "Boss", "#e5c32f", "", "#1d1d1d"),
+    look("=DS-1", "Boss", "#e46d2a", "", "#1d1d1d"),
+    look("=GE-7", "Boss", "#e9e9e4", "", "#1d1d1d"),
+    look("=RAT", "ProCo", "#262626", "", "#e8e8e8"),
+    look("Big Muff", "EHX", "#cfcfcf", "", "#b3262c"),
+    look("Fuzz Face", "Dallas", "#b8292d", "", "#f5f5f5"),
+    look("Distortion+", "MXR", "#e2c93b", "", "#1d1d1d"),
+    look("Rangemaster|treble booster", "Dallas", "#8b8b86", "", "#1d1d1d"),
+    look("Fortin", "Fortin", "#1e1e1e", "", "#d9d9d9"),
+    look("CHUG", "Solar", "#34343e", "", "#e0e0e0"),
+    look("Compressor", "Diamond", "#2f4f7f", "", "#f0f0f0"),
+    look("Tube Driver", "BK Butler", "#2b2b2b", "", "#d8b25a"),
+    look("Spark", "TC", "#a8252a", "", "#f0f0f0"),
+    look("SDD-3000", "Korg", "#dcdcd6", "", "#1d1d1d"),
+    look("Schaffer", "SoloDallas", "#1f1f1f", "", "#d6d6d6"),
+    look("ShredMaster", "Marshall", "#1e1e1e", "", "#c9a04a"),
+    look("Rockman", "Rockman", "#3d3d3d", "", "#e0e0e0"),
+] }
+
+priv fn amps() -> Vec<Look> { [
+    look("Marshall|JMP|JCM|Plexi|Super Lead|Super Bass|JTM", "Marshall", "#1b1b1b", "#c9a04a", "#1b1b1b"),
+    look("Mesa|Boogie|Mark I|Road King|TriAxis|Rectifier", "Mesa/Boogie", "#151515", "#2a2a2a", "#d0d0d0"),
+    look("Fender|Twin|Bassman|Vibroverb|Eighty-Five", "Fender", "#1c1c1c", "#c8c8c4", "#1c1c1c"),
+    look("Vox|AC30", "Vox", "#1d1d1d", "#7c3b22", "#e8d9b5"),
+    look("Roland|JC-120", "Roland", "#1a1a1a", "#bdbdbd", "#1a1a1a"),
+    look("Randall|Satan", "Randall", "#141414", "#262626", "#d8343a"),
+    look("Peavey|5150", "Peavey", "#141414", "#262626", "#e0e0e0"),
+    look("Hiwatt", "Hiwatt", "#141414", "#232323", "#f0f0f0"),
+    look("Dumble", "Dumble", "#141414", "#1f1f1f", "#d8c08a"),
+    look("Stormblade", "Stormblade", "#151515", "#2b2b2b", "#7ec0e8"),
+] }
+
+priv fn cabs() -> Vec<Look> { [
+    look("Marshall|1960|1982|G12", "", "#5d5a52", "", "#e6e0cc"),
+    look("Mesa|Rectifier|V30", "", "#111111", "", "#cfcfcf"),
+    look("Fender|Twin|Jensen", "", "#c9c2a8", "", "#2a2a2a"),
+    look("Vox|AC30|Alnico Blue|Alnico Silver", "", "#9a8a6a", "", "#2a2a2a"),
+    look("Roland|JC-120", "", "#1a1a1a", "", "#d0d0d0"),
+] }
+
+priv fn word_char(c: u8) -> bool { c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' }
+
+priv fn digit_at(s: str, i: u64) -> bool { i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9' }
+
+/// Whether a word starts or ends at `i`, in ASCII.
+priv fn edge(s: str, i: u64) -> bool {
+    let before = i > 0 && word_char(s.byte(i - 1))
+    let after = i < s.len() && word_char(s.byte(i))
+    before != after
+}
+
+/// Whether `low`, in lower case, has one of the names.
+priv fn has_any(low: str, names: str) -> bool {
+    for name in names.split("|") {
+        let whole = name.starts_with("=")
+        let want = applogic.text.lower(if whole { name[1..].clone() } else { name.clone() })
+        for at in 0..low.len() {
+            if std.text.matches_at(low, at, want) && (!whole || edge(low, at) && edge(low, at + want.len())) { return true }
+        }
+    }
+    false
+}
+
+priv fn find_look(looks: Vec<Look>, label: str) -> Option<Look> {
+    let low = applogic.text.lower(label)
+    for l in looks { if has_any(low, l.names) { return .Some(l.clone()) } }
+    .None
+}
+
+// ---------------------------------------------------------------- the knobs a label records
+
+priv struct Number { value: f64, end: u64 }
+
+/// The number at `from`: its decimals count only when `whole` allows the text after them.
+priv fn number(s: str, from: u64, letter: bool) -> Option<Number> {
+    let mid = from
+    while digit_at(s, mid) { mid += 1 }
+    if mid == from { return .None }
+    let end = mid
+    if mid < s.len() && s.byte(mid) == '.' && digit_at(s, mid + 1) {
+        end = mid + 1
+        while digit_at(s, end) { end += 1 }
+    }
+    let free = end == s.len() || !word_char(s.byte(end)) && !(letter && s.byte(end) == '.')
+    if !free {
+        if letter || end == mid { return .None }
+        end = mid
+    }
+    .Some(Number { value: std.num.parse_f64(s[from..end]) ?? 0.0, end })
+}
+
+priv fn knob_word(low: str, at: u64) -> Option<(str, u64)> {
+    let words = [
+        ("presence", "Pres"), ("contour", "Contour"), ("sustain", "Sustain"), ("balance", "Balance"), ("volume", "Vol"),
+        ("middle", "Mid"), ("treble", "Treble"), ("filter", "Filter"), ("master", "Master"), ("drive", "Drive"),
+        ("level", "Level"), ("boost", "Boost"), ("tone", "Tone"), ("gain", "Gain"), ("bass", "Bass"), ("fuzz", "Fuzz"),
+        ("bias", "Bias"), ("comp", "Comp"), ("dist", "Dist"), ("vol", "Vol"), ("mid", "Mid"), ("cut", "Cut"),
+        ("eq", "EQ"), ("mv", "Master"),
+    ]
+    for w in words { if std.text.matches_at(low, at, w.0) { return .Some((w.1.clone(), at + w.0.len())) } }
+    .None
+}
+
+priv fn letter_name(c: u8, amp: bool) -> str {
+    if amp { match c { 'v' => "Vol", 't' => "Treble", 'm' => "Mid", 'b' => "Bass", 'p' => "Pres", 'g' => "Gain", _ => "" } }
+    else { match c { 'd' => "Drive", 't' => "Tone", 'l' => "Level", 'f' => "Filter", 'g' => "Gain", 'o' => "Output", 'v' => "Vol", _ => "" } }
+}
+
+priv fn add(mut knobs: Vec<Knob>, name: str, value: f64, shown: str) {
+    for k in knobs { if k.name == name { return } }
+    let v = std.f64.max(0.0, std.f64.min(10.0, value))
+    knobs.push(Knob { name: name.clone(), value: v, text: if shown.is_empty() { applogic.num.general(v) } else { shown.clone() } })
+}
+
+/// A knob's clock position, 7 o'clock 0, noon 5, 5 o'clock 10.
+pub fn clock(hour: i64) -> f64 { applogic.num.round_to((((hour - 7) % 12 + 12) % 12).to_f64() / 10.0 * 10.0, 1) }
+
+/// Up to five knobs from a capture's label: "drive 3 / tone 5", "V4 T6", "3 o'clock", "40%" or "dimed".
+pub fn knobs_from_label(label: str, amp: bool) -> Vec<Knob> {
+    let low = applogic.text.lower(label)
+    let knobs: Vec<Knob> = []
+    let at: u64 = 0
+    while at < low.len() {
+        if edge(low, at) && knob_word(low, at) is .Some(w) {
+            let from = if std.text.matches_at(low, w.1, " i") { w.1 + 2 } else { w.1 }
+            while from < low.len() && (low.byte(from) == ' ' || low.byte(from) == ':' || low.byte(from) == '=') { from += 1 }
+            if number(low, from, false) is .Some(n) {
+                add(mut knobs, w.0, n.value, "")
+                at = n.end
+                continue
+            }
+        }
+        at += 1
+    }
+    for i in 0..low.len() {
+        let c = low.byte(i)
+        if c < 'a' || c > 'z' || i > 0 && (word_char(low.byte(i - 1)) || low.byte(i - 1) == '-') { continue }
+        let from = if i + 1 < low.len() && low.byte(i + 1) == '-' { i + 2 } else { i + 1 }
+        let name = letter_name(c, amp)
+        if !name.is_empty() && number(low, from, true) is .Some(n) && n.value <= 12.0 { add(mut knobs, name, n.value, "") }
+    }
+    if knobs.is_empty() { one_knob(low, if amp { "Gain" } else { "Drive" }, mut knobs) }
+    while knobs.len() > 5 { let _ = knobs.pop() ?? break }
+    knobs
+}
+
+/// The value of up to `most` digits that start a word at `at` and stop at `after`, or none.
+priv fn counted(low: str, at: u64, most: u64, after: str) -> Option<i64> {
+    if !edge(low, at) || !digit_at(low, at) { return .None }
+    let end = at
+    while digit_at(low, end) { end += 1 }
+    if end - at > most || !std.text.matches_at(low, end, after) { return .None }
+    .Some(std.num.parse_i64(low[at..end]) ?? 0)
+}
+
+/// A label that gives one position for the whole thing.
+priv fn one_knob(low: str, name: str, mut knobs: Vec<Knob>) {
+    for at in 0..low.len() {
+        if counted(low, at, 2, " o'clock") is .Some(hour) {
+            let end = at + 9
+            while digit_at(low, end - 8) { end += 1 }
+            if edge(low, end) {
+                add(mut knobs, name, clock(hour), if hour == 12 { "noon" } else { "$hour o'clock" })
+                return
+            }
+        }
+        if std.text.matches_at(low, at, "noon") && edge(low, at) && edge(low, at + 4) {
+            add(mut knobs, name, 5.0, "noon")
+            return
+        }
+    }
+    for at in 0..low.len() {
+        let n = counted(low, at, 3, "%") ?? counted(low, at, 3, " %") ?? -1
+        if n >= 0 {
+            let end = at
+            while digit_at(low, end) { end += 1 }
+            add(mut knobs, name, n.to_f64() / 10.0, "${low[at..end]}%")
+            return
+        }
+    }
+    if has_any(low, "=dimed") { add(mut knobs, "Vol", 10.0, "dimed") }
+}
+
+// ---------------------------------------------------------------- names
+
+priv fn first_chars(s: str, n: u64) -> str {
+    let out = ""
+    let k: u64 = 0
+    for c in s.chars() {
+        if k < n { std.text.push_scalar(mut out, c) }
+        k += 1
+    }
+    out
+}
+
+/// "Ibanez TS9 clean push, D0 T6 L10" gives "TS9 clean push": the first clause, without the brand or the year.
+pub fn model_name(label: str, brand: str) -> str {
+    let end = label.len()
+    for mark in [",", " (", " — ", " - ", ";"] { end = std.num.min(end, label.find(mark) ?? end) }
+    let first = label[..end].trim()
+    let low = applogic.text.lower(first)
+    for b in [brand.clone(), "Mesa/Boogie", "Mesa", "Ibanez", "Boss", "Maxon", "ProCo", "MXR", "Marshall", "Fender", "Vox", "Roland", "Randall", "Peavey", "Dumble", "Solar", "Korg", "TC", "BK Butler", "Vick Audio", "Diamond", "SoloDallas", "Germanium", "Dallas", "Hiwatt"] {
+        if !b.is_empty() && low.starts_with("${applogic.text.lower(b)} ") {
+            first = first[b.len() + 1..].clone()
+            break
+        }
+    }
+    let year = first.len() > 4 && (first.starts_with("19") || first.starts_with("20")) && digit_at(first, 2) && digit_at(first, 3) && first.byte(4) == ' '
+    let short_year = first.starts_with("'") && digit_at(first, 1) && digit_at(first, 2) && first.len() > 3 && first.byte(3) == ' '
+    first_chars(if year { first[5..].clone() } else if short_year { first[4..].clone() } else { first }, 22)
+}
+
+/// The setting part of a label: "Mesa Road King, Red channel High" gives "Red channel High".
+pub fn sub_name(label: str) -> str {
+    let text = label.clone()
+    while true {
+        let open = text.find("(") ?? break
+        let close = text.find_from(")", open) ?? break
+        let from = open
+        while from > 0 && (text.byte(from - 1) == ' ' || text.byte(from - 1) == '\t') { from -= 1 }
+        text = "${text[..from]}${text[close + 1..]}"
+    }
+    let at = text.find(", ") ?? text.len()
+    if at == text.len() { "" } else { first_chars(text[at + 2..].clone(), 26) }
+}
+
+// ---------------------------------------------------------------- the gear
+
+/// A boost or a drive pedal.
+pub fn pedal(label: str, role: str) -> Face {
+    let l = find_look(pedals(), label) ?? match role {
+        "boost" => look("", "", "#c47f2e", "", "#1d1d1d"),
+        "drive" => look("", "", "#a63a3a", "", "#f2f2f2"),
+        _ => look("", "", "#555555", "", "#f0f0f0"),
+    }
+    let knobs = knobs_from_label(label, false)
+    while knobs.len() > 4 { let _ = knobs.pop() ?? break }
+    Face { model: model_name(label, l.brand), brand: l.brand, body: l.body, ink: l.ink, knobs }
+}
+
+/// The capture's tone stack in TONE3000, shown when the label records no knobs.
+@derive(Copy, std.Json)
+pub struct Tone { bass: f64 = 5.0, mid: f64 = 5.0, treble: f64 = 5.0 }
+
+pub fn amp(label: str, tone: Tone) -> Face {
+    let l = find_look(amps(), label) ?? look("", "", "#1a1a1a", "#3a3a3a", "#e0e0e0")
+    let knobs = knobs_from_label(label, true)
+    if knobs.is_empty() {
+        for k in [("Bass", tone.bass), ("Mid", tone.mid), ("Treble", tone.treble)] {
+            knobs.push(Knob { name: k.0.clone(), value: k.1, text: applogic.num.general(k.1) })
+        }
+    }
+    let bright = std.text.cmp(applogic.text.lower(l.ink), "#888888") is .Greater
+    let logo = if l.brand == "Marshall" { "#e9e3cf" } else if bright { l.ink.clone() } else { "#e0e0e0" }
+    Face {
+        model: model_name(label, l.brand), sub: sub_name(label), brand: l.brand, body: l.body, panel: l.panel, ink: l.ink, logo,
+        full_rig: applogic.text.lower(label).contains("full rig"), knobs,
+    }
+}
+
+/// A cab, with its EQ when that has any gain and comes after the cab.
+pub fn cab(label: str, eq: Vec<f64>, eq_pre: bool) -> Face {
+    let l = find_look(cabs(), label) ?? look("", "", "#2a2a2a", "", "#d0d0d0")
+    let shaped = false
+    for g in eq { if g != 0.0 { shaped = true } }
+    let two = has_any(applogic.text.lower(label), "2x12|1x12|Twin|AC30|JC-120")
+    Face {
+        model: model_name(label, ""), sub: sub_name(label), body: l.body, ink: l.ink, speakers: if two { 2 } else { 4 },
+        eq: if shaped && !eq_pre { eq.clone() } else { [] },
+    }
+}

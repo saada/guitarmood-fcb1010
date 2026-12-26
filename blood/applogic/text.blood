@@ -1,0 +1,31 @@
+/// Small text helpers the app's labels share.
+namespace applogic.text
+
+/// ASCII letters in capitals. The app's job names are ASCII.
+pub fn upper(s: str) -> str { mapped(s, 'a', 'z', true) }
+
+pub fn lower(s: str) -> str { mapped(s, 'A', 'Z', false) }
+
+priv fn mapped(s: str, from: u32, to: u32, up: bool) -> str {
+    let out = ""
+    for c in s.chars() {
+        std.text.push_scalar(mut out, if c >= from && c <= to { if up { c - 32 } else { c + 32 } } else { c })
+    }
+    out
+}
+
+/// A label's first clause, at most `limit` characters: "MXR Micro Amp, low gain" gives "MXR Micro Amp".
+pub fn short(text: str, limit: u64) -> str {
+    let end = text.len()
+    for mark in [" (", ", ", " — ", " - "] {
+        end = std.num.min(end, text.find(mark) ?? end)
+    }
+    let clause = text[..end].trim()
+    let kept = ""
+    let n: u64 = 0
+    for c in clause.chars() {
+        n += 1
+        if n < limit { std.text.push_scalar(mut kept, c) }
+    }
+    if n <= limit { clause } else { "${std.text.trim_end(kept)}…" }
+}

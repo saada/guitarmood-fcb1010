@@ -1,0 +1,225 @@
+/// SETUP's checklist: each step's words, what the owner's files say about it, and which one is next. A port of
+/// `onboarding.py`'s rules. Reading the files, the real-time limit and the USB bus stays outside: `Found` carries it.
+namespace applogic.onboarding
+
+/// Whether a step is done and what to say about it. `go` is another panel than the step's own, with its label.
+@derive(Eq, std.Json)
+pub struct Check { done: bool, detail: str, go: Option<Go> = .None }
+
+@derive(Eq, std.Json)
+pub struct Go { action: str, label: str }
+
+/// The picked guitar. `profile` says its file was found.
+@derive(std.Json)
+pub struct Guitar { id: str = "", name: str = "", profile: bool = false, reference: bool = false, calibrated: bool = false, voice: str = "" }
+
+/// The sound check: how loud the guitar came in (as text) and when.
+@derive(std.Json)
+pub struct Sound { in_db: str = "?", at: str = "" }
+
+/// What's on this laptop. `rt_limit` is the real-time priority allowed, none for no limit.
+@derive(std.Json)
+pub struct Found {
+    rt_limit: Option<i64> = .None
+    interfaces: Vec<str> = []
+    pedal: Option<str> = .None
+    guitar: Guitar = Guitar {}
+    sound: Option<Sound> = .None
+    songs: u64 = 0
+    backings: u64 = 0
+    rendering: u64 = 0
+    sections: u64 = 0
+    passes: u64 = 0
+    scored: u64 = 0
+    best: f64 = 0.0
+    cameras: u64 = 0
+    kept: u64 = 0
+    takes: u64 = 0
+    youtube_signed_in: bool = false
+    youtube_secret: bool = false
+    phones: u64 = 0
+    phone_played: bool = false
+    tone3000: bool = false
+}
+
+priv fn says(done: bool, detail: str) -> Check { Check { done, detail: detail.clone() } }
+
+priv fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+priv fn some(n: u64, one: str, none: str) -> Check { if n > 0 { says(true, count(n, one, "${one}s")) } else { says(false, none) } }
+
+priv fn realtime(f: Found) -> Check {
+    let .Some(top) = f.rt_limit else { return says(true, "allowed") }
+    if top <= 0 { return says(false, "not allowed yet: the rig would crackle") }
+    says(true, if top < 1000 { "allowed (priority up to $top)" } else { "allowed" })
+}
+
+priv fn interface(f: Found) -> Check {
+    if f.interfaces.is_empty() { return says(false, "no audio interface on USB") }
+    let names: Vec<str> = []
+    for n in f.interfaces { if !names.contains(n) { names.push(n.clone()) } }
+    names.sort()
+    says(true, "${std.text.join(names, " and ")} on USB")
+}
+
+priv fn pedal(f: Found) -> Check {
+    let .Some(how) = f.pedal else { return says(false, "not set up yet") }
+    says(true, match how {
+        "guide" => "set up with the guide's press test",
+        "owner" => "marked as already set up",
+        "pressed" => "the pedal speaks GuitarMood's layout",
+        _ => "set up",
+    })
+}
+
+priv fn guitar(f: Found) -> Check {
+    let g = f.guitar
+    if g.id.is_empty() { return says(false, "nothing picked yet: the JP70 reference plays until you pick yours") }
+    if !g.profile { return says(false, "the picked guitar (${g.id}) has no profile") }
+    if g.reference { return says(true, "${g.name}, the reference: no calibration needed") }
+    if !g.calibrated { return says(false, "${g.name} picked, not calibrated yet") }
+    says(true, if g.voice.is_empty() { "${g.name}, calibrated" } else { "${g.name}, calibrated (${g.voice})" })
+}
+
+priv fn soundcheck(f: Found) -> Check {
+    let .Some(s) = f.sound else { return says(false, "not heard yet: with the rig on, play a chord") }
+    let when = if s.at.is_empty() { "" } else { " · ${s.at}" }
+    says(true, "heard the guitar at ${s.in_db} dBFS and the rig's sound$when")
+}
+
+priv fn backing(f: Found) -> Check {
+    let words = if f.songs == 0 { "add a song first" } else { "${f.backings} of ${count(f.songs, "song", "songs")} ready" }
+    if f.rendering > 0 { words.push(" · ${f.rendering} rendering (waits while the rig plays)") }
+    says(f.backings > 0, words)
+}
+
+priv fn scored_pass(f: Found) -> Check {
+    if f.scored > 0 { return says(true, "${count(f.scored, "scored pass", "scored passes")} · best ${applogic.num.general(f.best)}") }
+    // "2 passs" is the app's own spelling today
+    says(false, if f.passes > 0 { "${count(f.passes, "pass", "passs")} logged, none scored yet" } else { "no passes yet" })
+}
+
+priv fn take(f: Found) -> Check {
+    let takes = count(f.takes, "Take", "Takes")
+    if f.kept > 0 { return says(true, "${count(f.kept, "Section", "Sections")} with a kept Take · $takes") }
+    if f.takes == 0 { return says(false, "no Takes yet") }
+    Check { done: false, detail: "$takes recorded, none kept yet", go: .Some(Go { action: "takes", label: "TAKES" }) }
+}
+
+priv fn youtube(f: Found) -> Check {
+    if f.youtube_signed_in { says(true, "signed in (a saved sign-in)") }
+    else if f.youtube_secret { says(false, "the client secret is saved: sign in once") }
+    else { says(false, "not signed in: uploads wait until you do") }
+}
+
+priv fn phone(f: Found) -> Check {
+    if f.phones > 0 { says(true, "${count(f.phones, "phone", "phones")} connected now") }
+    else if f.phone_played { says(true, "a phone has played a Take") }
+    else { says(false, "not used yet") }
+}
+
+/// A step's state. An id SETUP doesn't have is never done.
+pub fn check(id: str, f: Found) -> Check {
+    match id {
+        "realtime" => realtime(f),
+        "interface" => interface(f),
+        "pedal" => pedal(f),
+        "guitar" => guitar(f),
+        "soundcheck" => soundcheck(f),
+        "song" => some(f.songs, "song", "no songs yet"),
+        "backing" => backing(f),
+        "section" => some(f.sections, "Section", "no Sections yet"),
+        "pass" => scored_pass(f),
+        "cameras" => some(f.cameras, "camera", "no cameras yet: Takes record the sound only"),
+        "take" => take(f),
+        "youtube" => youtube(f),
+        "phone" => phone(f),
+        "tone3000" => if f.tone3000 { says(true, "connected") } else { says(false, "not connected: only VIBE's new sounds need it") },
+        _ => says(false, ""),
+    }
+}
+
+// ---------------------------------------------------------------- the list
+
+/// A step as SETUP shows it. `action` is the panel its button opens, "" for none; `next` marks the one to do now.
+@derive(Eq, std.Json)
+pub struct Step {
+    id: str
+    group: str
+    group_title: str
+    title: str
+    why: str
+    how: str
+    done: bool = false
+    skipped: bool = false
+    detail: str = ""
+    action: str
+    label: str
+    required: bool
+    next: bool = false
+}
+
+priv fn step(id: str, group: str, group_title: str, title: str, why: str, how: str, action: str, label: str, required: bool) -> Step {
+    Step {
+        id: id.clone(), group: group.clone(), group_title: group_title.clone(), title: title.clone(), why: why.clone(),
+        how: how.clone(), action: action.clone(), label: label.clone(), required,
+    }
+}
+
+priv fn list() -> Vec<Step> { [
+    step("realtime", "play", "TO PLAY", "Real-time audio", "The rig needs real-time priority, or it crackles under load.", "In a terminal: sudo pacman -S realtime-privileges, then sudo usermod -aG realtime $$USER. Log out and back in, then open GuitarMood again: this ticks itself.", "", "", true),
+    step("interface", "play", "TO PLAY", "Plug in the audio interface", "The Scarlett carries the guitar in and the rig's sound out.", "Guitar into Input 2 with INST on, headphones into the headphone socket, USB into the laptop (not a hub, if you can).", "", "", true),
+    step("pedal", "play", "TO PLAY", "Set up the FCB1010", "Put GuitarMood's layout on the pedal, once, so every switch reaches the rig.", "A five-minute guide: pick the MIDI cable, send the layout, save it on the pedal, calibrate the expression pedals.", "fcb", "PEDAL SETUP", true),
+    step("guitar", "play", "TO PLAY", "Pick your guitar", "A guitar other than the JP70 gets a match from a minute of playing, so it hits the presets the same.", "Pick the guitar you play. A new one plays a minute of chords and riffs, and GuitarMood matches it to the JP70.", "guitars", "GUITARS", true),
+    step("soundcheck", "play", "TO PLAY", "Sound check", "Hear the rig: the guitar goes in, the sound comes out.", "With the rig on, play a chord. The doctor shows the signal from the guitar to your headphones, and names the one thing to fix if it stops.", "doctor", "OPEN THE DOCTOR", true),
+    step("song", "learn", "TO LEARN", "Add a song", "Drop the record you want to learn into STUDIO.", "STUDIO: + ADD SONG, then pick a file you own.", "studio", "STUDIO", true),
+    step("backing", "learn", "TO LEARN", "Let its Backing render", "Demucs takes the guitar out (about five minutes a song, only while the rig is off).", "It renders by itself the next time the rig is off (when you close GuitarMood).", "studio", "STUDIO", true),
+    step("section", "learn", "TO LEARN", "Save a Section", "Mark the bars you want to learn; Practice loops them with a two-bar run-in.", "In STUDIO, pick the song, mark where the part starts and ends, name it and SAVE & PRACTICE.", "studio", "STUDIO", true),
+    step("pass", "learn", "TO LEARN", "Play a scored pass", "Every pass through the Section gets a score.", "Go UP to bank 9 (LEARN) and press SW1: play along, and the score shows after each pass.", "shorts", "LEARN", true),
+    step("cameras", "film", "TO FILM", "Add a camera", "A Take films the Section too: the fretboard, your picking hand, the room.", "In Cameras, add a phone (it streams over Wi-Fi) or a USB camera, and see its picture.", "cameras", "Cameras", false),
+    step("take", "film", "TO FILM", "Record a Take and keep it", "A Take is the Section at full speed, with the cameras.", "FILM (bank 8): SW1 starts three Takes, and the best is kept.", "shorts", "LEARN", true),
+    step("youtube", "film", "TO FILM", "Sign in to YouTube", "So a finished Short uploads from GuitarMood (always private first).", "TAKES has the sign-in. The first time needs a Google Cloud client secret: README, \"Publishing a Short\".", "takes", "TAKES", false),
+    step("phone", "film", "TO FILM", "Drive it from your phone", "Practice from the music stand: scan the code, and the phone is a remote.", "LEARN, then PHONE: scan the code with the phone's camera.", "phone", "PHONE", false),
+    step("tone3000", "more", "MORE", "Connect TONE3000", "Only for building new sounds with VIBE: the presets you have play without it.", "VIBE: CONNECT, and sign in in the browser.", "vibe", "VIBE", false),
+] }
+
+/// Every step in order. The first required one neither done nor skipped is next.
+pub fn steps(f: Found, skipped: Vec<str>) -> Vec<Step> {
+    let out = list()
+    let found_next = false
+    for i in 0..out.len() {
+        let c = check(out[i].id, f)
+        out[i].done = c.done
+        out[i].skipped = skipped.contains(out[i].id) && !c.done
+        out[i].detail = c.detail.clone()
+        if c.go is .Some(g) {
+            out[i].action = g.action.clone()
+            out[i].label = g.label.clone()
+        }
+        out[i].next = !found_next && out[i].required && !out[i].done && !out[i].skipped
+        if out[i].next { found_next = true }
+    }
+    out
+}
+
+/// How many required steps are done, and whether each is done or skipped. `skipped` counts every step.
+@derive(Copy, Eq, std.Json)
+pub struct Summary { done: u64, total: u64, complete: bool, skipped: u64 }
+
+pub fn summary(rows: Vec<Step>) -> Summary {
+    let s = Summary { done: 0, total: 0, complete: true, skipped: 0 }
+    for r in rows {
+        if r.skipped { s.skipped += 1 }
+        if !r.required { continue }
+        s.total += 1
+        if r.done { s.done += 1 } else if !r.skipped { s.complete = false }
+    }
+    s
+}
+
+/// A new install: SETUP was never seen, and no pedal, guitar or song is set up.
+pub fn first_run(rows: Vec<Step>, seen: bool) -> bool {
+    if seen { return false }
+    for r in rows { if r.done && (r.id == "pedal" || r.id == "guitar" || r.id == "song") { return false } }
+    true
+}
