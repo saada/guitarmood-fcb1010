@@ -1,0 +1,5 @@
+/// How a mini-game hears a note the detector can't read at once: a second and a third look at the guitar's own sound.
+Package {
+    name: "ear"
+    deps: [Dep { name: "dsp", allow_ffi: true }, Dep { name: "tabs" }]
+}

@@ -7,7 +7,11 @@ namespace learning.ears
 pub struct Clock { sample: i64, arrived: f64 }
 
 @derive(Copy)
-pub struct Onset { sample: i64, midi: Option<f64>, level_db: Option<f64> }
+pub struct Onset {
+    sample: i64, midi: Option<f64>, level_db: Option<f64>
+    /// Only the mini-games' ear says so: the pitch is its third look's guess.
+    guess: bool = false
+}
 
 /// A line to the live judge. The clock counts first, then the onsets, then `heard_to`: the sample everything before is
 /// decided up to.
@@ -31,7 +35,7 @@ pub fn heard(line: str) -> Option<Heard> {
         if learning.sections.whole_number(at[0]) is .Some(sample) && at[1].as_number() is .Some(arrived) { out.clock = .Some(Clock { sample, arrived }) }
     }
     if v.get("o") is .Some(o) && o is .List(all) {
-        for x in all { if x.int_at("i") is .Some(sample) { out.onsets.push(Onset { sample, midi: x.number_at("midi"), level_db: x.number_at("db") }) } }
+        for x in all { if x.int_at("i") is .Some(sample) { out.onsets.push(Onset { sample, midi: x.number_at("midi"), level_db: x.number_at("db"), guess: x.text_at("read") == .Some("new") }) } }
     }
     .Some(out)
 }

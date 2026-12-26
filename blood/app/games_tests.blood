@@ -57,14 +57,6 @@ test "a round of Note Hunt: listened to, counted in, heard and kept beside what 
     assert !x.r.listens
 }
 
-test "the note before, still ringing, isn't a new pick" {
-    let was: Option<learning.ears.Onset> = .Some(learning.ears.Onset { sample: 0, midi: .Some(52.1), level_db: .Some(-20.0) })
-    assert ringing(was, learning.ears.Onset { sample: 1, midi: .Some(63.9), level_db: .Some(-22.0) })
-    assert !ringing(was, learning.ears.Onset { sample: 1, midi: .Some(52.0), level_db: .Some(-17.0) })
-    assert !ringing(was, learning.ears.Onset { sample: 1, midi: .Some(53.0), level_db: .Some(-30.0) })
-    assert !ringing(was, learning.ears.Onset { sample: 1, midi: .None, level_db: .Some(-30.0) })
-}
-
 test "without the rig a game says so, and nothing is played, heard or sent" {
     let x = games_room(false, "")
     x.on(.Go)

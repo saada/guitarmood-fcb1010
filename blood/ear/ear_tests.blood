@@ -1,0 +1,19 @@
+namespace ear
+
+priv fn n(i: i64, midi: Option<f64>, db: f64) -> Note { Note { i, midi, db, read: .Onset } }
+
+test "the note before, still ringing, isn't a new pick" {
+    let was: Option<Note> = .Some(n(0, .Some(52.1), -20.0))
+    assert still_rings(was, n(1, .Some(63.9), -22.0))
+    assert !still_rings(was, n(1, .Some(52.0), -17.0))
+    assert !still_rings(was, n(1, .Some(53.0), -30.0))
+    assert !still_rings(was, n(1, .None, -30.0))
+}
+
+test "a line in the shape of rigd's ears, and the guitar's node in PipeWire's list" {
+    assert line(256, 1.5, []) == "{\"c\": [256, 1.5], \"p\": 256}\n"
+    assert line(256, 1.5, [Note { i: 9, midi: .Some(40.25), db: -20.0, read: .Late }, Note { i: 12, midi: .None, db: -30.0, read: .None }])
+        == "{\"c\": [256, 1.5], \"p\": 256, \"o\": [{\"i\": 9, \"midi\": 40.25, \"db\": -20.0, \"read\": \"late\"}, {\"i\": 12, \"midi\": null, \"db\": -30.0, \"read\": \"none\"}]}\n"
+    assert node_of("Source #1\n\tName: a.b\n\tDescription: Mic\n\nSource #2\n\tName: in.two\n\tDescription: Scarlett 2i2 3rd Gen Input 2 Mic/Inst/Line\n") == .Some("in.two")
+    assert node_of("Source #1\n\tName: a.b\n\tDescription: Mic\n").is_none()
+}

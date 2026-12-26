@@ -2,6 +2,7 @@ Workspace {
     members: [
         "rigfx",
         "dsp",
+        "ear",
         "live_levels",
         "live_levels/golden",
         "host",

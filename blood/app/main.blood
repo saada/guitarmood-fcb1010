@@ -16,6 +16,7 @@ const USAGE: str = """
     guitarmood rigwork HOME REPO VERB      what the window's rig screens ask for: guitars, sounds, learn, mix
     guitarmood play REPO songs|song|section|select ...   Gig's songs, for the window
     guitarmood tone serve REPO LIVE ...     what Gear and Tone ask for: knobs and words, kept and heard
+    guitarmood ear sure|new QUANTUM        what the guitar plays, read again where one look isn't enough, for the mini-games
     guitarmood shot OUT.png ...            a picture of the window, without opening one
     """
 
@@ -50,6 +51,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         "songs" => songwork.command(rest, [std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood", "songs"]),
         "play" => playing.command(rest),
         "tone" => provide { window.Libc } { tone_work(rest) },
+        "ear" => provide { dsp.M } { ear.command(rest) },
         "help" | "--help" | "-h" => {
             std.sys.Stdio.write_out(USAGE) ?? ()
             0

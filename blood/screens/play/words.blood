@@ -15,8 +15,14 @@ fn first_up(s: str) -> str {
     "${s[0..1].upper()}${s[1..s.len()]}"
 }
 
+/// The end's own background, with a new record's sparks on it: they fly behind the page, never over its words.
+fn behind<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, age: f64, won: bool, own: drawing.Rgba) {
+    let st = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
+    v.stack("behind", ui.Box { w: .Fill, h: .Fill, style: st }) { mut v => if won { rockets(mut v, t, age, own) } }
+}
+
 /// A new record: three bursts over the page.
-fn rockets<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, age: f64, own: drawing.Rgba) {
+priv fn rockets<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, age: f64, own: drawing.Rgba) {
     let all: Vec<kit.Burst> = []
     let hues: [drawing.Rgba; 3] = [t.c.yellow, own, t.c.bright]
     for k in 0..3u64 {

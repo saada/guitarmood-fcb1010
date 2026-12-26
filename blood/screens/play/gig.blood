@@ -13,7 +13,10 @@ pub enum GigMsg {
     /// The host's clock, and where the song is.
     At { now: f64, song: f64 }
     Road(screens.highway.Msg)
+    /// Opens or closes the box for a tab's path, what's in it, and reading it.
     AddTab
+    Path { s: str }
+    TakeTab
     Pitch
     Game(applogic.games_screen.Game)
     Leave
@@ -22,8 +25,6 @@ pub enum GigMsg {
 /// What the runner does.
 pub enum GigDo {
     Host(applogic.gig_screen.Effect)
-    /// Ask for a tab file, then send ImportTab.
-    AskForTab
     OpenPitch
     OpenGame(applogic.games_screen.Game)
     Leave
@@ -36,6 +37,7 @@ pub struct Gig {
     facts: Vec<Facts> = []
     bests: Vec<applogic.games_screen.Best> = []
     rig_pitch: i64 = 0
+    adding: bool = false, path: str = ""
     now: f64 = 0.0
     /// What the combo just did, in words, and when.
     shout: str = "", shout_at: f64 = -1.0e9
@@ -86,7 +88,20 @@ pub fn Gig.update(mut g: Gig, move m: GigMsg) -> Vec<GigDo> {
             []
         },
         .Road(_) => [],
-        .AddTab => [.AskForTab],
+        .AddTab => {
+            g.adding = !g.adding
+            []
+        },
+        .Path { s: x } => {
+            g.path = move x
+            []
+        },
+        .TakeTab => {
+            let all = kit.paths(g.path)
+            g.path = ""
+            g.adding = false
+            if all.is_empty() { [] } else { g.tell(.ImportTab(all[0].clone())) }
+        },
         .Pitch => [.OpenPitch],
         .Game(x) => [.OpenGame(x)],
         .Leave => [.Leave],
@@ -141,9 +156,11 @@ priv fn Gig.list(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
     let half = if wide { (w - u.gap_xl) / 2.0 } else { w }
     let ready = g.s.phase is .List && g.s.card().is_some()
     kit.page(mut v, t, "Gig", "", .Leave, { mut v =>
-        v.key(.Right, ui.Mods {}, .Do(.NextSong))
-        v.key(.Left, ui.Mods {}, .Do(.PrevSong))
-        if ready { v.key(.Enter, ui.Mods {}, .Do(.Start)) }
+        if !g.adding {
+            v.key(.Right, ui.Mods {}, .Do(.NextSong))
+            v.key(.Left, ui.Mods {}, .Do(.PrevSong))
+            if ready { v.key(.Enter, ui.Mods {}, .Do(.Start)) }
+        } else { v.key(.Enter, ui.Mods {}, .TakeTab) }
         if g.s.songs.is_empty() {
             kit.say(mut v, t, "none", if g.s.status == "" { "No songs yet. Add one in the song studio." } else { g.s.status }, .Large, t.c.light)
         } else if wide {
@@ -189,7 +206,7 @@ priv fn Gig.chosen(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64) {
     speeds.push(kit.Choice { label: "Faster", look: kit.Btn { off: s.speed >= 120 }, msg: GigMsg.Do(.NudgeSpeed(1)) })
     kit.buttons(mut v, t, "speeds", speeds, w)
 
-    if s.picker is .Some(p) {
+    if s.picker is .Some(p) && p.song == s.song {
         kit.say(mut v, t, "which", "Which track is your part?", .Large, c.bright, true)
         let tracks: Vec<kit.Choice<GigMsg>> = []
         for x in p.tracks {
@@ -206,8 +223,9 @@ priv fn Gig.chosen(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64) {
     let tools: Vec<kit.Choice<GigMsg>> = []
     let off = g.wants_pitch()
     tools.push(kit.Choice { label: if off is .Some(st) { "The record is ${apart(st - g.rig_pitch)}" } else { "Pitch ${semitones(g.rig_pitch)}" }, look: kit.Btn { tone: if off.is_some() { .Warn } else { .Calm } }, msg: GigMsg.Pitch })
-    if guessed { tools.push(kit.Choice { label: if s.tab_busy { "Reading the tab" } else { "Add a real tab" }, look: kit.Btn { off: s.tab_busy || s.busy() }, msg: GigMsg.AddTab }) }
+    if guessed { tools.push(kit.Choice { label: if s.tab_busy { "Reading the tab" } else if g.adding { "Never mind" } else { "Add a real tab" }, look: kit.Btn { off: s.tab_busy || s.busy() }, msg: GigMsg.AddTab }) }
     kit.buttons(mut v, t, "tools", tools, w)
+    if g.adding && guessed { kit.file_box(mut v, t, "file", "Paste the path of a tab: Guitar Pro 3 to 8, or MusicXML", g.path, "Read it", w, { move x => .Path { s: move x } }, .TakeTab) }
 }
 
 /// Two lines of words and their padding.
@@ -290,6 +308,7 @@ priv fn Gig.song(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
             kit.dialog(mut v, t, "paused", "Paused", 460.0, .Do(.Resume)) { mut v =>
                 v.key(.Space, ui.Mods {}, .Do(.Resume))
                 v.key(.Enter, ui.Mods {}, .Do(.Resume))
+                if s.status != "" { kit.say(mut v, t, "why", s.status, .Body, c.yellow) }
                 let all: Vec<kit.Choice<GigMsg>> = []
                 all.push(kit.Choice { label: "Resume", look: kit.Btn { primary: true }, msg: GigMsg.Do(.Resume) })
                 all.push(kit.Choice { label: "Restart", look: kit.Btn {}, msg: GigMsg.Do(.Restart) })
@@ -299,6 +318,9 @@ priv fn Gig.song(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
         } else {
             v.key(.Space, ui.Mods {}, .Do(.TogglePause))
             v.key(.Escape, ui.Mods {}, .Do(.TogglePause))
+            // comma and full stop, as on the highway
+            v.key(.Char { ch: 44 }, ui.Mods {}, .Do(.NudgeSpeed(-1)))
+            v.key(.Char { ch: 46 }, ui.Mods {}, .Do(.NudgeSpeed(1)))
         }
     }
 }
@@ -346,6 +368,8 @@ priv fn Gig.foot(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
         if !kit.narrow(t) { kit.say(mut v, t, "name", name, .Label, t.c.quiet) }
         kit.progress(mut v, t, "far", part, long, .Info)
         kit.say(mut v, t, "level", words, .Label, t.c.quiet)
+        kit.button(mut v, t, "slower", if kit.narrow(t) { "−" } else { "Slower" }, kit.Btn { off: s.speed <= 50 }, .Do(.NudgeSpeed(-1)))
+        kit.button(mut v, t, "faster", if kit.narrow(t) { "+" } else { "Faster" }, kit.Btn { off: s.speed >= 120 }, .Do(.NudgeSpeed(1)))
         kit.button(mut v, t, "pause", "Pause", kit.Btn { off: s.phase is .Paused }, .Do(.TogglePause))
     }
 }
@@ -362,6 +386,7 @@ priv fn Gig.end(g: Gig, r: applogic.gig.EndResult, t: drawing.Theme, mut v: ui.V
     let got = drawing.landed(r.stars, age, on)
     let size = u.headline * 1.4
     v.stack("ended", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    behind(mut v, t, age, r.new_record || r.first_record, c.accent)
     kit.page(mut v, t, r.title, "Level ${r.level} at ${r.speed} % speed", .Do(.Back), { mut v =>
         v.key(.Enter, ui.Mods {}, .Do(.Start))
         v.key(.Space, ui.Mods {}, .Do(.Start))
@@ -402,7 +427,6 @@ priv fn Gig.end(g: Gig, r: applogic.gig.EndResult, t: drawing.Theme, mut v: ui.V
         all.push(kit.Choice { label: "Next song", look: kit.Btn {}, msg: GigMsg.Do(.NextSong) })
         all.push(kit.Choice { label: "All songs", look: kit.Btn {}, msg: GigMsg.Do(.Back) })
         kit.buttons(mut v, t, "what", all, w)
-    })
-    if r.new_record || r.first_record { rockets(mut v, t, age, c.accent) }
+    }, false, true)
     }
 }

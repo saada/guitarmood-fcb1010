@@ -24,6 +24,8 @@ Package {
         Dep { name: "applogic" }
         Dep { name: "learning" }
         Dep { name: "playing" }
+        Dep { name: "ear", allow_ffi: true }
+        Dep { name: "dsp", allow_ffi: true }
         Dep { name: "rigapp" }
         Dep { name: "rigwork", caps: [.Fs, .Clock, .Env, .Stdio] }
         Dep { name: "window", caps: [.Fs, .Env], allow_ffi: true }

@@ -41,6 +41,33 @@ priv fn made_road(t: drawing.Theme) -> screens.highway.State {
     r
 }
 
+/// The heaviest song there is to draw: sixteenths at 170 beats a minute over seven strings, a third of them chords, every one asked for.
+fn made_dense(t: drawing.Theme) -> Gig {
+    let g = made_song(t, 0)
+    for _ in 0..4 { let _ = g.update(.Do(.Count)) }
+    let gems: Vec<drawing.Gem> = []
+    let ids: Vec<str> = []
+    let techs: Vec<str> = []
+    let apart = 60.0 / 170.0 / 4.0
+    for i in 0..1200u64 {
+        for k in 0..(if i % 3 == 0 { 3u64 } else { 1 }) {
+            gems.push(drawing.Gem { t: 1.0 + i.to_f64() * apart, d: if i % 3 == 0 { 0.2 } else { 0.05 }, s: (7 - (i + 2 * k) % 7).to_i64(), f: (3 + (i * 5) % 9).to_i64(), req: true, rep: false, room: apart, tech: false })
+            ids.push("n${gems.len()}")
+            techs.push("")
+        }
+    }
+    let n = gems.len()
+    let view = drawing.View {
+        song: drawing.Song { from: 0.0, strings: 7, bar_s: 16.0 * apart, dense: apart }, to: 110.0, gems: move gems, ids: move ids, techs: move techs, brackets: [], chords: [], hands: []
+        bars: [drawing.BarLine { t: 1.0 + 16.0 * apart * i.to_f64(), n: i.to_i64() + 1 } for i in 0..75u64], beats: [1.0 + 4.0 * apart * i.to_f64() for i in 0..300u64], names: ["E", "B", "G", "D", "A", "E", "B"], guessed: false, level: 5, required: n.to_i64(), ghosts: 0
+    }
+    let r = screens.highway.State.new(move view, [], t.ui.w, t.ui.h)
+    r.skin = t.skin
+    r.bare = true
+    g.road = .Some(move r)
+    g
+}
+
 /// GIG with a song on: loaded, counted in, and `notes` of it heard.
 pub fn made_song(t: drawing.Theme, notes: u64) -> Gig {
     let g = made_gig()
