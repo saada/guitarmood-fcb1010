@@ -1,0 +1,213 @@
+/// What listens to the guitar: a calibration, the noise measure behind the gate, and the tuner (`app.py`'s Bridge, calibrate.py).
+/// What a take says about a guitar is `rigapp.calibrate`, `rigapp.match` and `rigapp.tuner`; this is when each of them runs.
+namespace shell.measure
+
+pub const PLAY_S: f64 = 30.0
+pub const MAX_S: f64 = 120.0
+pub const NOISE_S: f64 = 3.0
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Who { Calibration, Noise, Tuner }
+
+/// `Cancelling`: its recorder is asked to end, and what it heard is thrown away.
+@derive(std.Eq, std.Show)
+pub enum Phase { Off, Listening, Cancelling, Analysing, Done, Saving, Failed { why: str } }
+
+pub struct Measure {
+    pub active: str
+    pub reference: str = "jp70"
+    pub calibration: Phase = .Off
+    pub noise: Phase = .Off
+    /// Which guitar each is about.
+    pub calibrated: str = ""
+    pub quieted: str = ""
+    pub tuner: bool = false
+    pub tone_saved: bool = false
+    pub closing: bool = false
+}
+
+@derive(std.Eq, std.Show)
+pub enum Msg {
+    /// "" is the guitar that's plugged in now.
+    StartCalibration { guitar: str }
+    /// It heard enough, or the player says so.
+    FinishCalibration
+    CancelCalibration
+    /// `mode`: level or tone. `name` makes a new guitar.
+    ApplyCalibration { mode: str, name: str }
+    SaveToneReference
+    MeasureNoise { guitar: str }
+    CancelNoise
+    /// How long it has listened, and how much of that was playing.
+    Heard { who: Who, elapsed: f64, played: f64 }
+    /// Its recorder has ended. `any`: some sound came in.
+    RecorderEnded { who: Who, any: bool }
+    /// `error` is why it can't be used, "" when it can.
+    Analysed { who: Who, error: str }
+    Saved { who: Who, guitar: str, error: str }
+    /// SW10: `on` as the board has it.
+    Tuner { on: bool }
+    SetA4 { hz: f64 }
+    /// Another guitar, another voice, or one deleted: `error` when that didn't work.
+    Guitar { active: str, error: str }
+    /// DONE FOR TODAY.
+    Rest
+    Closing
+}
+
+@derive(std.Eq, std.Show)
+pub enum Do {
+    /// Starts a recorder on the guitar's dry input. -> Heard, RecorderEnded
+    Record { who: Who }
+    /// -> RecorderEnded
+    StopRecord { who: Who }
+    /// What was recorded, on another thread. -> Analysed
+    Analyse { who: Who, guitar: str }
+    /// -> Saved
+    SaveMatch { guitar: str, mode: str, name: str }
+    SaveGate { guitar: str }
+    SaveTone
+    /// The tuning reference: to the tuner that runs, or to its file for the next one.
+    SetA4 { hz: f64, running: bool }
+    /// The guitar's gate, match and EXP A to the rig, now.
+    SendGuitar
+    Warn { text: str }
+    /// The guitars' sheet reads its files again.
+    Refresh
+}
+
+/// The thread of today's Python would still be alive.
+priv fn runs(p: Phase) -> bool { p is .Listening | .Cancelling | .Analysing }
+
+priv fn Measure.cancel(mut m: Measure, who: Who) -> Vec<Do> {
+    let p = if who == .Noise { m.noise.clone() } else { m.calibration.clone() }
+    let next = p.clone()
+    let out: Vec<Do> = []
+    if p == .Listening {
+        next = .Cancelling
+        out.push(.StopRecord { who })
+    } else if !runs(p) && p != .Saving {
+        // an analysis can't be stopped: its result comes, as today
+        next = .Off
+        out.push(.Refresh)
+    }
+    if who == .Noise { m.noise = next } else { m.calibration = next }
+    out
+}
+
+/// Everything that listens stops.
+priv fn Measure.silence(mut m: Measure) -> Vec<Do> {
+    let out: Vec<Do> = []
+    if m.calibration == .Listening { for d in m.cancel(.Calibration) { out.push(d.clone()) } }
+    if m.noise == .Listening { for d in m.cancel(.Noise) { out.push(d.clone()) } }
+    if m.tuner { out.push(.StopRecord { who: .Tuner }) }
+    m.tuner = false
+    out
+}
+
+priv fn Measure.ended(mut m: Measure, who: Who, any: bool) -> Vec<Do> {
+    if who == .Tuner {
+        // it ended by itself: the next press of SW10 starts it again
+        m.tuner = false
+        return []
+    }
+    let p = if who == .Noise { m.noise.clone() } else { m.calibration.clone() }
+    if !(p is .Listening | .Cancelling) { return [] }
+    let next: Phase = if p == .Cancelling { .Off } else if any { .Analysing } else { .Failed { why: "no audio came in from the guitar input" } }
+    let out: Vec<Do> = if next == .Analysing { [.Analyse { who, guitar: if who == .Noise { m.quieted.clone() } else { m.calibrated.clone() } }] } else { [.Refresh] }
+    if who == .Noise { m.noise = next } else { m.calibration = next }
+    out
+}
+
+pub fn on(mut m: Measure, msg: Msg) -> Vec<Do> {
+    match msg {
+        .StartCalibration { guitar } => {
+            if m.closing || runs(m.calibration) { return [] }
+            m.calibrated = if guitar.is_empty() { m.active.clone() } else { guitar.clone() }
+            m.calibration = .Listening
+            m.tone_saved = false
+            [.Record { who: .Calibration }, .Refresh]
+        }
+        .FinishCalibration => if m.calibration == .Listening { [.StopRecord { who: .Calibration }] } else { [] },
+        .CancelCalibration => m.cancel(.Calibration),
+        .ApplyCalibration { mode, name } => {
+            if m.calibration != .Done { return [] }
+            m.calibration = .Saving
+            [.SaveMatch { guitar: m.calibrated.clone(), mode: mode.clone(), name: name.trim().clone() }]
+        }
+        .SaveToneReference => {
+            if m.calibration != .Done || m.calibrated != m.reference { return [] }
+            m.tone_saved = true
+            [.SaveTone, .Refresh]
+        }
+        .MeasureNoise { guitar } => {
+            if m.closing || runs(m.noise) || runs(m.calibration) { return [] }
+            m.quieted = if guitar.is_empty() { m.active.clone() } else { guitar.clone() }
+            m.noise = .Listening
+            [.Record { who: .Noise }, .Refresh]
+        }
+        .CancelNoise => m.cancel(.Noise),
+        .Heard { who, elapsed, played } => {
+            let enough = match who {
+                .Calibration => m.calibration == .Listening && (played >= PLAY_S || elapsed >= MAX_S),
+                .Noise => m.noise == .Listening && elapsed >= NOISE_S,
+                .Tuner => false,
+            }
+            if enough { [.StopRecord { who }] } else { [] }
+        }
+        .RecorderEnded { who, any } => m.ended(who, any),
+        .Analysed { who, error } => {
+            if who == .Calibration && m.calibration == .Analysing {
+                m.calibration = if error.is_empty() { .Done } else { .Failed { why: error.clone() } }
+                return [.Refresh]
+            }
+            if who == .Noise && m.noise == .Analysing {
+                if !error.is_empty() {
+                    m.noise = .Failed { why: error.clone() }
+                    return [.Refresh]
+                }
+                // a noise measure that worked is saved at once
+                m.noise = .Saving
+                return [.SaveGate { guitar: m.quieted.clone() }]
+            }
+            []
+        }
+        .Saved { who, guitar, error } => {
+            if who == .Calibration && m.calibration == .Saving {
+                if !error.is_empty() {
+                    m.calibration = .Done
+                    return [.Warn { text: "saving the guitar: $error" }]
+                }
+                m.calibration = .Off
+                m.active = guitar.clone()
+                return [.SendGuitar, .Refresh]
+            }
+            if who == .Noise && m.noise == .Saving {
+                if !error.is_empty() {
+                    m.noise = .Failed { why: "saving the gate: $error" }
+                    return [.Refresh]
+                }
+                m.noise = .Done
+                return if m.active == guitar { [.SendGuitar, .Refresh] } else { [.Refresh] }
+            }
+            []
+        }
+        .Tuner { on: t } => {
+            if t == m.tuner || (t && m.closing) { return [] }
+            m.tuner = t
+            [if t { Do.Record { who: .Tuner } } else { .StopRecord { who: .Tuner } }]
+        }
+        .SetA4 { hz } => [.SetA4 { hz: std.num.clamp(hz, 425.0, 455.0), running: m.tuner }],
+        .Guitar { active, error } => {
+            if !error.is_empty() { return [.Warn { text: error.clone() }] }
+            m.active = active.clone()
+            [.SendGuitar, .Refresh]
+        }
+        .Rest => m.silence(),
+        .Closing => {
+            if m.closing { return [] }
+            m.closing = true
+            m.silence()
+        }
+    }
+}

@@ -10,7 +10,7 @@
 /// - At `.CloseParts` the window closes its parts (`shell.wiring.CLOSING`) and goes on. `.Bye` is the last news: leave the braces.
 /// - Leaving them early closes the rig all the same, and `beside` returns only when it's down.
 ///
-/// The window's own long-lived programs (a recorder, the phone's server) are `.Keep`, `.Tell` and `.End`, by a name it picks;
+/// The window's own long-lived programs (a recorder, the phone's server) are `.Keep`, `.Listen`, `.Tell` and `.End`, by a name it picks;
 /// timers are `.After` and `.Forget`. A kept program dies with this one, however this one ends. Files, sockets and short
 /// commands stay with `blood/app`'s own loop: nothing here needs it.
 ///
@@ -25,6 +25,8 @@ pub enum Ask {
     Router(str)
     /// Each line it prints comes back as `Line`, then `Ended`.
     Keep { id: str, argv: Vec<str> }
+    /// A recorder that writes 32-bit float samples to its stdout: they come back as `Sound`, then `Ended`.
+    Listen { id: str, argv: Vec<str> }
     /// To its stdin, as it is.
     Tell { id: str, text: str }
     /// Its stdin closes and it gets a SIGTERM; 1.5 s later it's killed. -> Ended
@@ -33,7 +35,7 @@ pub enum Ask {
     Forget { id: str }
 }
 
-@derive(std.Eq, std.Show)
+@derive(std.Show)
 pub enum News {
     /// What the board shows of the rig.
     Engine { engine: str, detail: str }
@@ -49,6 +51,7 @@ pub enum News {
     Fresh
     CloseParts
     Line { id: str, text: str }
+    Sound { id: str, samples: Vec<f64> }
     /// `code` is -1 when it was killed or never started. `err` is the end of what it said on stderr.
     Ended { id: str, code: i64, err: str }
     Fired(str)

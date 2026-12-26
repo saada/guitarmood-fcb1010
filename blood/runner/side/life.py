@@ -10,6 +10,7 @@ left at the end is found whoever started it. A watcher counts routers and hosts 
 import os
 import re
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -231,6 +232,10 @@ def own_programs(c):
     time.sleep(0.2)
     c.ask("end deaf")
     c.until('Ended { id: deaf, code: -1')
+    (c.dir / "sound").write_bytes(struct.pack("<3f", 0.5, -0.25, 1.0))
+    c.ask(f"listen rec /usr/bin/cat {c.dir}/sound")
+    c.until("Ended { id: rec, code: 0")
+    c.check("Sound { id: rec, samples: [0.5, -0.25, 1" in c.news(), "the recorder's samples")
     c.ask("keep none /nowhere/x")
     c.until('Ended { id: none,')
     c.ask("after bell 50")

@@ -16,6 +16,7 @@ priv fn ask(line: str) -> Option<runner.Ask> {
         "close" => .Some(.Rig(.Close)),
         "restart" => .Some(.Rig(.Restart { press: id, pull: false })),
         "keep" => .Some(.Keep { id, argv: rest.split(" ") }),
+        "listen" => .Some(.Listen { id, argv: rest.split(" ") }),
         "tell" => .Some(.Tell { id, text: "$rest\n" }),
         "end" => .Some(.End { id }),
         "after" => .Some(.After { id, ms: std.text.parse_u64(rest) ?? 0 }),

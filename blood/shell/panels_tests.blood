@@ -1,0 +1,79 @@
+namespace shell
+
+priv fn measure() -> shell.measure.Measure { shell.measure.Measure { active: "boden" } }
+
+test "a calibration listens until enough was played, is analysed, and is kept only when asked" {
+    let m = measure()
+    assert shell.measure.on(mut m, .StartCalibration { guitar: "" }) == [shell.measure.Do.Record { who: .Calibration }, .Refresh]
+    assert shell.measure.on(mut m, .StartCalibration { guitar: "x" }) == []
+    assert shell.measure.on(mut m, .MeasureNoise { guitar: "" }) == []
+    assert shell.measure.on(mut m, .Heard { who: .Calibration, elapsed: 40.0, played: 29.9 }) == []
+    assert shell.measure.on(mut m, .Heard { who: .Calibration, elapsed: 41.0, played: 30.0 }) == [shell.measure.Do.StopRecord { who: .Calibration }]
+    assert shell.measure.on(mut m, .ApplyCalibration { mode: "level", name: "" }) == []
+    assert shell.measure.on(mut m, .RecorderEnded { who: .Calibration, any: true }) == [shell.measure.Do.Analyse { who: .Calibration, guitar: "boden" }]
+    let _ = shell.measure.on(mut m, .CancelCalibration)
+    let _ = shell.measure.on(mut m, .Analysed { who: .Calibration, error: "" })
+    assert m.calibration == .Done
+    assert shell.measure.on(mut m, .SaveToneReference) == []
+    assert shell.measure.on(mut m, .ApplyCalibration { mode: "tone", name: " New one " }) == [shell.measure.Do.SaveMatch { guitar: "boden", mode: "tone", name: "New one" }]
+    assert shell.measure.on(mut m, .Saved { who: .Calibration, guitar: "new-one", error: "" }) == [shell.measure.Do.SendGuitar, .Refresh]
+    assert m.active == "new-one" && m.calibration == .Off
+}
+
+test "a noise measure saves itself, and a cancelled or silent one saves nothing" {
+    let m = measure()
+    let _ = shell.measure.on(mut m, .MeasureNoise { guitar: "" })
+    assert shell.measure.on(mut m, .Heard { who: .Noise, elapsed: 3.0, played: 0.0 }) == [shell.measure.Do.StopRecord { who: .Noise }]
+    let _ = shell.measure.on(mut m, .RecorderEnded { who: .Noise, any: true })
+    assert shell.measure.on(mut m, .Analysed { who: .Noise, error: "" }) == [shell.measure.Do.SaveGate { guitar: "boden" }]
+    assert shell.measure.on(mut m, .Saved { who: .Noise, guitar: "boden", error: "" }) == [shell.measure.Do.SendGuitar, .Refresh]
+    let _ = shell.measure.on(mut m, .MeasureNoise { guitar: "" })
+    let _ = shell.measure.on(mut m, .CancelNoise)
+    assert shell.measure.on(mut m, .RecorderEnded { who: .Noise, any: true }) == [shell.measure.Do.Refresh] && m.noise == .Off
+    let _ = shell.measure.on(mut m, .MeasureNoise { guitar: "" })
+    let _ = shell.measure.on(mut m, .RecorderEnded { who: .Noise, any: false })
+    assert m.noise == .Failed { why: "no audio came in from the guitar input" }
+}
+
+test "closing stops every recorder, and nothing listens after it" {
+    let m = measure()
+    let _ = shell.measure.on(mut m, .Tuner { on: true })
+    let _ = shell.measure.on(mut m, .StartCalibration { guitar: "" })
+    assert shell.measure.on(mut m, .Closing) == [shell.measure.Do.StopRecord { who: .Calibration }, .StopRecord { who: .Tuner }]
+    assert shell.measure.on(mut m, .Closing) == []
+    let _ = shell.measure.on(mut m, .RecorderEnded { who: .Calibration, any: true })
+    for x in [shell.measure.Msg.Tuner { on: true }, .StartCalibration { guitar: "" }, .MeasureNoise { guitar: "" }] { assert shell.measure.on(mut m, x) == [] }
+}
+
+test "a vibe is looked at every second while it runs, and an install restarts once" {
+    let v = shell.vibes.Vibes {}
+    assert shell.vibes.on(mut v, .Jobs { jobs: [], error: "" }) == [shell.vibes.Do.LookIn { ms: 15000 }]
+    assert shell.vibes.on(mut v, .Start { prompt: "  ", kind: "song", current: "", at: "" }) == []
+    assert shell.vibes.on(mut v, .Start { prompt: " warmer ", kind: "tune", current: "it", at: "3,4" }) == [shell.vibes.Do.StartJob { prompt: "warmer", kind: "tune", current: "it", at: .Some((3, 4)) }]
+    let _ = shell.vibes.on(mut v, .Started { id: "j", error: "" })
+    let renders: Vec<shell.vibes.Render> = [shell.vibes.Render { which: "before", file: "/b", lufs: .Some(-20.0) }, shell.vibes.Render { which: "after", file: "/a", lufs: .None }]
+    assert shell.vibes.on(mut v, .Jobs { jobs: [shell.vibes.Job { id: "j", state: "running", renders }], error: "" }) == [shell.vibes.Do.LookIn { ms: 1000 }, .ReadLog { id: "j" }]
+    assert shell.vibes.on(mut v, .Hear { id: "j", which: "before" }) == [shell.vibes.Do.StopPractice, .Play { file: "/b", gain_db: 4.0, goes_on: false }]
+    assert shell.vibes.on(mut v, .Hear { id: "j", which: "after" }) == [shell.vibes.Do.StopPlaying, .StopPractice, .Play { file: "/a", gain_db: -2.0, goes_on: true }]
+    assert shell.vibes.on(mut v, .Open { is_open: false }) == [shell.vibes.Do.StopPlaying]
+    assert shell.vibes.on(mut v, .Install { id: "j" }) == [shell.vibes.Do.MergeJob { id: "j" }]
+    assert shell.vibes.on(mut v, .Install { id: "j" }) == []
+    assert shell.vibes.on(mut v, .Merged { press: "3,4", error: "" }) == [shell.vibes.Do.Restart { press: "3,4" }]
+}
+
+test "the sign-in asks at the pace it's told, until yes, no or too late" {
+    let v = shell.vibes.Vibes {}
+    let code = shell.vibes.Msg.Code { code: "AB-CD", uri: "u", whole: "", interval: 5.0, expires: 12.0, error: "" }
+    assert shell.vibes.on(mut v, .Connect { client: " me " }) == [shell.vibes.Do.AskCode { client: "me" }]
+    assert shell.vibes.on(mut v, .Connect { client: "me" }) == []
+    assert shell.vibes.on(mut v, code) == [shell.vibes.Do.OpenUrl { url: "u" }, .AskIn { seconds: 5.0 }]
+    assert shell.vibes.on(mut v, .AskAgain) == [shell.vibes.Do.AskWhether]
+    assert shell.vibes.on(mut v, .Answered { word: "slow_down" }) == [shell.vibes.Do.AskIn { seconds: 10.0 }]
+    let _ = shell.vibes.on(mut v, .AskAgain)
+    assert shell.vibes.on(mut v, .Answered { word: "pending" }) == []
+    assert v.sign_in == .Failed { why: "the code expired: connect again" }
+    let _ = shell.vibes.on(mut v, .Connect { client: "me" })
+    let _ = shell.vibes.on(mut v, code)
+    let _ = shell.vibes.on(mut v, .Answered { word: "ok" })
+    assert v.sign_in == .In
+}

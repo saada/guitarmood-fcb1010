@@ -51,3 +51,34 @@ test "a Take's id can't be a path" {
     assert is_take_id("0123456789ab")
     for bad in ["", "nope", "0123456789AB", "../../../etc", "0123456789abc"] { assert !is_take_id(bad) }
 }
+
+test "a code works once and not too late, and its cookie ends after a quiet spell or after its life" {
+    let p = Pairing { code_ms: 100, idle_ms: 50, life_ms: 200 }
+    assert p.wants_code(0) && !p.trade("", "k", 0)
+    p.set_code("right", 0)
+    assert !p.trade("wrong", "k", 1) && !p.wants_code(1)
+    assert p.trade("right", "a", 1) && !p.trade("right", "b", 1) && p.wants_code(1)
+    assert !p.lets_in("b", 2) && !p.lets_in("", 2)
+    for t in 1..5u64 { assert p.lets_in("a", t * 49) }
+    assert !p.lets_in("a", 201)
+    p.set_code("next", 300)
+    assert !p.trade("next", "c", 400)
+    p.set_code("later", 400)
+    assert p.trade("later", "c", 410) && !p.lets_in("c", 460)
+}
+
+test "eight phones at most, and forgetting them all" {
+    let p = Pairing {}
+    for i in 0..9u64 {
+        p.set_code("code", i)
+        assert p.trade("code", "phone$i", i)
+    }
+    assert !p.lets_in("phone0", 10) && p.lets_in("phone1", 10) && p.lets_in("phone8", 10)
+    p.forget()
+    assert !p.lets_in("phone8", 11)
+}
+
+test "the phone's cookie among others" {
+    let r = parse_head("GET /?c=x HTTP/1.1\r\nCookie: a=1; guitarmood=abc; b=2\r\nSec-Purpose: prefetch;prerender\r") ?? Request { method: "", path: "", query: "" }
+    assert r.cookie == "abc" && r.ahead && in_query(r, "c") == "x" && given_token(r) == ""
+}

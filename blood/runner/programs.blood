@@ -25,6 +25,8 @@ struct Program {
     kill_at: u64 = 0
     /// Lines are taken together at the end, for a short command.
     whole: bool = false
+    /// Its stdout is sound: 32-bit floats.
+    sound: bool = false
 }
 
 struct Over { id: str, ours: bool, code: i64, out: str, err: str }
@@ -79,12 +81,25 @@ fn Program.look(mut p: Program, now: u64) -> (Vec<str>, Option<i64>) needs { std
         if n == 0 { break }
     }
     if p.err.len() > 2 * ERR_KEPT { p.err.consume(p.err.len() - ERR_KEPT) }
-    let lines: Vec<str> = if p.whole { [] } else { take_lines(mut p.out) }
+    let lines: Vec<str> = if p.whole || p.sound { [] } else { take_lines(mut p.out) }
     if ended is .Some(e) {
-        if !p.whole && p.out.len() > 0 { lines.push(std.text.from_utf8_lossy(p.out.view_of())) }
+        if !p.whole && !p.sound && p.out.len() > 0 { lines.push(std.text.from_utf8_lossy(p.out.view_of())) }
         return (lines, .Some(if e is .Code { code } { code.to_i64() } else { -1 }))
     }
     (lines, .None)
+}
+
+/// The samples that came, when it's a recorder.
+fn Program.take_sound(mut p: Program) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let n = if p.sound { p.out.len() / 4 } else { 0 }
+    for i in 0..n {
+        let bits: u32 = 0
+        for k in 0..4u64 { bits = bits | (p.out.byte(4 * i + k).to_u32() << (8 * k).to_u32()) }
+        out.push(std.f32.from_bits(bits).to_f64())
+    }
+    p.out.consume(4 * n)
+    out
 }
 
 /// It has ended, or it's killed now.
