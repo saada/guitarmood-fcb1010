@@ -1,0 +1,352 @@
+/// GIG: pick a song, the count-in, the song, the score. GigView.qml and GigEnd.qml over applogic.gig_screen. While a song plays, the
+/// notes are the only bright thing, and the numbers around them stay quiet.
+namespace screens.play
+
+/// What a song's card needs that GIG's logic doesn't. `pitch` is the shift that puts the guitar in the record's tuning.
+pub struct Facts { id: str, seconds: f64, pitch: Option<i64> = .None }
+
+pub enum GigMsg {
+    /// A message for the logic: a press here, or the host's answer to an effect.
+    Do(applogic.gig_screen.Msg)
+    /// A note was judged: gem `gem` on the road, `dt` ms off.
+    Heard { gem: u64, dt: f64, note: applogic.gig.Judged, now: f64 }
+    /// The host's clock, and where the song is.
+    At { now: f64, song: f64 }
+    Road(screens.highway.Msg)
+    AddTab
+    Pitch
+    Game(applogic.games_screen.Game)
+    Leave
+}
+
+/// What the runner does.
+pub enum GigDo {
+    Host(applogic.gig_screen.Effect)
+    /// Ask for a tab file, then send ImportTab.
+    AskForTab
+    SetPitch(i64)
+    OpenPitch
+    OpenGame(applogic.games_screen.Game)
+    Leave
+}
+
+pub struct Gig {
+    s: applogic.gig_screen.State
+    /// The song's highway, there once it's loaded.
+    road: Option<screens.highway.State> = .None
+    facts: Vec<Facts> = []
+    bests: Vec<applogic.games_screen.Best> = []
+    rig_pitch: i64 = 0
+    now: f64 = 0.0
+    /// What the combo just did, in words, and when.
+    shout: str = "", shout_at: f64 = -1.0e9
+}
+
+priv const SHOUT_S: f64 = 1.6
+
+pub fn Gig.update(mut g: Gig, move m: GigMsg) -> Vec<GigDo> {
+    match move m {
+        .Do(m) => g.tell(move m),
+        .Heard { gem, dt, note, now } => {
+            let was = g.s.tally.streak
+            let out = g.tell(.Judged { note, now })
+            let is = g.s.tally.streak
+            g.now = now
+            if is < was && was >= 10 { g.say("$was in a row, then a slip") } else if is > was && applogic.gig.milestone(is) { g.say("$is in a row") }
+            if g.road is .Some(r) && gem < r.marks.len() {
+                let road = r.clone()
+                road.played.push(drawing.Played { gem, t: note.t, mark: mark_of(note.verdict), dt })
+                road.update(.Judged { i: road.played.len() - 1 })
+                g.road = .Some(move road)
+            }
+            out
+        },
+        .At { now, song } => {
+            g.now = now
+            if g.road is .Some(r) {
+                let road = r.clone()
+                road.update(.SongAt { t: song })
+                g.road = .Some(move road)
+            }
+            []
+        },
+        .Road(_) => [],
+        .AddTab => [.AskForTab],
+        .Pitch => if g.wants_pitch() is .Some(st) { [.SetPitch(st)] } else { [.OpenPitch] },
+        .Game(x) => [.OpenGame(x)],
+        .Leave => [.Leave],
+    }
+}
+
+priv fn mark_of(v: applogic.gig.Verdict) -> drawing.Mark { match v { .Hit => .Hit, .Early => .Early, .Late => .Late, .Wrong => .Wrong, .Miss => .Miss } }
+
+priv fn Gig.tell(mut g: Gig, move m: applogic.gig_screen.Msg) -> Vec<GigDo> { [GigDo.Host(e.clone()) for e in applogic.gig_screen.on(mut g.s, move m)] }
+
+priv fn Gig.say(mut g: Gig, words: str) {
+    g.shout = words.clone()
+    g.shout_at = g.now
+}
+
+priv fn Gig.fact(g: Gig) -> Option<Facts> {
+    for f in g.facts { if f.id == g.s.song { return .Some(f.clone()) } }
+    .None
+}
+
+/// The shift this record needs, when the rig has another.
+pub fn Gig.wants_pitch(g: Gig) -> Option<i64> {
+    let st = g.fact()?.pitch?
+    if st == g.rig_pitch { .None } else { .Some(st) }
+}
+
+priv fn semitones(n: i64) -> str { if n == 0 { "off" } else if n < 0 { "−${-n}" } else { "+$n" } }
+
+pub fn Gig.draw(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
+    if g.s.running() { g.song(t, mut v) } else if g.s.phase is .Done && g.s.result is .Some(r) { g.end(r, t, mut v) } else { g.list(t, mut v) }
+}
+
+// ---------------------------------------------------------------- the songs
+
+priv fn Gig.list(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
+    let u = t.ui
+    let w = kit.inner(t)
+    let wide = !kit.narrow(t)
+    let half = if wide { (w - u.gap_xl) / 2.0 } else { w }
+    let ready = g.s.phase is .List && g.s.card().is_some()
+    sheet(mut v, t, "Gig", "", .Leave, { mut v =>
+        v.key(.Right, ui.Mods {}, .Do(.NextSong))
+        v.key(.Left, ui.Mods {}, .Do(.PrevSong))
+        if ready { v.key(.Enter, ui.Mods {}, .Do(.Start)) }
+        if g.s.songs.is_empty() {
+            kit.say(mut v, t, "none", if g.s.status == "" { "No songs yet. Add one in the song studio." } else { g.s.status }, .Large, t.c.light)
+        } else if wide {
+            v.row("sides", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32() }) { mut v =>
+                v.col("chosen", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => g.chosen(t, mut v, half) }
+                v.col("others", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_s.to_f32() }) { mut v => g.others(t, mut v) }
+            }
+        } else {
+            g.chosen(t, mut v, half)
+            g.others(t, mut v)
+        }
+    }, { mut v =>
+        v.row("go", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+            kit.button(mut v, t, "start", if g.s.phase is .Loading { "Loading" } else { "Play the song" }, kit.Btn { primary: true, off: !ready }, .Do(.Start))
+        }
+    })
+}
+
+/// The song chosen: its name, its best, how hard and how fast.
+priv fn Gig.chosen(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64) {
+    let c = t.c
+    let s = g.s
+    let .Some(card) = s.card() else { return }
+    big(mut v, t, "title", card.title, w, t.ui.stage, c.bright, .Left)
+    let long = if g.fact() is .Some(f) && f.seconds > 0.0 { clock(f.seconds) } else { "" }
+    kit.say(mut v, t, "artist", if long == "" { card.artist } else if card.artist == "" { long } else { "${card.artist}, $long" }, .Large, c.light)
+    if s.record() is .Some(r) {
+        v.row("best", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_m.to_f32(), align: .Center }) { mut v =>
+            stars(mut v, t, "stars", r.stars, t.ui.title)
+            kit.say(mut v, t, "score", "Best ${applogic.gig.group(r.score)}", .Title, c.yellow, true)
+        }
+    } else { kit.say(mut v, t, "best", "No score yet at this level and speed", .Body, c.quiet) }
+
+    let names: [str; 5] = ["Anchors", "Outline", "On the beat", "Eighths", "Every note"]
+    let level = std.num.clamp(s.level, 1, 5)
+    kit.say(mut v, t, "level", "Level $level: ${names[(level - 1).to_u64()]}", .Large, c.bright, true)
+    let picks: [str; 5] = ["1", "2", "3", "4", "5"]
+    kit.tabs(mut v, t, "levels", picks, (level - 1).to_u64(), w) { i => .Do(.Level(i.to_i64() + 1)) }
+
+    kit.say(mut v, t, "speed", "Speed ${s.speed} %", .Large, c.bright, true)
+    let speeds: Vec<kit.Choice<GigMsg>> = []
+    speeds.push(kit.Choice { label: "Slower", look: kit.Btn { off: s.speed <= 50 }, msg: GigMsg.Do(.NudgeSpeed(-1)) })
+    speeds.push(kit.Choice { label: "Faster", look: kit.Btn { off: s.speed >= 120 }, msg: GigMsg.Do(.NudgeSpeed(1)) })
+    kit.buttons(mut v, t, "speeds", speeds, w)
+
+    if s.picker is .Some(p) {
+        kit.say(mut v, t, "which", "Which track is your part?", .Large, c.bright, true)
+        let tracks: Vec<kit.Choice<GigMsg>> = []
+        for x in p.tracks {
+            tracks.push(kit.Choice { label: if x.name == "" { "Track ${x.index + 1}" } else { x.name.clone() }, look: kit.Btn { on: x.index == p.pick, tone: .Info }, msg: GigMsg.Do(.ChooseTrack(x.index)) })
+        }
+        tracks.push(kit.Choice { label: "Cancel", look: kit.Btn {}, msg: GigMsg.Do(.CancelImport) })
+        kit.buttons(mut v, t, "tracks", tracks, w)
+        return
+    }
+    let guessed = s.source() != "file"
+    if s.status != "" { kit.say(mut v, t, "status", s.status, .Body, c.yellow) }
+    else if guessed { kit.say(mut v, t, "status", if card.tab == "none" { "No tab yet" } else { "Guessed tab, judged on timing only" }, .Body, c.yellow) }
+    else if s.view is .Some(l) && l.song == s.song && !l.backing { kit.say(mut v, t, "status", "The record keeps its own guitar", .Body, c.yellow) }
+    let tools: Vec<kit.Choice<GigMsg>> = []
+    let off = g.wants_pitch()
+    tools.push(kit.Choice { label: if off is .Some(st) { "Set pitch ${semitones(st)} for this record" } else { "Pitch ${semitones(g.rig_pitch)}" }, look: kit.Btn { tone: if off.is_some() { .Warn } else { .Calm } }, msg: GigMsg.Pitch })
+    if guessed { tools.push(kit.Choice { label: if s.tab_busy { "Reading the tab" } else { "Add a real tab" }, look: kit.Btn { off: s.tab_busy || s.busy() }, msg: GigMsg.AddTab }) }
+    kit.buttons(mut v, t, "tools", tools, w)
+}
+
+priv fn Gig.others(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
+    let c = t.c
+    let s = g.s
+    kit.heading(mut v, t, "songs", "Songs")
+    for i in 0..s.songs.len() {
+        let x = s.songs[i]
+        let key = applogic.gig.record_key(x.id, s.level, s.speed, if x.tab == "file" { "file" } else { "auto" })
+        let has = if s.records.records.lookup(key) is .Some(r) { r.stars } else { 0 }
+        kit.item(mut v, t, "song", i, x.id == s.song) { mut v =>
+            v.on_click(.Do(.Select(x.id.clone())))
+            v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                kit.say(mut v, t, "title", x.title, .Large, c.bright, true)
+                kit.say(mut v, t, "artist", x.artist, .Label, c.light)
+            }
+            if has > 0 { stars(mut v, t, "stars", has, t.ui.body) }
+            if x.tab != "file" { kit.word(mut v, t, "tab", if x.tab == "auto" { "Guessed tab" } else { "No tab" }, .Label, c.yellow) }
+        }
+    }
+    kit.heading(mut v, t, "games", "Mini-games")
+    let all: [applogic.games_screen.Game; 3] = [.Hunt, .Pocket, .Shapes]
+    for i in 0..3u64 {
+        let best: i64 = 0
+        for b in g.bests { if b.key == all[i].id() { best = b.score } }
+        kit.item(mut v, t, "game", i, false) { mut v =>
+            v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                kit.say(mut v, t, "name", all[i].name(), .Large, c.bright, true)
+                kit.say(mut v, t, "best", if best > 0 { "Best ${applogic.gig.group(best)}" } else { "No score yet" }, .Label, c.light)
+            }
+            kit.button(mut v, t, "open", "Open", kit.Btn {}, .Game(all[i]))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the song
+
+priv fn Gig.song(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
+    let u = t.ui
+    let c = t.c
+    let s = g.s
+    let whole = kit.at(0.0, 0.0, u.w, u.h)
+    let hud_h = if g.road is .Some(r) && t.skin == .Forge { drawing.Forge.new(u.w, u.h, r.view.song, r.zoom).hud_h } else { drawing.Room.new(u.w, u.h, drawing.Song { from: 0.0, bar_s: 2.0 }, 0.0).hud_h }
+    let back = v.style(ui.Style { bg: if g.road.is_some() { .None } else { .Some(kit.color(c.background)) } })  // the road paints its own
+    v.stack("song", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        if g.road is .Some(r) {
+            kit.place(mut v, "road", whole, true) { mut v =>
+                v.scope("notes", { move m: screens.highway.Msg => GigMsg.Road(m) }) { mut v => if t.skin == .Forge { screens.highway.draw_forge(r, mut v, true) } else { screens.highway.draw_today(r, mut v) } }
+            }
+        }
+        kit.place(mut v, "numbers", kit.at(u.gap_l, 0.0, u.w - 2.0 * u.gap_l, hud_h), false) { mut v => g.numbers(t, mut v, u.w - 2.0 * u.gap_l, hud_h) }
+        let low = u.touch + u.gap_s
+        kit.place(mut v, "foot", kit.at(0.0, u.h - low, u.w, low), false) { mut v => g.foot(t, mut v) }
+        if s.phase is .CountIn {
+            let side = u.hero * 1.6
+            let at = kit.at(drawing.clamp(g.gap_x(t) - side / 2.0, u.gap_l, u.w - side - u.gap_l), (u.h - side) / 2.0, side, side)
+            kit.place(mut v, "count", at, false) { mut v =>
+                kit.framed(mut v, kit.at(0.0, 0.0, side, side), c.darker, u.radius_l, 2.0, c.quiet)
+                kit.text(mut v, "${s.count}", kit.at(0.0, 0.0, side, side), kit.Ink { px: u.hero, color: if s.count == 1 { c.accent } else { c.bright }, bold: true, align: .Center })
+            }
+        }
+        if s.phase is .Paused {
+            kit.dialog(mut v, t, "paused", "Paused", 460.0, .Do(.Resume)) { mut v =>
+                v.key(.Space, ui.Mods {}, .Do(.Resume))
+                v.key(.Enter, ui.Mods {}, .Do(.Resume))
+                let all: Vec<kit.Choice<GigMsg>> = []
+                all.push(kit.Choice { label: "Resume", look: kit.Btn { primary: true }, msg: GigMsg.Do(.Resume) })
+                all.push(kit.Choice { label: "Restart", look: kit.Btn {}, msg: GigMsg.Do(.Restart) })
+                all.push(kit.Choice { label: "Quit", look: kit.Btn {}, msg: GigMsg.Do(.Quit) })
+                kit.buttons(mut v, t, "what", all, std.f64.min(460.0, u.w - 2.0 * u.gap_l) - 2.0 * u.gap_xl)
+            }
+        } else {
+            v.key(.Space, ui.Mods {}, .Do(.TogglePause))
+            v.key(.Escape, ui.Mods {}, .Do(.TogglePause))
+        }
+    }
+}
+
+/// The middle of the empty road between the line and the first note, where the count hides nothing.
+priv fn Gig.gap_x(g: Gig, t: drawing.Theme) -> f64 {
+    let w = t.ui.w
+    let .Some(r) = g.road else { return w / 2.0 }
+    let first = r.view.gems.len()
+    for i in 0..r.view.gems.len() { if first == r.view.gems.len() && r.view.gems[i].t >= r.now { first = i } }
+    let ahead = if first < r.view.gems.len() { r.view.gems[first].t - r.now } else { 9.0 }
+    if t.skin == .Forge {
+        let f = drawing.Forge.new(w, t.ui.h, r.view.song, r.zoom)
+        return (f.hit_x + std.f64.min(w, f.spot(std.f64.min(ahead, f.ahead)).x)) / 2.0
+    }
+    let room = r.room()
+    (room.hit_x + std.f64.min(w, room.x(r.now + ahead, r.now))) / 2.0
+}
+
+/// Over the notes, and quieter than them: the multiplier with what comes next, and the score.
+priv fn Gig.numbers(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64, h: f64) {
+    let u = t.ui
+    let c = t.c
+    let live = g.s.tally.live()
+    let px = std.f64.min(u.headline, h * 0.7)
+    let score = kit.ink_width(live.score_text, px) + 4.0
+    kit.text(mut v, live.score_text, kit.at(w - score, 0.0, score, h), kit.Ink { px, color: c.light, bold: true, align: .Right })
+    let mult = "×${live.mult}"
+    kit.text(mut v, mult, kit.at(0.0, 0.0, u.dp(90.0), h), kit.Ink { px, color: if live.mult > 1 { c.accent } else { c.quiet }, bold: true })
+    let from = kit.ink_width(mult, px) + u.gap_m
+    let words = if g.now - g.shout_at < SHOUT_S { g.shout.clone() } else if live.next_at > 0 { "×${live.next_mult} in ${live.to_next}" } else { "${live.streak} in a row" }
+    kit.text(mut v, words, kit.at(from, 0.0, w - score - from, h), kit.Ink { px: drawing.fit_px(kit.chars(words), w - score - from - u.gap_m, h, u.body_large, u.caption, kit.ADVANCE, kit.LINE), color: c.quiet, bold: true })
+}
+
+/// Under the notes: the song, how far into it, and Pause.
+priv fn Gig.foot(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
+    let u = t.ui
+    let s = g.s
+    let part = if s.view is .Some(l) && g.road is .Some(r) { r.now / std.f64.max(1.0, l.to ?? l.end) } else { 0.0 }
+    let name = if s.card() is .Some(x) { x.title } else { "" }
+    let words = if s.slowest < s.speed { "Level ${s.level}, scored at ${s.slowest} %" } else { "Level ${s.level}, ${s.speed} %" }
+    let long = u.w * (if kit.narrow(t) { 0.16 } else { 0.30 })
+    v.row("row", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), align: .Center, pad: ui.Insets { left: u.gap_l.to_f32(), top: 0.0, right: u.gap_l.to_f32(), bottom: u.gap_s.to_f32() } }) { mut v =>
+        if !kit.narrow(t) { kit.say(mut v, t, "name", name, .Label, t.c.quiet) }
+        kit.progress(mut v, t, "far", part, long, .Info)
+        kit.say(mut v, t, "level", words, .Label, t.c.quiet)
+        kit.button(mut v, t, "pause", "Pause", kit.Btn { off: s.phase is .Paused }, .Do(.TogglePause))
+    }
+}
+
+// ---------------------------------------------------------------- the end
+
+priv fn Gig.end(g: Gig, r: applogic.gig.EndResult, t: drawing.Theme, mut v: ui.View<GigMsg>) {
+    let u = t.ui
+    let c = t.c
+    let w = kit.inner(t)
+    let again = if g.s.level != r.level { "Play level ${g.s.level}" } else { "Play again" }
+    sheet(mut v, t, r.title, "Level ${r.level} at ${r.speed} % speed", .Do(.Back), { mut v =>
+        v.key(.Enter, ui.Mods {}, .Do(.Start))
+        v.key(.Space, ui.Mods {}, .Do(.Start))
+        big(mut v, t, "score", r.score_text, w, u.hero, if r.new_record { c.yellow } else { c.bright }, .Left)
+        stars(mut v, t, "stars", r.stars, u.headline * 1.4)
+        let record = if r.new_record { "New record! It was ${r.record_before_text}" } else if r.first_record { "First record" } else if r.record_before.is_some() { "Your record: ${r.record_before_text}" } else { "" }
+        kit.say(mut v, t, "record", record, .Title, if r.new_record || r.first_record { c.yellow } else { c.light }, true)
+        let n = r.counts
+        let facts: Vec<(str, str)> = [("${r.accuracy} %", "right"), ("${r.best_streak}", "longest run")]
+        if n.early > 0 { facts.push(("${n.early}", "early")) }
+        if n.late > 0 { facts.push(("${n.late}", "late")) }
+        if n.wrong > 0 { facts.push(("${n.wrong}", "wrong")) }
+        if n.miss > 0 { facts.push(("${n.miss}", "missed")) }
+        kit.grid(mut v, "facts", facts.len(), drawing.columns(w, 120.0, u.gap_m, 6), u.gap_m) { mut v, i => kit.tile(mut v, t, "fact", facts[i].0, facts[i].1) }
+        kit.panel(mut v, t, "next", "", .None) { mut v =>
+            if r.hardest is .Some(h) {
+                kit.say(mut v, t, "bars", if h.first == h.last { "Bar ${h.first}" } else { "Bars ${h.first}–${h.last}" }, .Headline, c.bright, true)
+                kit.say(mut v, t, "why", "The hardest part: ${h.slips} ${if h.slips == 1 { "slip" } else { "slips" }}", .Body, c.light)
+                v.row("do", ui.Box { w: .Fill, h: .Hug }) { mut v => kit.button(mut v, t, "practice", "Practice these bars", kit.Btn { tone: .Info }, .Do(.Practice)) }
+            } else {
+                kit.say(mut v, t, "bars", "A clean gig", .Headline, c.bright, true)
+                kit.say(mut v, t, "why", "No slips to practice", .Body, c.light)
+                if r.level < 5 {
+                    v.row("do", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                        kit.button(mut v, t, "harder", if g.s.level > r.level { "Level ${g.s.level} is set" } else { "Set level ${r.level + 1}" }, kit.Btn { tone: .Good, off: g.s.level > r.level }, .Do(.Level(r.level + 1)))
+                    }
+                }
+            }
+        }
+        if r.guessed { kit.say(mut v, t, "guessed", "Guessed tab, judged on timing only", .Body, c.yellow) }
+        if g.s.status != "" { kit.say(mut v, t, "status", g.s.status, .Body, c.yellow) }
+    }, { mut v =>
+        let all: Vec<kit.Choice<GigMsg>> = []
+        all.push(kit.Choice { label: again.clone(), look: kit.Btn { primary: true }, msg: GigMsg.Do(.Start) })
+        all.push(kit.Choice { label: "Next song", look: kit.Btn {}, msg: GigMsg.Do(.NextSong) })
+        all.push(kit.Choice { label: "All songs", look: kit.Btn {}, msg: GigMsg.Do(.Back) })
+        kit.buttons(mut v, t, "what", all, w)
+    })
+}

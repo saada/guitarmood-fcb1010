@@ -1,0 +1,225 @@
+/// The mini-games: pick one, its rule, the countdown, the round and the score. MiniGamesView.qml over applogic.games_screen.
+namespace screens.play
+
+pub enum GamesMsg {
+    Do(applogic.games_screen.Msg)
+    /// The host's clock, for the time left.
+    At(applogic.games_screen.Now)
+    Stop
+    Back
+}
+
+pub struct Games {
+    s: applogic.games_screen.State
+    now: applogic.games_screen.Now = applogic.games_screen.Now { mono: 0.0 }
+    /// The last thing the ear said, under the target.
+    last: Option<applogic.arcade.Verdict> = .None
+}
+
+pub fn Games.update(mut g: Games, move m: GamesMsg) -> Vec<applogic.games_screen.Effect> {
+    let out = match move m {
+        .At(now) => { g.now = now; return [] },
+        .Stop => applogic.games_screen.on(mut g.s, .Stop(g.now)),
+        .Back => applogic.games_screen.on(mut g.s, .Back(g.now)),
+        .Do(m) => applogic.games_screen.on(mut g.s, move m),
+    }
+    if !(g.s.phase is .Round) { g.last = .None }
+    for e in out { if e is .Flash(x) { g.last = .Some(x.clone()) } }
+    out
+}
+
+pub fn Games.draw(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
+    match g.s.phase {
+        .Pick => g.pick(t, mut v),
+        .Card => g.card(t, mut v),
+        .Count => g.count(t, mut v),
+        .Round => g.round(t, mut v),
+        .End => g.end(t, mut v),
+    }
+}
+
+priv fn Games.moves(g: Games, mut v: ui.View<GamesMsg>) {
+    if !g.s.opening {
+        v.key(.Enter, ui.Mods {}, .Do(.Go))
+        v.key(.Space, ui.Mods {}, .Do(.Go))
+        v.key(.Right, ui.Mods {}, .Do(.Next))
+        v.key(.Left, ui.Mods {}, .Do(.Prev))
+    }
+}
+
+priv fn Games.best(g: Games, x: applogic.games_screen.Game) -> str {
+    let n = g.s.best(g.s.best_key(x))
+    if n > 0 { "Best ${applogic.gig.group(n)}" } else { "No score yet" }
+}
+
+priv fn Games.pick(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
+    sheet(mut v, t, "Mini-games", "", .Back, { mut v =>
+        g.moves(mut v)
+        let all: [applogic.games_screen.Game; 3] = [.Hunt, .Pocket, .Shapes]
+        for i in 0..3u64 {
+            kit.item(mut v, t, "game", i, g.s.game == all[i]) { mut v =>
+                v.col("words", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_xs.to_f32() }) { mut v =>
+                    kit.say(mut v, t, "name", all[i].name(), .Headline, t.c.bright, true)
+                    kit.say(mut v, t, "rule", first_up(all[i].short()), .Body, t.c.light)
+                    kit.say(mut v, t, "best", g.best(all[i]), .Body, t.c.quiet)
+                }
+                kit.button(mut v, t, "open", "Open", kit.Btn { primary: g.s.game == all[i] }, .Do(.Pick(all[i])))
+            }
+        }
+    }, { mut _v => })
+}
+
+priv fn Games.card(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
+    let w = kit.inner(t)
+    let c = t.c
+    sheet(mut v, t, g.s.game.name(), "", .Back, { mut v =>
+        g.moves(mut v)
+        kit.say(mut v, t, "rule", g.s.game.rule(), .Title, c.light)
+        if g.s.game is .Hunt {
+            kit.say(mut v, t, "where", "Find it", .Large, c.bright, true)
+            let picks: [str; 2] = ["Anywhere", "On one string"]
+            kit.tabs(mut v, t, "on", picks, if g.s.on_string { 1 } else { 0 }, w) { i => .Do(.OnString(i == 1)) }
+        }
+        kit.say(mut v, t, "best", g.best(g.s.game), .Title, c.yellow, true)
+        if g.s.error != "" { kit.say(mut v, t, "error", g.s.error, .Body, c.red, true) }
+    }, { mut v =>
+        let all: Vec<kit.Choice<GamesMsg>> = []
+        all.push(kit.Choice { label: if g.s.opening { "Listening" } else { "Start" }, look: kit.Btn { primary: true, off: g.s.opening }, msg: GamesMsg.Do(.Go) })
+        all.push(kit.Choice { label: "Next game", look: kit.Btn { off: g.s.opening }, msg: GamesMsg.Do(.Next) })
+        kit.buttons(mut v, t, "what", all, w)
+    })
+}
+
+/// The bare stage of a round: no title, one Stop.
+priv fn stage(t: drawing.Theme, mut v: ui.View<GamesMsg>, body: (mut ui.View<GamesMsg>) -> ()) {
+    let u = t.ui
+    let st = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
+    v.col("stage", ui.Box { w: .Fill, h: .Fill, gap: u.gap_l.to_f32(), pad: kit.pad(kit.margin(t), u.gap_l), align: .Center, style: st }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Stop)
+        v.key(.Space, ui.Mods {}, .Stop)
+        body(mut v)
+        v.row("foot", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v => kit.button(mut v, t, "stop", "Stop", kit.Btn {}, .Stop) }
+    }
+}
+
+priv fn Games.count(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
+    stage(t, mut v) { mut v =>
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
+            big(mut v, t, "n", "${g.s.count}", kit.inner(t), t.ui.hero * 1.5, if g.s.count == 1 { t.c.accent } else { t.c.bright }, .Center)
+        }
+    }
+}
+
+/// What a round shows, whichever game it is.
+priv struct Shown { target: str, under: str, row: applogic.arcade.Row, beats: bool = false }
+
+priv fn Games.shown(g: Games) -> Option<Shown> {
+    let now = g.now.mono
+    match g.s.play {
+        .Hunt(h) => {
+            let x = h.view(now)?
+            let other = if x.alt == "" { "" } else { "or ${x.alt}" }
+            .Some(Shown { target: x.text, under: if other == "" { x.sub } else { "${x.sub}, $other" }, row: h.row(now) })
+        },
+        .Pocket(p) => {
+            let at = applogic.arcade.Clock { mono: now, pos: g.now.click }
+            let x = p.view(at)
+            .Some(Shown { target: x.text, under: if x.count { "Listen to the count" } else { x.sub }, row: p.row(at), beats: true })
+        },
+        .Shapes(s) => {
+            let x = s.view()?
+            .Some(Shown { target: x.text, under: "Low to high, any octave", row: s.row(now) })
+        },
+        .None => .None,
+    }
+}
+
+priv fn Games.round(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
+    let u = t.ui
+    let c = t.c
+    let w = kit.inner(t)
+    let shown = g.shown()
+    stage(t, mut v) { mut v =>
+        let .Some(x) = shown else { return }
+        v.row("numbers", ui.Box { w: .Fill, h: .Hug, gap: u.gap_l.to_f32() }) { mut v =>
+            kit.say(mut v, t, "left", clock(x.row.left), .Title, c.light, true)
+            kit.say(mut v, t, "combo", if x.row.mult > 1 { "×${x.row.mult}, ${x.row.combo} in a row" } else { "" }, .Title, c.quiet)
+            kit.word(mut v, t, "score", applogic.gig.group(x.row.score), .Title, c.light, true)
+        }
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, gap: u.gap_l.to_f32(), justify: .Center, align: .Center }) { mut v =>
+            big(mut v, t, "target", x.target, w, u.hero * 1.6, c.bright, .Center)
+            big(mut v, t, "under", first_up(x.under), w, u.title, c.light, .Center)
+            match g.s.play {
+                .Hunt(h) => if h.view(g.now.mono) is .Some(q) {
+                    let part = if q.limit > 0.0 { q.left / q.limit } else { 0.0 }
+                    kit.progress(mut v, t, "bar", part, std.f64.min(w, 480.0), if part < 0.3 { .Bad } else { .Info })
+                },
+                .Pocket(p) => beats(p.view(applogic.arcade.Clock { mono: g.now.mono, pos: g.now.click }), t, mut v),
+                .Shapes(s) => if s.view() is .Some(q) { notes(q, t, mut v, w) },
+                .None => {},
+            }
+            if g.last is .Some(l) {
+                let (words, ink) = said(l, t.c)
+                big(mut v, t, "last", words, w, u.title, ink, .Center)
+            }
+        }
+    }
+}
+
+/// Python's two shouted lines, said calmly.
+priv fn plain(s: str) -> str { s.replace("PLAYED ", "Played ").replace("ISN'T ON THE ", "isn't on the ").replace(" STRING THERE", " string there") }
+
+/// The ear's last answer in words, and its color.
+priv fn said(l: applogic.arcade.Verdict, c: drawing.Palette) -> (str, drawing.Rgba) {
+    let words = plain(l.text ?? "")
+    let n = l.points ?? 0
+    let ink = match l.kind { "hit" | "tight" | "shape" => c.green, "ok" | "note" => c.light, "miss" => c.yellow, _ => c.red }
+    (if n > 0 { "$words  +$n" } else { words }, ink)
+}
+
+/// Four boxes, the beat's one bright.
+priv fn beats(x: applogic.arcade.PocketView, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
+    let side = t.ui.headline
+    kit.row(mut v, "beats", t.ui.gap_l) { mut v =>
+        for i in 0..4u64 {
+            let on = i.to_i64() == x.bar
+            v.stack_at("beat", i, ui.Box { w: kit.pt(side), h: kit.pt(side) }) { mut v => kit.fill(mut v, kit.at(0.0, 0.0, side, side), if on { t.c.accent } else { t.c.selection }, side / 2.0) }
+        }
+    }
+}
+
+/// The chord's notes in order: played ones dim, the next one bright.
+priv fn notes(x: applogic.arcade.ShapesView, t: drawing.Theme, mut v: ui.View<GamesMsg>, w: f64) {
+    let u = t.ui
+    let c = t.c
+    let n = std.f64.max(1.0, x.notes.len().to_f64())
+    let side = std.f64.min(u.stage * 1.5, (w - (n - 1.0) * u.gap_m) / n)
+    kit.row(mut v, "notes", u.gap_m) { mut v =>
+        for i in 0..x.notes.len() {
+            let next = i == x.got
+            let box = kit.at(0.0, 0.0, side, side)
+            v.stack_at("note", i, ui.Box { w: kit.pt(side), h: kit.pt(side) }) { mut v =>
+                kit.framed(mut v, box, if next { c.accent } else { c.selection }, u.radius_s, 1.0, if next { c.bright } else { c.selection })
+                kit.text(mut v, x.notes[i], box, kit.Ink { px: drawing.fit_px(kit.chars(x.notes[i]), side * 0.8, side, u.headline, u.caption, kit.ADVANCE, kit.LINE), color: if next { c.ink } else if i < x.got { c.quiet } else { c.light }, bold: true, align: .Center })
+            }
+        }
+    }
+}
+
+priv fn Games.end(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
+    let c = t.c
+    let w = kit.inner(t)
+    let .Some(e) = g.s.end else { return }
+    sheet(mut v, t, e.game.name(), "", .Back, { mut v =>
+        g.moves(mut v)
+        big(mut v, t, "score", applogic.gig.group(e.result.score), w, t.ui.hero, if e.new_best { c.yellow } else { c.bright }, .Left)
+        let best = if e.new_best && e.before > 0 { "New best! It was ${applogic.gig.group(e.before)}" } else if e.new_best { "Your first best" } else { "Best ${applogic.gig.group(e.before)}" }
+        kit.say(mut v, t, "best", best, .Title, if e.new_best { c.yellow } else { c.light }, true)
+        for i in 0..e.lines.len() { v.col_at("line", i, ui.Box { w: .Fill, h: .Hug }) { mut v => kit.say(mut v, t, "words", first_up(e.lines[i].replace(" · ", ", ")), .Large, c.light) } }
+    }, { mut v =>
+        let all: Vec<kit.Choice<GamesMsg>> = []
+        all.push(kit.Choice { label: "Play again", look: kit.Btn { primary: true, off: g.s.opening }, msg: GamesMsg.Do(.Go) })
+        all.push(kit.Choice { label: "Next game", look: kit.Btn { off: g.s.opening }, msg: GamesMsg.Do(.Next) })
+        kit.buttons(mut v, t, "what", all, w)
+    })
+}

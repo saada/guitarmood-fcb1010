@@ -44,6 +44,7 @@ Workspace {
         "screens/kit",
         "screens/highway",
         "screens/pages",
+        "screens/play",
         "screens/drawing/golden",
         "presets/bench",
     ]
