@@ -49,7 +49,7 @@ priv fn lamps(mut j: presets.Json, rigs: Vec<u64>) -> std.json.Value fails { std
 }
 
 /// layout [--guitars DIR] [--tails FILE]
-pub fn layout(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn layout(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let said = ""
     try {
         let p = presets.cli.find_places()?

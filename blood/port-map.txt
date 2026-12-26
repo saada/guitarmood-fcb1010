@@ -17,7 +17,7 @@ lib/fcb1010.py|pedal/sysex.blood pedal/config_text.blood|pedal/golden/make.py||s
 live_judge.py|learning/live_judge.blood learning/worker.blood|golden/learning/make.py||the Python onset detector, not needed: rigd's ears hear
 live_levels.py|live_levels/live_levels.blood|golden/live_levels/make.py||
 metronome.py||||all of it (rigd's half is ported)
-notes.py|tabs/hand.blood|||the note detector; only the fingering is ported
+notes.py|tabs/hand.blood tabs/notes.blood|golden/tabs/make_notes.py||the note detector
 pass_marks.py|learning/pass_marks.blood|golden/learning/make.py||
 pipeline.py|filming/pipeline.blood filming/board.blood|golden/filming/make.py||running its jobs
 plan.py|learning/plan.blood learning/plan_file.blood|golden/learning/make_plan.py||
@@ -29,7 +29,7 @@ qtractor_rig.py|pedal/session.blood pedal/state.blood pedal/tails.blood pedal/ch
 quiet.py||||all of it
 render.py|filming/render.blood filming/tab.blood filming/measure.blood filming/media.blood|golden/filming/make.py||running ffmpeg
 rig.py|pedal/board.blood pedal/tables.blood pedal/titles.blood pedal/cli.blood app/layout.blood|pedal/golden/make.py||sending SysEx
-rig_ears.py||||the socket client
+rig_ears.py|learning/ears.blood|golden/learning/make_screens.py||the socket
 rig_host.py|pedal/host.blood|pedal/golden/make.py||
 rig-host/export.py|pedal/export.blood app/session.blood|golden/app/end_to_end.py||
 rigsim.py||||all of it
@@ -37,49 +37,49 @@ rigsim_validate.py||||all of it
 studio.py|filming/studio.blood filming/files.blood filming/songs.blood|golden/filming/make.py||running its jobs, stem separation
 studio_analysis.py||||the models it runs
 tabs.py|tabs/model.blood tabs/align.blood tabs/gp5.blood tabs/gpif.blood tabs/musicxml.blood tabs/song.blood tabs/cli/main.blood|golden/tabs/make.py||
-tone3000.py|presets/build.blood presets/sheet.blood presets/t3kb.blood presets/tails.blood presets/tune.blood presets/cli/main.blood|golden/presets/real.py||`build` into the live folder, `tune --apply`, configure, search, models, auth, csv --init, downloads
+tone3000.py|presets/build.blood presets/sheet.blood presets/t3kb.blood presets/tails.blood presets/tune.blood presets/cli/main.blood|golden/presets/real.py||configure
 weak_spots.py|learning/weak_spots.blood|golden/learning/make.py||
 whammy.py|router/whammy.blood pedal/whammy.blood|pedal/golden/make.py|blood_router.py:class BloodRouter|
 youtube.py||||all of it
 guitarmood/src/guitarmood/app.py|app/main.blood app/work.blood|||the window; the loop runs only its own test
 guitarmood/src/guitarmood/board.py|applogic/state.blood applogic/snapshot.blood|golden/applogic/make.py||
-guitarmood/src/guitarmood/calibrate.py||||all of it
-guitarmood/src/guitarmood/cameras_bridge.py||||all of it
+guitarmood/src/guitarmood/calibrate.py|rigapp/calibrate.blood|golden/rigapp/make.py||
+guitarmood/src/guitarmood/cameras_bridge.py|filming/cameras.blood|golden/filming/make.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/covers.py|rigapp/covers.blood|golden/rigapp/make.py||the downloads
-guitarmood/src/guitarmood/doctor.py||||all of it
+guitarmood/src/guitarmood/doctor.py|applogic/doctor.blood|golden/applogic/make.py||reading the system
 guitarmood/src/guitarmood/doctor_bridge.py||||all of it
 guitarmood/src/guitarmood/drops.py|applogic/drops.blood|golden/applogic/make.py||following the journal
-guitarmood/src/guitarmood/engine.py||||all of it
+guitarmood/src/guitarmood/engine.py|rigapp/engine.blood|golden/rigapp/make.py||the rig's processes and threads
 guitarmood/src/guitarmood/fcb_setup.py|rigapp/setup.blood|golden/rigapp/make.py||the MIDI port
-guitarmood/src/guitarmood/filming_bridge.py||||its drawing and state
+guitarmood/src/guitarmood/filming_bridge.py|filming/filmdesk.blood|golden/filming/make.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/gear.py|applogic/gear.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/gig.py|applogic/gig.blood|golden/applogic/make.py||
-guitarmood/src/guitarmood/gig_bridge.py||||its drawing and state
+guitarmood/src/guitarmood/gig_bridge.py|applogic/gig_screen.blood|golden/applogic/make.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/health.py|rigapp/health.blood|golden/rigapp/make.py||
 guitarmood/src/guitarmood/highway.py|applogic/highway.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/highway_bridge.py|window/highway.blood|golden/window/make_highway.py||
 guitarmood/src/guitarmood/history_bridge.py|window/history.blood|golden/window/make_history.py||
 guitarmood/src/guitarmood/install.py||||all of it
-guitarmood/src/guitarmood/live_bridge.py||||its drawing and state
+guitarmood/src/guitarmood/live_bridge.py|learning/live_screen.blood|golden/learning/make_screens.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/metronome_bridge.py||||its drawing and state
 guitarmood/src/guitarmood/minigames.py|applogic/arcade.blood|golden/applogic/make.py||
-guitarmood/src/guitarmood/minigames_bridge.py||||its drawing and state
+guitarmood/src/guitarmood/minigames_bridge.py|applogic/games_screen.blood|golden/applogic/make.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/notes_bridge.py||||its drawing and state
 guitarmood/src/guitarmood/onboarding.py|applogic/onboarding.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/onboarding_bridge.py|window/onboarding.blood|golden/window/make_onboarding.py||
-guitarmood/src/guitarmood/pipeline_bridge.py||||its drawing and state
-guitarmood/src/guitarmood/progress_bridge.py||||its drawing and state
-guitarmood/src/guitarmood/remote.py||||all of it
+guitarmood/src/guitarmood/pipeline_bridge.py|filming/songboard.blood|golden/filming/make.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/progress_bridge.py|learning/progress_screen.blood|golden/learning/make_screens.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/remote.py|remote/request.blood remote/app/main.blood|remote/side/compare.py||the endpoints and the phone's copies of Takes, which use GuitarMood's objects
 guitarmood/src/guitarmood/retune.py|applogic/retune.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/session.py|applogic/session.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/session_bridge.py||||its drawing and state
 guitarmood/src/guitarmood/silence.py|rigapp/silence.blood|golden/rigapp/make.py||the two recorders
 guitarmood/src/guitarmood/state.py|applogic/state.blood applogic/rig.blood applogic/snapshot.blood applogic/chain.blood applogic/pedals.blood|golden/applogic/make.py||
-guitarmood/src/guitarmood/studio_bridge.py||||its drawing and state
-guitarmood/src/guitarmood/suggest.py||||all of it
+guitarmood/src/guitarmood/studio_bridge.py|filming/desk.blood|golden/filming/make.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/suggest.py|applogic/suggest.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/takes_bridge.py|filming/takes.blood|||its drawing, and doing what it asks
 guitarmood/src/guitarmood/theme.py||||all of it
-guitarmood/src/guitarmood/tone_bridge.py||||its drawing and state
+guitarmood/src/guitarmood/tone_bridge.py|applogic/tone_screen.blood|golden/applogic/make.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/tuner.py|rigapp/tuner.blood|golden/rigapp/make.py||
 guitarmood/src/guitarmood/turns.py|applogic/turns.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/vibe.py|rigapp/vibe.blood|golden/rigapp/make.py||running the agent
