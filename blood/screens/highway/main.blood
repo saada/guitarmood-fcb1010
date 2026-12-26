@@ -3,7 +3,7 @@
 ///     highway DEMO.json shot OUT.png AT [STYLE]
 ///     highway DEMO.json time FRAMES FROM [STYLE]
 ///
-/// STYLE is `today` (unless said) or `forge`; with `-still`, reduced motion; `forge-dark` is the forge without its glows. `time` walks the song at 120 frames a second and draws every frame from nothing: update, draw, layout,
+/// STYLE takes W and H after it. It is `today` (unless said) or `forge`; with `-still`, reduced motion; with `-more`, More open; `forge-dark` is the forge without its glows. `time` walks the song at 120 frames a second and draws every frame from nothing: update, draw, layout,
 /// encode, submit, and wait for the GPU to finish.
 namespace screens.highway
 
@@ -35,13 +35,16 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
     let demo = std.json.Value.parse(std.sys.Fs.read_text(args[a])?)?
     let style = if args.len() > a + 4 { args[a + 4].clone() } else { "today" }
     let at = std.num.parse_f64(args[a + 3])?
+    let wide = if args.len() > a + 6 { std.num.parse_f64(args[a + 5])? } else { W }
+    let high = if args.len() > a + 6 { std.num.parse_f64(args[a + 6])? } else { H }
     let view = drawing.View.read((demo.get_view("view") ?? std.json.Value.Null).to_owned())
     let played = view.played((demo.get_view("played") ?? std.json.Value.Null).to_owned())
-    let s = State.new(view, played, W, H)
+    let s = State.new(view, played, wide, high)
     s.skin = if style.starts_with("forge") { .Forge } else { .Plain }
     s.still = style.ends_with("-still")
+    s.more = style.ends_with("-more")
     provide { ui.WindowHost } {
-        let sh = ui.Window.open(W.to_f32(), H.to_f32(), "highway", .Dark, .Headless { scale: .Scale1x })
+        let sh = ui.Window.open(wide.to_f32(), high.to_f32(), "highway", .Dark, .Headless { scale: .Scale1x })
         if !sh.is_open() {
             say("no renderer")?
             return 2
@@ -49,7 +52,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
         defer sh.close()
         if !kit.fonts(mut sh) { say("JetBrainsMono Nerd Font isn't installed")? }
         s.lights = kit.Lights.new(mut sh, s.theme().c)
-        let w = ui.Scene.new<Msg>(W.to_f32(), H.to_f32())
+        let w = ui.Scene.new<Msg>(wide.to_f32(), high.to_f32())
         if args[a + 1] == "shot" {
             s.update(.SongAt { t: at })
             for _ in 0..3 { let _ = frame(mut w, mut sh, s, style) }
@@ -57,7 +60,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
                 say("couldn't save ${args[a + 2]}")?
                 return 1
             }
-            let all = kit.faults(w, W, H, .Some(s.road()))
+            let all = kit.faults(w, wide, high, .Some(s.road()))
             for x in all { say("  $x")? }
             say("$style at $at s: ${all.len()} found")?
             return if all.len() > 0 { 1 } else { 0 }
