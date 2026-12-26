@@ -1,7 +1,7 @@
 namespace screens.rig
 
 priv fn look() -> drawing.Theme { drawing.Theme.new(.Plain, 1200.0, 700.0) }
-priv fn fake_art() -> Vec<Cover> { [Cover { name: "a", image: ui.ImageId.external(ui.ExternalSlot { raw: 1 }) }, Cover { name: "b", image: ui.ImageId.external(ui.ExternalSlot { raw: 2 }) }] }
+priv fn fake_art() -> Vec<Cover> { [Cover { name: "a", image: kit.Pic.one(ui.ImageId.external(ui.ExternalSlot { raw: 1 })) }, Cover { name: "b", image: kit.Pic.one(ui.ImageId.external(ui.ExternalSlot { raw: 2 })) }] }
 
 priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
     let out: Vec<str> = []

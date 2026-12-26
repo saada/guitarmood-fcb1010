@@ -28,6 +28,8 @@ pub struct GigRoom {
     writes: str = "", unwritten: str = ""
     /// The rig stopped in this run.
     gone: bool = false
+    /// The songs' pictures, read once.
+    stream: SleeveStream = SleeveStream {}, pictured: bool = false
     ears: str = "", listens: bool = false
     player: Player = .None
     speed: f64 = 1.0, opened: f64 = 0.0
@@ -521,7 +523,12 @@ priv fn GigRoom.listed(mut r: GigRoom, text: str, here: Here) -> Vec<Act> {
         for f in all.facts { g.facts.push(screens.play.Facts { id: f.id.clone(), seconds: f.seconds, pitch: f.pitch }) }
         r.page = .Some(move g)
     }
-    r.say_to(.Songs(all.songs.clone()), here)
+    let out = r.say_to(.Songs(all.songs.clone()), here)
+    if !r.pictured && here.repo != "" && here.me != "" {
+        r.pictured = true
+        out.push(.Keep { key: "covers", argv: [here.me.clone(), "covers", "kept", here.repo.clone(), "$SLEEVE"], how: runner.How { raw: true, quiet: true } })
+    }
+    out
 }
 
 priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
@@ -567,6 +574,16 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
             if here.rig { out.push(.Read { key: "state", path: here.state.clone() }) }
             if r.read { out.push(.Read { key: "games", path: "${here.config}/minigames.json" }) }
             out
+        }
+        .Bytes { key: "covers", bytes } => r.stream.bytes(bytes),
+        .Pictured { key, image } => {
+            let held = std.mem.replace(mut r.page, .None)
+            if move held is .Some(g) {
+                g.covers.retain { c => c.0 != key }
+                g.covers.push((key.clone(), image))
+                r.page = .Some(move g)
+            }
+            []
         }
         .Text { key: "games", text, .. } => {
             let held = std.mem.replace(mut r.page, .None)

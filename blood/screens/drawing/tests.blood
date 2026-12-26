@@ -348,3 +348,35 @@ test "the pedal's strip: from 900 high both rows or one while playing, from 600 
         for sw in 1..6u64 { assert r.cell(sw).y >= 0.0 && r.cell(sw).y + r.cell(sw).h <= h }
     } }
 }
+
+test "a small picture is the mean of the large one, with no dark edge round a cut-out" {
+    // half white, half see-through black
+    let px: Vec<u8> = []
+    for _ in 0..8u64 { for x in 0..8u64 { for c in 0..4u64 { px.push(if x < 4 { 255u8 } else { 0 }) } } }
+    let p = Pixels { w: 8, h: 8, px }
+    let s = p.smaller(3, 3)
+    assert s.w == 3 && s.px.len() == 36
+    assert s.px[0] == 255 && s.px[3] == 255 && s.px[11] == 0
+    // the middle one is half there, and as white as the rest
+    assert s.px[4] == 255 && s.px[7] > 120 && s.px[7] < 136
+    let b = p.bled()
+    assert b.px[4 * 4] == 255 && b.px[4 * 4 + 3] == 0 && b.px[6 * 4] == 0
+    assert picture_widths(448) == [448, 204, 93] && picture_widths(1000) == [1000, 455, 207, 94]
+    let kept: [f64; 4] = [448.0, 204.0, 93.0, 0.0]
+    assert picture_size(kept, 390.0) == 0 && picture_size(kept, 200.0) == 1 && picture_size(kept, 74.0) == 2 && picture_size(kept, 900.0) == 0
+}
+
+test "the two drawn guitars are two shapes, inside their picture and see-through round it" {
+    let finish: [Rgba; 3] = [rgb(0x5a7f99), rgb(0x27455c), rgb(0x101c26)]
+    let sums: Vec<u64> = []
+    for headless in [false, true] {
+        let p = guitar_picture(headless, finish, rgb(0xc9ccd1), 250, 100)
+        assert p.px.len() == 100000
+        let n: u64 = 0
+        for i in 0..25000u64 { if p.px[i * 4 + 3] > 127 { n += 1 } }
+        // a guitar is a third of its box, and the corners have nothing
+        assert n > 4000 && n < 12000 && p.px[3] == 0 && p.px[99999] == 0
+        sums.push(n)
+    }
+    assert sums[0] != sums[1]
+}

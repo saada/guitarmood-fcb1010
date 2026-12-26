@@ -2,6 +2,7 @@
 ///
 ///     guitar listen HOME REPO ID QUANTUM    until enough was played: then what it measured
 ///     guitar noise HOME REPO ID QUANTUM     three seconds with the strings muted
+///     guitar pictures HOME REPO             the guitars' pictures for the window, as `covers pictures` gives the covers
 ///     guitar send HOME REPO CLIENT          the match and gate of the guitar in the hand, to the rig
 ///
 /// The first two print JSON lines: `phase` is listening, analysing, done or error, then kept, gated, referenced or refused. After "done"
@@ -170,7 +171,42 @@ priv fn send_match(p: rigwork.Place, client: str) -> str needs { std.sys.Host } 
     if sent(args).is_some() { "" } else { "the message didn't go out" }
 }
 
+/// Each guitar on its side: the owner's own cut-out (`image`), else a drawing in its finish. Nothing is written.
+priv fn guitar_pictures(home: str, repo: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let view = pyjson.Json.read(rigwork.answer([home.clone(), repo.clone(), "guitars"]) catch { rigwork.No { .. } => "{}" }) ?? pyjson.Json.of_object()
+    let w = kit.GUITAR_W
+    let h = kit.GUITAR_H
+    let all: Vec<Sleeve> = []
+    let pixels: Vec<u8> = []
+    for g in view.at("items").items() {
+        all.push(Sleeve { key: g.at("id").as_text(), presets: [] })
+        if photo(g.at("image").as_text(), w, h) is .Some(x) {
+            pixels.append_copy(x)
+            continue
+        }
+        let look = g.at("look")
+        let c = look.at("colors").items()
+        let finish: [drawing.Rgba; 3] = if c.len() == 3 { [drawing.hex(c[0].as_text(), 0x7a7a86), drawing.hex(c[1].as_text(), 0x4a4a55), drawing.hex(c[2].as_text(), 0x24242c)] } else { [drawing.rgb(0x7a7a86), drawing.rgb(0x4a4a55), drawing.rgb(0x24242c)] }
+        pixels.append_copy(drawing.guitar_picture(look.at("shape").is_text("headless"), finish, drawing.hex(look.at("hardware").as_text(), 0xbdbdbd), w, h).px)
+    }
+    std.sys.Stdio.write_out("${std.json.encode(Sleeves { size: w, high: h, all })}\n")?
+    std.sys.Stdio.write_out(pixels)?
+}
+
+/// A picture of a guitar standing up, laid down with its body left and nothing round it.
+priv fn photo(file: str, w: u64, h: u64) -> Option<Vec<u8>> needs { std.sys.Host } {
+    if file == "" { return .None }
+    let c = std.sys.command("ffmpeg")
+    c.args = ["-v", "error", "-nostdin", "-i", file.replace("file://", ""), "-frames:v", "1", "-vf", "format=rgba,transpose=1,scale=$w:$h:force_original_aspect_ratio=decrease:flags=lanczos,pad=$w:$h:(ow-iw)/2:(oh-ih)/2:color=black@0", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+    c.timeout_ns = 10_000_000_000
+    let got = std.sys.run_bytes(c, w * h * 4 + 1) catch { std.sys.IoError { .. } => return .None }
+    if got.stdout.len() == w * h * 4 { .Some(got.stdout) } else { .None }
+}
+
 fn guitar_work(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if args.len() == 3 && args[0] == "pictures" {
+        return try { guitar_pictures(args[1], args[2])?; 0u8 } catch { std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: $kind"); 1 } }
+    }
     if !(args.len() == 4 && args[0] == "send" || args.len() == 5 && (args[0] == "listen" || args[0] == "noise")) {
         std.sys.Stdio.eprintln("guitarmood guitar listen|noise HOME REPO ID QUANTUM | send HOME REPO CLIENT")
         return 2

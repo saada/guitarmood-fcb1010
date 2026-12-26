@@ -47,7 +47,7 @@ fn camera_acts(s: filming.cameras.State, t: drawing.Theme, mut v: ui.View<filmin
     }
 }
 
-fn camera(x: filming.py.Val, i: i64, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>, wide: f64, image: ui.ImageId) {
+fn camera(x: filming.py.Val, i: i64, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>, wide: f64, image: kit.Pic) {
     let c = t.c
     let u = t.ui
     let ok = x.truth_at("ok")

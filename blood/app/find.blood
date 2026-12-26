@@ -6,6 +6,7 @@ pub struct FindRoom {
     /// It has the board's own sounds, not made-up ones.
     live: bool = false
     error: str = ""
+    covers: Vec<screens.rig.Cover> = []
 }
 
 @derive(std.Json)
@@ -44,6 +45,6 @@ pub fn FindRoom.on(mut r: FindRoom, move m: screens.rig.FindMsg, _here: Here) ->
     out
 }
 
-pub fn FindRoom.draw(r: FindRoom, t: drawing.Theme, mut v: ui.View<screens.rig.FindMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
+pub fn FindRoom.draw(r: FindRoom, t: drawing.Theme, mut v: ui.View<screens.rig.FindMsg>) { if r.page is .Some(x) { (if r.covers.is_empty() { x.clone() } else { x.with(r.covers) }).draw(t, mut v) } }
 
 pub fn FindRoom.missing(r: FindRoom) -> str { if r.page.is_some() { "" } else if r.error != "" { r.error.clone() } else { "Reading your sounds" } }

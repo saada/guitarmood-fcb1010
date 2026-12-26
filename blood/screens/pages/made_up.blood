@@ -184,7 +184,9 @@ pub fn made_covers(mut sh: ui.Window) -> Vec<Cover> needs { ui.WindowHost } {
             } else if y > 0.18 + 0.10 * std.f64.sin(x * 9.0) { drawing.rgb(0x22352b) } else if y > 0.10 * std.f64.sin(x * 7.0 + 2.0) { drawing.rgb(0x4d7a57) } else { drawing.rgb(0xe8dcc0) }
             for part in [c.r, c.g, c.b, 1.0] { px.push((part * 255.0 + 0.5).to_u8()) }
         } }
-        out.push(Cover { name: which.clone(), image: sh.upload_image(px, 192, 192) })
+        out.push(Cover { name: which.clone(), image: kit.Pic.new(mut sh, px, 192, 192) })
     }
+    let p = drawing.guitar_picture(true, [drawing.rgb(0xf05a3c), drawing.rgb(0xb8242c), drawing.rgb(0x5c1018)], drawing.rgb(0x8a8a90), kit.GUITAR_W, kit.GUITAR_H)
+    out.push(Cover { name: "guitar", image: kit.Pic.new(mut sh, p.px, p.w, p.h) })
     out
 }

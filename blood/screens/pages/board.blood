@@ -5,17 +5,19 @@ namespace screens.pages
 /// `since` is the time since the last press, in seconds; `unset` shows the offer to set up the pedal.
 /// `record` is `applogic.rig.Rig.record`'s. `turned` is the knob in the hand: keep it from the `Turn` asks until the snapshot has it.
 pub struct Board { snap: applogic.rig.Snapshot, since: f64 = 1.0e9, unset: bool = false, covers: Vec<Cover> = [], record: Option<applogic.rig.Record> = .None, turned: Option<(str, f64)> = .None
+    /// The guitar in the hand, where the chain starts.
+    guitar: kit.Pic = kit.Pic {}
     /// SW1 and SW4 are the metronome's, and whether it goes.
     click: Option<bool> = .None
 }
 
 /// A loaded picture, by the path the snapshot has.
-pub struct Cover { name: str, image: ui.ImageId }
+pub struct Cover { name: str, image: kit.Pic }
 
 pub fn Board.with(b: Board, art: Vec<Cover>) -> Board { Board { covers: art.clone(), ..b.clone() } }
-priv fn Board.art(b: Board, name: str) -> ui.ImageId {
+priv fn Board.art(b: Board, name: str) -> kit.Pic {
     if name != "" { for c in b.covers { if c.name == name { return c.image } } }
-    ui.ImageId.none()
+    kit.Pic {}
 }
 
 /// What a switch does when it's clicked: what the foot's press does, or a song for an empty one.
@@ -92,10 +94,21 @@ pub fn Board.draw(b: Board, t: drawing.Theme, mut v: ui.View<Ask>) {
         let by = if s.reference.starts_with("$sound: ") { s.reference[sound.len() + 2..s.reference.len()].clone() } else { s.reference.clone() }
         small(t, mut v, by, r.by, u.title, c.light, .Left, false)
         if r.record.h > 0.0 && b.record is .Some(x) { on_record(x, t, mut v, r.record) }
-        if r.chain.h > 0.0 { wire(s, t, mut v, r.chain) }
+        // the guitar the chain starts from, and the gear after it. A narrow window needs that room for the gear
+        let start = if b.guitar.is_none() || r.chain.h <= 0.0 || u.w < 900.0 { 0.0 } else { drawing.round(std.f64.min(r.chain.h * 1.7, r.chain.w * 0.17)) }
+        let chain = if start > 0.0 { drawing.Rect { x: r.chain.x + start + u.gap_s, w: r.chain.w - start - u.gap_s, ..r.chain } } else { r.chain }
+        if start > 0.0 {
+            kit.fill(mut v, kit.at(r.chain.x + start, r.chain.y + r.chain.h / 2.0 - 1.5, u.gap_s, 3.0), c.accent.alpha(0.6).on(c.background))
+            kit.framed(mut v, drawing.Rect { w: start, ..r.chain }, c.foreground.alpha(0.16).on(c.background), u.radius_m, 1.0, c.selection)
+        }
+        if r.chain.h > 0.0 { wire(s, t, mut v, chain) }
         // groups from here on: what this one paints after a child opens never shows
         if r.cover.w > 0.0 { kit.picture(mut v, t, "cover", r.cover, art) }
-        if r.chain.h > 0.0 { path(b, t, mut v, r.chain) }
+        if start > 0.0 { kit.place(mut v, "start", drawing.Rect { w: start, ..r.chain }, false) { mut v =>
+            kit.guitar(mut v, t, "guitar", kit.at(u.gap_s, u.gap_s, start - 2.0 * u.gap_s, r.chain.h - 2.0 * u.gap_s), b.guitar)
+            kit.over(mut v, t, "Your guitar", start, r.chain.h, u.radius_m, .Open { panel: "guitars" })
+        } }
+        if r.chain.h > 0.0 { path(b, t, mut v, chain) }
         if list > 0.0 { kit.place(mut v, "list", kit.at(r.head.x + r.head.w - list + u.gap_m, r.head.y, list - u.gap_m, u.touch), false) { mut v => kit.button(mut v, t, "setlist", "Setlist", kit.Btn {}, .Open { panel: "setlist" }) } }
         if r.setlist.w > 0.0 { setlist(b, t, mut v, r.setlist) }
         // ---- the pedal, far row first

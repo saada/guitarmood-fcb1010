@@ -36,11 +36,11 @@ pub fn BoardRoom.new(w: f64, h: f64, line: f64, art: bool = false, rec: bool = f
     let by = Rect { x: m, y: record.y - (if rec_h > 0.0 { ui.gap_xs } else { 0.0 }) - by_h, w: main, h: by_h }
     let top = head.y + head.h + ui.gap_xs
     let size = if art && main >= 620.0 && h >= 560.0 { round(min(by.y - top - ui.gap_xs, main * 0.24)) } else { 0.0 }
-    let cover = Rect { x: m + main - size, y: top + (by.y - top - size) / 2.0, w: size, h: size }
+    let cover = Rect { x: m, y: top + (by.y - top - size) / 2.0, w: size, h: size }
     let steps_w = if w >= 700.0 { round(clamp(w * 0.12, 96.0, ui.dp(220.0))) } else { 0.0 }
     let treadles_w = if w >= 1000.0 { round(clamp(w * 0.13, 110.0, ui.dp(210.0))) } else { 0.0 }
     let switches = inside - (if steps_w > 0.0 { steps_w + ui.gap_s } else { 0.0 }) - (if treadles_w > 0.0 { treadles_w + ui.gap_s } else { 0.0 })
-    BoardRoom { ui: ui, head: head, name: Rect { x: m, y: top, w: main - (if size > 0.0 { size + ui.gap_l } else { 0.0 }), h: by.y - top }, by: by, cover: cover, record: record, chain: chain,
+    BoardRoom { ui: ui, head: head, name: Rect { x: m + (if size > 0.0 { size + ui.gap_l } else { 0.0 }), y: top, w: main - (if size > 0.0 { size + ui.gap_l } else { 0.0 }), h: by.y - top }, by: by, cover: cover, record: record, chain: chain,
         setlist: Rect { x: w - m - side, y: ui.gap_m, w: side, h: foot.y - ui.gap_l - ui.gap_m }, foot: foot,
         cell_w: (switches - 4.0 * ui.gap_s) / 5.0, cell_h: (foot_h - ui.gap_s) / 2.0, steps_w: steps_w, treadles_w: treadles_w }
 }

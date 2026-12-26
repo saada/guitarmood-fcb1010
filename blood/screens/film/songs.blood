@@ -57,7 +57,7 @@ pub fn Songs.listed(s: Songs) -> Vec<filming.py.Val> {
     list_of(s.board.data, "songs").filter { x => if s.lane != "" { x.text_at("stage") == s.lane } else { next == "" || x.text_at("id") != next } }
 }
 
-fn cover(mut v: ui.View<SongsMsg>, t: drawing.Theme, n: f64, title: str, image: ui.ImageId) {
+fn cover(mut v: ui.View<SongsMsg>, t: drawing.Theme, n: f64, title: str, image: kit.Pic) {
     v.stack("cover", ui.Box { w: kit.pt(n), h: kit.pt(n) }) { mut v =>
         if !image.is_none() {
             kit.picture(mut v, t, "art", kit.at(0.0, 0.0, n, n), image)

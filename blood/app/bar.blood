@@ -1,0 +1,162 @@
+/// The bar over every page (ModeBar.qml): the five modes, the doctor's light, the pitch, the guitar in the hands, Find, History and Setup.
+/// The modes are read standing up. The light's words come and go in the middle, so nothing else ever moves.
+namespace app
+
+/// What fits in a window of one width, from the left: the modes, and how much each of the rest has. 0 isn't there.
+struct Bar {
+    high: f64, face: f64, gap: f64
+    mode_px: f64, mode_icon: bool, modes: Vec<f64>
+    light: f64 = 0.0, engine: f64 = 0.0, pitch: f64 = 0.0, guitar: f64 = 0.0
+    find: f64 = 0.0, history: f64 = 0.0, setup: f64 = 0.0, words: bool = false
+}
+
+/// The top of something `h` high in its middle.
+priv fn Bar.mid(b: Bar, h: f64) -> f64 { (b.high - h) / 2.0 }
+
+const MODE_NAMES: [(str, str, kit.Icon); 5] = [("play", "Play", .Guitar), ("learn", "Learn", .Note), ("film", "Film", .Camera), ("tone", "Tone", .Sliders), ("gig", "Gig", .Mic)]
+
+/// Small in a narrow or a low window: there the page needs the room.
+priv fn tight(s: Screen) -> bool { s.w < 760.0 || s.h < 620.0 }
+/// How high the bar is.
+fn Screen.bar(s: Screen) -> f64 {
+    let u = drawing.Tokens.new(s.w, s.h)
+    if tight(s) { u.touch + 2.0 * u.gap_xs } else { drawing.round(u.dp(54.0)) + 2.0 * u.gap_xs }
+}
+
+priv fn mode_w(t: drawing.Theme, px: f64, icon: bool, pad: f64, name: str) -> f64 { kit.ink_width(name, px) + 2.0 * pad + 4.0 + (if icon { px * 1.15 + t.ui.gap_s } else { 0.0 }) }
+/// A button of the bar: an icon, words, or both.
+priv fn tool_w(t: drawing.Theme, words: str, icon: bool) -> f64 {
+    let px = t.ui.body
+    2.0 * t.ui.gap_s + (if words == "" { 0.0 } else { kit.ink_width(words, px) + 4.0 }) + (if icon { px * 1.35 + (if words == "" { 0.0 } else { t.ui.gap_xs + 2.0 }) } else { 0.0 })
+}
+
+fn Screen.fits(s: Screen, t: drawing.Theme) -> Bar {
+    let u = t.ui
+    let small = tight(s)
+    let b = Bar { high: s.bar(), face: if small { u.touch } else { drawing.round(u.dp(42.0)) }, gap: if small { u.gap_xs } else { u.gap_s }, mode_px: u.label, mode_icon: false, modes: [] }
+    let free = s.w - 2.0 * u.gap_s
+    let g = in_hand(s)
+    let l = light(s)
+    let bare = std.f64.max(b.face, tool_w(t, "", true))
+    b.pitch = tool_w(t, s.pitch_label(), false)
+    // the largest names that leave everyone else a place
+    let least = b.pitch + 3.0 * bare + g.width(t, 1.0e9) + 5.0 * b.gap
+    let big = if s.w >= 1240.0 { u.title * 1.2 } else { u.title }
+    for x in [(u.label, false, u.gap_s), (u.body_large, false, u.gap_s), (u.body_large, true, u.gap_s), (u.title, true, u.gap_m), (big, true, u.gap_l)] {
+        let all: Vec<f64> = []
+        let sum = 4.0 * b.gap
+        for m in MODE_NAMES {
+            let w = mode_w(t, x.0, x.1, x.2, m.1)
+            all.push(w)
+            sum += w
+        }
+        if b.modes.len() > 0 && (small || sum + least > free) { break }
+        b.mode_px = x.0
+        b.mode_icon = x.1
+        b.modes = move all
+    }
+    free -= b.pitch + b.gap + 4.0 * b.gap
+    for w in b.modes { free -= w }
+    // the pitch is always there. Then a shape for each, and then their words, as long as there's room
+    let shape = std.f64.max(b.face, l.width(t, 0.0))
+    if free >= shape + b.gap { b.light = shape; free -= shape + b.gap }
+    if free >= bare + b.gap { b.setup = bare; free -= bare + b.gap }
+    let chip = g.width(t, free - b.gap)
+    if chip > 0.0 { b.guitar = chip; free -= chip + b.gap }
+    if free >= bare + b.gap { b.find = bare; free -= bare + b.gap }
+    if free >= bare + b.gap { b.history = bare; free -= bare + b.gap }
+    if b.light > 0.0 {
+        let w = std.f64.max(b.light, l.width(t, free + b.light))
+        free -= w - b.light
+        b.light = w
+    }
+    // never by an alarm's words: the buttons would move
+    let calm = free + b.light - std.f64.max(shape, screens.rig.Light {}.width(t, 1.0e9))
+    let more = tool_w(t, "Find", true) + tool_w(t, "History", true) + tool_w(t, "Setup", true) - 3.0 * bare
+    if !small && s.w >= 1240.0 && b.history > 0.0 && calm >= more {
+        b.words = true
+        b.find = tool_w(t, "Find", true)
+        b.history = tool_w(t, "History", true)
+        b.setup = tool_w(t, "Setup", true)
+        free -= more
+        if free < 0.0 {
+            b.light = std.f64.max(shape, b.light + free)
+            free = 0.0
+        }
+    }
+    if s.engine != "" {
+        let w = u.label + u.gap_xs + kit.ink_width(engine_words(s), u.label) + 4.0
+        if free >= w + b.gap { b.engine = w; free -= w + b.gap }
+    }
+    b
+}
+
+/// One button: an edge and its hue when `on`, quiet otherwise.
+priv struct Tool { icon: Option<kit.Icon> = .None, words: str = "", label: str, on: bool = false, hue: drawing.Rgba, face: bool = true, px: f64, icon_px: f64, radius: f64 }
+priv fn Tool.draw(b: Tool, t: drawing.Theme, mut v: ui.View<Msg>, key: str, r: drawing.Rect, msg: Msg) {
+    let c = t.c
+    let ink = if b.on { c.bright } else { c.light }
+    let gap = if b.words == "" { 0.0 } else { t.ui.gap_s }
+    let icon = if b.icon.is_some() { b.icon_px } else { 0.0 }
+    let words = if b.words == "" { 0.0 } else { kit.ink_width(b.words, b.px) }
+    if icon == 0.0 { gap = 0.0 }
+    let from = (r.w - icon - gap - words) / 2.0
+    kit.place(mut v, key, r, false) { mut v =>
+        if b.on { kit.framed(mut v, kit.at(0.0, 0.0, r.w, r.h), b.hue.alpha(0.26).on(c.lighter), b.radius, 2.0, b.hue) }
+        else if b.face { kit.fill(mut v, kit.at(0.0, 0.0, r.w, r.h), c.foreground.alpha(0.14).on(c.lighter), b.radius) }
+        if b.words != "" { kit.text(mut v, b.words, kit.at(from + icon + gap, 0.0, words + 2.0, r.h), kit.Ink { px: b.px, color: ink, bold: true }) }
+        if b.icon is .Some(what) { kit.icon_at(mut v, "icon", what, from, (r.h - icon) / 2.0, icon, if b.on { b.hue } else { ink }) }
+        kit.over(mut v, t, b.label, r.w, r.h, b.radius, msg.clone())
+        if b.on { v.describe(ui.SELECTED, "") }
+    }
+}
+
+fn Screen.draw_bar(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
+    let c = t.c
+    let u = t.ui
+    let b = s.fits(t)
+    let hues: [drawing.Rgba; 5] = [c.accent, c.cyan, c.red, c.magenta, drawing.blend(c.red, c.yellow, 0.5)]
+    v.stack("bar", ui.Box { w: .Fill, h: kit.pt(b.high) }) { mut v =>
+        kit.fill(mut v, kit.at(0.0, 0.0, s.w, b.high), c.lighter)
+        let x = u.gap_s
+        for i in 0..5u64 {
+            let m = MODE_NAMES[i]
+            let tab = Tool { icon: if b.mode_icon { .Some(m.2) } else { .None }, words: m.1.clone(), label: m.1.clone(), on: s.nav.mode == m.0, hue: hues[i], face: false, px: b.mode_px, icon_px: b.mode_px * 1.15, radius: u.radius_m }
+            tab.draw(t, mut v, "${m.0}${s.picked}", kit.at(x, u.gap_xs, b.modes[i], b.high - 2.0 * u.gap_xs), .Mode { mode: m.0.clone() })
+            x += b.modes[i] + b.gap
+        }
+        if b.light > 0.0 { kit.place(mut v, "doctor", kit.at(x, b.mid(b.face), b.light, b.face), false) { mut v => light(s).draw<Msg>(t, b.light, b.face, mut v, .Nav { msg: .Key { key: "D" } }) } }
+        x += b.light + b.gap
+        if b.engine > 0.0 { kit.place(mut v, "rig", kit.at(x, 0.0, b.engine, b.high), false) { mut v =>
+            kit.text(mut v, engine_words(s), kit.at(u.label + u.gap_xs, 0.0, b.engine - u.label - u.gap_xs, b.high), kit.Ink { px: u.label, color: c.foreground })
+            kit.place(mut v, "at", kit.at(0.0, b.mid(u.label), u.label, u.label), false) { mut v => kit.mark(mut v, t, "mark", if s.engine == "live" { .Good } else if s.engine == "error" { .Bad } else { .Warn }, u.label) }
+        } }
+        // ---- from the right, so these never move
+        let quiet = Tool { label: "", hue: c.accent, px: u.body, icon_px: u.body * 1.35, radius: u.radius_s }
+        let y = b.mid(b.face)
+        x = s.w - u.gap_s
+        if b.setup > 0.0 {
+            x -= b.setup
+            Tool { icon: .Some(.Gear), words: if b.words { "Setup" } else { "" }, label: "Setup", on: s.nav.page() == "setup", ..quiet.clone() }.draw(t, mut v, "setup", kit.at(x, y, b.setup, b.face), .Nav { msg: .Key { key: "?" } })
+            x -= b.gap
+        }
+        if b.history > 0.0 {
+            x -= b.history
+            Tool { icon: .Some(.Clock), words: if b.words { "History" } else { "" }, label: "History", on: s.nav.shows(.History), ..quiet.clone() }.draw(t, mut v, "history", kit.at(x, y, b.history, b.face), .Nav { msg: .Key { key: "H" } })
+            x -= b.gap
+        }
+        if b.find > 0.0 {
+            x -= b.find
+            Tool { icon: .Some(.Search), words: if b.words { "Find" } else { "" }, label: "Find", on: s.nav.shows(.Search), ..quiet.clone() }.draw(t, mut v, "find", kit.at(x, y, b.find, b.face), .Nav { msg: .Open { name: "search" } })
+            x -= b.gap
+        }
+        if b.guitar > 0.0 {
+            x -= b.guitar
+            kit.place(mut v, "guitar", kit.at(x, y, b.guitar, b.face), false) { mut v => in_hand(s).draw<Msg>(t, b.guitar, b.face, mut v, .Nav { msg: .Key { key: "G" } }) }
+            x -= b.gap
+        }
+        x -= b.pitch
+        let words = s.pitch_label()
+        Tool { words: words.clone(), label: words.clone(), on: s.nav.facts.pitch != 0 || s.nav.shows(.Pitch), ..quiet.clone() }.draw(t, mut v, "pitch${s.picked}", kit.at(x, y, b.pitch, b.face), .Nav { msg: .Open { name: "pitch" } })
+    }
+}
