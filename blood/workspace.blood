@@ -22,6 +22,9 @@ Workspace {
         "router/alsa/bench",
         "router/app",
         "router/side",
+        "tabs",
+        "tabs/golden",
+        "tabs/cli",
     ]
     toolchain: "0.0.23"
 }
