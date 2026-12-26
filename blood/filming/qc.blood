@@ -83,9 +83,12 @@ pub fn check_duration(seconds: Option<f64>, expected: f64) -> Item {
 }
 
 /// No loudness is silence.
+/// A level, or none for silence: ffmpeg's -inf.
+priv fn heard_of(level: Option<f64>) -> Option<f64> { if level == .Some(std.f64.NEG_INFINITY) { .None } else { level } }
+
 pub fn check_loudness(lufs: Option<f64>) -> Item {
     let lim = "-14 LUFS ±1"
-    let .Some(x) = lufs else { return item("loudness", "No sound", "fail", .Null, lim, "short.mp4 is silent", to_do("Render it again", "render")) }
+    let .Some(x) = heard_of(lufs) else { return item("loudness", "No sound", "fail", .Null, lim, "short.mp4 is silent", to_do("Render it again", "render")) }
     let off = x - -14.0
     let level = grade(off.abs(), 1.0, 2.0)
     let heard = filming.py.fx(x, 1)
@@ -98,7 +101,7 @@ pub fn check_loudness(lufs: Option<f64>) -> Item {
 
 pub fn check_true_peak(tp: Option<f64>) -> Item {
     let lim = "-1.0 dBTP"
-    let .Some(x) = tp else { return item("true_peak", "Peaks", "ok", .Null, lim, "silent", Fix {}) }
+    let .Some(x) = heard_of(tp) else { return item("true_peak", "Peaks", "ok", .Null, lim, "silent", Fix {}) }
     let peak = "true peak ${filming.py.signed(x, 1)} dBTP"
     if x > 0.0 { return item("true_peak", "Peaks clip", "fail", rounded(x, 2), lim, "$peak: over 0, phones play it distorted", to_do("Render it again", "render")) }
     if x > -1.0 + 0.2 { return item("true_peak", "Peaks high", "warn", rounded(x, 2), lim, "$peak (aim under -1)", to_do("Render it again", "render")) }

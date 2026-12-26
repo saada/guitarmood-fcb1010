@@ -1430,16 +1430,17 @@ def make_runs():
     try:
         spec = {"wide": {"name": "wide", "kind": "v4l2", "crop": "left"}, "neck": {"name": "neck", "kind": "srt", "rotate": 180}}
         offs = {"wide": 0.0, "neck": 0.25}
-        ass = render.tab_ass([(0.2, 0.5, 6, 3), (0.7, 0.4, 5, 5)], [{"out": 0.0, "src": 0.0, "len": 1.5}], 1.5, "Night", "", loop=False, bar_s=2.0)[0] if False else None
-        encodes = [([(0.0, 0.7, "wide", 0.0), (0.7, 1.5, "neck", 0.7)], 1.5, 0.5, "x264", [wide, neck, master]), ([(0.0, 1.0, "neck", 0.0)], 1.0, 0.1, "x264", [neck, master]), ([(0.0, 0.5, "wide", 0.0)], 0.5, 0.5, "x264", [master]), ([(0.0, 0.5, "wide", 0.0)], 0.5, 0.5, "x264", [wide])]
-        for shots, dur, t0, kind, make in encodes:
-            fresh(make)
+        ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 108\nPlayResY: 192\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, Bold, Alignment\nStyle: A,Sans,40,&H00FFFFFF,-1,5\n\n[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:00.10,0:00:00.40,A,7 é\n"
+        encodes = [([(0.0, 0.7, "wide", 0.0), (0.7, 1.5, "neck", 0.7)], 1.5, 0.5, "x264", [wide, neck, master]), ([(0.0, 1.0, "neck", 0.0)], 1.0, 0.1, "x264", [neck, master]), ([(0.0, 0.5, "wide", 0.0)], 0.5, 0.5, "x264", [master]), ([(0.0, 0.5, "wide", 0.0)], 0.5, 0.5, "x264", [wide]), ([(0.0, 0.5, "wide", 0.0)], 0.5, 0.5, "x264", [wide, master], "tab.ass"), ([(0.0, 0.5, "wide", 0.0)], 0.5, 0.5, "vaapi", [wide, master])]
+        for shots, dur, t0, kind, make, *over in encodes:
+            texts = {".render/tab.ass": ass} if over else {}
+            fresh(make, texts)
             angles_ = {n: {"path": str(d / f"{n}.mkv"), "offset": offs[n], "spec": spec[n]} for n in spec}
 
-            def go(shots=shots, dur=dur, t0=t0, kind=kind, angles_=angles_):
-                out, used = render._encode(d, {"take_start": t0, "duration": dur}, shots, angles_, d / "master.wav", work, lambda *a: None, never, 0.05, dur, None, "short.mp4", kind)
+            def go(shots=shots, dur=dur, t0=t0, kind=kind, angles_=angles_, over=over):
+                out, used = render._encode(d, {"take_start": t0, "duration": dur}, shots, angles_, d / "master.wav", work, lambda *a: None, never, 0.05, dur, work / "tab.ass" if over else None, "short.mp4", kind)
                 return [used, render.probe(out)["duration"], md5_of(out, "v"), md5_of(out, "a")]
-            case("run.encode", {"make": make, "encode": {"shots": [{"start": a, "end": b, "src": s, "path": str(d / f"{n}.mkv"), "offset": offs[n], "spec": spec[n]} for a, b, n, s in shots], "take_start": t0, "duration": dur, "master": str(d / "master.wav"), "work": str(work),
+            case("run.encode", {"make": make, "files": texts, "encode": {"overlay": ".render/tab.ass" if over else None, "shots": [{"start": a, "end": b, "src": s, "path": str(d / f"{n}.mkv"), "offset": offs[n], "spec": spec[n]} for a, b, n, s in shots], "take_start": t0, "duration": dur, "master": str(d / "master.wav"), "work": str(work),
                                                                                   "out_name": "short.mp4", "kind": kind, "width": 108, "height": 192}}, or_why(go))
         for expr in ("0.05*sin(2*PI*220*t)+0.02*sin(2*PI*3000*t)", "0.9*sin(2*PI*110*t)*gt(mod(t,0.5),0.4)", "0"):
             make = [tone("mix.wav", expr)]
@@ -1490,7 +1491,7 @@ def make_runs():
             got = or_why(go)
             print("qc", which, hole, [(c["id"], c["level"]) for c in got[0] if c["level"] != "ok"] if isinstance(got, list) else got, file=sys.stderr)
             case("run.look", {"make": make, "files": files}, json.loads(json.dumps(got, default=float)))
-        del real, ass
+        del real
     finally:
         render.SIZE, render.vaapi_ok = old
         shutil.rmtree(ROOT, ignore_errors=True)
