@@ -168,9 +168,12 @@ The port copies the old behavior unless a line here says otherwise. The old code
 
 - **A rig that crashes comes back without its echo, harmony, scene and switches until the next press** (read, and shown by
   golden/app/effects.py: Python sends it only the whammy's rest). **Better on purpose in Blood**: `router/journal.blood` keeps what makes
-  the rig sound as it does, and tells a rig that's back once rigd's state file names the new process: the preset, SW6 to SW10 as they
-  stood, stored knobs, the song's echo and harmony, EXP B's volume and the tuner's mute. After `up`, without a crash, nothing more is sent
-  than before. Not kept: knobs stored on presets other than the one playing, which come from the preset files at the next `up`.
+  the rig sound as it does, and tells a rig that has started once rigd's state file names the new process: the tuner's mute, the match and
+  gate of the guitar in the hand, EXP A's job with the bar as it stands, the pitch shift, the preset, SW6 to SW10 as they stood, stored knobs,
+  the song's echo and harmony, and EXP B's volume. It's one list (`Translator.again`), also for the first start, and nothing is sent to a rig
+  that isn't up yet: a switch pressed then goes into the list. Not kept: knobs stored on presets other than the one playing, which come from the preset files at the next `up`.
+- **The helper sends the first song's echo and harmony whenever it starts**, also when systemd starts it again beside a rig that has played on
+  (read). In Blood a file beside rigd's state, `told`, names the rig that was told: that one hears only the guitar's match and the bar at rest.
 
 ## `rig-host`, the Rust rigd
 

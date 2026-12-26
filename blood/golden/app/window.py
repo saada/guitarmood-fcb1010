@@ -363,9 +363,10 @@ def own(desk):
                 f"--setenv=PIPEWIRE_QUANTUM=512/48000 {repo}/rig-host/target/release/rigd run {h}/Music/fcb-rig/rigd/config.json\n")
         ok("the unit is what `up` starts", want in log, log)
         time.sleep(1)
-        sent = re.findall(r"aseqsend (B0 .*)", c.log())
-        song = [x for x in sent if x.split()[1] in ("55", "56", "57", "58")]
-        ok("the first song and the guitar are sent", len(song) == 4 and len(sent) == 12, sent)
+        sent = [x.split() for x in (c.dir / "heard").read_text().splitlines()]
+        first = [x for x in sent if x[:2] == ["cc", "0"]]
+        ok("the first song and the guitar are sent, by the router alone", all(sum(x[2] == str(cc) for x in first) == 1 for cc in (*range(85, 89), *range(108, 115), 119)) and "aseqsend" not in c.log(), sent)
+        ok("and its pitch shift, as the sheet has it", re.findall(r" pitch (\S+)", c.log()) == [str(round(float(star(repo) or 0)))], c.log()[-300:])
         desk.picture("own-live")
         (repo / "rigs/tone.csv").touch()
         time.sleep(3)

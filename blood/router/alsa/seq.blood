@@ -317,6 +317,10 @@ pub fn Seq.flush(s: Seq) needs { Alsa } fails { AlsaError } {
 /// Sends a burst in one write.
 pub fn Seq.send(s: Seq, from: Port, burst: Vec<router.Event>) needs { Alsa } fails { AlsaError } {
     for e in burst {
+        if e is .Pitch(st) {
+            s.send_sysex(from, [0xF0, 0x7D, 0x01, (std.num.clamp(st, -12, 12) + 64).to_u8(), 0xF7])?
+            continue
+        }
         if encode_event(e) is .Some(raw) { s.send_raw(from, raw.clone())? }
     }
     s.flush()?

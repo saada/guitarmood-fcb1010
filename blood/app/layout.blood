@@ -89,8 +89,13 @@ pub fn layout(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
         for s in pedal.SONGS { songs.push(s.clone()) }
         let b = pedal.Board.new(move songs, infos, [])?
         let line = pedal.cli.layout_line(b, infos, facts)?
-        // rig.py's own line has no songs: they're the last key, and only for who asks
-        if args.contains("--songs") { line = "${line.trim()[..line.trim().len() - 1]}, \"songs\": ${after_songs(j, rigs)?}}\n" }
+        // rig.py's own line has none of what the router tells a rig that starts: the songs, the guitar and the pitch come last, for who asks
+        if args.contains("--songs") {
+            let ccs: Vec<str> = []
+            for c in pedal.input_ccs(g)? { ccs.push("[\"cc\", 0, ${c.cc}, ${c.value}]") }
+            let st = std.num.clamp(applogic.retune.star_of(std.sys.Fs.read_text(p.csv())?), -12, 12)
+            line = "${line.trim()[..line.trim().len() - 1]}, \"songs\": ${after_songs(j, rigs)?}, \"guitar\": [${std.text.join(ccs, ", ")}], \"pitch\": $st}\n"
+        }
         std.sys.Stdio.write_out(line)?
     } catch {
         std.sys.IoError { path, kind } => { said = "$path: $kind" }

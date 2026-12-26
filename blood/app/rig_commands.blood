@@ -416,7 +416,8 @@ priv fn Place.status(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Process,
 
 // ------------------------------------------------------------------ for the window
 
-/// What the window's runner starts and stops the rig with: this program's own commands, and the unit `up` starts.
+/// What the window's runner starts and stops the rig with: this program's own commands, and the unit `up` starts. The first song and
+/// the guitar aren't here: the router tells a rig that starts everything (`router.Translator.again`).
 fn rig_tools(repo: str, home: str, me: str, guard: str) -> runner.Tools needs { std.sys.Env, std.sys.Fs } {
     let whole = std.sys.Fs.resolve(repo) ?? repo.clone()
     let r = place_of(presets.cli.Places { rigs: "$whole/rigs", home: home.clone() })
@@ -426,7 +427,6 @@ fn rig_tools(repo: str, home: str, me: str, guard: str) -> runner.Tools needs { 
         host: runs, unit: r.unit(), unit_options: options, state: "${r.dir()}/rigd/state.json", saved: r.session()
         router: [me.clone(), "router", "run", "--hooks", "--repo", whole.clone(), "--program", me.clone(), "--state", if r.host == .Rigd { "${r.dir()}/rigd/state.json" } else { "" }]
         guard: guard.clone(), client: r.host.name(), revives: r.word == "blood"
-        first_song_by: with_repo(whole, me, ["rig", "send-song"]), guitar_by: with_repo(whole, me, ["rig", "send-guitar"])
     }
 }
 
