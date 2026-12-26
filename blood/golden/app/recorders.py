@@ -1,8 +1,10 @@
 """No recorder outlives the program that started it. A recorder that nothing is linked to writes nothing, so a closed pipe never ends it:
 experiments D148. Each program that listens is started on a stand-in that stays silent, then asked to end, or killed outright.
+The same for APP-film's cameras and phone relays, whose stand-in hangs: it hears no SIGINT, as ffmpeg doesn't while its camera is stuck (D150).
 
-    python golden/app/recorders.py APP   (5 s; nothing of the rig, the sound server or the home folder is used)
+    python golden/app/recorders.py APP   (under a minute; no camera, phone, network, rig, sound server or home folder is used)
 """
+import json
 import os
 import signal
 import subprocess
@@ -16,7 +18,7 @@ import leave  # noqa: E402
 
 leave.nothing()
 APP = str(Path(sys.argv[1]).resolve())
-wrong = 0
+checks = wrong = 0
 
 
 def mine(mark):
@@ -47,21 +49,42 @@ with tempfile.TemporaryDirectory(prefix="blood-recorders-", dir="/dev/shm") as d
     silent = str(d / "bin/pw-record")
     mark = f"RECORDERS_CHECK={d}"
     env = {"HOME": str(d), "PATH": f"{d}/bin:/usr/bin", "RECORDERS_CHECK": str(d), "SHORTS_CAPTURE": silent, "GUITARMOOD_CAPTURE_SOURCE": silent}
-    for name, words in (("the doctor's tap", ["doctor", "tap", "in"]), ("the mini-games' ear", ["ear", "new", "512"]),
-                        ("a guitar's noise", ["guitar", "noise", str(d), str(Path(__file__).resolve().parents[3]), "jp70", "512"])):
+    # a Section, a phone and a camera, for APP-film
+    shorts, place = d / "shorts", d / "place.json"
+    (shorts / "sections").mkdir(parents=True)
+    (d / "song.flac").touch()
+    (shorts / "sections/made.json").write_text(json.dumps({"name": "Made", "record": str(d / "song.flac"), "cue": 0.0, "first_note": 0.5, "end": 9.0, "order": 0, "bpm": 120}))
+    phone = {"name": "fretboard", "kind": "srt", "port": 9001, "role": "fretboard"}
+    camera = {"name": "wide", "kind": "v4l2", "device": "/made/up/camera", "size": "1280x720", "fps": 30, "role": "wide"}
+    hung = d / "bin/hung"
+    hung.write_text("#!/bin/sh\ntrap '' INT\necho $$ >\"$HOME/up\"\nwhile :; do sleep 0.2; done\n")
+    hung.chmod(0o755)
+    rig = d / "bin/rig"
+    rig.write_text("#!/bin/sh\nexec sleep 600\n")
+    rig.chmod(0o755)
+    place.write_text(json.dumps({"shorts": str(shorts), "records": str(d), "cache": str(d / "cache"), "trash": str(d / "trash"), "camera": str(hung), "rig": [str(rig)], "player": ["true"], "found": "",
+                                 "clips": str(d), "channel": "", "outbox": str(d / "outbox.json"), "wide": 108, "high": 192, "kind": "x264", "pause": 0.1, "silent_ok": True}))
+    film = [f"{APP}-film", str(place)]
+    for name, words, limit, angles in (
+            ("the doctor's tap", [APP, "doctor", "tap", "in"], 1, []), ("the mini-games' ear", [APP, "ear", "new", "512"], 1, []),
+            ("a guitar's noise", [APP, "guitar", "noise", str(d), str(Path(__file__).resolve().parents[3]), "jp70", "512"], 1, []),
+            ("the phones' relays", [*film, "relays"], 4, [phone]), ("a Take's camera", [*film, "one", "made"], 4, [camera]), ("a phone's recorder", [*film, "one", "made"], 4, [phone]),
+            ("a camera's picture", [*film, "preflight", "made"], 1, [camera])):
         for how in (signal.SIGTERM, signal.SIGKILL):
             (d / "up").unlink(missing_ok=True)
-            p = subprocess.Popen([APP, *words], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            (shorts / "angles.json").write_text(json.dumps(angles))
+            p = subprocess.Popen(words, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             up = until(lambda: (d / "up").exists() and (d / "up").read_text(), 5)
             time.sleep(0.1)
             p.send_signal(how)
             p.wait(5)
-            gone = until(lambda: not mine(mark.encode()), 1)
+            gone = until(lambda: not mine(mark.encode()), limit)
             left = mine(mark.encode())
             good = bool(up) and gone
+            checks += 1
             wrong += not good
             print("ok   " if good else "WRONG", f"{name}, {how.name}:", "its recorder ends too" if good else f"left {left}" if up else f"never recorded: {p.stderr.read()[-300:]}")
             for x in left:
                 os.kill(x, signal.SIGKILL)
-print(f"6 checks, {wrong} wrong")
+print(f"{checks} checks, {wrong} wrong")
 sys.exit(wrong > 0)

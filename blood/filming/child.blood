@@ -160,9 +160,12 @@ priv fn signal(pid: u64, sig: i32) -> bool needs { std.sys.Process } {
 
 // ---------------------------------------------------------------- a program that runs beside the rig: a camera's recorder
 
-/// Starts one that isn't waited for. It gets a SIGINT, as `end` gives it, if this program dies first.
+/// Starts one that isn't waited for. It gets a SIGINT, as `end` gives it, if this program dies first, and is killed 3 s later: an ffmpeg whose
+/// camera hangs never gets round to a SIGINT, and nobody is left to see that (experiments D150). `timeout` passes the signal on; it sets no limit.
 pub fn beside(argv: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
-    std.sys.spawn_io(bound(argv, "INT", false), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    let all: Vec<str> = ["timeout", "--foreground", "--signal=INT", "--kill-after=3", "0"]
+    for a in argv { all.push(a.clone()) }
+    std.sys.spawn_io(bound(all, "INT", false), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
 }
 
 /// As `beside`, and what it says on stderr can be read once it has ended.
@@ -189,11 +192,13 @@ pub fn done(move child: std.sys.IoChild, limit_ns: u64) -> (Option<i64>, str) ne
     told(move child, 1000000000)
 }
 
-/// SIGINT lets ffmpeg close its file; after 3 s it's killed. Whether it ended by itself.
+/// Ends one of `beside`'s. SIGINT lets ffmpeg close its file; its `timeout` kills it after 3 s, and is waited for a little longer, so nothing
+/// is left when this returns. Whether it ended by itself.
 pub fn end(move child: std.sys.IoChild) -> bool needs { std.sys.Process } {
     if (child.try_wait() ?? .None) is .None {
         let _ = signal(child.pid().to_u64(), SIGINT)
-        if (child.wait_within(3000000000) ?? .None) is .None {
+        let ended = child.wait_within(4000000000) ?? .None
+        if ended is .None || ended is .Some(.Code { code: 137 }) {
             child.abort()
             return false
         }
