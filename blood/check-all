@@ -10,7 +10,7 @@ set -u
 cd "$(dirname "$(realpath "$0")")"
 BLOOD=${BLOOD:-$HOME/.local/opt/blood-0.0.23/blood}
 export BLOOD_CC=${BLOOD_CC:-$HOME/.local/opt/wgpu-native-29.0.1.1/clang-wgpu}  # the window's renderer
-export BLOOD BLOOD_CACHE_MAX_GB=${BLOOD_CACHE_MAX_GB:-4}
+export BLOOD BLOOD_CACHE_MAX_GB=${BLOOD_CACHE_MAX_GB:-3}
 GOLDEN="
 live_levels|live_levels.golden.main|golden/live_levels/cases.json
 applogic|applogic.golden.main|golden/applogic
