@@ -80,6 +80,8 @@ pub struct Here {
     pub python: str = "python3"
     /// This program, to run a part of it beside the window.
     pub me: str = "guitarmood"
+    /// The rig's cycle in samples: what records or plays beside it asks for the same.
+    pub quantum: u64 = 512
     /// rigd's state.json.
     pub state: str = ""
     /// The rig is ours to use. Without it nothing may reach the rig.

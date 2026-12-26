@@ -362,7 +362,7 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
             s.look()
             return []
         }
-        .GigShown { .. } => return [],
+        .GigShown { .. } | .OpenVibe { .. } => return [],
         .FilmSection if s.rooms.filming.missing() == "" => return [],
         .RefreshPipeline | .FocusSearch | .RecapCancel | .FilmClose => return [],
         _ => {}
@@ -372,7 +372,6 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
         .RetuneAfter { .. } | .SetTuning { .. } => "Retuning",
         .RecapDone => "Done for today",
         .Shorts { .. } => "Practicing a Section",
-        .OpenVibe { .. } => "Vibe",
         .FilmSection | .FilmSong { .. } => "Filming a Section",
         .CloseShort | .OpenShort { .. } | .RenderShort { .. } => "Shorts",
         .GameBack => "Going back in a game",

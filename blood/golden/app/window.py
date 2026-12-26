@@ -308,6 +308,27 @@ def rig(desk, result):
         c.close()
 
 
+def try_it(desk):
+    """The owner's command to look around, with this app: it opens, and takes its home folder with it when it's closed."""
+    tmp = SCRATCH / "try"
+    tmp.mkdir()
+    p = subprocess.Popen([str(BLOOD / "try-it"), "forge", "gig"], env=desk.env | {"TRY_APP": str(APP), "TMPDIR": str(tmp)}, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=open(SCRATCH / "try-it.log", "w"), start_new_session=True)
+    end = time.monotonic() + 6
+    while time.monotonic() < end and "guitarmood" not in desk.tell("-t", "get_tree"):
+        time.sleep(0.05)
+    time.sleep(0.8)
+    desk.picture("try-it")
+    ok("try-it has a home of its own", len(list(tmp.iterdir())) == 1, list(tmp.iterdir()))
+    desk.tell("[app_id=guitarmood] kill")
+    try:
+        code = p.wait(6)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGTERM)
+        code = "still open"
+    ok("try-it closes, and leaves nothing", code == 0 and not list(tmp.iterdir()), code)
+
+
 def opens():
     """How long until the first picture of the board, five times: `window.py APP GUARD SCRATCH opens [gpu=any]`."""
     with Desk() as desk:
@@ -349,6 +370,7 @@ def main():
             m.p.terminate()
             ok(f"{look}: SIGTERM ends it", m.ends(5) != "killed")
         places(desk)
+        try_it(desk)
         rig(desk, result)
     ok("the user session's environment is as it was", session() == was)
     print(json.dumps(result))
