@@ -10,6 +10,8 @@
 # 4. `guitarmood tone3000 configure` and `build`: audio, MIDI and calibration for this rig, then every rigs/*.json preset.
 # 5. `guitarmood rig build`: the session (`rig up` writes rigd's config). Then rigd itself, as blood/out/rigd.
 #
+# uv isn't needed for any of this, only for a new song's Backing and notes: it's named at the end when it's missing.
+#
 # It chooses nothing for you: the launcher (`guitarmood install`) is yours to switch, and so is the FCB1010's own memory
 # (`guitarmood rig send --port NAME`).
 set -euo pipefail
@@ -31,8 +33,7 @@ export BLOOD="${BLOOD:-$OPT/blood-$BLOOD_VERSION/blood}" RIG_REPO="$HERE"
 say() { printf '\n==> %s\n' "$*"; }
 
 running() {
-  local who
-  for who in rigd qtractor; do pgrep -x "$who" >/dev/null && { echo "$who"; return 0; }; done
+  pgrep -x rigd >/dev/null && { echo rigd; return 0; }
   pgrep -f '[g]uitarmood( |$)' >/dev/null && { echo GuitarMood; return 0; }
   return 1
 }
@@ -131,5 +132,11 @@ say "Generating the rig session"
 say "Building rigd, the rig's audio host"
 mkdir -p "$HERE/blood/out"
 (cd "$HERE/blood" && BLOOD_CC="${BLOOD_CC:-$WGPU/clang-wgpu}" nice -n 19 "$BLOOD" build rigd.main --release -o out/rigd)
+
+# A song's Backing and notes are made by two outside models that uv runs. Everything else works without them.
+if ! command -v uv >/dev/null; then
+  say "Not here, and only new songs need it: uv, which runs Demucs (Backings) and Basic Pitch (notes): sudo pacman -S uv"
+fi
+say "The first song downloads those two once, about 1 GB in all, into ~/.cache/uv and ~/.cache/huggingface."
 
 say "Done. Next: \`$APP install\` puts GuitarMood in the launcher, or \`$APP rig up\` starts the rig by hand."

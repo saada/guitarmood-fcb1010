@@ -1,3 +1,5 @@
+> History: this is the first rig, BIAS FX 2 on a Mac, from 2026. Nothing here runs today; the rig is in [README.md](README.md), and its sounds in [rigs/RIGS.md](rigs/RIGS.md).
+
 # FCB1010 + BIAS FX 2 — Complete Rig Configuration
 
 ## Why it doesn't work out of the box

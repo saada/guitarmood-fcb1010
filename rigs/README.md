@@ -11,9 +11,12 @@ Workflow, from words to sound:
 2. `guitarmood tone3000 tune @clean fatter` edits one row of tone.csv and prints each affected preset's before → after (`x2` doubles, `--undo` reverts).
 3. `sim`: render the affected presets offline (`affected()` + `build_presets()`) before `build` puts them on the rig.
 
+The scripts named here as `experiments/*.py` are how a number was found. They import the Python rig, which left the repo in December 2026:
+`git worktree add ../python-rig 137b513` brings it back beside this checkout to run one.
+
 `guitarmood tone3000 build` turns every `NN-slug.json` here into a TONE3000 preset and
 loads them into PC order (`pc` 0–37; bank 1 = Maiden scene presets, banks 0 and 2–7 = song
-switches: Dream Theater PC 33–37 (one preset per album and its clean, D41; Octavarium, D42), 80s PC 3–7, 80s Clean PC 18–22, Variety PC 8–12, Modern PC 13–17, 80s Leads PC 23–27, Legends PC 28–32; `blood/pedal/tables.blood` SONGS
+switches: Dream Theater PC 33–37 (one preset per album and its clean, D41; Octavarium, D42), 80s PC 3–7, 80s Clean PC 18–22, Variety PC 8–12, Modern PC 13–17, 80s Leads PC 23–27, Legends PC 28–32; `rigs/board.csv`
 maps PCs to switches, so a new bank takes the next free PCs). `rigs/archive/` keeps retired presets (the seven Maiden era banks and the song
 presets no longer on the board) for their research; the builder only reads `rigs/*.json`. Captures and
 IRs come from the public [TONE3000](https://www.tone3000.com) catalog by id.
@@ -127,7 +130,6 @@ preset's two scenes.
 - **A song loads with exactly these effects.** Its Program Change sets both scenes and lands on the
   rhythm; SW8, SW9 (`delay.on`) and SW7 (`mod.on`) are absolute CCs that the router works out.
 - `check` refuses a TONE3000 `echo`, `echo2` or `ambience` block beside `fx`: the wet would play twice.
-- **Qtractor has no effects section.** The fallback plays every such preset dry.
 
 A preset without `fx` still works the old way (delay and room blocks in TONE3000, `chorus`): the rest of
 this file's "echo", "ambience" and DAW-tail text is about those (rigs/archive).
@@ -140,7 +142,7 @@ both sides in phase. It sits *before* the heavy TONE3000 (a Uni-Vibe in front of
 bypassed by default and toggled by SW7 (CC 92) in the Legends bank (experiments D28). A
 preset's optional `vibe` block sets `rate_hz` (0.01–20), `depth` (LSP's Depth, 0–10: 1 = the
 deepest notches, the Uni-Vibe's Chorus mode; higher leans to its Vibrato mode) and `mix` (0–1);
-missing keys take `VIBE_DEFAULT` (1.5 Hz, 1.0, 1.0). `qtractor_rig.vibe_ccs(pc)` turns them
+missing keys take `VIBE_DEFAULT` (1.5 Hz, 1.0, 1.0). The layout (`guitarmood rig layout`) turns them
 into CC 93/94/95 after the PC. Only presets with a `vibe` block send them, so every preset in a
 bank whose SW7 is VIBE needs one (else the last song's rate stays). Not in tone.csv or the simulator.
 
@@ -162,9 +164,8 @@ and `fx.lead`: about 3 dB louder, the double off so the solo is centered, the al
 ### Long reverbs and echoes run in the DAW (automatic, experiments D25)
 
 TONE3000 convolves an IR longer than 1.0 s in bursts: once every 8192 frames (every 32nd
-5.3 ms cycle) it computes the whole tail partition inside one audio callback. Qtractor runs
-all three TONE3000s and every plugin in one thread, so these bursts are where the rig's
-deadline goes. The builder therefore moves such blocks out of the preset by itself. Write
+5.3 ms cycle) it computes the whole tail partition inside one audio callback, and those bursts are what
+misses the rig's deadline (measured with the old host, which ran everything in one thread). The builder therefore moves such blocks out of the preset by itself. Write
 presets as before; nothing in the JSON changes.
 
 - **What moves:** an `echo` or `ir` block with role `echo`, `echo2` or `ambience` moves when:
@@ -181,7 +182,7 @@ presets as before; nothing in the JSON changes.
   change.
   - `guitarmood rig build` puts one x42 zeroconvolv per distinct stage right after that
     TONE3000. Its kernel is the WAV TONE3000 would load, with TONE3000's trim and normalisation,
-    times the mix (`qtractor_rig.tail_wav`); the dry level is 1 − mix and the plugin's wet
+    times the mix (`blood/pedal/tails.blood`); the dry level is 1 − mix and the plugin's wet
     level stays 0 dB. zita-convolver runs the late partitions on its own real-time threads, on
     other cores. Until D30 the kernel went in without the mix, so every moved reverb played
     1/mix (12–22 dB) louder than designed.
@@ -194,9 +195,8 @@ presets as before; nothing in the JSON changes.
 - **Build order:** `guitarmood tone3000 build`, then `guitarmood rig build`. The latter refuses to run
   if the installed presets still hold the moved blocks, because those reverbs would play twice.
   `T3K_DAW_TAILS=0` on both builds goes back to everything inside TONE3000.
-- **Checking a preset:** `uv run experiments/callback_cost.py NAME --variant as-is --variant
-  daw-tails` times every 256-frame callback against the 5.33 ms deadline. rigsim renders the
-  DAW stages too.
+- **Checking a preset:** `guitarmood rigsim NAME` renders the DAW stages too. `experiments/callback_cost.py`
+  timed every 256-frame callback against the 5.33 ms deadline.
 
 `eq` = 6 gains in dB for bands [lowshelf 100 Hz, bell 250, bell 650, bell 1600,
 bell 3500, highshelf 8 kHz]; `eq_pre: true` applies it before the model. A block has one EQ,
@@ -351,8 +351,8 @@ sound (the **wet ratio**, `experiments/verb_ratio.py`). Every preset's always-on
     alone mostly moved the echo, not the reverb.
   - The DAW tails take the scaled mix, so a moved reverb follows.
 - Footswitched echoes (off at load) keep their reverb.
-- Words: `drier` (−3), `wetter` (+3), `roomier` (+1.5). After a move, check it with
-  `uv run experiments/verb_ratio.py STEM` and re-level (`experiments/level_loop.py`).
+- Words: `drier` (−3), `wetter` (+3), `roomier` (+1.5). After a move, check the loudness with
+  `guitarmood rigsim NAME` and re-level with `out_db`; `experiments/verb_ratio.py` measured the ratio itself.
 
 ### Delay level (`echo_mix`, `echo2_mix`, experiments D90)
 
@@ -363,15 +363,15 @@ over it. A block's `mix` is not that ratio: `analog_echo` peak-normalises its lo
 which plays them about 8 dB hotter in the guitar's range than a unit-gain wet, and TONE3000's
 unit-energy normalisation only ever turns an IR down. So before D90 a "25 %" solo delay played its
 repeats 1.4–3 dB under the dry, and Purple Rain's (35 %) 2.9 dB over it.
-- The ratio scales exactly with the mix's wet:dry m / (1 − m), so `tone3000.scale_mix(m, target −
-  measured)` lands a delay on the target in one step. Delays already under it stay as voiced (the
+- The ratio scales exactly with the mix's wet:dry m / (1 − m), so scaling it by (target −
+  measured) lands a delay on the target in one step. Delays already under it stay as voiced (the
   always-on clean delays, −10 to −12 dB).
 - GuitarMood's pedalboard turns a Delay's or Room's MIX knob live (drag or scroll, Shift = fine):
   it writes the preset's `echo_mix`, `echo2_mix` or `amb_mix` cell (solved through `verb_db`
   where that rescales the block), patches the live preset and reloads it (`blood/app/`).
   An agent turns the same knob with `guitarmood knobs STEM delay.mix=0.12` ("Knobs" below).
-  A taste that ends up hotter than the house level is the owner's call; check new presets with
-  `uv run experiments/echo_ratio.py STEM`.
+  A taste that ends up hotter than the house level is the owner's call; `experiments/echo_ratio.py`
+  measured it.
 
 ### High Cut (`hicut_hz`, experiments D91)
 
@@ -383,8 +383,7 @@ reverbs too. House 7 kHz, `@clean` 10 kHz, `@acoustic` 16 kHz.
   0.03) off any preset's 2–5 kHz presence; loudness moves 0.16 LU at most. A 12 dB/oct slope at
   7 kHz cuts less fizz (6.4 dB) and more presence (0.17 dB); 6 kHz at 24 dB/oct cuts 15.9 dB for
   0.06 dB of presence, so it stays a per-preset move (`less fizz`). `experiments/d91/`.
-- The cell's cutoff goes out as an absolute CC right after the preset's Program Change (the layout
-  `layout()`, `qtractor_rig.hicut_ccs`): CC 102 heavy, 103 clean, 104 harmony (which follows its
+- The cell's cutoff goes out as an absolute CC right after the preset's Program Change (`guitarmood rig layout`): CC 102 heavy, 103 clean, 104 harmony (which follows its
   heavy), linear over the stage's 10 Hz–24 kHz, 189 Hz a step. rigsim plays the same filter.
 - Words: `less fizz` takes it 1 kHz lower (with the 8 kHz shelf), `more air` 2 kHz higher.
 - GuitarMood's pedalboard shows it as the last pedal, and its FREQ knob turns live (its CC, no
@@ -465,9 +464,8 @@ knob is the crunch). The presets keep their `scene` kinds, which pick the TONE30
 | `clean` | clean instance (PC on ch 1 + 2, CC 81 127) | SW2 MAIDEN CLEAN |
 | `acoustic` | clean instance (PC on ch 1 + 2, CC 81 127) | SW3 MAIDEN ACOUSTIC |
 
-The scene machinery (`tone3000.SCENES`, CC 80 drive / CC 81 rig, five scene switches) is still in
-the code: put a bank number in `blood/pedal/tables.blood` `SCENE_BANK_NUMBERS` to play a bank's scene presets as
-scenes again.
+The scene machinery (CC 80 drive / CC 81 rig, five scene switches) is still in the code
+(`scene_banks` in `blood/pedal/board.blood`), with no bank on it.
 
 Add `"scene"` and `"bank"` to these presets. Because SW10 only reaches the heavy
 instance, `clean` and `acoustic` presets keep their delay and reverb switched *on*.

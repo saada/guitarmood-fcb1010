@@ -46,11 +46,13 @@ pub fn transcribe(song: str, again: bool) -> u64 needs { std.sys.Host } fails { 
     let stem = "$dir/guitar.flac"
     if !std.sys.Fs.exists(stem)? { fail tabs.Error.NotATab("$song has no guitar stem yet (its Backing makes it)") }
     let lag = tabs.stem_lag(song)?
+    // its model comes in the package
+    let m = Model { name: "Basic Pitch", size: "about 700 MB", packages: ["--python", "3.11", "--with", "basic-pitch[onnx]==0.4.0", "--with", "numpy<2", "--with", "setuptools<81", "--with", "soundfile"] }
+    let offline = m.ready(false, { _ => true })?
     let started = std.sys.Clock.now()
     let wav = "$dir/.guitar.part.wav" // basic-pitch reads WAV most reliably
     let made = run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", stem, "-ac", "1", "-ar", "22050", wav.clone()])?
-    let got = try run(["uv", "run", "--quiet", "--no-project", "--python", "3.11", "--with", "basic-pitch[onnx]==0.4.0", "--with", "numpy<2", "--with",
-        "setuptools<81", "--with", "soundfile", "python", "-c", PROGRAM, wav.clone(), SETTINGS])
+    let got = try run(m.argv(offline, ["python", "-c", PROGRAM, wav.clone(), SETTINGS]))
     let _ = try std.sys.Fs.remove(wav)
     let .Some(done) = got.ok() else { fail tabs.Error.NotATab("uv, which runs basic-pitch, didn't start") }
     if !(made.status is .Code(0)) || !(done.status is .Code(0)) { fail tabs.Error.NotATab("basic-pitch couldn't read $song's guitar") }

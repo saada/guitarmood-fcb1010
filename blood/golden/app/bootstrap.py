@@ -116,7 +116,7 @@ def refused(what, say, *args, before=lambda: None, **more):
 
 
 given = str(tarball)
-for who in ("rigd", "qtractor", "[g]uitarmood( |$)"):
+for who in ("rigd", "[g]uitarmood( |$)"):
     refused(f"{who} runs", ["is running"], given, before=lambda: (AT / f"runs-{who}").touch())
 refused("no compiler", ["Nothing is changed yet", "Blood 0.0.23, unpacked as", "sha256"], given, before=lambda: shutil.rmtree(HOME / ".local/opt/blood-0.0.23"))
 refused("another compiler", ["is blood 0.0.24"], given, BLOOD_IS="0.0.24")
@@ -130,6 +130,7 @@ fresh()
 r, log = run(given)
 app = HOME / ".local/bin/guitarmood"
 ok("a first run ends well", r.returncode == 0 and "==> Done. Next:" in r.stdout, (r.returncode, r.stdout, r.stderr))
+ok("without uv it says what won't work, and what the first song downloads", "sudo pacman -S uv" in r.stdout and "about 1 GB" in r.stdout, r.stdout)
 ok("the app and its three", all((app.parent / f"guitarmood{x}").exists() for x in ("", "-film", "-guard", "-click")))
 ok("the linker's wrapper names this home", str(HOME) in (HOME / ".local/opt/wgpu-native-29.0.1.1/clang-wgpu").read_text())
 steps = [w.split()[0] for w in log]
@@ -145,7 +146,9 @@ ok("TONE3000 is set for this rig", "Scarlett" in (HOME / ".config/TONE3000/TONE3
 ok("the session", "<session" in (HOME / "Music/fcb-rig/rig.qtr").read_text())  # `rig up` writes rigd's config
 ok("nothing left behind", not list(SCRATCH.glob("tmp.*")))
 presets = {p.name: p.stat().st_size for p in (HOME / ".config/TONE3000/Presets").glob("*.t3kpreset")}
+program(BIN / "uv", LOG)
 r, log = run()
+ok("with uv it isn't asked for, and nothing runs it", "pacman -S uv" not in r.stdout and not any(w.startswith("uv") for w in log), (r.stdout, log))
 ok("again, with no tarball: it installs nothing twice", r.returncode == 0 and not any(w.startswith(("install.sh", "TONE3000", "hyprctl")) for w in log), (r.returncode, r.stdout, r.stderr, log))
 now = {p.name: p.stat().st_size for p in (HOME / ".config/TONE3000/Presets").glob("*.t3kpreset")}
 ok("and has the same presets", now == presets, [k for k in now | presets if now.get(k) != presets.get(k)])
