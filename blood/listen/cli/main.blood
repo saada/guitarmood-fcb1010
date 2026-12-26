@@ -191,8 +191,8 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Host } fails { tabs.Error, std
         return 0
     }
     if verb == "separate" && n >= 3 {
-        let folder = listen.separate(tabs.record_path(args[1])?, args[2], { done, paused =>
-            std.sys.Stdio.eprintln("${fixed(100.0 * done, 0, 0)} %${if paused { ", paused: the rig is live" } else { "" }}")
+        let folder = listen.separate(tabs.record_path(args[1])?, args[2], { done, note =>
+            std.sys.Stdio.eprintln("${fixed(100.0 * done, 0, 0)} %${if note == "" { "" } else { ", $note" }}")
             true
         })?
         std.sys.Stdio.write_out("$folder\n")?

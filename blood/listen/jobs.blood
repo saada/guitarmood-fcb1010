@@ -127,13 +127,13 @@ priv fn nap(at: filming.files.Studio, seconds: f64) needs { std.sys.Fs, std.sys.
 priv fn notify(title: str, body: str) needs { std.sys.Process } { let _ = ran(["notify-send", "-a", "GuitarMood", title.clone(), body.clone()]) }
 
 /// Takes the song apart and mixes its Backings.
-priv fn make_backing(at: filming.files.Studio, song: str) -> filming.py.Val needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { filming.files.Refused, tabs.Error, std.sys.IoError } {
+priv fn make_backing(at: filming.files.Studio, song: str) -> filming.py.Val needs { std.sys.Host } fails { filming.files.Refused, tabs.Error, std.sys.IoError } {
     let record = filming.files.record_path(at, song)?
     let work = "${queue(at)}/$song.work"
     if std.sys.Fs.exists(work)? { std.sys.Fs.remove_tree(work)? }
     std.sys.Fs.make_dir_all(work)?
     defer { let _ = try std.sys.Fs.remove_tree(work) }
-    let folder = separate(record, work, { done, paused => filming.files.progress(at, song, done, if paused { "paused: the rig is live" } else { "" }, seconds_now()) catch { std.sys.IoError { .. } => true } })?
+    let folder = separate(record, work, { done, note => filming.files.progress(at, song, done, note, seconds_now()) catch { std.sys.IoError { .. } => true } })?
     let stems: Map<str, str> = Map.new()
     for s in listen.stems() { stems.insert(s.clone(), "$folder/$s.wav") }
     adopt(at, song, stems)?
@@ -148,7 +148,7 @@ pub fn title_of(at: filming.files.Studio, song: str) -> str needs { std.sys.Fs, 
 
 /// Works through the queue, oldest first, one job at a time, never while the rig is live. Ends when the queue is empty or
 /// another worker is on it. The Shorts in the queue are guitarmood-film's (`renders`).
-pub fn worker(at: filming.files.Studio) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+pub fn worker(at: filming.files.Studio) -> str needs { std.sys.Host } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(queue(at))?
     // the file itself, as studio.py locks it: std's lock_path takes one beside it, which the Python never sees
     let fd = std.sys.Fs.open("${queue(at)}/.worker.lock", .Append)?
@@ -157,7 +157,7 @@ pub fn worker(at: filming.files.Studio) -> str needs { std.sys.Env, std.sys.Fs, 
     work_through(at)?
 }
 
-priv fn work_through(at: filming.files.Studio) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+priv fn work_through(at: filming.files.Studio) -> str needs { std.sys.Host } fails { std.sys.IoError } {
     let finished: u64 = 0
     loop {
         let next: Option<filming.py.Val> = .None

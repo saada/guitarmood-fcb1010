@@ -32,6 +32,7 @@ STAND_INS = {
     "systemd-run": "#!/bin/sh\nexit 1\n",  # so a worker is a plain process of its own
     "claude": "#!/bin/sh\necho '{\"type\":\"system\",\"subtype\":\"init\"}'\nsleep 1\necho '{\"name\": \"Solo\", \"first_note\": 12.5, \"end\": 20, \"bpm\": 120}' > result.json\n",
     "uv": """#!/bin/sh
+case "$*" in *'python -c pass') exit 0 ;; esac  # it has Demucs
 [ -e "$HOME/break" ] && { echo 'no memory left' >&2; exit 4; }
 i=0; while [ $i -lt 16 ]; do printf ' 25%%|##  | 11.7/46.8 [00:10<00:30]' >&2; sleep 0.5; i=$((i + 1)); done
 while [ "$1" != -o ]; do shift; done
