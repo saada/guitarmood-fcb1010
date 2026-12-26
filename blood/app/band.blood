@@ -1,22 +1,62 @@
-/// How loud each part of the record is.
+/// How loud each part of the record is. `rigwork` keeps it with the Section.
 namespace app
 
-pub struct BandRoom { pub page: Option<screens.rig.Band> = .None }
-
-pub fn BandRoom.hear(mut _r: BandRoom, _h: Heard, _here: Here) -> Vec<Act> {
-    []
+pub struct BandRoom {
+    pub page: Option<screens.rig.Band> = .None
+    /// It shows the owner's Section, not a made-up one.
+    live: bool = false
+    /// A change is being kept, and the ones after it wait: they all go into one file.
+    busy: bool = false
+    waiting: Vec<Vec<str>> = []
+    error: str = ""
 }
 
-pub fn BandRoom.on(mut r: BandRoom, move m: screens.rig.SheetMsg, _here: Here) -> Vec<Act> {
+priv fn BandRoom.keep(mut r: BandRoom, args: Vec<str>, here: Here) -> Vec<Act> {
+    if r.busy {
+        r.waiting.push(args.clone())
+        return []
+    }
+    r.busy = true
+    [rig_work(here, "mix", args)]
+}
+
+pub fn BandRoom.hear(mut r: BandRoom, h: Heard, here: Here) -> Vec<Act> {
+    if r.page.is_some() && !r.live { return [] }
+    if h is .Shown(true) { return r.keep([], here) }
+    let out: Vec<Act> = []
+    if work_said(h) is .Some(a) {
+        if a.error != "" {
+            if r.page.is_none() { r.error = "The band's levels can't be read: ${a.error}" }
+            out.push(.Say("The band: ${a.error}"))
+        // with a change waiting, the page is ahead of this answer
+        } else if r.waiting.is_empty() && (try std.json.decode<rigwork.Mix>(a.text)).ok() is .Some(x) {
+            r.live = true
+            r.error = ""
+            r.page = .Some(screens.rig.Band { parts: [screens.rig.Part { part: p.part.clone(), label: p.label.clone(), level: p.level } for p in x.parts], on: x.on, custom: x.custom, why: x.why.clone() })
+        }
+    }
+    if h is .Ended { .. } {
+        r.busy = false
+        if !r.waiting.is_empty() {
+            let next = r.waiting[0].clone()
+            r.waiting = r.waiting.slice(1, r.waiting.len())
+            for a in r.keep(next, here) { out.push(a.clone()) }
+        }
+    }
+    out
+}
+
+pub fn BandRoom.on(mut r: BandRoom, move m: screens.rig.SheetMsg, here: Here) -> Vec<Act> {
     match m {
-        .Part { part, level, .. } => {
+        .Part { part, level, done } => {
             let held = std.mem.replace(mut r.page, .None)
             if move held is .Some(x) {
                 for p in mut x.parts { if p.part == part { p.level = level } }
                 r.page = .Some(move x)
             }
-            []
+            if done && r.live { r.keep([part.clone(), "$level"], here) } else { [] }
         }
+        .ResetBand if r.live => r.keep(["reset"], here),
         .Close => [.Leave],
         _ => sheet_acts(m, .Search, "The band's levels"),
     }
@@ -24,4 +64,4 @@ pub fn BandRoom.on(mut r: BandRoom, move m: screens.rig.SheetMsg, _here: Here) -
 
 pub fn BandRoom.draw(r: BandRoom, t: drawing.Theme, mut v: ui.View<screens.rig.SheetMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
 
-pub fn BandRoom.missing(r: BandRoom) -> str { if r.page.is_some() { "" } else { "The band's levels aren't connected in Blood yet" } }
+pub fn BandRoom.missing(r: BandRoom) -> str { if r.page.is_some() { "" } else if r.error != "" { r.error.clone() } else { "Reading the band's levels" } }

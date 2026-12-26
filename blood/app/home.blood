@@ -1,22 +1,60 @@
-/// LEARN's first page: today's plan, the Sections, and each song's next step.
+/// LEARN's first page: today's plan, the Sections, and each song's next step. `rigwork` reads them.
 namespace app
 
-pub struct HomeRoom { pub page: Option<screens.rig.Home> = .None }
-
-pub fn HomeRoom.hear(mut _r: HomeRoom, _h: Heard, _here: Here) -> Vec<Act> {
-    []
+pub struct HomeRoom {
+    pub page: Option<screens.rig.Home> = .None
+    /// It shows the owner's songs, not made-up ones.
+    live: bool = false
+    error: str = ""
 }
 
-pub fn HomeRoom.on(mut _r: HomeRoom, move m: screens.rig.HomeMsg, _here: Here) -> Vec<Act> {
+/// The page out of rigwork's answer.
+fn home_of(text: str) -> Option<screens.rig.Home> {
+    let v = filming.py.parse(text) ?? return .None
+    let page: rigwork.Learn = (try std.json.decode<rigwork.Learn>(filming.py.dumps(v.at("page") ?? .Null))).ok() ?? return .None
+    let board: filming.py.Val = v.at("board") ?? .Null
+    let first = if board.at("next") is .Some(n) { n.text_at("song") } else { "" }
+    let songs: Vec<screens.rig.HomeSong> = []
+    let rest: Vec<screens.rig.HomeSong> = []
+    for c in vals(board, "songs") {
+        if c.truth_at("done") { continue }
+        let one = screens.rig.HomeSong { id: c.text_at("id"), title: c.text_at("title"), artist: c.text_at("artist"), next: c.at("next") ?? .Null }
+        if one.id == first { songs.push(move one) } else { rest.push(move one) }
+    }
+    songs.append_move(rest)
+    let sections: Vec<screens.rig.HomeSection> = []
+    for s in page.sections { sections.push(screens.rig.HomeSection { id: s.id.clone(), name: s.name.clone(), song: s.song.clone(), clean: s.clean }) }
+    .Some(screens.rig.Home { plan: page.plan.clone(), now: page.now, sections, current: page.current.clone(), songs, week_minutes: page.week_minutes })
+}
+
+pub fn HomeRoom.hear(mut r: HomeRoom, h: Heard, here: Here) -> Vec<Act> {
+    if r.page.is_some() && !r.live { return [] }
+    if h is .Shown(true) { return [rig_work(here, "learn", [])] }
+    let a = work_said(h) ?? return []
+    let error = a.error.clone()
+    if error == "" {
+        if home_of(a.text) is .Some(x) {
+            r.page = .Some(x.clone())
+            r.live = true
+            r.error = ""
+            return []
+        }
+        error = "its answer can't be understood"
+    }
+    if r.page.is_none() { r.error = "Your songs can't be read: $error" }
+    [.Say("Learn: $error")]
+}
+
+pub fn HomeRoom.on(mut r: HomeRoom, move m: screens.rig.HomeMsg, here: Here) -> Vec<Act> {
     match m {
         .Open { panel } => [.Go(.Open { name: panel.clone() })],
         .Practice => [.Go(.Open { name: "learn-stage" })],
         .Plan { .. } => [.NotYet("Today's plan")],
-        .Pick { .. } => [.NotYet("Picking a Section")],
-        .Go { .. } => [.NotYet("That song's next step")],
+        .Pick { id } => [if r.live { rig_work(here, "section", [id.clone()]) } else { .NotYet("Picking a Section") }],
+        .Go { next } => if r.live { step_to(next, here) } else { [.NotYet("That song's next step")] },
     }
 }
 
 pub fn HomeRoom.draw(r: HomeRoom, t: drawing.Theme, mut v: ui.View<screens.rig.HomeMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
 
-pub fn HomeRoom.missing(r: HomeRoom) -> str { if r.page.is_some() { "" } else { "Learn's home isn't connected to your songs in Blood yet" } }
+pub fn HomeRoom.missing(r: HomeRoom) -> str { if r.page.is_some() { "" } else if r.error != "" { r.error.clone() } else { "Reading your songs" } }

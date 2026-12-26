@@ -1,0 +1,82 @@
+/// rigwork on files in memory: nothing here is anyone's.
+namespace rigwork
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, text)?
+}
+
+priv fn some_guitars() needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("/r/rigs/guitars/jp70.json", "{\"id\": \"jp70\", \"name\": \"Home\"}")?
+    put("/r/rigs/guitars/two.json", "{\"id\": \"two\", \"name\": \"Two\", \"exp_a\": \"whammy\", \"voices\": [{\"id\": \"v1\", \"name\": \"One\"}, {\"id\": \"v2\", \"match\": {\"gain_db\": -2.0, \"eq_db\": [1, 0, 0, 0, 0, 0]}}]}")?
+}
+
+test "guitars: the list, a pick and a voice, and only the saved folder is written" {
+    provide { std.sys.MemFs } {
+        some_guitars()?
+        let p = Place { home: "/h", repo: "/r" }
+        let f = pedal.Folders { shipped: "/r/rigs/guitars", saved: "${p.config()}/guitars", history: "/history" }
+        let first = pyjson.Json.read(listed(p, f)?)?
+        assert first.at("active").is_text("jp70") && first.at("items").items().len() == 2 && first.at("bands").items().len() == 6
+        let was = std.sys.Fs.read_text("/r/rigs/guitars/two.json")?
+        pedal.set_active(f, "two")?
+        pedal.set_voice(f, "two", "v2")?
+        let j = pyjson.Json.read(listed(p, f)?)?
+        let two = j.at("items").items()[1].clone()
+        assert j.at("active").is_text("two") && two.at("voice").is_text("v2") && two.at("gain").as_f64() == -2.0 && two.at("whammy").is_set() && two.at("shipped").is_set()
+        assert two.at("voices").items()[1].at("name").is_text("v2")
+        assert std.sys.Fs.read_text("/r/rigs/guitars/two.json")? == was
+    }
+}
+
+priv fn some_songs() needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("/h/Projects/shorts/records/example-song.flac", "x")?
+    put("/h/Projects/shorts/records/backings/example-song.no-guitar.flac", "x")?
+    for x in ["guitar", "drums", "vocals"] { put("/h/Projects/shorts/records/stems/example-song/$x.flac", "x")? }
+    let s = "{\"id\": \"riff\", \"name\": \"Example Song riff\", \"record\": \"/h/Projects/shorts/records/example-song.flac\", \"backing_record\": \"/h/Projects/shorts/records/backings/example-song.no-guitar.flac\", \"cue\": 1.0, \"end\": 9.0, \"order\": 1}"
+    put("/h/Music/fcb-rig/shorts/sections/riff.json", s)?
+    put("/h/Music/fcb-rig/shorts/section.json", s)?
+}
+
+test "learn: the Sections, the current one, and the song's next step" {
+    provide { std.sys.MemFs } {
+        some_songs()?
+        let said = pyjson.Json.read(learn(Place { home: "/h", repo: "/r" }, Now { ns: 1767348000000000000, local: "2026-01-02T10:00:00" })?)?
+        let page = said.at("page")
+        assert page.at("current").is_text("riff") && page.at("sections").items().len() == 1 && page.at("sections").items()[0].at("song").is_text("example-song")
+        assert page.at("plan").at("plan").at("day").is_text("2026-01-02")
+        assert said.at("board").at("songs").items().len() == 1
+    }
+}
+
+test "the mix is kept with the Section beside whatever else is there, and a reset forgets it" {
+    provide { std.sys.MemFs } {
+        let p = Place { home: "/h", repo: "/r" }
+        assert !std.json.decode<Mix>(mix(p, [])?)?.ok
+        some_songs()?
+        let state = "/h/Music/fcb-rig/shorts/practice-state.json"
+        put(state, "{\"hear\": \"backing\", \"speeds\": {\"a\": 0.8}}")?
+        let first = std.json.decode<Mix>(mix(p, [])?)?
+        assert first.on && !first.custom && first.parts.len() == 4 && first.parts[1].level == 100
+        let next = std.json.decode<Mix>(mix(p, ["drums", "140"])?)?
+        assert !next.custom
+        let less = std.json.decode<Mix>(mix(p, ["drums", "40"])?)?
+        assert less.custom && less.parts[1].level == 40 && less.parts[3].level == 100
+        assert std.sys.Fs.read_text(state)?.contains("0.8")
+        assert !std.json.decode<Mix>(mix(p, ["reset"])?)?.custom
+        assert (try mix(p, ["cello", "4"])).is_err()
+        // hearing the whole song there's nothing to mix
+        put(state, "{}")?
+        let song = std.json.decode<Mix>(mix(p, [])?)?
+        assert song.ok && !song.on && song.why == "Hear the Backing to mix the parts"
+    }
+}
+
+test "an entry's time as the history names it" { assert stamp("2026-01-31T09:05:07") == "20260131-090507" }
+
+test "the pedal's setup is kept as fcb_setup.py writes it" {
+    provide { std.sys.MemFs } {
+        assert pedal_done(Place { home: "/h", repo: "/r" }, Now { ns: 0, local: "2026-01-02T10:00:00" }, ["guide", "USB Example 24:0"])? == "{}"
+        assert std.sys.Fs.read_text("/h/.config/guitarmood/fcb-setup.json")? == "{\"done\": \"2026-01-02 10:00:00\", \"how\": \"guide\", \"port\": \"USB Example 24:0\"}"
+    }
+}

@@ -12,6 +12,7 @@ Workspace {
         "presets/golden",
         "pedal",
         "rigapp",
+        "rigwork",
         "learning",
         "learning/golden",
         "learning/play",
