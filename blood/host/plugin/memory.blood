@@ -7,6 +7,8 @@ pub shareable extern service C {
     fn realloc(p: u64, size: u64) -> u64 = "realloc";
     fn free(p: u64) = "free";
     fn memcpy(to: u64, from: u64, n: u64) -> u64 = "memcpy";
+    fn copy_in(to: u64, @ptr from: [f32], n: u64) -> u64 = "memcpy";
+    fn copy_out(@ptr mut to: [f32], from: u64, n: u64) -> u64 = "memcpy";
     fn memset(p: u64, v: i32, n: u64) -> u64 = "memset";
     fn strlen(p: u64) -> u64 = "strlen";
     fn strcmp(a: u64, b: u64) -> i32 = "strcmp";
@@ -37,16 +39,10 @@ priv fn put_int(at: u64, v: i32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<
 priv fn getf(at: u64) -> f32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<f32>(at).read() }
 priv fn putf(at: u64, v: f32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f32>(at).write(v) }
 
-/// `n` samples into C's memory, and out of it.
-priv fn put_samples(at: u64, x: [f32], n: u64) needs { std.Unsafe } {
-    let p = std.ffi.MutPtr.from_raw<f32>(at)
-    for i in 0..n { p.write_at(i, x[i]) }
-}
+/// `n` samples into C's memory, and out of it. In one call: one by one cost more than the effects themselves (experiments D135).
+priv fn put_samples(at: u64, x: [f32], n: u64) needs { C } { if n > 0 { let _ = C.copy_in(at, x[0..n], n * 4) } }
 
-priv fn get_samples(at: u64, mut x: [f32], n: u64) needs { std.Unsafe } {
-    let p = std.ffi.Ptr.from_raw<f32>(at)
-    for i in 0..n { x[i] = p.read_at(i) }
-}
+priv fn get_samples(at: u64, mut x: [f32], n: u64) needs { C } { if n > 0 { let _ = C.copy_out(mut x[0..n], at, n * 4) } }
 
 priv fn put_bytes(at: u64, b: [u8]) needs { std.Unsafe } {
     let p = std.ffi.MutPtr.from_raw<u8>(at)

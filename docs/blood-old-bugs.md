@@ -20,3 +20,12 @@ The port matches the old behavior unless an entry says otherwise.
   100 threads.
 - `HEAD /api/events` opens the stream, though a HEAD has no body. The Blood server does the same.
 - A Take whose file is gone ends the connection with no answer. The Blood server does the same.
+
+## `rig-host`, the Rust rigd
+
+- **It can crash while it stops** (SIGSEGV, seen in tests on a busy laptop, D135). The jack crate (0.14) deactivates a client and
+  then sets its port and client callbacks to null. PipeWire's libjack tells clients about ports that come and go on a second
+  thread, which checks the callback, lets go of its lock and then calls it: null by then. rigd's own clients leaving one after the
+  other make such news. The sound has stopped and a take's files are closed by then. What stays behind is `state.json`, `ears.sock`
+  and a crash notice. Not fixed in Rust. A fix, not tried: call `jack_deactivate` directly and `std::mem::forget` the clients.
+  **The Blood rigd avoids it:** it never registers those callbacks, so there's nothing to call (`blood/audio/jack.blood`).
