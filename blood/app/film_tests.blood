@@ -161,7 +161,7 @@ test "a row of pictures is cut up, the newest whole one wins, and a piece waits 
     assert s.held.len() == 5
 }
 
-test "opened on a place, its screen's first requests go out; and without the filming program the screen says so" {
+test "opened on a place, its screen's first requests go out" {
     let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
     s.here.home = "/h"
     s.here.me = "/bin/guitarmood"
@@ -170,7 +170,49 @@ test "opened on a place, its screen's first requests go out; and without the fil
     let read = ""
     for w in out { if w is .Read { path, .. } { read = path.clone() } }
     assert read == "/h/.cache/guitarmood/open-next.json"
+}
+
+test "without Film's helper the page says what doesn't work, and Repair builds it, never beside the rig" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.here.home = "/h"
+    s.here.me = "/bin/guitarmood"
+    s.here.repo = "/r"
     s.here.film = false
-    for w in out { if w is .Read { id, .. } { let _ = on(mut s, .Came { answer: .Text { id, text: "", error: "none" } }) } }
-    assert s.toast.contains("filming program isn't here")
+    for p in ["film", "takes", "pipeline", "cameras"] {
+        let _ = s.open_at(p)
+        assert s.broken() && s.empty() == "" && s.toast == ""
+    }
+    // the rig plays: nothing is built
+    s.here.rig = true
+    s.engine = "live"
+    let no = on(mut s, .Repair)
+    for w in no { assert !(w is .Run { .. }) }
+    assert s.toast.contains("Turn the rig off")
+    s.engine = "off"
+    let go = on(mut s, .Repair)
+    assert go.len() == 1 && s.fix.busy
+    let id: u64 = if go[0] is .Run { id, program, args, .. } { assert "$program ${std.text.join(args, " ")}" == "/r/blood/build-app /bin/guitarmood film"; id } else { 0 }
+    assert on(mut s, .Repair).is_empty()
+    let _ = on(mut s, .Came { answer: .Ended { id, code: 1, err: "error: x", error: "" } })
+    assert s.broken() && !s.fix.busy && s.fix.error.starts_with("The repair didn't work") && !s.fix.error.contains("error: x")
+    let again: u64 = if on(mut s, .Repair)[0] is .Run { id, .. } { id } else { 0 }
+    let after = on(mut s, .Came { answer: .Ended { id: again, code: 0, err: "", error: "" } })
+    // the screen that waited starts
+    assert !s.broken() && !after.is_empty()
+}
+
+test "an empty screen's one button goes where its words say" {
+    let all: [(str, RoomMsg, str); 7] = [
+        ("gig", .Gig { m: .Studio }, "learn/studio"), ("band", .Band { m: .Open { panel: "studio" } }, "learn/studio"), ("tone", .Tone { m: .Close }, "play"), ("gear", .Gear { m: .Close }, "play"),
+        ("notes", .Notes { m: .Studio }, "learn/studio"), ("film", .Filming { m: .OpenStudio }, "learn/studio"), ("options", .Practice { m: .Do(.Open { panel: "studio" }) }, "learn/studio"),
+    ]
+    for x in all {
+        let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+        s.rooms.made_up()
+        let _ = s.open_at("play")
+        let _ = s.open_at(x.0)
+        let _ = on(mut s, .Room { msg: x.1.clone() })
+        assert "${x.0} -> ${s.place()}" == "${x.0} -> ${x.2}"
+        assert s.toast == ""
+    }
 }

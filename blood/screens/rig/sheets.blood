@@ -194,12 +194,16 @@ pub fn Band.draw(s: Band, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
     kit.page(mut v, t, "The band", "", .Close, { mut v => s.faders(t, mut v, kit.inner(t)) }, { mut v => if s.custom { kit.buttons(mut v, t, "acts", [kit.Choice { label: "Reset", look: kit.Btn {}, msg: SheetMsg.ResetBand }], kit.inner(t)) } })
 }
 pub fn Band.faders(s: Band, t: drawing.Theme, mut v: ui.View<SheetMsg>, w: f64) {
-    if !s.on { kit.say(mut v, t, "why", s.why, .Large, t.c.light) }
+    // without its parts the levels mean nothing, so they aren't there
+    if !s.on {
+        kit.nothing(mut v, t, "No parts to turn yet", if s.why == "" || s.why.contains("(STUDIO makes them)") { "Each instrument gets its own level once this song has a Backing. The Studio makes one from the record." } else { s.why }, "Make a Backing", .Open { panel: "studio" })
+        return
+    }
     for i in 0..s.parts.len() {
         let p = s.parts[i]
         v.col_at("part", i, ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-            kit.say(mut v, t, "name", "${p.label}, ${p.level} %", .Large, if s.on { t.c.bright } else { t.c.quiet }, true)
-            if s.on { kit.slider_held(mut v, t, "level", p.label, p.level.to_f64(), 0.0, 100.0, 5.0, std.f64.min(w, t.ui.dp(700.0))) { x, done => .Part { part: p.part.clone(), level: drawing.round(x).to_i64(), done: done } } }
+            kit.say(mut v, t, "name", "${p.label}, ${p.level} %", .Large, t.c.bright, true)
+            kit.slider_held(mut v, t, "level", p.label, p.level.to_f64(), 0.0, 100.0, 5.0, std.f64.min(w, t.ui.dp(700.0))) { x, done => .Part { part: p.part.clone(), level: drawing.round(x).to_i64(), done: done } }
         }
     }
 }

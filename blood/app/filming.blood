@@ -182,6 +182,7 @@ priv fn FilmingRoom.turned(mut r: FilmingRoom, m: screens.film.FilmingMsg, here:
 priv fn FilmingRoom.act(mut r: FilmingRoom, d: screens.film.FilmingDo, here: Here) -> Vec<Act> {
     match d {
         .OpenTakes { .. } => [.Go(.Go { mode: "film", page: "takes" })],
+        .OpenStudio => [.Go(.Go { mode: "learn", page: "studio" })],
         .OpenCameras => [.Go(.Open { name: "cameras" })],
         .DoneForToday => r.day_over(here),
         .Desk(x) => match x {
@@ -366,7 +367,7 @@ priv fn read_checks(a: Told) -> filming.filmdesk.Readings {
 
 pub fn FilmingRoom.on(mut r: FilmingRoom, move m: screens.film.FilmingMsg, here: Here) -> Vec<Act> {
     if m is .Do(.Close) && (r.shown || !r.watched) { return [.Go(.Go { mode: "play", page: "" })] }
-    if !r.live && !(m is .OpenTakes) && !(m is .OpenCameras) { return [.NotYet("Filming")] }
+    if !r.live && !(m is .OpenTakes) && !(m is .OpenCameras) && !(m is .OpenStudio) { return [.NotYet("Filming")] }
     if m is .Do(.Choose { section, .. }) { return r.turned(.Do(.Choose { section: section.clone(), library: r.library.clone() }), here) }
     let out = r.turned(m, here)
     if r.by_phone() {

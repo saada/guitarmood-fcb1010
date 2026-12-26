@@ -15,6 +15,8 @@ pub enum Msg {
     Room { msg: RoomMsg }
     /// A mode's button in the bar: that mode, with nothing over it.
     Mode { mode: str }
+    /// Film's helper program is missing: builds it (repair.blood).
+    Repair
     /// The window's close button.
     Quit
 }
@@ -61,6 +63,8 @@ pub struct Screen {
     pub engine: str = ""
     pub detail: str = ""
     pub router_up: bool = false
+    pub fix: Repair = Repair {}
+    fix_id: u64 = 0
     pub toast: str = ""
     toast_id: u64 = 0
     /// The timer that ends the owner's presses for another pitch shift.
@@ -107,7 +111,7 @@ priv fn Screen.fit(mut s: Screen) {
     }
 }
 
-priv fn Screen.id(mut s: Screen) -> u64 {
+fn Screen.id(mut s: Screen) -> u64 {
     let id = s.next
     s.next += 1
     s.waits.push(id)
@@ -178,6 +182,7 @@ priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
         _ => return [],
     }
     s.waits.retain { w => w != of }
+    if of == s.fix_id && of != 0 && a is .Ended { code, error, .. } { return s.repaired(code, error) }
     if s.owes(of) is .Some(x) {
         s.owed.retain { w => w.id != of }
         let key = x.1.clone()
@@ -293,7 +298,7 @@ priv fn Screen.tuned(mut s: Screen) {
     s.nav.facts.pitch_busy = s.rooms.pitch.busy
 }
 
-const NO_FILM: str = "The filming program isn't here. Build it with blood/build-app"
+const NO_FILM: str = "Film needs a repair: open it"
 
 /// The key of what asks for the filming program.
 priv fn of_film(a: Act) -> Option<str> {
@@ -318,6 +323,7 @@ fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
     let name = room_name(room)
     for a in acts {
         if !s.here.film { if of_film(a) is .Some(key) {
+            if films(room) { continue }
             for w in s.tell(room, .Ended { key, code: -1, err: NO_FILM.clone() }) { out.push(w.clone()) }
             continue
         } }
@@ -657,6 +663,7 @@ priv fn turn(mut s: Screen, move m: Msg) -> Vec<Work> {
         }
         .Highway { msg } => s.play(msg),
         .SongAt { t } => s.play(.SongAt { t }),
+        .Repair => return s.repair(),
         .Came { answer } => return s.came(answer),
         .Page { ask } => return s.asked(ask),
         .Start { msg } => for a in s.start.on(move msg) { for w in s.asked(a) { out.push(w.clone()) } },
@@ -761,6 +768,7 @@ priv fn wrap_page(move a: screens.pages.Ask) -> Msg { .Page { ask: move a } }
 pub fn Screen.empty(s: Screen) -> str {
     if s.nav.doctor { return if s.doctor.is_some() { "" } else { "The doctor's look at the rig isn't connected in Blood yet" } }
     if s.nav.shows(.History) { return "" }
+    if s.broken() { return "" }
     if s.room is .Some(room) { return s.rooms.missing(room) }
     let page = s.nav.page()
     match if page == "" { s.nav.mode.clone() } else { page } {
@@ -795,6 +803,10 @@ priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
     }
     if s.nav.shows(.History) {
         v.scope("history", wrap_page) { mut v => screens.pages.draw_history(s.history, t, mut v) }
+        return
+    }
+    if s.broken() {
+        s.draw_repair(t, mut v)
         return
     }
     if s.room is .Some(room) {
