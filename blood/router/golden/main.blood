@@ -1,0 +1,161 @@
+/// Runs the golden data (blood/golden/router/FORMAT.md) through the port, prints the first mismatches and counts them all.
+///
+///     cd blood && blood run router.golden.main -- golden/router/{layout.json,alt.json,funcs.txt,trace.txt,want.txt}
+namespace router.golden
+
+/// Blood's log10 isn't glibc's: how far a dB value may be off (FORMAT.md, "Tolerance").
+const TOLERANCE: f64 = 0.000000001
+const SHOWN: u64 = 20
+
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+priv fn check(mut t: Tally, same: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if same { return }
+    t.wrong += 1
+    if t.wrong <= SHOWN { std.sys.Stdio.write_out("MISMATCH $what\n")? }
+}
+
+priv fn number(s: str) -> u64 fails { std.Malformed, std.Overflow } { std.num.parse_u64(s)? }
+
+priv fn maybe(s: str) -> Option<u64> fails { std.Malformed, std.Overflow } { if s == "-" { .None } else { .Some(number(s)?) } }
+
+priv fn maybe_db(s: str) -> Option<f64> fails { std.Malformed } { if s == "-" { .None } else { .Some(std.num.parse_f64(s)?) } }
+
+/// `pc 0 5` as an event. The words are the ones make.py writes.
+priv fn event(s: str) -> router.Event fails { std.Malformed, std.Overflow } {
+    let w = s.split(" ")
+    match w[0] {
+        "pc" => .Pc { ch: number(w[1])?, program: number(w[2])? },
+        "cc" => .Cc { ch: number(w[1])?, cc: number(w[2])?, value: number(w[3])? },
+        "pb" => .PitchBend { ch: number(w[1])?, value: number(w[2])? },
+        "c14" => .Cc14 { ch: number(w[1])?, cc: number(w[2])?, value: number(w[3])? },
+        "whammy" => .Whammy { mode: w[1] == "1", armed: w[2] == "1", st: std.num.parse_f64(w[3])?, dive: std.num.parse_f64(w[4])?, raw: number(w[5])? },
+        "volume" => .Volume { raw: number(w[1])?, db: maybe_db(w[2])? },
+        "shorts" => .Practice(w[2].clone()),
+        "games" => .Game(w[2].clone()),
+        _ => fail std.Malformed { at: 0 },
+    }
+}
+
+priv fn events(s: str, sep: str) -> Vec<router.Event> fails { std.Malformed, std.Overflow } {
+    let out: Vec<router.Event> = []
+    if s.is_empty() { return out }
+    for part in s.split(sep) { out.push(event(part)?) }
+    out
+}
+
+priv fn near(a: Option<f64>, b: Option<f64>) -> bool {
+    if a is .Some(x) && b is .Some(y) { return (x - y).abs() <= TOLERANCE }
+    a.is_none() && b.is_none()
+}
+
+priv fn same_event(got: router.Event, want: router.Event) -> bool {
+    if got is .Volume { raw, db } {
+        if want is .Volume { raw: r2, db: d2 } { return raw == r2 && near(db, d2) }
+    }
+    got == want
+}
+
+priv fn same_events(got: Vec<router.Event>, want: Vec<router.Event>) -> bool {
+    if got.len() != want.len() { return false }
+    for i in 0..got.len() { if !same_event(got[i], want[i]) { return false } }
+    true
+}
+
+priv fn address(s: str) -> Option<router.Address> fails { std.Malformed, std.Overflow } {
+    if s == "-" { return .None }
+    let w = s.split(",")
+    .Some(router.Address { bank: number(w[0])?, sw: number(w[1])? })
+}
+
+priv fn func(name: str, arg: str, want: str) -> bool fails { std.Malformed, std.Overflow } {
+    match name {
+        "volume_cc" => router.volume_cc(number(arg)?) == number(want)?,
+        "volume_db" => near(router.volume_db(number(arg)?), maybe_db(want)?),
+        "volume_travel" => near(.Some(router.volume_travel(number(arg)?)), maybe_db(want)?),
+        "taper_db" => near(router.taper_db(number(arg)?.to_f64() / 127.0), maybe_db(want)?),
+        "volume14_db" => near(router.volume14_db(number(arg)?), maybe_db(want)?),
+        "volume14_for_db" => router.volume14_for_db(std.num.parse_f64(arg)?) == number(want)?,
+        "decode" => router.decode(event(arg)?) == address(want)?,
+        "address" => (address(arg)? ?? router.Address { bank: 0, sw: 0 }).message() == event(want)?,
+        "aseqdump" => router.parse_aseqdump(arg) == (if want == "-" { Option<router.Event>.None } else { .Some(event(want)?) }),
+        _ => false,
+    }
+}
+
+priv fn games(on: bool) -> Map<u64, str> {
+    let m: Map<u64, str> = Map.new()
+    if on {
+        m.insert(1, "game-one")
+        m.insert(3, "game-three")
+    }
+    m
+}
+
+struct Answer { word: str = "", burst: router.Burst = router.Burst {} }
+
+priv fn quiet(move events: Vec<router.Event>) -> Answer { Answer { burst: router.Burst { events } } }
+
+priv fn act(mut t: router.Translator, w: Vec<str>, layouts: Vec<str>) -> Answer fails { std.Malformed, std.Overflow, std.json.Bad } {
+    let now = std.num.parse_f64(w[1])?
+    match w[0] {
+        "E" => Answer { burst: t.translate(event(std.text.join(w.slice(2, w.len()), " "))?, now) },
+        "T" => quiet(t.tick(now)),
+        "M" => quiet(t.set_exp_a(w[2] == "whammy")),
+        "A" => quiet(t.arm(now)),
+        "R" => quiet(t.rest()),
+        "G" => {
+            t.games = games(w[2] == "1")
+            Answer {}
+        }
+        "B" => {
+            t.preset_bank = .Some(number(w[2])?)
+            Answer {}
+        }
+        "P" => quiet(t.played(events(w[2].replace(":", " "), ",")?, now)),
+        "S" => {
+            let at: Option<router.Address> = .None
+            if maybe(w[3])? is .Some(bank) { at = .Some(router.Address { bank, sw: number(w[4])? }) }
+            match t.sound(router.Sound { pc: maybe(w[2])?, at }, now) {
+                .Missing => Answer { word: "none" },
+                .Playing => Answer { word: "playing" },
+                .Pressed(b) => Answer { burst: router.Burst { at: b.at, events: b.events.clone() } },
+            }
+        }
+        "L" => {
+            t.reload(router.Layout.parse(if w[2] == "alt" { layouts[1] } else { layouts[0] })?)
+            Answer {}
+        }
+        _ => fail std.Malformed { at: 0 },
+    }
+}
+
+priv fn matches(got: Answer, want: str) -> bool fails { std.Malformed, std.Overflow } {
+    let half = want.split("|")
+    if half.len() < 2 { return got.word == want }
+    got.word.is_empty() && got.burst.at == address(half[0])? && same_events(got.burst.events, events(half[1], ";")?)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    let files: Vec<str> = []
+    for path in std.os.args() { files.push(std.sys.Fs.read_text(path)?) }
+    let t = Tally {}
+    for line in files[2].lines() {
+        let f = line.split("\t")
+        check(mut t, func(f[0], f[1], f[2])?, line)?
+    }
+    let funcs = t.checked
+    let tr = router.Translator.new(router.Layout.parse(files[0])?)
+    let trace = files[3].lines()
+    let want = files[4].lines()
+    check(mut t, trace.len() == want.len(), "number of actions")?
+    let midi: u64 = 0
+    for i in 0..trace.len() {
+        let got = act(mut tr, trace[i].split(" "), files)?
+        for e in got.burst.events { if e.is_midi() { midi += 1 } }
+        check(mut t, matches(got, want[i])?, "line ${i + 1}: ${trace[i]} -> ${want[i]}\n     got ${got.word}${got.burst.events}")?
+    }
+    std.sys.Stdio.write_out("$funcs function checks, ${trace.len()} actions, $midi messages out: ${t.wrong} wrong of ${t.checked}\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}

@@ -1,0 +1,103 @@
+namespace router
+
+/// As far as the bar goes, in semitones: the heel, strings slack. A preset may dive less.
+pub const DIVE_ST: f64 = -24.0
+const PORT_TOP: f64 = 24.0
+const REST_RAW: u64 = 123
+const RELEASE: f64 = 0.03
+const FEEL: f64 = 1.7
+const WHAMMY_TAU: f64 = 0.02
+const HALF_STEP: f64 = 48.0 / 16383.0 / 2.0
+const CC_ARMED: u64 = 115
+const CC_ACTIVE: u64 = 118
+const WAH_TOGGLE: Event = .Cc { ch: 0, cc: 20, value: 127 }
+
+pub fn pitchbend(st: f64) -> u64 {
+    std.f64.round_ties_even((st - DIVE_ST) / (PORT_TOP - DIVE_ST) * MAX14).clamp(0.0, MAX14).to_u64()
+}
+
+/// EXP A's raw value as semitones: none near the toe, then a tremolo bar's curve down to `dive` (experiments D49, D50).
+pub fn shift_for(raw: u64, dive: f64) -> f64 {
+    if raw >= REST_RAW { return 0.0 }
+    let travel = std.f64.pow((REST_RAW - raw).to_f64() / REST_RAW.to_f64(), FEEL)
+    let k = 1.0 - std.f64.pow(2.0, dive / 6.0)
+    6.0 * std.f64.log2(1.0 - k * travel)
+}
+
+/// To two decimals, as Python's `round(x, 2)`: from the exact value, halves to even.
+fn round2(x: f64) -> f64 {
+    let p = x * 100.0
+    let rest = std.f64.fma(x, 100.0, -p)
+    let n = std.f64.round_ties_even(p)
+    if p - n == 0.5 && rest > 0.0 { n += 1.0 } else if p - n == -0.5 && rest < 0.0 { n -= 1.0 }
+    n / 100.0
+}
+
+/// EXP A as a tremolo bar. In wah mode it does nothing.
+pub struct Whammy {
+    mode: bool
+    armed: bool = true
+    dive: f64 = DIVE_ST
+    raw: u64 = 127
+    bend: u64
+    glide: Glide = Glide { tau: WHAMMY_TAU, settled: HALF_STEP }
+    last_pedal: Option<f64> = .None
+}
+
+pub fn Whammy.new(mode: bool) -> Whammy { Whammy { mode, bend: pitchbend(0.0) } }
+
+priv fn on_off(cc: u64, on: bool) -> Event { .Cc { ch: 0, cc, value: if on { 127 } else { 0 } } }
+
+/// At rest now: no shift, and the stage on only in whammy mode.
+pub fn Whammy.rest(mut w: Whammy) -> Vec<Event> {
+    w.glide = Glide { tau: WHAMMY_TAU, settled: HALF_STEP }
+    w.bend = pitchbend(0.0)
+    [.PitchBend { ch: 0, value: w.bend }, on_off(CC_ACTIVE, w.mode), on_off(CC_ARMED, w.mode && w.armed)]
+}
+
+pub fn Whammy.set_mode(mut w: Whammy, on: bool) -> Vec<Event> {
+    w.mode = on
+    w.armed = true
+    w.raw = 127
+    w.rest()
+}
+
+pub fn Whammy.toggle_arm(mut w: Whammy, now: f64) -> Vec<Event> {
+    w.armed = !w.armed
+    let out: Vec<Event> = [on_off(CC_ARMED, w.armed)]
+    for e in move w.retarget(now, if w.armed { GLIDE_MIN } else { RELEASE }) { out.push(e) }
+    out
+}
+
+pub fn Whammy.set_dive(mut w: Whammy, dive: f64, now: f64) -> Vec<Event> {
+    if dive == w.dive { return [] }
+    w.dive = dive
+    if w.raw < REST_RAW { w.retarget(now, GLIDE_MIN) } else { [] }
+}
+
+pub fn Whammy.pedal(mut w: Whammy, raw: u64, now: f64) -> Vec<Event> {
+    w.raw = raw
+    if !w.mode || !w.armed { return [] }
+    let glide = glide_time(w.last_pedal, now)
+    w.last_pedal = .Some(now)
+    w.retarget(now, glide)
+}
+
+priv fn Whammy.retarget(mut w: Whammy, now: f64, time: f64) -> Vec<Event> {
+    let to = if w.mode && w.armed { shift_for(w.raw, w.dive) } else { 0.0 }
+    if !w.glide.moving() && to == w.glide.cur { return [] }
+    w.glide.ramp = .Some(Ramp { t0: now, t1: now + time, from: w.glide.goal, to })
+    w.tick(now)
+}
+
+pub fn Whammy.tick(mut w: Whammy, now: f64) -> Vec<Event> {
+    if !w.glide.advance(now) { return [] }
+    let bend = pitchbend(w.glide.cur)
+    if bend == w.bend { return [] }
+    w.bend = bend
+    [.PitchBend { ch: 0, value: bend }]
+}
+
+pub fn Whammy.status(w: Whammy) -> Event {
+    .Whammy { mode: w.mode, armed: w.armed, st: round2(w.glide.cur), dive: w.dive, raw: w.raw }
+}

@@ -1,0 +1,214 @@
+namespace router
+
+/// The banks whose bottom row practices (LEARN) or films (FILM). Their top row is the playing preset's own bank's.
+const LEARN_BANK: u64 = 9
+const FILM_BANK: u64 = 8
+const LEARN: [str; 5] = ["play", "slower", "faster", "drill-cycle", "next"]
+const FILM: [str; 5] = ["film-go", "retake", "hear-last", "keep", "film-next"]
+
+fn is_practice(bank: u64) -> bool { bank == LEARN_BANK || bank == FILM_BANK }
+
+/// What a message became: the switch it stood for, if any, and what to send, in order.
+pub struct Burst { at: Option<Address> = .None, events: Vec<Event> = [] }
+
+/// A Section's sound: the preset it was made with and where that preset was.
+@derive(Copy)
+pub struct Sound { pc: Option<u64>, at: Option<Address> }
+
+pub enum SoundPress { Missing, Playing, Pressed(Burst) }
+
+pub struct Translator {
+    layout: Layout
+    whammy: Whammy
+    volume: Volume = Volume {}
+    effects: Effects = Effects {}
+    heavy_pc: Option<u64> = .None
+    clean_pc: Option<u64> = .None
+    clean_selected: bool = false
+    /// The bank of the last preset switch pressed.
+    preset_bank: Option<u64> = .None
+    /// The mini-games' jobs by switch while they're on screen: they play on LEARN's bottom row (experiments D111).
+    games: Map<u64, str> = Map.new()
+}
+
+pub fn Translator.new(move layout: Layout) -> Translator {
+    let whammy = Whammy.new(layout.whammy)
+    Translator { layout, whammy }
+}
+
+/// A new layout. What's on stays on, and the caller passes a changed EXP A job to `set_exp_a`.
+pub fn Translator.reload(mut t: Translator, move layout: Layout) { t.layout = layout }
+
+priv fn append(mut out: Vec<Event>, move more: Vec<Event>) { for e in move more { out.push(e) } }
+
+/// `events`, then the whammy's news when there are any.
+priv fn Translator.with_status(t: Translator, move events: Vec<Event>, force: bool) -> Vec<Event> {
+    if force || !events.is_empty() { events.push(t.whammy.status()) }
+    events
+}
+
+/// The guitar changed.
+pub fn Translator.set_exp_a(mut t: Translator, whammy: bool) -> Vec<Event> {
+    if whammy == t.whammy.mode { return [] }
+    let out = t.whammy.set_mode(whammy)
+    t.with_status(move out, true)
+}
+
+/// SW6 pressed on screen: only the whammy has an arm.
+pub fn Translator.arm(mut t: Translator, now: f64) -> Vec<Event> {
+    if !t.whammy.mode { return [] }
+    let out = t.whammy.toggle_arm(now)
+    t.with_status(move out, true)
+}
+
+/// The stage at rest, once the host is up.
+pub fn Translator.rest(mut t: Translator) -> Vec<Event> {
+    let out = t.whammy.rest()
+    t.with_status(move out, true)
+}
+
+/// Which preset plays decides how far the bar dives.
+priv fn Translator.follow(mut t: Translator, events: Vec<Event>, now: f64) -> Vec<Event> {
+    for e in events {
+        match e {
+            .Pc { ch, program } if ch == 0 => { t.heavy_pc = .Some(program) }
+            .Pc { ch, program } if ch == 1 => { t.clean_pc = .Some(program) }
+            .Cc { ch, cc, value } if ch == 0 && cc == SCENE_SELECT_CC => { t.clean_selected = value > 63 }
+            _ => {}
+        }
+    }
+    let dive = DIVE_ST
+    if (if t.clean_selected { t.clean_pc } else { t.heavy_pc }) is .Some(pc) { dive = t.layout.dives.lookup(pc) ?? DIVE_ST }
+    t.whammy.set_dive(dive, now)
+}
+
+/// What a press on screen sent the rig: the next stomp starts from there.
+pub fn Translator.played(mut t: Translator, events: Vec<Event>, now: f64) -> Vec<Event> {
+    for e in events { t.effects.follow(t.layout, e) }
+    let out = t.follow(events, now)
+    t.with_status(move out, false)
+}
+
+pub fn Translator.gliding(t: Translator) -> bool { t.whammy.glide.moving() || t.volume.glide.moving() }
+
+/// Call it every 4 ms while `gliding`.
+pub fn Translator.tick(mut t: Translator, now: f64) -> Vec<Event> {
+    let bends = t.whammy.tick(now)
+    let out = t.with_status(move bends, false)
+    let vol = t.volume.tick(now)
+    if !vol.is_empty() {
+        append(mut out, move vol)
+        out.push(t.volume.status())
+    }
+    out
+}
+
+/// A message from the pedal. One that isn't an address passes through, but for EXP B, EXP A as the whammy,
+/// and strays on the address channel, which go nowhere.
+pub fn Translator.translate(mut t: Translator, e: Event, now: f64) -> Burst {
+    if decode(e) is .Some(at) { return t.press(at, now) }
+    match e {
+        .Cc { ch, cc, value } if ch == 0 && cc == VOLUME_CC => {
+            let out = t.volume.pedal(value, now)
+            out.push(t.volume.status())
+            return Burst { events: out }
+        }
+        .Cc { ch, cc, value } if ch == 0 && cc == EXP_A_CC && t.whammy.mode => {
+            let out = t.whammy.pedal(value, now)
+            return Burst { events: t.with_status(move out, true) }
+        }
+        .Pc { ch, .. } | .Cc { ch, .. } if ch == ADDRESS_CHANNEL => { return Burst {} }
+        _ => {}
+    }
+    let out: Vec<Event> = [e.clone()]
+    append(mut out, t.played(out, now))
+    Burst { events: out }
+}
+
+priv fn Translator.press(mut t: Translator, at: Address, now: f64) -> Burst {
+    let events: Vec<Event> = []
+    if at.sw <= 5 && is_practice(at.bank) {
+        if at.bank == LEARN_BANK && t.games.lookup(at.sw) is .Some(job) { return Burst { at: .Some(at), events: [.Game(job)] } }
+        let row = if at.bank == LEARN_BANK { LEARN } else { FILM }
+        return Burst { at: .Some(at), events: [.Practice(row[at.sw - 1].clone())] }
+    }
+    if at.sw <= 5 {
+        events = t.layout.events(at)
+        if events.any({ e => e is .Pc { .. } }) { t.preset_bank = .Some(at.bank) }
+    } else if !is_practice(at.bank) {
+        events = t.toggle_events(at.bank, at.sw)
+    } else if t.row_bank() is .Some(bank) {
+        events = t.toggle_events(bank, at.sw)
+    }
+    if t.whammy.mode && events.contains(WAH_TOGGLE) {
+        let kept: Vec<Event> = []
+        for e in move events { if e != WAH_TOGGLE { kept.push(e) } }
+        append(mut kept, t.whammy.toggle_arm(now))
+        events = kept
+    }
+    let out = t.effects.resolve(t.layout, events)
+    let dive = t.follow(out, now)
+    append(mut out, t.with_status(move dive, t.whammy.mode && at.sw == 6))
+    Burst { at: .Some(at), events: out }
+}
+
+/// A bank's SW6-10, or the playing song's own effect on that switch when the song is this bank's (experiments D121).
+priv fn Translator.toggle_events(t: Translator, bank: u64, sw: u64) -> Vec<Event> {
+    if t.heavy_pc is .Some(pc) {
+        let own = t.layout.song_events(pc, sw)
+        if !own.is_empty() {
+            for s in 1..=5 {
+                if t.layout.events(Address { bank, sw: s }).contains(Event.Pc { ch: 0, program: pc }) { return own }
+            }
+        }
+    }
+    t.layout.events(Address { bank, sw })
+}
+
+/// Whose SW6-10 a practice bank plays: the last preset switch's bank, else the playing preset's, else none.
+priv fn Translator.row_bank(t: Translator) -> Option<u64> {
+    if t.preset_bank.is_some() { return t.preset_bank }
+    if t.heavy_pc is .Some(pc) {
+        for at in t.layout.switches_of(pc) { return .Some(at.bank) }
+    }
+    .None
+}
+
+/// The switch that plays a Section's sound now. Its PC wins over its place, so a preset that moved is still found.
+pub fn Translator.sound_address(t: Translator, s: Sound) -> Option<Address> {
+    if s.at is .Some(at) {
+        if at.sw <= 5 && !is_practice(at.bank) {
+            let here = t.layout.events(at)
+            let same = if s.pc is .Some(pc) { here.contains(Event.Pc { ch: 0, program: pc }) } else { true }
+            if !here.is_empty() && same { return .Some(at) }
+        }
+    }
+    let .Some(pc) = s.pc else { return .None }
+    let best: Option<Address> = .None
+    for at in t.layout.switches_of(pc) {
+        let first = if best is .Some(b) { at.bank * 10 + at.sw < b.bank * 10 + b.sw } else { true }
+        if first { best = .Some(at) }
+    }
+    best
+}
+
+/// Does that switch's sound play already: the same heavy PC and the same rig selected?
+pub fn Translator.plays(t: Translator, at: Address) -> bool {
+    let pc: Option<u64> = .None
+    let clean = false
+    for e in t.layout.events(at) {
+        match e {
+            .Pc { ch, program } if ch == 0 && pc.is_none() => { pc = .Some(program) }
+            .Cc { ch, cc, value } if ch == 0 && cc == SCENE_SELECT_CC && value > 63 => { clean = true }
+            _ => {}
+        }
+    }
+    pc.is_some() && pc == t.heavy_pc && clean == t.clean_selected
+}
+
+/// Plays a Section's sound as the pedal's own press would, unless it plays already: a reload resets its effects.
+pub fn Translator.sound(mut t: Translator, s: Sound, now: f64) -> SoundPress {
+    let .Some(at) = t.sound_address(s) else { return .Missing }
+    if t.plays(at) { return .Playing }
+    .Pressed(t.translate(at.message(), now))
+}
