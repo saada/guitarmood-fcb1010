@@ -157,7 +157,7 @@ TOUR = [
     (("click", "Tone"), "at tone |", "gear"),
     (("click", "Gig"), "at gig |", "gig"),
     (("click", "Film"), "at film |", "filming"),
-    (("click", "Learn"), "at learn |", "learn-not-drawn"),
+    (("click", "Learn"), "at learn |", "home"),
     (("click", "Setup"), "at learn/setup |", "setup"),
     (("key", "Escape"), "at learn |", ""),
     (("key", "p"), "at learn/progress |", "progress"),
@@ -170,7 +170,7 @@ TOUR = [
     (("key", "ctrl", "2"), "at learn |", ""),
     (("key", "s"), "at learn/options |", ""),
     (("key", "ctrl", "1"), "at play |", ""),
-    (("key", "g"), "at Guitars (not drawn) |", "guitars-not-drawn"),
+    (("key", "g"), "at guitars |", "guitars"),
     (("key", "Escape"), "at play |", "board"),
     (("key", "Up"), "bank 2 |", "board-other-bank"),
 ]
@@ -237,7 +237,8 @@ def asked(desk, m):
 
 
 # reached by a name: no key or button leads there from the bar
-PLACES = [("takes", "at film/takes |"), ("cameras", "/cameras |"), ("learn-stage", "at learn stage |"), ("games", "at learn/games |")]
+PLACES = [("takes", "at film/takes |"), ("cameras", "/cameras |"), ("learn-stage", "at learn stage |"), ("games", "at learn/games |"),
+          ("vibe", "/vibe |"), ("fcb", "/fcb |"), ("search", "at find |"), ("setlist", "at setlist |"), ("section", "at section |"), ("band", "at band |"), ("keys", "at keys |")]
 
 
 def places(desk):
