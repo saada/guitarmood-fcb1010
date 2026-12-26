@@ -95,6 +95,7 @@ done <<<"$GOLDEN"
 printf '%s\n' "${jobs[@]}" | xargs -P 6 -I{} bash -c 'one {}'
 
 bad=()
+[ ${#want[@]} = 0 ] && { ./port-table --check >"$T/table" 2>&1 && word="ok  " || { word=FAIL; bad+=(docs); }; printf '%s %-12s %s\n' "$word" docs "$(tail -n 1 "$T/table")"; }
 for p in $names; do
     asked "$p" || continue
     said=() failed=0 found=0
