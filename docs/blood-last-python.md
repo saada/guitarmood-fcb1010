@@ -77,10 +77,8 @@ Pitch) stays an outside Python like Demucs; the Python `rigsim.py` is kept; `bia
 1. **The cameras.** `filming.hands.Place.home` names no camera, so in the owner's home Cameras finds none, the pre-flight has no pictures and
    its check fails, so FILM IT's START stays off. Practice's own Take (Record, the pedal's SW4) works without one. Missing: the program that records one (`camera`), the list
    of USB cameras (`found`) and their live pictures (`clips`). Python opens them with ffmpeg; the recorder's own logic is ported and tested.
-2. **The doctor's last sources:** the kernel's and PipeWire's journal (USB cuts), silence while the guitar plays, and writing the drop log
-   itself. Nobody has them yet.
-3. **The phone page** on a real phone: every check keeps it on 127.0.0.1.
-4. **The owner's evenings** with `host blood`, then `router blood`, then `guitarmood install`: the real rig, pedal, guitar, cameras,
+2. **The phone page** on a real phone: every check keeps it on 127.0.0.1.
+3. **The owner's evenings** with `host blood`, then `router blood`, then `guitarmood install`: the real rig, pedal, guitar, cameras,
    sign-ins and covers have only had stand-ins. Each goes back with one command (`host rigd`, `router python`, `install --python`).
-5. **The switch** (the coordinator): the tag `old-python`, `bootstrap-blood.sh` in `bootstrap.sh`'s place, then the files under "Can go" and
+4. **The switch** (the coordinator): the tag `old-python`, `bootstrap-blood.sh` in `bootstrap.sh`'s place, then the files under "Can go" and
    the rest of the Python and QML. Outside Python that stays: Demucs, Basic Pitch, `rigsim.py`.
