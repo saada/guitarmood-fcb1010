@@ -617,21 +617,32 @@ priv fn of_board(b: Board) -> filming.py.Val needs { std.sys.Fs } fails { std.sy
 struct Count { checked: u64 = 0, wrong: u64 = 0 }
 
 /// Two runs at once would share the scratch folder, so the second waits.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Net } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     std.sys.Fs.with_lock("$ROOT.lock", .Exclusive) { run_all()? }?
 }
 
-priv fn run_all() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+priv fn run_all() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Net } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let lines: Vec<str> = []
+    for file in std.os.args() { for line in std.sys.Fs.read_text(file)?.lines() { lines.push(line.clone()) } }
+    if !lines.any({ l => l.contains("\"yt.publish\"") }) { return run_lines(lines, 0)? }
+    let fake = start_fake()?
+    defer fake.abort()
+    run_lines(lines, fake_port())?
+}
+
+priv fn run_lines(lines: Vec<str>, port: u16) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Net } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let all = Count {}
     let by: Map<str, u64> = Map.new()
     let bad: Map<str, u64> = Map.new()
-    let lines: Vec<str> = []
-    for file in std.os.args() { for line in std.sys.Fs.read_text(file)?.lines() { lines.push(line.clone()) } }
     for line in lines {
         let c = std.json.Cursor.new(std.bytes.of_str(line))
         let f = c.field("f")?.as_str()?
         let want = c.field("want")?.as_str()?
-        let got = if f == "files.studio" {
+        let got = if f == "short.view" || f == "short.row" {
+            filming.py.dumps(of_short(f, filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null)?)
+        } else if f.starts_with("yt.") {
+            filming.py.dumps(of_youtube(f, filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null, port)?)
+        } else if f == "files.studio" {
             filming.py.dumps(of_files(filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null)?)
         } else if f.starts_with("media.") {
             let same = near(filming.py.parse(want) ?? .Null, of_media(f, c.field("in")?)?, if f == "media.balance" { 0.11 } else { 0.0 })

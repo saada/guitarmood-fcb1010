@@ -14,3 +14,127 @@ test "the hook cut starts with the hook and ends on a downbeat" {
 }
 
 test "a time in the Short reads as minutes and seconds" { assert filming.qc.clock(74.9) == "1:14" }
+
+/// Reads how many ticks a process of ours has written so far.
+priv fn ticks(file: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read(file) ?? []).len() }
+
+/// The work writes a tick every 0.05 s to a file; a dummy "rig" (a copy of `sleep` under its own name) starts after 0.6 s
+/// and lasts 1.5 s. While it runs, past one look, no tick may be written.
+test "work stops while the rig is live and goes on after" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/bf-pause-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer std.sys.Fs.remove_tree(dir) ?? ()
+        let rig = "bfrig${std.sys.Process.pid()}"
+        std.sys.Fs.copy_file("/usr/bin/sleep", "$dir/$rig")?
+        let _ = std.sys.Process.run_status(std.sys.argv_command(["chmod", "+x", "$dir/$rig"]))?
+        let watch = "sleep 0.6; $dir/$rig 1.5 & sleep 0.6; wc -c < $dir/ticks > $dir/early; sleep 0.7; wc -c < $dir/ticks > $dir/late; wait"
+        let side = std.sys.spawn_io(std.sys.argv_command(["sh", "-c", watch]), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        let work = "for i in $(seq 40); do printf . >> $dir/ticks; sleep 0.05; done; printf done"
+        let done = try filming.media.run_paused(["sh", "-c", work], rig)
+        let _ = side.wait()?
+        let r = done?
+        let early = std.sys.Fs.read_text("$dir/early")?
+        let late = std.sys.Fs.read_text("$dir/late")?
+        assert r.1 == 1
+        assert early == late && early.trim() != "0" && early.trim() != "40"
+        assert ticks("$dir/ticks") == 40 && std.text.from_utf8_slice(r.0 ?? [])? == "done"
+    }
+}
+
+/// Work never starts beside a rig that already runs.
+test "work waits for the rig before it starts" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/bf-wait-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer std.sys.Fs.remove_tree(dir) ?? ()
+        let rig = "bfrig${std.sys.Process.pid()}"
+        std.sys.Fs.copy_file("/usr/bin/sleep", "$dir/$rig")?
+        let _ = std.sys.Process.run_status(std.sys.argv_command(["chmod", "+x", "$dir/$rig"]))?
+        let side = std.sys.spawn_io(std.sys.argv_command(["sh", "-c", "$dir/$rig 1; true"]), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        while !filming.media.live(rig) { std.sys.Clock.sleep(std.time.millis(10)) }
+        let done = try filming.media.run_paused(["pgrep", "-cx", rig.clone()], rig)
+        let _ = side.wait()?
+        let r = done?
+        assert r.0 is .None
+    }
+}
+
+test "nothing is sent unless the order says so" {
+    let o = filming.youtube.Order {}
+    assert !o.send && !o.again
+}
+
+/// Reads everything there is, as the screens do.
+priv fn read_all(shorts: str, dir: str) needs { std.sys.Fs } {
+    let at = filming.board.Paths { records: "$shorts/records", shorts: shorts.clone() }
+    let kept: Vec<str> = []
+    for t in filming.board.takes(at) {
+        kept.push(t.record.clone())
+        let _ = filming.board.found_val(t)
+    }
+    let _ = filming.board.snapshot(at, [], [], filming.pipeline.Plan {}, true)
+    let _ = filming.board.hints(filming.board.library(at), [], kept)
+    let _ = filming.files.jobs(filming.files.Studio { records: "$shorts/records", shorts: shorts.clone() }, true)
+    let edits = filming.files.read_json("$dir/upload.json") ?? .Null
+    let done = filming.files.read_json("$dir/youtube.json") ?? .Null
+    let _ = filming.youtube.notification(done)
+    let known: Option<filming.py.Val> = try filming.youtube.load_take(dir)
+    if known is .Some(take) { let _ = filming.youtube.fill(take.at("section") ?? .Null, .Null, edits) }
+}
+
+/// Every field of every file with every wrong type, and every file cut short: nothing stops, and the file is named.
+test "a broken JSON file stops nothing and is named" {
+    provide { std.sys.Host } {
+        let root = "/tmp/bf-broken-${std.sys.Process.pid()}"
+        let dir = "$root/takes/s1/20261226-000000"
+        defer std.sys.Fs.remove_tree(root) ?? ()
+        for d in ["$root/sections", "$root/backing-queue", "$root/records", "$dir/cuts"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.Fs.write("$dir/short.mp4", std.bytes.of_str("x"))?
+        let at = filming.files.Studio { records: "$root/records", shorts: root.clone() }
+        let files: Vec<(str, str)> = [("$root/sections/s1.json", "section"), ("$root/backing-queue/s1.json", "job"), ("$dir/take.json", "take.json"), ("$dir/qc.json", "qc.json"), ("$dir/short.json", "short.json"), ("$dir/youtube.json", "youtube.json"), ("$dir/upload.json", "upload.json"), ("$dir/cuts/cuts.json", "cuts.json")]
+        let good = "{\"id\":\"s1\",\"name\":\"Night solo\",\"record\":\"/r/a.flac\",\"cue\":1.0,\"first_note\":2.0,\"end\":9.0,\"take\":1,\"section\":{\"id\":\"s1\",\"name\":\"Night solo\"}}"
+        for f in files { std.sys.Fs.write(f.0, std.bytes.of_str(good))? }
+        assert filming.health.broken(at).is_empty()
+        let tried: u64 = 0
+        for f in files {
+            for w in filming.health.wants_of(f.1).split(" ") {
+                let key = w[0..w.len() - 2].clone()
+                for bad in ["true", "-7", "1e300", "\"é\"", "[]", "[[7]]", "[{}]", "{}", "{\"a\":[]}"] {
+                    let v: filming.py.Val = filming.py.parse(good) ?? .Null
+                    let ps = filming.py.fields(v)
+                    filming.py.put(mut ps, key, filming.py.parse(bad) ?? .Null)
+                    std.sys.Fs.write(f.0, std.bytes.of_str(filming.py.dumps(.Obj(ps))))?
+                    read_all(root, dir)
+                    let kind = w[w.len() - 1..w.len()].clone()
+                    let right = (kind == "t" && bad.starts_with("\"")) || (kind == "n" && (bad == "-7" || bad == "1e300")) || (kind == "b" && bad == "true") || (kind == "l" && bad.starts_with("[")) || (kind == "o" && bad.starts_with("{")) || (kind == "w" && (bad == "[]" || bad.starts_with("\"")))
+                    let said = filming.health.broken(at)
+                    if right { assert said.is_empty() } else { assert said.len() == 1 && said[0].starts_with(f.0) && said[0].contains(key) }
+                    tried += 1
+                }
+            }
+            for text in ["", "{", "[]", "7", "null", "\"x\"", good[0..40].clone()] {
+                std.sys.Fs.write(f.0, std.bytes.of_str(text))?
+                read_all(root, dir)
+                let said = filming.health.broken(at)
+                assert said.len() == 1 && said[0].starts_with(f.0)
+                tried += 1
+            }
+            std.sys.Fs.write(f.0, std.bytes.of_str(good))?
+        }
+        assert tried > 500
+    }
+}
+
+test "a broken angles.json is named" {
+    provide { std.sys.Host } {
+        let path = "/tmp/bf-angles-${std.sys.Process.pid()}.json"
+        defer std.sys.Fs.remove(path) ?? ()
+        std.sys.Fs.write(path, std.bytes.of_str("[{\"name\":\"wide\",\"kind\":\"srt\",\"port\":9001}]"))?
+        assert filming.health.broken_angles(path) is .None
+        for text in ["", "{}", "[7]", "[null]", "[{\"name\":7,\"kind\":\"srt\"}]", "[{\"name\":\"wide\",\"kind\":[]}]", "[{\"name\":\"wide\",\"kind\":\"srt\",\"port\":\"x\"}]"] {
+            std.sys.Fs.write(path, std.bytes.of_str(text))?
+            assert filming.health.broken_angles(path) is .Some(_)
+        }
+    }
+}

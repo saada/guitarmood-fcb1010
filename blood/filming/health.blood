@@ -1,0 +1,98 @@
+/// The JSON files the filming side reads, checked: which one is broken, and where. A broken file never stops a screen (it
+/// reads as empty), so this is what says so.
+namespace filming.health
+
+enum Kind { Text, Number, Truth, List, Object, Words }
+
+struct Want { key: str, kind: Kind }
+
+priv fn fits(v: filming.py.Val, k: Kind) -> bool {
+    match (v, k) {
+        (.Null, _) => true,
+        (.Str(_), .Text) => true,
+        (.Str(_), .Words) => true,
+        (.List(xs), .Words) => xs.all({ x => x is .Str(_) }),
+        (.Int(_), .Number) => true,
+        (.Num(_), .Number) => true,
+        (.Bool(_), .Truth) => true,
+        (.List(_), .List) => true,
+        (.Obj(_), .Object) => true,
+        _ => false,
+    }
+}
+
+priv fn name_of(k: Kind) -> str { match k { .Text => "text", .Number => "a number", .Truth => "true or false", .List => "a list", .Object => "an object", .Words => "text or a list of words" } }
+
+/// What a field must be, as "key:kind" words: t text, n number, b true or false, l list, o object, w words.
+priv fn wants(told: str) -> Vec<Want> {
+    let out: Vec<Want> = []
+    for w in told.split(" ") {
+        let k = w.byte(w.len() - 1)
+        let kind: Kind = if k == 't' { .Text } else if k == 'n' { .Number } else if k == 'b' { .Truth } else if k == 'l' { .List } else if k == 'w' { .Words } else { .Object }
+        out.push(Want { key: w[0..w.len() - 2].clone(), kind })
+    }
+    out
+}
+
+const SECTION: str = "id:t name:t record:t song:t artist:t part:t guitarist:t cue:n first_note:n end:n bpm:n order:n pitch_st:n sound:o backing:o"
+const TAKE: str = "take:n recorded:t keeper:b section:o angles:o dropped:l audio:o skip:l short:o"
+
+/// A file's wants by its name; none for one this side doesn't read.
+pub fn wants_of(name: str) -> str {
+    match name {
+        "take.json" => TAKE,
+        "qc.json" => "rule:n ok:b rendered:t checked:t checks:l shots:l problems:l warnings:l",
+        "short.json" => "rendered:t warnings:l cut:o encoder:o",
+        "youtube.json" => "video_id:t url:t privacy:t title:t playlist:t playlist_id:t comment_id:t thumbnail:t dropped:l",
+        "upload.json" => "title:t description:t tags:w",
+        "cuts.json" => "cuts:l titles:l",
+        "section" => SECTION,
+        "job" => "id:t kind:t state:t progress:n note:t error:t",
+        _ => "",
+    }
+}
+
+/// What's wrong with one file, by name; none when it's fine or not there.
+pub fn broken_file(path: str, what: str) -> Option<str> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? true) { return .None }
+    let v = filming.files.read_object(path) catch { filming.files.Broken { why } => return .Some(why) }
+    for w in wants(wants_of(what)) {
+        if v.at(w.key) is .Some(x) && !fits(x, w.kind) { return .Some("$path: \"${w.key}\" isn't ${name_of(w.kind)}") }
+    }
+    if what == "take.json" && v.at("section") is .Some(s) {
+        for w in wants(SECTION) { if s.at(w.key) is .Some(x) && !fits(x, w.kind) { return .Some("$path: its Section's \"${w.key}\" isn't ${name_of(w.kind)}") } }
+    }
+    .None
+}
+
+/// angles.json is a list of cameras, each one that can record.
+pub fn broken_angles(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? true) { return .None }
+    let told = std.sys.Fs.read_text(path) catch { _ => return .Some("$path: can't be read") }
+    match filming.py.parse(told) {
+        .Some(.List(xs)) => {
+            let good: Option<Vec<filming.py.Val>> = try filming.angles.cleaned(xs)
+            if good is .None { .Some("$path: a camera in it can't be used") } else { .None }
+        },
+        .Some(_) => .Some("$path: not a list of cameras"),
+        .None => .Some("$path: not JSON"),
+    }
+}
+
+/// Every broken file under the studio's folder, by name.
+pub fn broken(at: filming.files.Studio) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let look: Vec<(str, str)> = []
+    for n in filming.files.names_in("${at.shorts}/sections", [".json"]) { look.push(("${at.shorts}/sections/$n", "section")) }
+    for n in filming.files.names_in("${at.shorts}/backing-queue", [".json"]) { look.push(("${at.shorts}/backing-queue/$n", "job")) }
+    for a in filming.files.names_in("${at.shorts}/takes", [""]) {
+        for b in filming.files.names_in("${at.shorts}/takes/$a", [""]) {
+            if b == "keeper" { continue }
+            let dir = "${at.shorts}/takes/$a/$b"
+            for n in ["take.json", "qc.json", "short.json", "youtube.json", "upload.json"] { look.push(("$dir/$n", n.clone())) }
+            look.push(("$dir/cuts/cuts.json", "cuts.json"))
+        }
+    }
+    for x in look { if broken_file(x.0, x.1) is .Some(why) { out.push(why) } }
+    out
+}

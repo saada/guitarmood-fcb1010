@@ -16,7 +16,7 @@ pub struct Tags { id: str, title: str = "", artist: str = "" }
 
 priv struct Song { id: str, record: str, title: str, artist: str, card: filming.pipeline.Card, kept: u64, lane: u64, next: Vec<filming.py.Pair> }
 
-priv fn modified(path: str) -> Option<i64> needs { std.sys.Fs } {
+pub fn modified(path: str) -> Option<i64> needs { std.sys.Fs } {
     let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
     .Some(st.modified.ns)
 }

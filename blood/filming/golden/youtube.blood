@@ -1,0 +1,120 @@
+/// youtube.py's cases: the port publishes made-up Takes to the made-up YouTube in golden/filming/youtube_fake.py, over
+/// real HTTP on this machine, with a made-up token that may show up nowhere but in its header.
+namespace filming.golden
+
+const TOKEN: str = "made-up-token-7f3a"
+
+/// Writes what the port told the screen to a file, a JSON line each. Waiting only moves its clock.
+layer Told(dir: str): filming.youtube.Desk needs { std.sys.Fs } {
+    fn stage(name: str, part: Option<f64>) { note(dir, .List([filming.py.text("stage"), filming.py.text(name), filming.py.opt_num(part)])) }
+    fn wait(s: f64) {
+        note(dir, .List([filming.py.text("wait"), .Num(s)]))
+        std.sys.Fs.write("$dir/clock", std.bytes.of_str("${clock_at(dir) + s}")) ?? ()
+    }
+    fn clock() -> f64 { clock_at(dir) }
+    fn now() -> str { "2026-12-26T00:00:00+00:00" }
+    fn notify(title: str, body: str) { note(dir, .List([filming.py.text("note"), filming.py.text(title), filming.py.text(body)])) }
+}
+
+priv fn clock_at(dir: str) -> f64 needs { std.sys.Fs } { std.num.parse_f64(std.sys.Fs.read_text("$dir/clock") ?? "0") ?? 0.0 }
+
+priv fn note(dir: str, v: filming.py.Val) needs { std.sys.Fs } {
+    let so_far = std.sys.Fs.read_text("$dir/told") ?? ""
+    std.sys.Fs.write("$dir/told", std.bytes.of_str("$so_far${filming.py.dumps(v)}\n")) ?? ()
+}
+
+priv fn put_json(path: str, v: filming.py.Val) needs { std.sys.Fs } fails { std.sys.IoError } { if !(v is .Null) { std.sys.Fs.write(path, std.bytes.of_str(filming.py.dumps(v)))? } }
+
+priv fn talk(port: u16, token_file: str, verb: str, path: str, body: str) -> filming.py.Val needs { std.sys.Net, std.sys.Fs } {
+    provide { filming.youtube.Local(port, token_file) } {
+        let r = filming.youtube.Api.send(filming.youtube.Request { verb: verb.clone(), path: path.clone(), body: std.bytes.of_str(body).clone() }) catch { filming.youtube.Down { .. } => return .Null }
+        filming.py.parse(r.body) ?? .Null
+    }
+}
+
+/// Publishes one case's Take, and what came of it: the answer, what was told, the server's log and youtube.json.
+priv fn of_publish(c: filming.py.Val, port: u16) -> filming.py.Val needs { std.sys.Net, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let dir = "$ROOT/yt/n1/1"
+    let side = "$ROOT/yt-side"
+    std.sys.Fs.remove_tree("$ROOT/yt") ?? ()
+    std.sys.Fs.remove_tree(side) ?? ()
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.make_dir_all(side)?
+    put_json("$dir/take.json", at_of(c, "take"))?
+    put_json("$dir/upload.json", at_of(c, "edits"))?
+    put_json("$dir/youtube.json", at_of(c, "before"))?
+    if c.truth_at("video") {
+        let bytes: Vec<u8> = []
+        for k in 0..2500u64 { bytes.push((k % 251).to_u8()) }
+        std.sys.Fs.write("$dir/short.mp4", bytes)?
+    }
+    if c.truth_at("thumb") { std.sys.Fs.write("$dir/thumb.jpg", std.bytes.of_str("made-up picture"))? }
+    let key = "$ROOT/yt-token"
+    let _ = talk(port, key, "POST", "/script", filming.py.dumps(at_of(c, "script")))
+    let order = filming.youtube.Order { send: c.truth_at("send"), again: c.truth_at("again") }
+    let out = provide { filming.youtube.Local(port, key), Told(side) } {
+        let done = try { if c.truth_at("finish") { filming.youtube.finish(dir)? } else { filming.youtube.publish(dir, order, at_of(c, "tags"), c.num_at("seconds"), 1000)? } } catch {
+            filming.youtube.Refused { why } => filming.py.text(why),
+            filming.youtube.Failed { why, .. } => filming.py.text(why),
+            std.sys.IoError { .. } => filming.py.text("a file failed"),
+        }
+        done
+    }
+    let log = talk(port, key, "GET", "/log", "")
+    let told: Vec<filming.py.Val> = []
+    for line in (std.sys.Fs.read_text("$side/told") ?? "").lines() { told.push(filming.py.parse(line) ?? .Null) }
+    let file = std.sys.Fs.read_text("$dir/youtube.json") ?? ""
+    let ps: Vec<filming.py.Pair> = [filming.py.pair("out", out), filming.py.pair("told", .List(told)), filming.py.pair("log", at_of(log, "log")), filming.py.pair("file", filming.py.text(file))]
+    // Only when something is off: the server saw the token elsewhere, or a piece in the wrong place.
+    if list_of(log, "wrong").len() > 0 { ps.push(filming.py.pair("wrong", at_of(log, "wrong"))) }
+    let all = filming.py.dumps(.Obj(ps.clone()))
+    if all.contains(TOKEN) { ps.push(filming.py.pair("leak", .Bool(true))) }
+    .Obj(ps)
+}
+
+/// The made-up YouTube, as long as `body` needs it: its port, or none when it didn't start.
+priv fn start_fake() -> std.sys.IoChild needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(ROOT)?
+    std.sys.Fs.write("$ROOT/yt-token", std.bytes.of_str(TOKEN))?
+    std.sys.Fs.remove("$ROOT/yt-port") ?? ()
+    std.sys.spawn_io(std.sys.argv_command(["python3", "golden/filming/youtube_fake.py", "$ROOT/yt-port", "$ROOT/yt-token"]), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+}
+
+priv fn fake_port() -> u16 needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..100u64 {
+        let told = std.sys.Fs.read_text("$ROOT/yt-port") ?? ""
+        if !told.is_empty() { return (std.num.parse_u64(told) ?? 0).to_u16() }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    0
+}
+
+priv fn of_youtube(f: str, v: filming.py.Val, port: u16) -> filming.py.Val needs { std.sys.Net, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let section = at_of(v, "section")
+    let tags = at_of(v, "tags")
+    match f {
+        "yt.metadata" => match try filming.youtube.metadata(section, tags) { .Ok(m) => m.to_val(), .Err(e) => filming.py.text(e.why) },
+        "yt.fill" => {
+            let r = filming.youtube.fill(section, tags, at_of(v, "edits"))
+            .List([r.0.to_val(), filming.py.text(r.1)])
+        },
+        _ => of_publish(v, port)?,
+    }
+}
+
+/// A Take's row and its SHORT preview, from the same made-up folder.
+priv fn of_short(f: str, v: filming.py.Val) -> filming.py.Val needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$ROOT/yt/n1/20261226-1"
+    std.sys.Fs.remove_tree("$ROOT/yt") ?? ()
+    std.sys.Fs.make_dir_all("$dir/cuts")?
+    let at: std.sys.FileTime = .At(std.time.Timestamp { ns: 1700000000 * 1_000_000_000 })
+    for p in filming.py.fields(at_of(v, "files")) {
+        if p.val is .Str(t) {
+            std.sys.Fs.write("$dir/${p.key}", std.bytes.of_str(t))?
+            std.sys.Fs.set_times("$dir/${p.key}", at, at)?
+        }
+    }
+    if f == "short.row" { return filming.shortview.describe(at_of(v, "take")) }
+    let job: Option<filming.py.Val> = if at_of(v, "job") is .Null { .None } else { .Some(at_of(v, "job")) }
+    filming.shortview.short_view(dir, job, at_of(v, "tags")) catch { filming.files.Broken { why } => filming.py.text(why) }
+}

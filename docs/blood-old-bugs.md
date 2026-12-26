@@ -74,3 +74,13 @@ Each is matched on purpose or fixed in both, so old and new can be compared.
 | `tabs.py` `read_gpif`, .gp and .gpx | A track that names no capo gets the capo of the last track before it that named one (`locals().get("capo", 0)`), which moves all its pitches | No capo named is capo 0 | Fixed in Blood, and in `tabs.py` by PR #147. `blood/golden/tabs` is made with that fix |
 | `notes.py` `synth` (the bar preview) | A note that starts up to 1 ms before the stretch is let in, but its place is then negative and numpy raises `ValueError`, so there is no preview | It starts with the stretch | Fixed in Blood (`blood/listen/metronome.blood`); `notes.py` still does it |
 | `notes.py` `load_corrections` | A damaged `notes.corrections.json` reads as no corrections, and the next edit saves over it | Say so and leave the file alone | Fixed in Blood (`tabs.corrections` fails); `notes.py` still does it |
+# Bugs in the old code, found while porting to Blood
+
+The port copies the old behavior unless a line here says otherwise. The old code is left as it is.
+
+- `pipeline.title_from` (PIPELINE's card titles) raises `IndexError` when a Section's name is only a word whose lowercase is
+  longer than itself, like "İzmir": it cuts the name at an index counted in the lowercase copy.
+- `youtube.fill`: when `upload.json` holds its tags as a list and YouTube's limits refuse the edits, the SHORT preview shows
+  the list as Python prints it (`['one'`, `'two']`), because it splits `str(list)` at the commas. The port matches it.
+- `youtube.publish` raises on a `youtube.json` that isn't JSON. The port refuses instead, names the file, and says a Short may
+  be up already, so a broken file never leads to a second upload.
