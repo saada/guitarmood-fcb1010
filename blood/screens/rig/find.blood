@@ -1,0 +1,79 @@
+/// FIND (SearchPanel.qml): any song or sound on the board by a few words. Enter presses its switch, as the pedal would. `all` is
+/// `rigapp.board`'s index.
+namespace screens.rig
+
+pub struct Cover { name: str, image: ui.ImageId }
+pub struct Find { all: Vec<rigapp.board.Found>, text: str = "", pick: u64 = 0, covers: Vec<Cover> = [] }
+pub enum FindMsg { Type(str), Step { by: i64 }, Go { i: u64 }, GoPicked, Close }
+/// How many show: more words narrow it down faster than scrolling.
+pub const SHOWN: u64 = 30
+
+/// Every word is somewhere in it; names that start with the first word come first.
+pub fn Find.hits(s: Find) -> Vec<rigapp.board.Found> {
+    let words = [x.clone() for x in s.text.lower().split(" ") if !x.is_empty()]
+    let first: Vec<rigapp.board.Found> = []
+    let rest: Vec<rigapp.board.Found> = []
+    for e in s.all {
+        let has = true
+        for x in words { has = has && e.text.contains(x) }
+        if !has { continue }
+        if !words.is_empty() && e.label.lower().starts_with(words[0]) { first.push(e.clone()) } else { rest.push(e.clone()) }
+    }
+    first.append_move(rest)
+    first
+}
+/// The bank and switch to press.
+pub fn Find.on(mut s: Find, m: FindMsg) -> Option<(u64, u64)> {
+    let n = std.num.min(SHOWN, s.hits().len())
+    match m {
+        .Type(x) => {
+            s.text = x.clone()
+            s.pick = 0
+            .None
+        },
+        .Step { by } => {
+            s.pick = std.num.clamp(s.pick.to_i64() + by, 0, std.num.max(1, n).to_i64() - 1).to_u64()
+            .None
+        },
+        .Go { i } => if i < n { .Some((s.hits()[i].bank, s.hits()[i].sw)) } else { .None },
+        .GoPicked => if s.pick < n { .Some((s.hits()[s.pick].bank, s.hits()[s.pick].sw)) } else { .None },
+        .Close => .None,
+    }
+}
+priv fn from_words(e: rigapp.board.Found) -> str {
+    if e.kind == "recipe" { return "${e.artist}, played with ${e.on}" }
+    if e.artist == "" { return e.detail.clone() }
+    "${e.artist}, ${e.album}${if e.year != "" { " (${e.year})" } else { "" }}"
+}
+
+pub fn Find.draw(s: Find, t: drawing.Theme, mut v: ui.View<FindMsg>) {
+    let u = t.ui
+    let c = t.c
+    let hits = s.hits()
+    kit.page(mut v, t, "Find a song or a sound", if s.text == "" { "" } else { "${hits.len()} found" }, .Close, { mut v =>
+        v.key(.Down, ui.Mods {}, .Step { by: 1 })
+        v.key(.Up, ui.Mods {}, .Step { by: -1 })
+        v.key(.Enter, ui.Mods {}, .GoPicked)
+        kit.field(mut v, t, "text", "Song, artist, album, year or bank", s.text) { move x => .Type(move x) }
+        if hits.is_empty() { kit.say(mut v, t, "none", "No song or sound matches “${s.text}”", .Large, c.light) }
+        for i in 0..std.num.min(SHOWN, hits.len()) {
+            let e = hits[i]
+            kit.card(mut v, t, "hit", i, i == s.pick, "${e.label}, bank ${e.bank}, switch ${e.sw}", .Hug, .Go { i: i }) { mut v =>
+                let art = ui.ImageId.none()
+                for x in s.covers { if x.name == e.cover { art = x.image } }
+                let size = u.dp(52.0)
+                v.stack("cover", ui.Box { w: kit.pt(size), h: kit.pt(size) }) { mut v => kit.picture(mut v, t, "art", kit.at(0.0, 0.0, size, size), art) }
+                v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    kit.say(mut v, t, "name", e.label, .Large, c.bright, true)
+                    kit.say(mut v, t, "from", from_words(e), .Body, c.light)
+                    if e.tip != "" { kit.say(mut v, t, "tip", "How to play it: ${e.tip}", .Label, c.light) }
+                    if kit.narrow(t) { kit.say(mut v, t, "where", "Bank ${e.bank}, SW${e.sw}", .Label, c.accent, true) }
+                }
+                if !kit.narrow(t) { v.col("where", ui.Box { w: kit.pt(u.dp(170.0)), h: .Hug, gap: 2.0 }) { mut v =>
+                    kit.say(mut v, t, "place", "Bank ${e.bank}, SW${e.sw}", .Body, c.bright, true)
+                    kit.say(mut v, t, "bank", e.bank_name, .Label, c.light)
+                } }
+            }
+        }
+    }, { mut _v => })
+}

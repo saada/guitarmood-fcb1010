@@ -1,0 +1,112 @@
+namespace screens.rig
+
+priv fn look() -> drawing.Theme { drawing.Theme.new(.Plain, 1200.0, 700.0) }
+priv fn fake_art() -> Vec<Cover> { [Cover { name: "a", image: ui.ImageId.external(ui.ExternalSlot { raw: 1 }) }, Cover { name: "b", image: ui.ImageId.external(ui.ExternalSlot { raw: 2 }) }] }
+
+priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
+    let out: Vec<str> = []
+    let sizes: [(f64, f64); 5] = [(420.0, 800.0), (600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
+    let skins: [drawing.Skin; 2] = [.Plain, .Forge]
+    let one = Lit { s: move s, t: look(), art: fake_art() }
+    for z in sizes { for skin in skins {
+        one.t = drawing.Theme.new(skin, z.0, z.1)
+        let at = "$name ${z.0.to_i64()} ${if skin == .Plain { "plain" } else { "forge" }}"
+        let w = ui.Scene.open<Msg>(4096, z.0.to_f32(), z.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(one, mut sh, ui.OutlineText {}, draw)
+        for f in kit.faults(w, z.0, z.1) { out.push("$at: $f") }
+        let bright = kit.color(one.t.c.bright)
+        for n in 0..16u64 {
+            w.input_with(mut one, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c })
+            let edge = false
+            for i in 0..w.slab.shown.id.len() { if w.slab.shown.id[i] == w.eph.focus && w.slab.shown.style[i].border_w >= 1.5 && w.slab.shown.style[i].pressed_border is .Some(e) { if e == bright { edge = true } } }
+            if !edge { out.push("$at: no edge on Tab stop $n") }
+        }
+    } }
+    out
+}
+
+test "nothing is cut, and every Tab stop has the bright edge: Vibe and Guitars" {
+    let none: Vec<str> = []
+    for k in ["vibe", "vibe-new"] { assert faults<Vibe, VibeMsg>(k, made_vibe(k)) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for k in ["guitars", "guitars-listening", "guitars-done"] { assert faults<Guitars, GuitarsMsg>(k, made_guitars(k)) { x, mut v => x.s.draw(x.t, mut v) } == none }
+}
+test "nothing is cut, and every Tab stop has the bright edge: the pedal and Find" {
+    let none: Vec<str> = []
+    for k in ["port", "receive", "save", "calibrate", "test", "done"] { assert faults<rigapp.setup.State, PedalMsg>(k, made_pedal(k)) { x, mut v => draw_pedal(x.s, x.t, mut v) } == none }
+    for k in ["find", "find-text"] { assert faults<Find, FindMsg>(k, made_find(k)) { x, mut v => x.s.with(x.art).draw(x.t, mut v) } == none }
+}
+test "nothing is cut, and every Tab stop has the bright edge: the sheets" {
+    let none: Vec<str> = []
+    for k in ["pitch", "pitch-down", "setlist", "dropouts", "phone", "phone-off", "keys", "band"] { assert faults<str, SheetMsg>(k, k.clone()) { x, mut v => made_sheet(x.s, x.art, x.t, mut v) } == none }
+}
+
+test "Build waits until it can, then asks once and clears the words" {
+    let s = Vibe {}
+    assert s.waits() == "Say what you want to hear" && s.on(.Build).is_empty()
+    let _ = s.on(.Type("abc"))
+    assert s.waits() != ""
+    let _ = s.on(.Type("a big lead"))
+    assert s.waits() == ""
+    let _ = s.on(.Kind("tune"))
+    assert s.waits() == "Pick a sound on the pedal first"
+    s.current = "Night Lead"
+    s.s.jobs = [shell.vibes.Job { id: "a", state: "running" }]
+    assert s.waits() == "One build at a time" && s.on(.Build).is_empty()
+    s.s.jobs = []
+    let out = s.on(.Build)
+    let asked = false
+    for d in out { if d is .Do(x) { if x is .StartJob { prompt, kind, current, .. } { asked = prompt == "a big lead" && kind == "tune" && current == "Night Lead" } } }
+    assert asked && s.prompt == ""
+}
+
+priv fn labels(s: Vibe) -> Vec<str> { [c.label.clone() for c in s.acts()] }
+test "what a build can do follows its state" {
+    let s = made_vibe("vibe")
+    assert labels(s) == ["Install and play it", "Hear before", "Hear after", "Discard"]
+    s.s.playing = .Some(("a", "after"))
+    assert labels(s) == ["Install and play it", "Hear before", "Stop after", "Discard"]
+    s.s.selected = "c"
+    assert s.acts().is_empty()
+}
+
+test "a guitar's match, in words" {
+    let items = made_guitars("guitars").view.at("items").items()
+    assert match_words(items[0]) == "Every sound is made for this guitar, so it needs no match."
+    assert match_words(items[1]) == "Matched to the JP70: 2.4 dB quieter, with this tone:"
+    assert match_words(items[2]).starts_with("Not matched yet")
+}
+
+test "while a guitar is measured, it can only finish or cancel, and finishing takes 8 seconds of playing" {
+    let s = made_guitars("guitars-listening")
+    assert s.locked() && s.acts().len() == 2 && !s.acts()[0].look.off
+    s.s.calibration = .Some(read("{\"phase\":\"listening\",\"played\":7.9,\"target\":30}"))
+    assert s.acts()[0].look.off
+    let done = made_guitars("guitars-done")
+    assert !done.locked() && done.acts()[0].label == "Use level and tone"
+}
+
+test "Find: every word counts, a name that starts with it comes first, Enter presses its switch" {
+    let s = made_find("find")
+    assert s.hits().len() == 5
+    let _ = s.on(.Type("night"))
+    assert [h.label.clone() for h in s.hits()] == ["Night Lead", "Night Study", "Glass River"]
+    let _ = s.on(.Step { by: 1 })
+    assert s.on(.GoPicked) == .Some((4, 2))
+    let _ = s.on(.Step { by: 9 })
+    assert s.pick == 2
+    let _ = s.on(.Step { by: -9 })
+    assert s.pick == 0
+    let _ = s.on(.Type("night trio"))
+    assert [h.label.clone() for h in s.hits()] == ["Night Study"] && s.pick == 0
+    let _ = s.on(.Type("nothing like it"))
+    assert s.on(.GoPicked) is .None && s.on(.Go { i: 0 }) is .None
+}
+
+test "the pitch in words" {
+    assert pitch_words(0) == "No shift" && pitch_words(-1) == "Down 1 semitone (E flat)" && pitch_words(-2) == "Down 2 semitones (D standard)" && pitch_words(3) == "Up 3 semitones"
+}
+
+test "the pedal's steps, and sending belongs to the second" {
+    assert step_of("port") == 0 && step_of("send") == 1 && step_of("receive") == 1 && step_of("test") == 4 && step_of("done") == 5
+}
