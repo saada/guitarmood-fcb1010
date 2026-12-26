@@ -98,7 +98,7 @@ pub fn Songs.draw(s: Songs, t: drawing.Theme, mut v: ui.View<SongsMsg>) {
         let shown = s.listed()
         let (n, wide) = split(w, u.dp(430.0), u.gap_m, 2)
         kit.grid(mut v, "songs", shown.len(), n, u.gap_m) { mut v, i => card(shown[i], t, mut v, wide) }
-    }, { mut v => kit.say(mut v, t, "message", s.board.message, .Body, c.bright, true) })
+    }, { mut v => kit.say(mut v, t, "message", said(s.board.message), .Body, c.bright, true) })
 }
 
 /// The stages that have songs.
@@ -130,7 +130,7 @@ fn Songs.big(s: Songs, n: filming.py.Val, songs: Vec<filming.py.Val>, t: drawing
                 kit.say(mut v, t, "now", "Do this next", .Label, c.light, true)
                 kit.say(mut v, t, "title", n.text_at("title"), .Headline, c.bright, true)
                 for x in songs { if x.text_at("id") == n.text_at("song") { steps(mut v, t, x, w - side - 3.0 * u.gap_l - 2.0) } }
-                kit.say(mut v, t, "why", n.text_at("why"), .Large, c.light)
+                kit.say(mut v, t, "why", said(n.text_at("why")), .Large, c.light)
             }
         }
         kit.buttons(mut v, t, "do", [kit.Choice { label: plain(n.text_at("label")), look: kit.Btn { primary: true, off: !n.truth_at("enabled") }, msg: SongsMsg.Go { next: n.clone() } }], w - 2.0 * u.gap_l - 2.0)
@@ -149,7 +149,7 @@ fn card(x: filming.py.Val, t: drawing.Theme, mut v: ui.View<SongsMsg>, wide: f64
                 kit.say(mut v, t, "title", x.text_at("title"), .Large, c.bright, true)
                 kit.say(mut v, t, "artist", artist(x.text_at("artist")), .Body, c.light)
                 steps(mut v, t, x, wide - side - u.gap_m - 2.0 * u.gap_l - 2.0)
-                kit.say(mut v, t, "why", next.text_at("why"), .Body, c.light)
+                kit.say(mut v, t, "why", said(next.text_at("why")), .Body, c.light)
             }
         }
         // Its buttons send what `next` says, with the song it's for.

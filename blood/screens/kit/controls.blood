@@ -225,6 +225,13 @@ pub fn dialog<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, t
     }
 }
 
+/// How much of the bottom a toast takes, for a page that ends above it.
+pub fn toast_high(t: drawing.Theme, words: str) -> f64 {
+    let u = t.ui
+    let wide = std.f64.max(1.0, u.w - 4.0 * u.gap_l - u.title)
+    std.f64.ceil(ink_width(words, u.body) / wide) * u.body * 1.5 + 2.0 * u.gap_m + 2.0 * u.gap_l
+}
+
 /// A line at the bottom, beside the page in the same stack, that says what just happened, with its mark; the screen under it still works.
 pub fn toast<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, tone: drawing.Tone) {
     if words == "" { return }

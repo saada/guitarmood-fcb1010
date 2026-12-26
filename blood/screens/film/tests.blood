@@ -322,6 +322,21 @@ test "a stage shows only its songs, and pressing it again shows all" {
     assert initials("The Long Way Back") == "TL" && initials("Up") == "U" && artist("Vesper Lane - Topic") == "Vesper Lane"
 }
 
+priv fn hear(names: Vec<str>, xs: Vec<(u64, f64)>) -> str {
+    let got: Vec<filming.preflight.Heard> = []
+    for x in xs { got.push(filming.preflight.Heard { i: x.0, cents: x.1 }) }
+    tuning_words(filming.preflight.check_tuning(got, names, true))
+}
+
+test "the logic's shouted names are said, and the strings read plainly" {
+    assert said("It still renders; STUDIO moves the first note or the end") == "It still renders; move the first note or the end in the Studio"
+    assert said("STUDIO: mark it") == "The Studio: mark it" && said("FILM IT stopped: no whole Take, nothing kept (2 in TAKES, undecided)") == "Filming stopped: no whole Take, nothing kept (2 in Takes, undecided)"
+    let names: Vec<str> = ["B", "E", "A", "D", "G", "B", "E"]
+    assert hear(names, [(2, -5.0)]) == "in tune: A. Not heard yet: low B, low E, D, G, B, high E"
+    assert hear(names, [(0, 1.0), (1, 8.2), (6, -12.0)]) == "low E is 8 cents sharp, high E is 12 cents flat. In tune: low B. Not heard yet: A, D, G, B"
+    assert hear(names, [(0, 0.0), (1, 0.0), (2, 0.0), (3, 0.0), (4, 0.0), (5, 0.0), (6, 4.9)]) == "all 7 strings are in tune"
+}
+
 // ---- nothing cut, and the keyboard's place always shows
 
 fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> str {

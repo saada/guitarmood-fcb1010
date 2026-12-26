@@ -516,7 +516,7 @@ priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
         if s.engine != "" {
             v.spacer("gap", .Fill, kit.pt(1.0))
             kit.mark(mut v, t, "mark", if s.engine == "live" { .Good } else if s.engine == "error" { .Bad } else { .Warn }, t.ui.label)
-            kit.word(mut v, t, "engine", if s.engine == "live" { if s.router_up { "Rig live" } else { "Rig live, no pedal" } } else if s.engine == "display" { "Display only" } else { drawing.cut(if s.detail == "" { s.engine } else { s.detail }, 40) }, .Label, t.c.foreground)
+            kit.word(mut v, t, "engine", if s.engine == "live" { if s.router_up { "Rig live" } else { "Rig live, no pedal" } } else if s.engine == "display" { "Display only" } else { drawing.cut(if s.detail == "" { s.engine } else { s.detail.replace("PLAY AGAIN or any switch", "Any switch") }, if s.w < 1100.0 { 40 } else { 60 }) }, .Label, t.c.foreground)
         }
         v.spacer("gap2", .Fill, kit.pt(1.0))
         kit.button(mut v, t, "history", "History", kit.Btn { small: true, on: s.nav.shows(.History) }, .Nav { msg: .Key { key: "H" } })
@@ -569,10 +569,14 @@ priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
 
 pub fn draw(s: Screen, mut v: ui.View<Msg>) {
     let t = s.under()
+    let film = [Room.Filming, .Takes, .Songs, .Cameras].any { x => s.room is .Some(r) && r == x }
+    // on the filming screens a note doesn't cover a line: the page ends above it
+    let note = if film && s.toast != "" { kit.toast_high(t, s.toast) } else { 0.0 }
+    t.ui.h -= note
     let back = v.style(ui.Style { bg: .Some(kit.color(t.c.background)) })
     v.stack("app", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
         kit.place(mut v, "top", kit.at(0.0, 0.0, s.w, s.bar()), true) { mut v => modes(s, t, mut v) }
-        kit.place(mut v, "page", kit.at(0.0, s.bar(), s.w, s.h - s.bar()), true) { mut v => body(s, t, mut v) }
+        kit.place(mut v, "page", kit.at(0.0, s.bar(), s.w, s.h - s.bar() - note), true) { mut v => body(s, t, mut v) }
         if s.rooms.banner.page.is_some() { kit.place(mut v, "banner", kit.at(0.0, s.bar(), s.w, t.ui.touch * 3.5), false) { mut v => v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(.Banner, t, mut v) } } }
         kit.toast(mut v, t, "toast", s.toast, .Warn)
         for k in KEYS { v.key(k.0, ui.Mods { cmd: k.1.starts_with("Ctrl+"), shift: k.1.contains("Shift+") }, .Nav { msg: .Key { key: k.1.clone() } }) }
