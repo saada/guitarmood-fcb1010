@@ -4,7 +4,10 @@ keeper's render succeeds, the bridge's filmIt slot and the phone. Fake players, 
 tuner and scorer: no camera, no audio device and no rig is opened, nothing plays aloud."""
 
 import json
+import os
+import shutil
 import subprocess
+import sys
 import time
 import wave
 from pathlib import Path
@@ -20,6 +23,7 @@ from guitarmood import filming_bridge, remote
 
 import filming  # noqa: E402
 import practice  # noqa: E402
+import qc  # noqa: E402
 import render  # noqa: E402
 import studio  # noqa: E402
 
@@ -382,7 +386,18 @@ def test_film_presses_say_what_they_did(section, film):
     p.close()
 
 
-# ---------------------------------------------------------------- nothing deleted before the keeper renders
+# ---------------------------------------------------------------- the other Takes: the trash, once the keeper's Short passed (D140)
+def trashed():
+    d = Path(os.environ["GUITARMOOD_TRASH"]) / "Trash/files"
+    return sorted(p.name for p in d.iterdir()) if d.is_dir() else []
+
+
+def passed(k, ok=True, **more):
+    """The keeper's Short is there, with its check's verdict."""
+    (k / "short.mp4").write_bytes(b"mp4")
+    qc.write(k, {"ok": ok, "rule": qc.RULE, "problems": [] if ok else ["The loop bumps"], **more})
+
+
 def a_take(name, keeper=False):
     d = practice.SECTION.with_name("takes") / "solo" / name
     d.mkdir(parents=True)
@@ -406,7 +421,7 @@ def test_the_other_takes_go_only_once_the_keepers_short_has_rendered():
     assert filming.settle() == [] and o1.is_dir() and o2.is_dir()  # rendering
     studio._write_job(render.job_id(k), state="failed", error="boom")
     assert filming.settle() == [] and o1.is_dir()  # failed: everything stays
-    (k / "short.mp4").write_bytes(b"mp4")
+    passed(k)
     studio._write_job(render.job_id(k), state="running")  # a render again, its old short still there
     assert filming.settle() == [] and o1.is_dir()
     studio._write_job(render.job_id(k), state="done")
@@ -414,6 +429,9 @@ def test_the_other_takes_go_only_once_the_keepers_short_has_rendered():
     (o2 / "take.json").write_text(json.dumps({**o2_info, "keeper": True}))  # kept by hand meanwhile
     assert filming.settle() == [str(o1)]
     assert not o1.exists() and o2.is_dir() and k.is_dir()
+    assert trashed() == [o1.name]  # in the trash, whole, with the way back
+    assert (Path(os.environ["GUITARMOOD_TRASH"]) / "Trash/files" / o1.name / "take.json").is_file()
+    assert f"Path={o1}" in (Path(os.environ["GUITARMOOD_TRASH"]) / f"Trash/info/{o1.name}.trashinfo").read_text()
     assert json.loads(rec.read_text())["state"] == "settled"
     assert filming.settle() == []  # settled once
 
@@ -423,6 +441,113 @@ def test_a_keeper_deleted_by_hand_leaves_the_rest():
     rec = a_session(k, [o])
     render.delete(k)
     assert filming.settle() == [] and o.is_dir() and json.loads(rec.read_text())["state"] == "abandoned"
+
+
+@pytest.mark.parametrize("verdict", ["none", "failed", "stale", "broken"])
+def test_the_other_takes_stay_until_the_short_has_passed_its_check(verdict):
+    k, o = a_take("20261211-200001", keeper=True), a_take("20261211-200101")
+    rec = a_session(k, [o])
+    passed(k, ok=verdict != "failed", **({"rule": -1} if verdict == "stale" else {}))
+    if verdict == "none":
+        (k / "qc.json").unlink()
+    if verdict == "broken":
+        (k / "qc.json").write_text("{")
+    said = []
+    assert filming.settle(log=said.append) == [] and o.is_dir() and trashed() == []
+    assert len(said) == 1 and "stay" in said[0]
+    assert "the other Takes stay" in filming.last_session(max_age_s=1e12)["message"]
+    assert filming.settle(log=said.append) == [] and len(said) == 1  # said once, not every 30 s
+    passed(k)  # fixed: now they go
+    assert filming.settle() == [str(o)] and trashed() == [o.name] and json.loads(rec.read_text())["state"] == "settled"
+    assert "in the trash" in filming.last_session(max_age_s=1e12)["message"]
+
+
+def a_tool(monkeypatch, tmp_path, name, script):
+    d = tmp_path / "tools"
+    d.mkdir(exist_ok=True)
+    (d / name).write_text("#!/bin/sh\n" + script)
+    (d / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(d))
+
+
+@pytest.mark.parametrize("script", ["echo 'No space left on device' >&2; exit 1", "exit 0"])
+def test_a_trash_that_cant_be_used_keeps_the_takes(monkeypatch, tmp_path, script):
+    k, o1, o2 = a_take("20261211-200001", keeper=True), a_take("20261211-200101"), a_take("20261211-200201")
+    a_session(k, [o1, o2])
+    passed(k)
+    path = os.environ["PATH"]
+    a_tool(monkeypatch, tmp_path, "gio", script)  # it refuses, or says yes and does nothing
+    said = []
+    assert filming.settle(log=said.append) == [] and o1.is_dir() and o2.is_dir()
+    assert len(said) == 1 and "trash" in said[0] and "stay" in said[0]
+    monkeypatch.setenv("PATH", path)
+    assert filming.settle() == [str(o1), str(o2)] and trashed() == [o1.name, o2.name]
+
+
+def test_without_gio_the_trash_still_follows_the_desktops_rules(monkeypatch, tmp_path):
+    k, o = a_take("20261211-200001", keeper=True), a_take("20261211-200101")
+    a_session(k, [o])
+    passed(k)
+    t = Path(os.environ["GUITARMOOD_TRASH"]) / "Trash"
+    (t / "files" / o.name).mkdir(parents=True)  # something with that name is in there already
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert filming.settle() == [str(o)] and trashed() == [o.name, f"{o.name}.2"]
+    assert (t / f"files/{o.name}.2/take.json").is_file() and not o.exists()
+    assert (t / f"info/{o.name}.2.trashinfo").read_text().startswith(f"[Trash Info]\nPath={o}\nDeletionDate=20")
+
+
+def test_one_brought_back_from_the_trash_stays(monkeypatch, tmp_path):
+    k, o1, o2 = a_take("20261211-200001", keeper=True), a_take("20261211-200101"), a_take("20261211-200201")
+    a_session(k, [o1, o2])
+    passed(k)
+    path, real = os.environ["PATH"], shutil.which("gio")
+    a_tool(monkeypatch, tmp_path, "gio", f'case "$*" in *200201) exit 1;; esac; exec {real} "$@"')
+    assert filming.settle() == [str(o1)]
+    (Path(os.environ["GUITARMOOD_TRASH"]) / "Trash/files" / o1.name).rename(o1)
+    monkeypatch.setenv("PATH", path)
+    assert filming.settle() == [str(o2)] and o1.is_dir()
+
+
+SETTLE = "import sys; sys.path.insert(0, sys.argv[1]); import filming; print(len(filming.settle()))"
+
+
+def whole(takes, trash):
+    """Every Take is in exactly one place, with its files."""
+    for d in takes:
+        there = trash / "files" / d.name
+        assert d.is_dir() != there.is_dir(), d.name
+        at = d if d.is_dir() else there
+        assert (at / "take.json").is_file() and (at / "rig.wav").stat().st_size == 100_000
+        assert d.is_dir() or (trash / f"info/{d.name}.trashinfo").is_file()
+    return sum(d.is_dir() for d in takes)
+
+
+def test_killed_halfway_every_take_is_in_takes_or_in_the_trash():
+    k = a_take("20261211-200001", keeper=True)
+    others = [a_take(f"20261211-2101{i:02}") for i in range(30)]
+    for d in others:
+        (d / "rig.wav").write_bytes(b"x" * 100_000)
+    a_session(k, others)
+    passed(k)
+    trash = Path(os.environ["GUITARMOOD_TRASH"]) / "Trash"
+    argv = [sys.executable, "-c", SETTLE, str(Path(filming.__file__).parent)]
+    for n in (1, 7, 19):
+        p = subprocess.Popen(argv, stdout=subprocess.DEVNULL)
+        wait_for(lambda: len(trashed()) >= n or p.poll() is not None, timeout=20)
+        p.kill()
+        p.wait()
+        assert 0 < whole(others, trash) < 30
+    assert subprocess.run(argv, capture_output=True, text=True, check=True).stdout.strip() != "0"
+    assert whole(others, trash) == 0
+
+
+@pytest.mark.skipif(subprocess.run(["unshare", "-rm", "true"], capture_output=True).returncode != 0, reason="no namespaces here")
+def test_on_a_full_disk_no_take_is_lost(tmp_path):
+    """A real full disk: a 4 MB one of its own, in a namespace."""
+    r = subprocess.run(["unshare", "-rm", "sh", "-c", 'mount -t tmpfs -o size=4m none "$0" && exec "$@"', str(tmp_path),
+                        sys.executable, str(Path(__file__).with_name("full_disk.py")), str(tmp_path), str(Path(filming.__file__).parent)],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 # ---------------------------------------------------------------- the bridge: filmIt, the pre-flight, START
