@@ -1,0 +1,69 @@
+/// Practice's player on its own, for the checks and for a look by hand: plays one case and prints what mpv says.
+///
+///     cd blood && blood run learning.play.main -- CASE.json SOCKET
+///
+/// golden/learning/check_play.py writes the cases.
+namespace learning.play
+
+@derive(std.Json)
+struct MixIn { guide: Option<f64> = .None, stems: Vec<learning.player.Stem> = [], main: f64 = 1.0 }
+
+/// One thing to do while it plays: wait, then change something and print mpv's position and mix.
+@derive(std.Json)
+struct Step { wait_ms: i64 = 0, speed: Option<f64> = .None, pause: Option<bool> = .None, guide: Option<f64> = .None, mix: Option<MixIn> = .None }
+
+@derive(std.Json)
+struct ClickIn { path: str, cue: f64, first: f64, end: f64, count_in_only: bool, rate: u64, shift: f64, beats: Vec<f64>, downbeats: Vec<f64> }
+
+@derive(std.Json)
+struct Case {
+    playback: learning.player.Playback
+    args: Vec<str>
+    env: Vec<str> = []
+    click: Option<ClickIn> = .None
+    steps: Vec<Step> = []
+    /// Let it play to its end before closing it.
+    to_end: bool = false
+}
+
+fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, std.Overflow, learning.mpv.NoPlayer } {
+    let c = std.json.decode<Case>(std.sys.Fs.read_text(std.os.args()[0])?)?
+    let socket = std.os.args()[1].clone()
+    if c.click is .Some(k) {
+        let click = learning.player.Click { path: k.path.clone(), cue: k.cue, first: k.first, end: k.end, count_in_only: k.count_in_only, rate: k.rate, shift: k.shift }
+        learning.mpv.make_click(click, learning.grid.Grid { beats: k.beats.clone(), downbeats: k.downbeats.clone(), first_note: .Some(k.first) })?
+    }
+    let level = "none"
+    try { level = learning.json.float_text(learning.mpv.measure(c.playback.record, c.playback.cue, c.playback.end)?) } catch {
+        learning.mpv.NoPlayer { why } => std.sys.Stdio.eprintln(why),
+        std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("can't run $path"),
+    }
+    std.sys.Stdio.write_out("rate ${learning.mpv.sample_rate(c.playback.record)?} gain $level\n")?
+    let m = learning.mpv.start(c.playback, learning.player.Output { args: c.args.clone(), env: c.env.clone() }, socket, learning.player.STRETCH)?
+    let said = try steps(mut m, c.steps)
+    while c.to_end && m.alive() { std.time.sleep(std.time.millis(20)) }
+    learning.mpv.close(move m, socket)
+    std.sys.Stdio.write_out(said?)?
+}
+
+fn steps(mut m: learning.mpv.Mpv, all: Vec<Step>) -> str needs { std.sys.Net, std.sys.Clock } fails { learning.mpv.NoPlayer } {
+    let out = ""
+    for s in all {
+        std.time.sleep(std.time.millis(s.wait_ms))
+        let took = true
+        if s.speed is .Some(x) { m.set_speed(x)? }
+        if s.pause is .Some(on) { m.pause(on)? }
+        if s.guide is .Some(x) { took = m.set_guide(x)? }
+        if s.mix is .Some(x) { took = m.set_mix(x.guide, x.stems, x.main)? }
+        out.push("at ${learning.json.float_text(m.position() ?? -1.0)} took $took graph ${m.playing.graph()}\n")
+    }
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    try { run()?; 0 } catch {
+        learning.mpv.NoPlayer { why } => { std.sys.Stdio.eprintln(why); 1 },
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't use $path"); 1 },
+        _ => { std.sys.Stdio.eprintln("the case isn't one check_play.py writes"); 2 },
+    }
+}

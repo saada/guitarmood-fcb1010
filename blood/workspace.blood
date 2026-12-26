@@ -12,6 +12,7 @@ Workspace {
         "pedal",
         "learning",
         "learning/golden",
+        "learning/play",
         "applogic",
         "filming",
         "filming/golden",

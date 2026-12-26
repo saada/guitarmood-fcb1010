@@ -1,0 +1,174 @@
+/// Starts mpv for a `player.Playback`, talks to it over its socket, and has ffmpeg make and measure its files. The words
+/// and the arguments are in `player.blood`.
+namespace learning.mpv
+
+const STARTS_IN: i64 = 5000
+const STOPS_IN: i64 = 2000
+
+/// Why the player can't be used, as the owner reads it.
+pub struct NoPlayer { why: str }
+
+/// A running mpv. `close` ends it.
+pub struct Mpv {
+    playing: learning.player.Playback
+    priv child: std.sys.IoChild
+    priv fd: std.os.Fd
+    priv heard: str = ""
+}
+
+/// This process's environment with `more` over it, for a child.
+pub fn environment(more: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for v in std.sys.Env.vars_bytes() {
+        let name = (try v.key.to_str()).ok() ?? ""
+        let value = (try v.value.to_str()).ok() ?? ""
+        let replaced = name.is_empty()
+        for m in more { if m.starts_with("$name=") { replaced = true } }
+        if !replaced { out.push("$name=$value") }
+    }
+    for m in more { out.push(m.clone()) }
+    out
+}
+
+/// Starts `p`, and waits until mpv answers.
+pub fn start(p: learning.player.Playback, out: learning.player.Output, socket: str, stretch: str) -> Mpv needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Clock } fails { NoPlayer } {
+    let _ = try std.sys.Fs.remove(socket)
+    let cmd = std.sys.command("mpv")
+    cmd.args = p.args(out, socket, stretch)
+    cmd.env = .Some(environment(out.env))
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Capture, own_group: false, reset_sigpipe: false }
+    let child = std.sys.spawn_io(cmd, how) catch { e => fail NoPlayer { why: "mpv didn't start: ${e.path}" } }
+    let until = std.sys.Clock.now() + (STARTS_IN * 1000000).to_u64()
+    while std.sys.Clock.now() < until && running(mut child) {
+        let connected = try std.sys.Unix.connect(socket)
+        if move connected is .Ok(fd) { return Mpv { playing: p.clone(), child: move child, fd: move fd } }
+        std.time.sleep(std.time.millis(20))
+    }
+    let ended = !running(mut child)
+    let why = "mpv didn't start"
+    if ended {
+        if (try std.sys.IoChild.close(move child)) is .Ok(o) {
+            let lines = o.stderr.trim().split("\n")
+            if !lines[lines.len() - 1].is_empty() { why = "mpv didn't start: ${lines[lines.len() - 1]}" }
+        }
+    } else { std.sys.IoChild.abort(move child) }
+    let _ = try std.sys.Fs.remove(socket)
+    fail NoPlayer { why }
+}
+
+priv fn running(mut c: std.sys.IoChild) -> bool { if (try c.try_wait()) is .Ok(x) { x.is_none() } else { false } }
+
+pub fn Mpv.alive(mut m: Mpv) -> bool { running(mut m.child) }
+
+/// Asks mpv and waits for its answer.
+pub fn Mpv.ask(mut m: Mpv, a: learning.player.Ask) -> learning.json.Value needs { std.sys.Net } fails { NoPlayer } {
+    std.sys.Net.send(m.fd, std.bytes.of_str(learning.player.line(a))) catch { _ => fail NoPlayer { why: "mpv went away" } }
+    loop {
+        let line = m.next_line()?
+        match (try learning.player.reply(line)) {
+            .Ok(.Event) => {},
+            .Ok(.Answer(v)) => return v.clone(),
+            .Ok(.Refused(why)) => fail NoPlayer { why: why.clone() },
+            .Err(_) => fail NoPlayer { why: "mpv answered with something that isn't JSON" },
+        }
+    }
+}
+
+priv fn Mpv.next_line(mut m: Mpv) -> str needs { std.sys.Net } fails { NoPlayer } {
+    loop {
+        if (try m.heard.find("\n")) is .Ok(i) {
+            let line = m.heard[0..i].clone()
+            m.heard = m.heard[i + 1..m.heard.len()].clone()
+            return line
+        }
+        let more = std.bytes.Bytes.new()
+        let n = std.sys.Net.recv_upto(m.fd, mut more, 4096) catch { _ => 0 }
+        if n == 0 { fail NoPlayer { why: "mpv went away" } }
+        m.heard.push(more.into_str_lossy())
+    }
+}
+
+/// Where in the file it is, or none.
+pub fn Mpv.position(mut m: Mpv) -> Option<f64> needs { std.sys.Net } {
+    if (try m.ask(.Position)) is .Ok(v) { v.as_number() } else { .None }
+}
+
+pub fn Mpv.set_speed(mut m: Mpv, speed: f64) needs { std.sys.Net } fails { NoPlayer } {
+    let _ = m.ask(.Speed(speed))?
+    m.playing.speed = speed
+}
+
+pub fn Mpv.pause(mut m: Mpv, on: bool) needs { std.sys.Net } fails { NoPlayer } { let _ = m.ask(.Pause(on))? }
+
+/// The guide's level while it plays. False without a guide.
+pub fn Mpv.set_guide(mut m: Mpv, level: f64) -> bool needs { std.sys.Net } fails { NoPlayer } {
+    if !m.playing.set_guide(level) { return false }
+    let _ = m.ask(.Mix(m.playing.graph()))?
+    true
+}
+
+/// The mixer's levels while it plays. False when it has to be started again for them.
+pub fn Mpv.set_mix(mut m: Mpv, guide: Option<f64>, stems: Vec<learning.player.Stem>, main: f64) -> bool needs { std.sys.Net } fails { NoPlayer } {
+    if !m.playing.remix(guide, stems, main) { return false }
+    let _ = m.ask(.Mix(m.playing.graph()))?
+    true
+}
+
+/// Asks it to quit, and kills it after two seconds.
+pub fn close(move m: Mpv, socket: str) needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock } {
+    if m.alive() { let _ = try m.ask(.Quit) }
+    let Mpv { playing: _, child, fd, heard: _ } = move m
+    let _ = try std.sys.Net.close(move fd)
+    let until = std.sys.Clock.now() + (STOPS_IN * 1000000).to_u64()
+    while std.sys.Clock.now() < until && running(mut child) { std.time.sleep(std.time.millis(10)) }
+    if running(mut child) { std.sys.IoChild.abort(move child) } else { let _ = try std.sys.IoChild.close_exit(move child) }
+    let _ = try std.sys.Fs.remove(socket)
+}
+
+// ---- the files it plays
+
+priv fn printed(program: str, args: Vec<str>, seconds: u64) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = seconds * 1000000000
+    std.sys.Process.run_status(cmd)?
+}
+
+/// The gain that brings the Section to Practice's level.
+pub fn measure(record: str, cue: f64, end: f64) -> f64 needs { std.sys.Process } fails { NoPlayer, std.sys.IoError } {
+    let out = printed("ffmpeg", learning.player.measure_args(record, cue, end), 120)?
+    if learning.player.gain_of(out.stderr) is .Some(g) { return g }
+    fail NoPlayer { why: "couldn't measure the Record's loudness (silent, or not audio?)" }
+}
+
+pub fn sample_rate(path: str) -> u64 needs { std.sys.Process } fails { std.sys.IoError } {
+    learning.player.rate_of(printed("ffprobe", learning.player.rate_args(path), 30)?.stdout)
+}
+
+/// Writes the click's file, unless it's kept from before. A few are kept, not one per change of the loop.
+pub fn make_click(c: learning.player.Click, grid: learning.grid.Grid) needs { std.sys.Fs, std.sys.Process } fails { NoPlayer, std.sys.IoError } {
+    if learning.files.is_file(c.path) { return }
+    let folder = std.path.parent(c.path) ?? ""
+    learning.files.make_folder(folder)?
+    let kept: Vec<(str, i64)> = []
+    for name in learning.files.names(folder, ".flac") {
+        let path = std.path.join(folder, name)
+        kept.push((path.clone(), std.sys.Fs.stat(path)?.modified.ns))
+    }
+    for old in learning.player.old_clicks(kept) { let _ = try std.sys.Fs.remove(old) }
+    let g = grid.clone()
+    g.first_note = .Some(c.first)
+    let samples = learning.click.track(g, c.cue, c.end, if c.count_in_only { .CountIn } else { .On }, c.rate, c.shift)
+    let raw = std.bytes.Bytes.with_capacity(2 * samples.len())
+    for x in samples { raw.push_u16_le((if x < 0 { x.to_i64() + 65536 } else { x.to_i64() }).to_u16()) }
+    let making = std.path.join(folder, "new-${learning.files.stem(c.path)}.flac")
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = learning.player.encode_args(c.rate, making)
+    let how = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Capture, own_group: false, reset_sigpipe: false }
+    let child = std.sys.spawn_io(cmd, how)?
+    let _ = try child.write_all(raw)
+    child.close_stdin()
+    let out = std.sys.IoChild.close(move child)?
+    if out.status != (.Code { code: 0 }) { fail NoPlayer { why: "couldn't write the click: ${out.stderr.trim()}" } }
+    std.sys.Fs.rename(making, c.path)?
+}
