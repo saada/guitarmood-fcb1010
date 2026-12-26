@@ -60,7 +60,7 @@ def home(root):
             "GUITARMOOD_SUGGEST_DIR": str(root / "suggest"), "PYTHONDONTWRITEBYTECODE": "1", "SHORTS_NO_WORKER": "1"}
 
 
-STEPS = ["add", "save", "edit", "sound", "pitch", "practice", "import", "correct", "loop", "move", "ask", "remove", "delete"]
+STEPS = ["add", "save", "edit", "sound", "pitch", "practice", "import", "correct", "undo", "loop", "move", "ask", "remove", "delete"]
 
 
 def python(step, root):
@@ -98,6 +98,8 @@ def python(step, root):
         change("three", lambda c: notes.edit(c, "f4", delete=True))
         change("four", lambda c: notes.edit(c, "a5.123:3", tech="h"))
         change("five", lambda c: notes.set_verified(c, 4.251, True))
+    elif step == "undo":
+        history.undo_files(next(e["id"] for e in history.entries() if e["kind"] == "tab"))
     elif step == "loop":
         s = practice.load_section()
         (root / "shorts/practice-state.json").write_text(json.dumps({"loops": {practice.section_key(s): [1, 2]}}, indent=1))
@@ -160,6 +162,8 @@ def blood(step, root, songs):
             songs("notes-correct", song=SONG, title=f"Tab · The riff: {n}", edit=e)
         r = songs("notes", part="all")
         check(r["view"]["has_tab"] and r["view"]["notes"], "Notes has the tab", r["view"])
+    elif step == "undo":
+        songs("notes-undo", song=SONG)
     elif step == "loop":
         songs("notes-loop", word="1-2")
     elif step == "move":

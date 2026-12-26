@@ -185,7 +185,7 @@ pub fn Notes.words(s: Notes, real: bool, narrow: bool) -> str {
     let keys = if narrow { "Type a fret, ↑↓ pitch, Shift+↑↓ string, T technique, Del, L listen, V check, Esc" } else { "Type a fret, ↑↓ a semitone, Shift+↑↓ another string, ←→ next note, T technique, Del deletes, L listens, V checks the bar, Ctrl+Z undoes, Esc ends" }
     if s.spot is .Some(p) { return "New note on the ${s.name(p.1)} string: type its fret, or Esc" }
     if s.note() is .Some(n) { return "${s.name(n.string)} string, fret ${n.fret}${if n.tech == "" { "" } else { " ${n.tech}" }}. $keys" }
-    if s.s.message != "" { s.s.message.clone() } else if s.s.importing { "Reading the tab…" } else { if real { "Pick a note to correct it, or an empty place on a string to add one." } else { "Drop a Guitar Pro or MusicXML file here for the real tab. Pick a note to correct it." } }
+    if s.s.message != "" { s.s.message.clone() } else if s.s.importing { "Reading the tab…" } else { if real { "Pick a note to correct it, or an empty place on a string to add one." } else { "Import a Guitar Pro or MusicXML file for the real tab. Pick a note to correct it." } }
 }
 pub fn Notes.first(s: Notes) -> i64 { if s.s.view is .Some(v) { v.first } else { 1 } }
 priv fn Notes.name(s: Notes, string: i64) -> str {
