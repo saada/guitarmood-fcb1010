@@ -127,3 +127,12 @@ The port copies the old behavior unless a line here says otherwise. The old code
 
 - `rig_live` counts every rigd, so Demucs also stood still for an offline render, a bench or a `--silent` test copy. The Blood worker
   uses the shared rule in `blood/quiet`: only a host the owner plays through.
+
+## `rig-host`, the Rust rigd
+
+- **It can crash while it stops** (SIGSEGV, seen in tests on a busy laptop, D135). The jack crate (0.14) deactivates a client and
+  then sets its port and client callbacks to null. PipeWire's libjack tells clients about ports that come and go on a second
+  thread, which checks the callback, lets go of its lock and then calls it: null by then. rigd's own clients leaving one after the
+  other make such news. The sound has stopped and a take's files are closed by then. What stays behind is `state.json`, `ears.sock`
+  and a crash notice. Not fixed in Rust. A fix, not tried: call `jack_deactivate` directly and `std::mem::forget` the clients.
+  **The Blood rigd avoids it:** it never registers those callbacks, so there's nothing to call (`blood/audio/jack.blood`).
