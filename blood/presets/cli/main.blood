@@ -16,7 +16,7 @@ priv fn refuse_live(what: str) needs { std.sys.Env } fails { Quit } {
 }
 
 /// Is a TONE3000 running? If that can't be told, it counts as running.
-priv fn running() -> bool needs { std.sys.Process } {
+pub fn running() -> bool needs { std.sys.Process } {
     let c = std.sys.command("pgrep")
     c.args = ["-x", "TONE3000"]
     try { !std.sys.Process.run(c)?.stdout.is_empty() } catch {
@@ -31,7 +31,7 @@ priv fn missing_files(j: presets.Json, rig: u64, p: Places) -> Vec<str> needs { 
     out
 }
 
-priv fn mistakes(mut j: presets.Json, rig: u64, p: Places) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn mistakes(mut j: presets.Json, rig: u64, p: Places) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let gone = missing_files(j, rig, p)?
     presets.validate(mut j, rig, p.home, { f => !gone.contains(f) })
 }
@@ -89,7 +89,7 @@ priv fn check(p: Places, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, 
 }
 
 /// Where TONE3000 keeps its presets and settings.
-priv fn live_folder(p: Places) -> str { "${p.home}/.config/TONE3000" }
+pub fn live_folder(p: Places) -> str { "${p.home}/.config/TONE3000" }
 
 /// build: every preset in PC order, order.json, and the MIDI map in TONE3000's settings. With --to DIR the presets and
 /// the order go there, and nothing else is written.
@@ -164,33 +164,52 @@ priv fn build(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sy
 
 const STATE: str = "name=\"filterState\" val=\""
 
-/// TONE3000's MIDI map, in the state its settings file holds. The rest of that file, sign-in included, is copied as it is.
-priv fn write_midi_map(p: Places) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, Quit, presets.BadPreset } {
-    let path = "${live_folder(p)}/TONE3000.settings"
-    let text = read_lines(path)?
+/// Where the saved plugin state sits in the settings, still escaped.
+priv struct Saved { text: str, from: u64, length: u64 }
+
+pub fn saved_state(p: Places) -> Saved needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Quit } {
+    let text = read_lines("${live_folder(p)}/TONE3000.settings")?
     let none = Quit { text: "No saved TONE3000 state yet — open and close the standalone once, then re-run." }
     let from = (text.find(STATE) catch { NotFound { .. } => fail none.clone() }) + STATE.len()
     let length = text[from..].find("\"") catch { NotFound { .. } => fail none.clone() }
-    let saved = text[from..from + length].clone()
-    let state = presets.load_t3kb(presets.juce_b64decode(unescaped(saved))?)?
+    Saved { text, from, length }
+}
+
+/// The plugin state's bytes. Nothing else of the settings leaves this function: a sign-in is in there too.
+pub fn state_bytes(p: Places) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, Quit } {
+    let s = saved_state(p)?
+    presets.juce_b64decode(unescaped(s.text[s.from..s.from + s.length].clone()))?
+}
+
+/// Changes the saved plugin state. The rest of the settings, sign-in included, is copied as it is. `change` answers
+/// false when the state hasn't the part it changes.
+pub fn edit_state(p: Places, change: (mut presets.Node) -> bool) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, Quit, presets.BadPreset } {
+    let s = saved_state(p)?
+    let state = presets.load_t3kb(state_bytes(p)?)?
+    if !change(mut state) { fail Quit { text: "TONE3000's saved state hasn't the part to change" } }
+    replace_text("${live_folder(p)}/TONE3000.settings", "${s.text[0..s.from]}${presets.juce_b64encode(presets.dump_t3kb(state))}${s.text[s.from + s.length..]}")?
+}
+
+/// TONE3000's MIDI map, in the state its settings hold.
+priv fn write_midi_map(p: Places) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, Quit, presets.BadPreset } {
     let map = presets.midi_map()
-    let found = false
-    for i in 0..state.children.len() {
-        if state.children[i].kind != "MidiMappings" || found { continue }
-        found = true
-        state.children[i].set("channel", .Int(0))
-        let all: Vec<presets.Node> = []
-        for pair in map {
-            let n = presets.Node.new("Mapping")
-            n.set("targetId", .Str(pair.0.clone()))
-            n.set("source", .Str("cc"))
-            n.set("number", .Int((std.num.parse_i64(pair.1) ?? 0).to_i32()))
-            all.push(n)
+    edit_state(p, { mut state =>
+        for i in 0..state.children.len() {
+            if state.children[i].kind != "MidiMappings" { continue }
+            state.children[i].set("channel", .Int(0))
+            let all: Vec<presets.Node> = []
+            for pair in map {
+                let n = presets.Node.new("Mapping")
+                n.set("targetId", .Str(pair.0.clone()))
+                n.set("source", .Str("cc"))
+                n.set("number", .Int((std.num.parse_i64(pair.1) ?? 0).to_i32()))
+                all.push(n)
+            }
+            state.children[i].children = all
+            return true
         }
-        state.children[i].children = all
-    }
-    if !found { fail Quit { text: "TONE3000's saved state has no MIDI map in it" } }
-    replace_text(path, "${text[0..from]}${presets.juce_b64encode(presets.dump_t3kb(state))}${text[from + length..]}")?
+        false
+    })?
     say("MIDI map written (${map.len()} mappings, omni)")?
 }
 
@@ -511,14 +530,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Rand
         let cmd = if all.is_empty() { "map" } else { all[0].clone() }
         let args = if all.is_empty() { all.clone() } else { all.slice(1, all.len()) }
         if cmd == "configure" { refuse_live("configure")? }
-        if cmd == "configure" { fail Quit { text: "$cmd isn't in this program: uv run tone3000.py $cmd", code: 2 } }
-        if !"map build check docs csv tune knobs search models cached auth connect".split(" ").contains(cmd) { fail Quit { text: PRESETS_HELP } }
+        if !"map build configure check docs csv tune knobs search models cached auth connect".split(" ").contains(cmd) { fail Quit { text: PRESETS_HELP } }
         let p = find_places()?
         sweep(p.rigs)?
         sweep(p.cache())?
         sweep("${p.cache()}/builds-blood")?
         if cmd == "check" { return check(p, args)? }
         if cmd == "build" { build(p, args)? }
+        else if cmd == "configure" { configure(p)? }
         else if cmd == "search" { cli_search(args)? }
         else if cmd == "models" { cli_models(args)? }
         else if cmd == "cached" { cli_cached(p, args)? }
