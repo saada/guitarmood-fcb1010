@@ -86,6 +86,8 @@ pub struct Here {
     pub film: bool = true
     /// rigd's state.json.
     pub state: str = ""
+    /// The rig's name among the MIDI programs.
+    pub client: str = "rigd"
     /// The rig is ours to use. Without it nothing may reach the rig.
     pub rig: bool = false
     /// Seconds that never go back, and the time of day in ns since 1970.

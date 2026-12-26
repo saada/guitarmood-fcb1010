@@ -155,3 +155,7 @@ The port copies the old behavior unless a line here says otherwise. The old code
     voices with rigsim. The one thing git can't show is a what-if sheet (`--sheet`) that tried another `gate_db` and wasn't
     committed. The notebook names none: D52's gate work was on the guitar gate before TONE3000, which rigsim doesn't render.
   - It matters from the first preset that gets its own `gate_db`: rigsim would say "no change".
+
+- **Pitch shift: the rig moves, the files don't.** When rigd has the new pitch and tone.csv or a preset can't be written, `retune.set_tuning` puts the
+  files back and GuitarMood shows the old pitch, while the rig still plays the new one until its next start. `app/pitch.blood` does the same, and
+  says the error on the page.
