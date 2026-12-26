@@ -400,7 +400,7 @@ def files():
     hands.kill()
 
 
-# Said before the first run (experiments D145). LATE: cycles in which one of rigd's clients wasn't done in time; WORST: ms from a
+# Said before the first run (experiments D146). LATE: cycles in which one of rigd's clients wasn't done in time; WORST: ms from a
 # client's wake-up to its end, endure.sh's own; MORE: ms that a Take may add to the slowest 1 % of the cycles.
 LATE, WORST, MORE = 0, 7.0, 0.5
 
