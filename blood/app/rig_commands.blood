@@ -427,6 +427,7 @@ fn rig_tools(repo: str, home: str, me: str, guard: str) -> runner.Tools needs { 
         host: runs, unit: r.unit(), unit_options: options, state: "${r.dir()}/rigd/state.json", saved: r.session()
         router: [me.clone(), "router", "run", "--hooks", "--repo", whole.clone(), "--program", me.clone(), "--state", if r.host == .Rigd { "${r.dir()}/rigd/state.json" } else { "" }]
         guard: guard.clone(), client: r.host.name(), revives: r.word == "blood"
+        pull: ["git", "-C", whole.clone(), "pull", "--ff-only", "--autostash", "-q", "origin", "main"]
     }
 }
 

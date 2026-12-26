@@ -701,8 +701,12 @@ esac
 """
 GH = """echo "gh $*" >>"$LIFE_DIR/said"
 [ "$2" = view ] && echo 0123456789abcdef
+[ "$2" = create ] && echo https://example.com/pull/8
 exit 0
 """
+
+
+TAKE_BACK = (1035, 128)  # the first row's button in HISTORY
 
 
 def vibe(desk):
@@ -750,6 +754,50 @@ def vibe(desk):
         time.sleep(1)
         m.p.terminate()
         m.ends(15)
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def taken_back(desk):
+    """An installed tone, taken back from HISTORY: one click, its PR (stand-ins for git and gh; golden/app/taken_back.py has the real git), and
+    the rig starts again on what's left."""
+    c = life.Case("taken-back")
+    plug(c)
+    try:
+        (c.dir / "repo/.git").mkdir(parents=True)
+        for name, text in (("git", GIT), ("gh", GH)):
+            program(c, name, text)
+        store = c.dir / ".local/state/guitarmood/history"
+        e = store / "20260102-030405-000000000-abcd"
+        e.mkdir(parents=True)
+        (e / "meta.json").write_text(json.dumps({"id": e.name, "t": time.time() - 3600, "kind": "tone", "title": "Installed: a made-up tone", "files": [], "pr": 7, "sha": "0123456789abcdef", "job": ""}))
+        said = lambda: (c.dir / "said").read_text() if (c.dir / "said").exists() else ""
+        program(c, "gh", "[ -e $LIFE_DIR/refuse ] && { echo made-up trouble >&2; exit 1; }\n" + GH)
+        (c.dir / "refuse").touch()
+        m = Mood(desk, "taken-back", "open=history", f"history={store}", case=c, made_up=False)
+        ok("history opens beside a live rig", m.until("rig live", 15) and m.until("at history |", 3), m.at())
+        time.sleep(0.5)
+        desk.picture("taken-back")
+        ok("nothing happens by itself", said() == "")
+        desk.click(*TAKE_BACK)
+        c.wait("it asks for a PR", lambda: "git worktree remove" in said(), 8)
+        time.sleep(0.6)
+        desk.picture("taken-back-refused")
+        ok("GitHub refuses: nothing is marked, and the rig plays on", "undone_by" not in (e / "meta.json").read_text() and c.log().count("systemd-run") == 1 and c.plays())
+        (c.dir / "refuse").unlink()
+        desk.click(*TAKE_BACK)
+        c.wait("the revert goes in", lambda: "gh pr merge https://example.com/pull/8 --squash --delete-branch" in said(), 8)
+        c.wait("history has it", lambda: "undone_by" in (e / "meta.json").read_text(), 5)
+        c.wait("the rig starts again", lambda: c.log().count("systemd-run") == 2, 20)
+        time.sleep(0.5)
+        ok("and is live, in a window of its own again", m.until("rig live", 15) and m.until("pedal true", 8) and c.plays(), m.at())
+        desk.picture("taken-back-done")
+        ok("one PR each time, one merge", said().count("gh pr merge") == 1, said())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.wait("nothing is left", lambda: not left(c), 5)
         for w in c.wrong:
             ok(w, False)
     finally:

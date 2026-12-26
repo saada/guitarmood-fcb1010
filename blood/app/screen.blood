@@ -67,6 +67,9 @@ pub struct Screen {
     toast_id: u64 = 0
     /// The timer that ends the owner's presses for another pitch shift.
     settle_id: u64 = 0
+    /// The program that takes an install back, and what it said.
+    taking_id: u64 = 0
+    taken: str = ""
     /// What was asked for that nothing here does yet. The owner is told so each time.
     pub missed: Vec<str> = []
     /// Work that hasn't answered, by id.
@@ -173,6 +176,10 @@ priv fn read_song(text: str, w: f64, h: f64) -> screens.highway.State fails { st
 
 priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
     if a is .Line { id, text } {
+        if id == s.taking_id && id != 0 {
+            s.taken = text.clone()
+            return []
+        }
         let x = s.owes(id) ?? return []
         return s.tell(x.0, .Line { key: x.1.clone(), text: text.clone() })
     }
@@ -192,6 +199,14 @@ priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
         })
     }
     match a {
+        .Ended { id, err, error, .. } if id == s.taking_id && id != 0 => {
+            s.taking_id = 0
+            let v = pyjson.Json.read(s.taken) ?? pyjson.Json.of_object()
+            let why = if !v.at("error").is_null() { v.at("error").as_text() } else if error != "" { error.clone() } else { err.trim().clone() }
+            let said = std.json.object()
+            if v.at("error").is_text("") { said.push("restart", .Bool(true)) } else { said.push("error", .Str(if why == "" { "it ended without a word" } else { why })) }
+            return [s.ask_history(.Done { answer: said.finish() })]
+        }
         .History { panel, effects, error, .. } => {
             s.history = panel.clone()
             s.history.busy = ""
@@ -204,7 +219,20 @@ priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
                     for w in s.tell(if e.0 == "knob" { .Gear } else { .Tone }, back) { out.push(w.clone()) }
                     continue
                 }
-                if e.0 != "after" { out.push(s.not_yet(if e.0 == "restart" { "Restarting the rig after an undo" } else { "Taking an installed tone back" })) }
+                match e.0 {
+                    "revert_install" => {
+                        s.history.busy = panel.busy.clone()
+                        s.taken = ""
+                        s.taking_id = s.id()
+                        out.push(.Run { id: s.taking_id, program: s.here.me.clone(), args: ["vibe", "revert", e.1.clone(), s.here.repo.clone()], folder: "", limit_ms: 180000 })
+                    }
+                    // as after an install: the launcher's checkout is brought up to date, and the presets and the session are built again
+                    "restart" => {
+                        s.history.busy = panel.busy.clone()
+                        out.push(.Runner { ask: .Rig(.Restart { press: "", pull: true }) })
+                    }
+                    _ => {}
+                }
             }
             return out
         }
