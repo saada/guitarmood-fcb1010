@@ -38,6 +38,8 @@ Workspace {
         "vendor/ui.handoff",
         "vendor/ui.render_plan",
         "vendor/ui.tokens",
+        "remote",
+        "remote/app",
     ]
     toolchain: "0.0.23"
 }
