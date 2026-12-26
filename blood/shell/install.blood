@@ -38,6 +38,21 @@ pub fn entry(launch: str) -> str {
         """
 }
 
+/// The look the launcher starts with: the one the entry there names, else forge.
+pub fn look_in(entry: str) -> str {
+    for l in entry.lines() {
+        if !l.starts_with("Exec=") { continue }
+        for w in l.replace("\"", " ").split(" ") { if w == "look=plain" || w == "look=forge" { return w[5..].clone() } }
+    }
+    "forge"
+}
+
+test "a look the owner picked stays, and forge is there without one" {
+    assert look_in("") == "forge" && look_in(entry("/b/guitarmood window rig=1 repo=/r")) == "forge"
+    assert look_in(entry("/b/guitarmood window look=plain rig=1 repo=/r")) == "plain" && look_in(entry("/b/guitarmood window rig=1 look=forge")) == "forge"
+    assert look_in(entry("/b/guitarmood window look=odd")) == "forge" && look_in("Name=look=plain\n") == "forge"
+}
+
 /// The first of our blocks from `from` on: where it starts, and where the line after it does.
 priv fn block(text: str, from: u64) -> Option<(u64, u64)> {
     let a = std.text.find_from(text, BEGIN, from) ?? text.len()

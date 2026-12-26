@@ -11,7 +11,7 @@ priv fn refresh() needs { std.sys.Process, std.sys.Env } {
 }
 
 /// What the launcher starts: this program, on this checkout, with the guard built beside it (build-app).
-priv fn Place.launch(r: Place, me: str) -> str { "$me window rig=1 repo=${r.repo} guard=$me-guard" }
+priv fn Place.launch(r: Place, me: str, look: str) -> str { "$me window look=$look rig=1 repo=${r.repo} guard=$me-guard" }
 
 /// Today's Python program again, by uv: `install --python`, the way back.
 priv fn Place.python_launch(r: Place) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Broken } {
@@ -28,7 +28,7 @@ priv fn Place.python_launch(r: Place) -> str needs { std.sys.Process, std.sys.En
 
 priv fn install_into(r: Place, me: str, python: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Broken, std.sys.IoError, std.Malformed } {
     if presets.cli.env("HOME").is_empty() { fail Broken { what: "HOME isn't set" } }
-    let launch = if python { r.python_launch()? } else { r.launch(me) }
+    let launch = if python { r.python_launch()? } else { r.launch(me, shell.install.look_in(std.sys.Fs.read_text(home_file(shell.install.ENTRY)) ?? "")) }
     for x in [me.clone(), r.repo.clone()] { if x.contains(" ") || x.contains("\"") { fail Broken { what: "the launcher can't start a path with a space or a quote in it: $x" } } }
     if !python && !std.sys.Fs.exists("$me-guard")? { fail Broken { what: "$me-guard isn't there: build both with blood/build-app" } }
     let (entry, icon, hypr) = (home_file(shell.install.ENTRY), home_file(shell.install.ICON), home_file(shell.install.HYPR))

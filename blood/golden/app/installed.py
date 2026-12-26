@@ -82,7 +82,7 @@ for name, text in {"no Hyprland": None, "rules of their own": "-- mine\no.bind(1
         ok(f"{name}: {step} leaves the same files", files(homes[0]) == files(homes[1]), (files(homes[0]), files(homes[1])))
         if step == "install":
             line = next(x for x in (homes[1] / ENTRY).read_text().splitlines() if x.startswith("Exec="))
-            ok(f"{name}: the launcher starts this program", line == f'Exec=omarchy-launch-or-focus "^guitarmood$" "{OWN} window rig=1 repo={REPO} guard={OWN}-guard"', line)
+            ok(f"{name}: the launcher starts this program", line == f'Exec=omarchy-launch-or-focus "^guitarmood$" "{OWN} window look=forge rig=1 repo={REPO} guard={OWN}-guard"', line)
 
 # the way back to the Python program is today's own entry, word for word
 (BIN / "uv").write_text("#!/bin/sh\n")
@@ -96,6 +96,9 @@ new = (back[1] / ENTRY).read_text()
 r = blood(back[1], "install", "--python")
 ok("back to the Python launcher with one command", r[0] == 0 and (back[1] / ENTRY).read_text() == (back[0] / ENTRY).read_text() and "uv run --project" in (back[1] / ENTRY).read_text(), r)
 ok("and to this one again", blood(back[1], "install")[0] == 0 and (back[1] / ENTRY).read_text() == new)
+plain = new.replace("look=forge", "look=plain")
+(back[1] / ENTRY).write_text(plain)
+ok("a look the owner picked stays", "look=plain" in plain and blood(back[1], "install")[0] == 0 and (back[1] / ENTRY).read_text() == plain)
 
 # what the installed window shows of the board: the same as Python's board.py on the same rigs/
 said = """

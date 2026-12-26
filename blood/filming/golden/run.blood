@@ -11,7 +11,7 @@ layer Loud: filming.child.Rig needs { std.sys.Fs } {
     }
 }
 
-priv fn owners_rig() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn owners_rig() -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     for e in std.sys.Fs.list("/proc")? {
         if e.name.is_empty() || e.name.byte(0) < '0' || e.name.byte(0) > '9' { continue }
         let comm = (std.sys.Fs.read_text("/proc/${e.name}/comm") ?? "").trim().clone()
