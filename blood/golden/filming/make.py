@@ -1497,6 +1497,65 @@ def make_runs():
         shutil.rmtree(ROOT, ignore_errors=True)
 
 
+def make_shorts():
+    """render.render and qc.check end to end on made-up Takes: a song of pulsed noise and plucked tones, two test-pattern
+    cameras that heard it, one of them out of sync in two of the Takes. 108x192, x264, one ffmpeg at a time."""
+    import practice
+    d = Path(ROOT) / "take"
+    recs = Path(ROOT) / "records"
+    ff = ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", "1"]
+    back = "0.25*(random(0)*2-1)*exp(-8*mod(t,0.5))+0.08*sin(2*PI*55*t)"
+    pluck = "(0.3*sin(2*PI*(196+49*floor(mod(t*2,5)))*t)+0.08*(random(1)*2-1))*exp(-5*mod(t,0.25*(1+gt(mod(t,4),2))))"
+    song = lambda expr, to: [*ff, "-f", "lavfi", "-i", f"aevalsrc='{expr}|{expr}':s=48000:d=14", str(recs / to)]  # noqa: E731
+    late = lambda src, start, out, more="", ch="2", s="8.5": [*ff, "-ss", start, "-t", s, "-i", str(recs / src), "-af", f"adelay=30:all=1{more}", "-ac", ch, "-c:a", "pcm_f32le", str(d / out)]  # noqa: E731
+    video = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "15", "-c:a", "pcm_s16le"]
+    cam = lambda pic, src, start, out, more="anull": [*ff, "-f", "lavfi", "-i", f"{pic}=s=160x90:r=30:d=8", "-ss", start, "-t", "8", "-i", str(recs / src), "-af", more, *video, "-shortest", str(d / out)]  # noqa: E731
+    stems = "stems/s1/guitar.flac"
+    base = [["mkdir", "-p", str(recs / "backing"), str(recs / "stems/s1")], song(back, "backing/s1.no-guitar.flac"), song(pluck, stems), song(f"{back}+{pluck}", "s1.flac"),
+            late(stems, "2", "rig-Rig_Print-1.wav"), late(stems, "2", "rig-DI-1.wav", ",volume=0.5", "1"), late("s1.flac", "2", "rig-Record_Print-1.wav"),
+            cam("testsrc2", "s1.flac", "2.2", "wide.mkv")]
+    neck = cam("testsrc", "s1.flac", "2.1", "neck.mkv", "volume=0.6")
+    noise = [*ff, "-f", "lavfi", "-i", "testsrc=s=160x90:r=30:d=8", "-f", "lavfi", "-i", "anoisesrc=r=48000:d=8:a=0.2:seed=7", *video, str(d / "neck.mkv")]
+    # the neck camera's sound slips 150 ms after its shot: it's placed by the longer part, so the shot itself is off
+    slips = cam("testsrc", "s1.flac", "4", "neck.mkv", "asplit[a][b];[a]atrim=0:2.7,asetpts=PTS-STARTPTS[c];[b]atrim=2.85,asetpts=PTS-STARTPTS[e];[c][e]concat=v=0:a=1")
+    clock = [["touch", "-d", "2026-01-01 10:00:08.6", str(d / "rig-Rig_Print-1.wav")], ["touch", "-d", "2026-01-01 10:00:08.65", str(d / "wide.mkv"), str(d / "neck.mkv")]]
+    buried = [[*ff, "-ss", "3", "-t", "7", "-i", str(recs / "s1.flac"), "-c:a", "pcm_s24le", str(d / "preview.wav")]]
+    mute = [*ff, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=8.5", "-c:a", "pcm_f32le", str(d / "rig-Rig_Print-1.wav")]
+    takes = {"hook": ([neck], "hook", []), "plain": ([neck], "plain", []), "another song's sound on a camera": ([noise], "hook", []), "a camera's sound slips": ([slips], "hook", []),
+             "the master isn't the render's": ([neck], "plain", buried), "no DI, no Record Print": ([neck, ["rm", str(d / "rig-DI-1.wav"), str(d / "rig-Record_Print-1.wav")]], "plain", []), "a silent Rig Print": ([neck, mute], "hook", [])}
+    old = render.SIZE, render.ENCODER, render.check_short, studio.RECORDS, practice.SECTION
+    sys.modules["studio_analysis"] = None  # no librosa: the bars are the bpm's
+    render.SIZE, render.ENCODER, render.check_short = (108, 192), "x264", lambda *a, **k: {}
+    studio.RECORDS, practice.SECTION = recs, Path(ROOT) / "section.json"
+    never = lambda: False  # noqa: E731
+    try:
+        for name, (more, cut, after) in takes.items():
+            shutil.rmtree(ROOT, ignore_errors=True)
+            d.mkdir(parents=True)
+            info = {"take": 1, "section": {"id": "s1", "name": "Night solo", "record": str(recs / "s1.flac"), "cue": 2.0, "first_note": 3.0, "end": 10.0, "bpm": 120}, "short": {"cut": cut, "tab": "off"},
+                    "angles": {"wide": "wide.mkv", "neck": "neck.mkv", "gone": None}}
+            specs = [{"name": "wide", "crop": "left"}, {"name": "neck", "rotate": 180, "role": "fretboard"}]
+            (d / "take.json").write_text(json.dumps(info))
+            (Path(ROOT) / "angles.json").write_text(json.dumps(specs))
+            make = [*base, *more, *clock]
+            for m in make:
+                subprocess.run(m, check=True)
+            try:
+                r = render.render(d, rig_live=never, poll=0.05)
+                for m in after:
+                    subprocess.run(m, check=True)
+                q = qc.check(d, rig_live=never, poll=0.05)
+                got = [{k: v for k, v in r.items() if k not in ("rendered", "qc")}, md5_of(d / "short.mp4", "v"), md5_of(d / "short.mp4", "a"), md5_of(d / "preview.wav", "a"), md5_of(d / "thumb.jpg", "v"),
+                       q["ok"], q["problems"], q["warnings"], q["checks"], q["shots"]]
+            except (render.RenderError, qc.QCError) as e:
+                got = str(e)
+            print("short", name, got[5:8] if isinstance(got, list) else got, file=sys.stderr)
+            case("short.whole", {"name": name, "make": make, "files": {"take.json": info}, "specs": specs, "after": after}, json.loads(json.dumps(got, default=float)))
+    finally:
+        render.SIZE, render.ENCODER, render.check_short, studio.RECORDS, practice.SECTION = old
+        shutil.rmtree(ROOT, ignore_errors=True)
+
+
 def make_desk():
     """The TAKES screen: random presses on today's bridge, its files and programs answered from a script."""
     import shutil as sh
@@ -1617,6 +1676,11 @@ def build():
 
 
 if __name__ == "__main__":
+    if "--short" in sys.argv:  # only the whole Shorts
+        make_shorts()
+        (HERE / "short.jsonl").write_text("\n".join(CASES) + "\n")
+        print(f"short.jsonl: {len(CASES)} cases")
+        sys.exit(0)
     if "--run" in sys.argv:  # only the cases that run ffmpeg
         make_runs()
         (HERE / "run.jsonl").write_text("\n".join(CASES) + "\n")

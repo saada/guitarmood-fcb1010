@@ -373,7 +373,7 @@ priv fn of_sound(f: str, h: Heard) -> filming.py.Val {
         },
         "sound.silences" => stretches(filming.measure.silent_spans(s)),
         "sound.dropouts" => stretches(filming.measure.dropouts(s)),
-        "sound.first_loud" => filming.py.opt_num(filming.measure.first_loud(s)),
+        "sound.first_loud" => filming.py.opt_num(filming.measure.first_loud(s, -20.0)),
         "sound.first_sound" => num(filming.measure.first_sound(s, h.onsets)),
         "sound.seam" => num(filming.measure.seam_level_db(s, h.window)),
         "sound.jump" => {
@@ -638,7 +638,7 @@ priv fn run_lines(lines: Vec<str>, port: u16) -> u8 needs { std.sys.Env, std.sys
         let c = std.json.Cursor.new(std.bytes.of_str(line))
         let f = c.field("f")?.as_str()?
         let want = c.field("want")?.as_str()?
-        let got = if f.starts_with("run.") {
+        let got = if f.starts_with("run.") || f == "short.whole" {
             filming.py.dumps(of_run(f, filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null)?)
         } else if f == "short.view" || f == "short.row" {
             filming.py.dumps(of_short(f, filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null)?)
