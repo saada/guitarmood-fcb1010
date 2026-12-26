@@ -240,7 +240,7 @@ the retired `biasfx2.py` aren't listed.
 | `weak_spots.py` | 300 | proven | learning/weak_spots.blood |  |
 | `whammy.py` | 189 | wired in | router/whammy.blood, pedal/whammy.blood |  |
 | `youtube.py` | 591 | partly proven | filming/youtube.blood | the requests themselves, and the sign-in |
-| `guitarmood/src/guitarmood/app.py` | 1397 | partly proven | app/main.blood, app/work.blood, app/screen.blood, app/shot.blood, shell/nav.blood, shell/rig.blood | opening the window; most screens; the rig's side of the shell |
+| `guitarmood/src/guitarmood/app.py` | 1397 | partly proven | app/main.blood, app/work.blood, app/screen.blood, app/shot.blood, shell/nav.blood, shell/rig.blood, shell/listen.blood, shell/vibes.blood, runner/service.blood | opening the window; most screens; the rig's side of the shell |
 | `guitarmood/src/guitarmood/board.py` | 307 | proven | applogic/state.blood, applogic/snapshot.blood, rigapp/board.blood, rigapp/peek.blood |  |
 | `guitarmood/src/guitarmood/calibrate.py` | 206 | partly proven | rigapp/calibrate.blood, rigapp/match.blood | the recorder |
 | `guitarmood/src/guitarmood/cameras_bridge.py` | 193 | partly proven | filming/cameras.blood | its drawing, and doing what it asks |
@@ -268,7 +268,7 @@ the retired `biasfx2.py` aren't listed.
 | `guitarmood/src/guitarmood/onboarding_bridge.py` | 95 | proven | window/onboarding.blood |  |
 | `guitarmood/src/guitarmood/pipeline_bridge.py` | 148 | partly proven | filming/songboard.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/progress_bridge.py` | 122 | partly proven | learning/progress_screen.blood | its drawing, and doing what it asks |
-| `guitarmood/src/guitarmood/remote.py` | 700 | partly proven | remote/request.blood, remote/app/main.blood | the endpoints and the phone's copies of Takes, which use GuitarMood's objects |
+| `guitarmood/src/guitarmood/remote.py` | 700 | partly proven | remote/request.blood, remote/pairing.blood, remote/app/main.blood | the endpoints and the phone's copies of Takes, which use GuitarMood's objects |
 | `guitarmood/src/guitarmood/retune.py` | 155 | proven | applogic/retune.blood |  |
 | `guitarmood/src/guitarmood/session.py` | 178 | proven | applogic/session.blood |  |
 | `guitarmood/src/guitarmood/session_bridge.py` | 250 | partly proven | learning/session_screen.blood | its drawing, and doing what it asks |
