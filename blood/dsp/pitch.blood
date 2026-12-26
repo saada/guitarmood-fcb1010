@@ -21,25 +21,15 @@ priv fn yin(p: Plan, mut y: Yin, x: [f64], sr: f64, threshold: f64, judge: bool)
     if tmax < tmin + 4 { return 0.0 }
     let m: u64 = 4 // half the transform: a power of two that holds both the window and its lags
     while m < width { m *= 2 }
-    std.slice.fill(mut y.a.re, 0.0)
-    std.slice.fill(mut y.a.im, 0.0)
-    std.slice.fill(mut y.b.re, 0.0)
-    std.slice.fill(mut y.b.im, 0.0)
+    clear(mut y.a, m)
+    clear(mut y.b, m)
+    load(p, mut y.a, m, x)
+    load(p, mut y.b, m, x[0..w])
     y.sq[0] = 0.0
     let acc: f64 = 0.0
     for i in 0..width {
-        let v = x[i]
-        acc += v * v
+        acc += x[i] * x[i]
         y.sq[i + 1] = acc
-        let to = place(p, m, i / 2)
-        let half = if i < w { v } else { 0.0 }
-        if i & 1 == 0 {
-            y.a.re[to] = v
-            y.b.re[to] = half
-        } else {
-            y.a.im[to] = v
-            y.b.im[to] = half
-        }
     }
     forward(p, mut y.a, m)
     forward(p, mut y.b, m)
@@ -69,6 +59,22 @@ priv fn yin(p: Plan, mut y: Yin, x: [f64], sr: f64, threshold: f64, judge: bool)
     let y2 = y.dn[t + 1]
     let den = y0 - 2.0 * y1 + y2
     t.to_f64() + (if den.abs() > 1e-12 { 0.5 * (y0 - y2) / den } else { 0.0 })
+}
+
+priv fn clear(mut w: Work, m: u64) {
+    std.slice.fill(mut w.re[0..m], 0.0)
+    std.slice.fill(mut w.im[0..m], 0.0)
+}
+
+/// `x` where `forward` wants it; what's past its end stays as it is.
+@overflow(wrap)
+priv fn load(p: Plan, mut w: Work, m: u64, x: [f64]) {
+    for j in 0..x.len() / 2 {
+        let to = place(p, m, j)
+        w.re[to] = x[2 * j]
+        w.im[to] = x[2 * j + 1]
+    }
+    if x.len() % 2 == 1 { w.re[place(p, m, x.len() / 2)] = x[x.len() - 1] }
 }
 
 priv const WINDOW: u64 = 8192

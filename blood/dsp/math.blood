@@ -94,7 +94,7 @@ priv fn plan_init(mut p: Plan) needs { M } {
 /// Where sample `j` of a complex transform of `m` goes before `fft`: its bits the other way round. Placed as they are
 /// loaded, because swapping them afterwards took longer than the transform.
 @inline(always) @overflow(wrap)
-priv fn place(p: Plan, m: u64, j: u64) -> u64 { p.back[j].to_u64() / (HALF / m) }
+priv fn place(p: Plan, m: u64, j: u64) -> u64 { p.back[j].to_u64() * m >> 13 }
 
 /// A complex FFT in place, forward and unnormalised, of samples in `place` order. The length is a power of two from 4 to HALF.
 @overflow(wrap)

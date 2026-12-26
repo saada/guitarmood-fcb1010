@@ -107,7 +107,37 @@ fn same(a: &[f32], b: &[f32]) -> usize {
     a.iter().zip(b).filter(|(a, b)| a.to_bits() != b.to_bits()).count()
 }
 
+/// The numbers in blood/dsp/dsp_tests.blood, from the Rust: `dsp-parity golden`.
+fn golden() {
+    let mut rng = Rng(7);
+    let mut x = vec![0f32; 60_000];
+    for (k, p) in [400usize, 583, 292, 218].into_iter().enumerate() {
+        let mut line: Vec<f32> = (0..p).map(|_| (rng.next() as f32 - 0.5) * 0.8).collect();
+        for i in 0..12_000 {
+            let (v, nx) = (line[i % p], line[(i + 1) % p]);
+            line[i % p] = 0.498 * (v + nx);
+            x[6000 + 12_000 * k + i] += v;
+        }
+    }
+    let (mut s, mut y, mut hash) = (shift::Shift::new(), x.clone(), 0xcbf29ce484222325u64);
+    s.set(-4);
+    for l in y.chunks_mut(512) {
+        s.process(l, &mut l.to_vec());
+        for v in l {
+            hash = (hash ^ v.to_bits() as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    println!("shift -4: {hash:#x}");
+    let (mut t, mut out) = (pitch::Tuner::new(SR), vec![]);
+    t.feed(&x, &mut out);
+    println!("tuner: {:?}", [10, 16, 28, 40, 50].map(|k: usize| (k, out[k])));
+    println!("onsets: {:?}", detect::onsets(&x, SR, 1.0, 512));
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("golden") {
+        return golden();
+    }
     let path = CString::new(std::env::args().nth(1).expect("the library's path")).unwrap();
     let lib = Lib(unsafe { dlopen(path.as_ptr(), 2) });
     assert!(!lib.0.is_null(), "can't open the library");
