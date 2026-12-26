@@ -1,0 +1,7 @@
+/// The note highway in Blood's `ui`: today's look, and the numbers it's judged by.
+Package {
+    name: "screens.highway"
+    entry: "screens.highway.main"
+    caps: [.Fs, .Env, .Stdio, .Clock]
+    deps: [Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "ui", allow_ffi: true }]
+}

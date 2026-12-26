@@ -40,6 +40,10 @@ Workspace {
         "vendor/ui.tokens",
         "remote",
         "remote/app",
+        "screens/drawing",
+        "screens/kit",
+        "screens/highway",
+        "screens/drawing/golden",
     ]
     toolchain: "0.0.23"
 }

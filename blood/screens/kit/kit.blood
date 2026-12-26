@@ -1,0 +1,148 @@
+/// The shared pieces. Positions and colors come from `drawing`; only this package turns them into `ui` calls. docs/blood-screens.md
+/// has the rules.
+namespace kit
+
+pub const FONT: u8 = ui.FACE_USER
+pub const BOLD: u8 = 17
+/// JetBrains Mono: a character's width and a line's height, for each pixel of size.
+pub const ADVANCE: f64 = 0.6
+pub const LINE: f64 = 1.32
+
+/// The window's tokens and colors, made once a frame.
+@derive(Copy)
+pub struct Look { ui: drawing.Tokens, c: drawing.Palette }
+
+pub fn Look.new(w: f64, h: f64) -> Look { Look { ui: drawing.Tokens.new(w, h), c: drawing.Palette.night() } }
+
+/// Give the window the desktop's own monospace font, regular and bold.
+pub fn fonts(mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let plain = sh.font(FONT, "JetBrainsMono Nerd Font", 0)
+    sh.font(BOLD, "JetBrainsMono Nerd Font", 3) && plain
+}
+
+pub fn color(c: drawing.Rgba) -> ui.Color { ui.Color.srgb(byte(c.r), byte(c.g), byte(c.b), c.a.to_f32()) }
+priv fn byte(x: f64) -> u8 { (drawing.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+pub fn rect(r: drawing.Rect) -> ui.Rect { ui.Rect.new(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32()) }
+pub fn at(x: f64, y: f64, w: f64, h: f64) -> drawing.Rect { drawing.Rect { x: x, y: y, w: w, h: h } }
+
+/// A filled rectangle on the open group, under its text and its children.
+pub fn fill<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, c: drawing.Rgba, radius: f64 = 0.0) {
+    let _ = v.paint_rect(ui.PaintRect { at: rect(r), fill: color(c), radius: radius.to_f32() })
+}
+/// The same with a border inside its edge.
+pub fn framed<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, c: drawing.Rgba, radius: f64, line: f64, edge: drawing.Rgba) {
+    let _ = v.paint_rect(ui.PaintRect { at: rect(r), fill: color(c), radius: radius.to_f32(), border_w: line.to_f32(), border_color: color(edge) })
+}
+
+@derive(Copy)
+pub struct Ink { px: f64, color: drawing.Rgba, bold: bool = false, align: ui.TextAlign = ui.TextAlign.Left, tracking: f64 = 0.0, scale: f64 = 1.0 }
+
+pub fn Ink.font(i: Ink) -> ui.Font {
+    ui.Font { letter_spacing: i.tracking.to_f32(), ..ui.Font.aligned(i.px.to_f32(), if i.bold { BOLD } else { FONT }, i.align) }
+}
+/// One line of text, its middle on the rectangle's middle. It isn't cut or made smaller: pick `px` with drawing.fit_px.
+pub fn text<Msg>(mut v: ui.View<Msg>, s: str, r: drawing.Rect, i: Ink) {
+    let h = i.px * LINE
+    let _ = v.paint_text(s, ui.PaintText { at: rect(at(r.x, r.y + (r.h - h) / 2.0, r.w, h)), color: color(i.color), font: i.font(), scale: i.scale.to_f32() })
+}
+/// How many characters.
+pub fn chars(s: str) -> u64 {
+    let n: u64 = 0
+    for b in std.bytes.of_str(s) { if b & 0xC0 != 0x80 { n += 1 } }
+    n
+}
+/// How wide `s` is drawn.
+pub fn ink_width(s: str, px: f64, tracking: f64 = 0.0) -> f64 { chars(s).to_f64() * (px * ADVANCE + tracking) }
+
+/// A radial light: a fan whose middle is `c` and whose edge is clear. Drawn over the group's rectangles.
+pub fn glow<Msg>(mut v: ui.View<Msg>, x: f64, y: f64, rx: f64, ry: f64, c: drawing.Rgba) {
+    if c.a <= 0.004 { return }
+    let mid = color(c)
+    let edge = color(c.alpha(0.0))
+    for k in 0..16 {
+        let a = drawing.around(k, 16)
+        let b = drawing.around(k + 1, 16)
+        v.tri(ui.engine.tri_inst(x.to_f32(), y.to_f32(), (x + a.x * rx).to_f32(), (y + a.y * ry).to_f32(), (x + b.x * rx).to_f32(), (y + b.y * ry).to_f32(),
+            mid, edge, edge, 1.0, ui.engine.NO_CLIP, 0))
+    }
+}
+
+/// A box that goes from one color to another, downward.
+pub fn fade<Msg>(mut v: ui.View<Msg>, r: drawing.Rect, top: drawing.Rgba, bottom: drawing.Rgba) {
+    quad(mut v, [(r.x, r.y), (r.x + r.w, r.y), (r.x + r.w, r.y + r.h), (r.x, r.y + r.h)], [top, top, bottom, bottom])
+}
+/// Four corners in order round, each with its color.
+pub fn quad<Msg>(mut v: ui.View<Msg>, p: [(f64, f64); 4], c: [drawing.Rgba; 4]) {
+    let a = p[0]
+    for k in 1..3u64 {
+        let b = p[k]
+        let d = p[k + 1]
+        v.tri(ui.engine.tri_inst(a.0.to_f32(), a.1.to_f32(), b.0.to_f32(), b.1.to_f32(), d.0.to_f32(), d.1.to_f32(),
+            color(c[0]), color(c[k]), color(c[k + 1]), 1.0, ui.engine.NO_CLIP, 0))
+    }
+}
+
+// ---- groups at a place, and the controls
+
+/// A group at `r` of the open stack. `clip` cuts off what's drawn outside it.
+@inline
+pub fn place<Msg>(mut v: ui.View<Msg>, key: str, r: drawing.Rect, clip: bool, body: (mut ui.View<Msg>) -> ()) {
+    let pad = ui.Insets { left: r.x.to_f32(), top: r.y.to_f32(), right: 0.0, bottom: 0.0 }
+    let st = v.style(ui.Style { clip_children: clip })
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, pad: pad }) { mut v =>
+        v.stack("in", ui.Box { w: .Fixed { pt: r.w.to_f32() }, h: .Fixed { pt: r.h.to_f32() }, style: st }) { mut v => body(mut v) }
+    }
+}
+
+/// UiButton: tonal, or lit when `on`. `tone` is its color.
+pub fn button<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, tone: drawing.Rgba, on: bool, small: bool, move msg: Msg) {
+    let u = look.ui
+    let base = look.c.background
+    let shade = if on { tone } else { look.c.foreground }
+    let st = v.style(ui.Style {
+        radius: u.radius_s.to_f32(), bg: .Some(color(shade.alpha(if on { 0.24 } else { 0.08 }).on(base))),
+        hover_bg: .Some(color(shade.alpha(if on { 0.34 } else { 0.17 }).on(base))), pressed_bg: .Some(color(shade.alpha(if on { 0.34 } else { 0.22 }).on(base))),
+        border_w: if on { u.line.to_f32() } else { 0.0 }, border: .Some(color(tone)), color: .Some(color(if on { look.c.bright } else { tone })),
+        font: Ink { px: u.label, color: tone, bold: true, align: .Center }.font(), text_align: .Some(.Center),
+    })
+    let h = if small { drawing.MIN_TOUCH } else { u.touch }
+    let w = std.f64.max(h, ink_width(label, u.label) + 2.0 * (if small { u.gap_s } else { u.gap_m }))
+    v.button_box(key, label, .Fixed { pt: w.to_f32() }, .Fixed { pt: h.to_f32() }, st, move msg)
+}
+
+/// UiChip: a pill with a fact in it, drawn at `x`, its middle at `y`. -> its width.
+pub fn chip<Msg>(mut v: ui.View<Msg>, look: Look, label: str, x: f64, y: f64, tone: drawing.Rgba, filled: bool) -> f64 {
+    let u = look.ui
+    let h = u.caption * LINE + u.gap_xs * 1.5
+    let w = ink_width(label, u.caption) + 2.0 * u.gap_s + u.gap_xs
+    let back = if filled { tone.alpha(0.16) } else { look.c.foreground.alpha(0.12) }
+    fill(mut v, at(x, y - h / 2.0, w, h), back.on(look.c.background), h / 2.0)
+    text(mut v, label, at(x, y - h / 2.0, w, h), Ink { px: u.caption, color: tone, bold: true, align: .Center })
+    w
+}
+
+/// UiPanel's face: a titled card. The body is drawn below its title.
+@inline
+pub fn panel<Msg>(mut v: ui.View<Msg>, look: Look, key: str, title: str, r: drawing.Rect, body: (mut ui.View<Msg>) -> ()) {
+    let u = look.ui
+    place(mut v, key, r, true) { mut v =>
+        fill(mut v, at(0.0, 0.0, r.w, r.h), look.c.lighter, u.radius_l)
+        text(mut v, title, at(u.gap_l, u.gap_m, r.w - 2.0 * u.gap_l, u.title * LINE), Ink { px: u.title, color: look.c.bright, bold: true })
+        body(mut v)
+    }
+}
+
+/// UiRow: children side by side, `gap` between them.
+@inline
+pub fn row<Msg>(mut v: ui.View<Msg>, key: str, gap: f64, body: (mut ui.View<Msg>) -> ()) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: gap.to_f32(), align: .Center }) { mut v => body(mut v) }
+}
+
+/// A bar through a point, up to the right: a wrong note.
+pub fn slash<Msg>(mut v: ui.View<Msg>, x: f64, y: f64, long: f64, thick: f64, c: drawing.Rgba) {
+    let dx = 0.788 * long / 2.0  // 38 degrees
+    let dy = 0.616 * long / 2.0
+    let nx = 0.616 * thick / 2.0
+    let ny = 0.788 * thick / 2.0
+    quad(mut v, [(x - dx - nx, y + dy - ny), (x + dx - nx, y - dy - ny), (x + dx + nx, y - dy + ny), (x - dx + nx, y + dy + ny)], [c, c, c, c])
+}
