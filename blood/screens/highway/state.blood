@@ -18,6 +18,8 @@ pub struct State {
     skin: drawing.Skin = .Plain
     /// Only the road: GIG puts its own words and buttons in the rows above and below it.
     bare: bool = false
+    /// Speed and Show stand open over the road, where the window is too narrow to have them in the row.
+    more: bool = false
     /// The record waits for each note, and the one it stands still for now, "" while it plays.
     wait: bool = false
     waiting: str = ""
@@ -44,6 +46,11 @@ pub fn State.edge(s: State) -> f64 { if s.skin == .Plain { drawing.Tokens.new(s.
 /// The room to draw in: the window, less its edges.
 pub fn State.wide(s: State) -> f64 { s.w - 2.0 * s.edge() }
 pub fn State.high(s: State) -> f64 { s.h - 2.0 * s.edge() }
+
+/// Too narrow for the steppers in the bottom row: they're behind More.
+pub fn State.tight(s: State) -> bool { s.w < TIGHT }
+
+const TIGHT: f64 = 700.0
 
 priv const ZOOMS: [f64; 8] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]
 
@@ -95,7 +102,7 @@ pub fn State.update(mut s: State, m: Msg) {
             s.zoom = ZOOMS[std.num.clamp(i + by, 0, 7).to_u64()]
         },
         .Speed { by } => s.speed = drawing.clamp(s.speed + 0.05 * by.to_f64(), 0.5, 1.2),
-        .More => {},
+        .More => s.more = !s.more,
         .Tab => {},
     }
 }

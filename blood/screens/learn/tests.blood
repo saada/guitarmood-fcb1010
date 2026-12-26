@@ -139,8 +139,7 @@ test "Doctor and Progress draw the learning side's own state" {
 
 priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> (), live: Option<Live> = Option.None) -> Vec<str> {
     let out: Vec<str> = []
-    let sizes: Vec<(f64, f64)> = [(600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
-    if !name.starts_with("live") { sizes.push((420.0, 800.0)) }  // the shared highway's own steppers don't fit there
+    let sizes: Vec<(f64, f64)> = [(420.0, 800.0), (600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
     let skins: [drawing.Skin; 2] = [.Plain, .Forge]
     let one = Lit { s: move s, t: look() }
     for z in sizes { for skin in skins {
@@ -177,12 +176,11 @@ priv fn refitted(s: Live, t: drawing.Theme) -> Live {
 }
 
 test "live scoring cuts nothing either" {
-    let none: Vec<str> = []
     let now = made_live(look(), 25, false)?
     now.waits(true, true)
-    assert faults<Live, LiveMsg>("live", now.clone(), { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) }, .Some(now)) == none
+    assert std.text.join(faults<Live, LiveMsg>("live", now.clone(), { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) }, .Some(now)), "\n") == ""
     let done = made_live(look(), 64, true)?
-    assert faults<Live, LiveMsg>("live result", done.clone(), { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) }, .Some(done)) == none
+    assert std.text.join(faults<Live, LiveMsg>("live result", done.clone(), { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) }, .Some(done)), "\n") == ""
 }
 
 test "during a pass the speed is the biggest thing on the screen" {

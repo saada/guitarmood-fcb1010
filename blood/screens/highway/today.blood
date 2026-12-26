@@ -88,7 +88,7 @@ priv fn rows(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>
     kit.fill(mut v, kit.at(acc_x + acc_w * 0.9 - 1.0, r.hud_h - bar * 1.5, 2.0, bar * 2.0), c.bright.alpha(0.6).on(c.background))
     // the chips
     let y = r.chips_y + r.ribbon_h / 2.0
-    chips(s, look, mut v, 0.0, y)
+    chips(s, look, mut v, 0.0, y, s.wide() - kit.button_width(look, "Tab", true) - look.ui.gap_s)
 }
 
 /// The bed, the strings and the line: what the gems pass over.
@@ -256,20 +256,50 @@ priv fn bar_row(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<M
     }
 }
 
-/// What's known about the tab, from `x`, its middle at `y`.
-fn chips(s: State, look: drawing.Theme, mut v: ui.View<Msg>, x: f64, y: f64) {
+/// What's known about the tab, from `x`, its middle at `y`. One that would reach past `to` isn't shown; what to play comes first.
+fn chips(s: State, look: drawing.Theme, mut v: ui.View<Msg>, x: f64, y: f64, to: f64) {
     let from = x
-    if s.view.guessed { from += kit.chip(mut v, look, "Guessed tab", from, y, look.c.yellow, true) + look.ui.gap_s }
-    if s.wait { from += kit.chip(mut v, look, if s.waiting == "" { "The record waits for you" } else { "Play ${s.waiting}" }, from, y, look.c.cyan, s.waiting != "") + look.ui.gap_s }
-    let of_ = s.view.required + s.view.ghosts
-    let _ = kit.chip(mut v, look, "Level ${s.view.level}: ${s.view.required} of $of_ notes", from, y, look.c.light, false)
+    let all: Vec<(str, drawing.Rgba, bool)> = []
+    if s.wait { all.push((if s.waiting == "" { "The record waits for you" } else { "Play ${s.waiting}" }, look.c.cyan, s.waiting != "")) }
+    if s.view.guessed { all.push(("Guessed tab", look.c.yellow, true)) }
+    all.push(("Level ${s.view.level}: ${s.view.required} of ${s.view.required + s.view.ghosts} notes", look.c.light, false))
+    for c in all {
+        if from + kit.chip_width(look, c.0) > to { continue }
+        from += kit.chip(mut v, look, c.0, from, y, c.1, c.2) + look.ui.gap_s
+    }
 }
 
-/// Speed and Show, then More.
+/// Speed and Show, then More. In a narrow window only More, and `opened` has the rest.
 fn steppers(s: State, look: drawing.Theme, mut v: ui.View<Msg>, bars: f64) {
-    stepper(look, mut v, "speed", "Speed", "${whole(s.speed * 100.0)} %", .Speed { by: -1 }, .Speed { by: 1 })
+    if !s.tight() { both(s, look, mut v, bars) }
+    kit.button(mut v, look, "more", "More", kit.Btn { on: s.tight() && s.more }, .More)
+}
+
+priv fn both(s: State, look: drawing.Theme, mut v: ui.View<Msg>, bars: f64) {
+    stepper(look, mut v, "speed", "Speed", speed_word(s), .Speed { by: -1 }, .Speed { by: 1 })
     stepper(look, mut v, "zoom", "Show", bars_word(bars), .Zoom { by: -1 }, .Zoom { by: 1 })
-    kit.button(mut v, look, "more", "More", kit.Btn {}, .More)
+}
+
+priv fn speed_word(s: State) -> str { "${whole(s.speed * 100.0)} %" }
+
+priv fn stepper_width(look: drawing.Theme, label: str, value: str) -> f64 {
+    let u = look.ui
+    kit.ink_width(label, u.label, u.tracking) + 4.0 + 2.0 * kit.button_width(look, "−") + kit.ink_width(value, u.body_large) + 4.0 * u.gap_xs
+}
+
+/// How wide `steppers` is.
+fn steppers_width(s: State, look: drawing.Theme, bars: f64) -> f64 {
+    let more = kit.button_width(look, "More")
+    if s.tight() { more } else { more + stepper_width(look, "Speed", speed_word(s)) + stepper_width(look, "Show", bars_word(bars)) + 2.0 * look.ui.gap_l }
+}
+
+/// What More opens in a narrow window: Speed over Show, on a face of their own that ends at `foot`.
+fn opened(s: State, look: drawing.Theme, mut v: ui.View<Msg>, bars: f64, wide: f64, foot: f64) {
+    if !s.tight() || !s.more { return }
+    let u = look.ui
+    let w = std.f64.min(wide, std.f64.max(stepper_width(look, "Speed", "100 %"), stepper_width(look, "Show", "1½ bars")) + 2.0 * u.gap_l + 4.0)
+    let h = 2.0 * u.touch + u.gap_s + 2.0 * u.gap_m
+    kit.place(mut v, "opened", kit.at((wide - w) / 2.0, foot - u.gap_s - h, w, h), false) { mut v => kit.panel(mut v, look, "panel", "", .None) { mut v => both(s, look, mut v, bars) } }
 }
 
 /// − value +
@@ -310,6 +340,7 @@ pub fn draw_today(s: State, mut v: ui.View<Msg>) {
                     steppers(s, look, mut v, r.bars)
                 }
             }
+            opened(s, look, mut v, r.bars, s.wide(), r.tools_y)
         }
     }
 }

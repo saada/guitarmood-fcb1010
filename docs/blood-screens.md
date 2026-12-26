@@ -134,6 +134,9 @@ over any page while `BannerRoom.page` has a finding.
 - **`here`** has the paths, the time, the board (`here.desk`) and `here.rig`. While `here.rig` is false nothing may reach the rig, a camera or the network.
 - **Made-up content** (`guitarmood window made-up=1`) goes in `Rooms.made_up`; the real one comes with `Shown(true)`.
 - **Check** it like `live_tests.blood`: call `hear` and `on`, and compare the `Act`s. No window, no threads.
+- **The rig's screens ask `rigwork`** (`blood/rigwork`, "guitarmood rigwork HOME REPO VERB"): one small job on files, one line of JSON back. Guitars, Find,
+  Learn's home, the band's levels, the dropouts and the pedal's setup are live. Not yet: listening to a guitar, sending a new match to the running rig, today's
+  plan, and the pedal's upload, which is a dry run that says how much it would send.
 - **A screen that has no file yet** is one line in each list in `live.blood`: `Room`, `ROOMS`, `Rooms`, `RoomMsg`, `hear`, `on`, `missing`, `draw`, and
   `moving` if it moves by itself. `room_at` says at which place of the shell it shows.
 
