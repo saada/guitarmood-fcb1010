@@ -71,7 +71,7 @@ priv fn on_unmap(map: u64, id: u32) -> u64 {
     } }
 }
 
-/// A queue of messages between a plugin's audio thread and its worker: how many bytes went in and came out, then the ring.
+/// A queue of messages between a plugin's audio thread and its worker, one thread at each end, so without a lock: how many bytes went in and came out, then the ring.
 /// Each message is its size, then its bytes.
 priv const Q_IN: u64 = 64
 priv const Q_OUT: u64 = 72
@@ -87,31 +87,31 @@ priv fn on_send(q: u64, size: u32, body: u64) -> i32 {
     provide { std.Unsafe } { provide { C } {
         let n = size.to_u64()
         if n > MOST_MESSAGE { return 2 }
-        let _ = C.lock(q)
         let at = get64(q + Q_IN)
         let room = QUEUE - (at - get64(q + Q_OUT)) >= n + 8
+        std.sync.fence(.Acquire)
         if room {
             for i in 0..8u64 { put8(ring_byte(q, at + i), ((n >> (8 * i.to_u32())) & 255).to_u8()) }
             for i in 0..n { put8(ring_byte(q, at + 8 + i), std.ffi.Ptr.from_raw<u8>(body).read_at(i)) }
+            std.sync.fence(.Release)
             put64(q + Q_IN, at + 8 + n)
         }
-        let _ = C.unlock(q)
         if room { 0 } else { 2 }
     } }
 }
 
 /// The next message, into `to`. -> its size.
 priv fn receive(q: u64, to: u64) -> Option<u32> needs { std.Unsafe, C } {
-    let _ = C.lock(q)
     let at = get64(q + Q_OUT)
     let some = get64(q + Q_IN) > at
     let n: u64 = 0
     if some {
+        std.sync.fence(.Acquire)
         for i in 0..8u64 { n |= std.ffi.Ptr.from_raw<u8>(ring_byte(q, at + i)).read().to_u64() << (8 * i.to_u32()) }
         for i in 0..n { put8(to + i, std.ffi.Ptr.from_raw<u8>(ring_byte(q, at + 8 + i)).read()) }
+        std.sync.fence(.Release)
         put64(q + Q_OUT, at + 8 + n)
     }
-    let _ = C.unlock(q)
     if some { .Some(n.to_u32()) } else { .None }
 }
 
@@ -360,15 +360,18 @@ priv fn World.default_state(w: World, plugin: u64, uri: u64, i: Instance, ports:
     C.free(table)
 }
 
-/// The plugin's work that can't be done in time for the sound. Call it from the main loop.
-pub fn Slot.run_workers(s: Slot) needs { std.Unsafe, C, Run, AtLv2 } {
-    for i in s.instances {
-        let .Some(k) = i.worker else { continue }
-        while receive(k.asked, k.asking) is .Some(size) {
-            if get64(k.functions) != 0 { let _ = Run.work(get64(k.functions), i.handle, AtLv2.send().raw(), k.answers, size, k.asking) }
-        }
+/// One plugin's work that can't be done in time for the sound, for the main thread.
+@derive(Copy)
+pub struct Work { worker: Worker, handle: u64 }
+
+pub fn Work.run(w: Work) needs { std.Unsafe, C, Run, AtLv2 } {
+    let k = w.worker
+    while receive(k.asked, k.asking) is .Some(size) {
+        if get64(k.functions) != 0 { let _ = Run.work(get64(k.functions), w.handle, AtLv2.send().raw(), k.answers, size, k.asking) }
     }
 }
+
+pub fn Slot.work(s: Slot, mut to: Vec<Work>) { for i in s.instances { if i.worker is .Some(worker) { to.push(Work { worker, handle: i.handle }) } } }
 
 pub fn World.slot(w: World, cfg: host.SlotCfg, rate: f64) -> Slot needs { std.Unsafe, C, Call, Lilv, Run, AtLv2 } fails { NoPlugin } {
     let uri = node(w, cfg.uri)
@@ -535,6 +538,24 @@ pub fn Slot.midi(mut s: Slot, msg: [u8]) needs { std.Unsafe } {
     }
 }
 
+priv fn Slot.run_one(s: Slot, one: Instance, k: u64, n: u64) needs { std.Unsafe, C, Run } {
+    for a in one.atoms_out {
+        put32(a, ATOM_CAPACITY.to_u32())
+        put32(a + 4, s.chunk)
+    }
+    for c in 0..s.audio_in.len() {
+        one.connect(s.audio_in[c], s.buffers + 4 * s.most * (k + c))
+        one.connect(s.audio_out[c], s.buffers + 4 * s.most * (2 + k + c))
+    }
+    Run.run(get64(one.functions + 32), one.handle, n.to_u32())
+    if one.worker is .Some(w) {
+        while receive(w.answers, w.answering) is .Some(size) {
+            if get64(w.functions + 8) != 0 { let _ = Run.answer(get64(w.functions + 8), one.handle, size, w.answering) }
+        }
+        if get64(w.functions + 16) != 0 { let _ = Run.end(get64(w.functions + 16), one.handle) }
+    }
+}
+
 /// In place, on the stereo pair. A bypassed plugin leaves it as it is, and so does a block longer than the world's.
 pub fn Slot.process(mut s: Slot, mut l: [f32], mut r: [f32]) needs { std.Unsafe, C, Run } {
     if s.reset {
@@ -552,24 +573,7 @@ pub fn Slot.process(mut s: Slot, mut l: [f32], mut r: [f32]) needs { std.Unsafe,
     }
     put_samples(s.buffers, l, n)
     put_samples(s.buffers + 4 * s.most, r, n)
-    for k in 0..s.instances.len() {
-        let one = s.instances[k]
-        for a in one.atoms_out {
-            put32(a, ATOM_CAPACITY.to_u32())
-            put32(a + 4, s.chunk)
-        }
-        for c in 0..s.audio_in.len() {
-            one.connect(s.audio_in[c], s.buffers + 4 * s.most * (k + c))
-            one.connect(s.audio_out[c], s.buffers + 4 * s.most * (2 + k + c))
-        }
-        Run.run(get64(one.functions + 32), one.handle, n.to_u32())
-        if one.worker is .Some(k) {
-            while receive(k.answers, k.answering) is .Some(size) {
-                if get64(k.functions + 8) != 0 { let _ = Run.answer(get64(k.functions + 8), one.handle, size, k.answering) }
-            }
-            if get64(k.functions + 16) != 0 { let _ = Run.end(get64(k.functions + 16), one.handle) }
-        }
-    }
+    for k in 0..s.instances.len() { s.run_one(s.instances[k], k, n) }
     get_samples(s.buffers + 8 * s.most, mut l, n)
     get_samples(s.buffers + 12 * s.most, mut r, n)
 }
