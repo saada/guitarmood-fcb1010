@@ -8233,3 +8233,13 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result, the audio thread:** as libjack's process thread, one Blood function played 66 silent blocks while a task made its state, then 170 blocks with it. `jack_deactivate` hung until the function left its loop first.
 - **Not done:** `run` (the sequencer, state.json, the watchdog and the shutdown), `render`, `params`, `fx`, `shift`, `ears onsets` and `ears tuner`.
 - **Not measured:** either command from GuitarMood itself, a real sound card, heap calls in the process-thread way.
+## D136 — A slowed practice pass: Blood is inside Python's own spread
+
+*Code:* `blood/golden/learning/check_session.py` (`spread`; its rule was committed before the run). *Data:* `blood-slowed-pass.csv`.
+
+- **Question:** one live pass at 50 % came out 2 of 145 checks apart (65 and 63 extra sounds, one note 35 ms apart). Is that Blood, or two performances?
+- **Method:** six passes each of a made-up riff, Python and Blood in turn, on an audio server without devices. For each of five numbers, the gap between the two groups against all 924 ways to split the twelve; outside is p < 0.01.
+- **Result:** inside. Start of the recording p = 0.65, extra sounds 0.84, latency 0.74, score 0.27, the notes' lateness 0.35. Python's own passes differ by up to 21 ms in start, 6 extra sounds and 276 ms in latency.
+- **The note that was 35 ms apart** goes both ways on both sides (20.3 or -14.7 ms in Python, 20.3 or -14.5 in Blood). In both, it reads late when the recording starts at most 1956 ms before the first note, and early from 1961 ms: the 50 ms poll decides the cut, and the scorer then probably picks another onset.
+- **Lost sound:** 11 ms was missing or added in one Blood pass, about 53 ms in one of each. The machine's load was 3.6, 6.7 (Python) and 9.7: other builds were running.
+- **Not measured:** a real guitar, a quiet machine throughout, and a small difference. Six passes each show only a large one.
