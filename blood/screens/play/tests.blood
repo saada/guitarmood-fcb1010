@@ -90,7 +90,7 @@ test "level, speed, pitch and tab buttons" {
     // Beta's record is tuned a semitone down, and its tab is guessed. The pitch is the whole rig's, so its note only opens Pitch shift.
     let set = gig(made_gig(), [.Key { key: .Right }, .Activate { id: spot(row.child("tools"), 0) }, .Activate { id: spot(row.child("tools"), 1) }])
     let n = set.did.len()
-    assert set.did[n - 2] is .OpenPitch && set.did[n - 1] is .AskForTab
+    assert set.did[n - 1] is .OpenPitch && set.s.adding
 }
 
 test "Space and Pause pause the song; the pause's buttons and keys go on from there" {
@@ -256,6 +256,26 @@ test "no more than 60 sparks fly, and none with less motion" {
         }
         assert if still { most == 0 } else { most > 30 && most <= drawing.CHEER }
     }
+}
+
+test "a new record's sparks are over two seconds after the end came" {
+    let left: [u64; 2] = [0, 0]
+    for k in 0..3u64 {
+        for i in 0..drawing.CHEER / 3 {
+            for at in 0..2u64 { if drawing.flyer(900 + k, i, drawing.rocket(k, [1.0f64, 2.0][at]).1, 500.0).alpha > 0.0 { left[at] += 1 } }
+        }
+    }
+    assert left[0] > 0 && left[1] == 0
+}
+
+test "slower and faster, and comma and full stop, change the speed while the song plays" {
+    let foot = made_song(look(), 60).s.speed
+    assert gig(made_song(look(), 60), [.Key { key: .Char { ch: 44 } }]).s.s.speed < foot
+    assert gig(made_song(look(), 60), [.Key { key: .Char { ch: 46 } }]).s.s.speed > foot
+    let slow = gig(made_song(look(), 60), [.Key { key: .Char { ch: 44 } }])
+    let told = false
+    for d in slow.did { if d is .Host(e) && e is .SetSpeed(_) { told = true } }
+    assert told
 }
 
 test "a score counts up to what it is and its stars land after it, at once with less motion" {

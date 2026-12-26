@@ -137,7 +137,7 @@ priv fn GamesRoom.does(mut r: GamesRoom, d: applogic.games_screen.Effect, here: 
         .TickIn(ms) => [.Forget { key: "due" }, .After { key: "due", ms: ms.to_u64() }],
         .StopTick => [.Forget { key: "due" }],
         .Flash(_) => [],
-        .Cue(name) => if here.rig && r.cues { [plays("${here.repo}/sounds/cues/$name.flac")] } else { [] },
+        .Cue(name) => if here.rig && r.cues { [one_sound("${here.repo}/sounds/cues/$name.flac")] } else { [] },
         .SaveOption { key, value } => {
             r.put("options", key, if key == "hunt_string" { .Bool(value == "true") } else { learning.json.str_of(value) })
             r.save(here)
@@ -215,7 +215,7 @@ priv fn GamesRoom.heard(mut r: GamesRoom, text: str, here: Here) -> Vec<Act> {
         for a in r.say_to(.Listening, here) { out.push(a.clone()) }
     }
     if x.clock is .Some(c) { r.samples.add(c.arrived, c.sample) }
-    let way = 1.5 * GIG_QUANTUM.to_f64() / 48000.0
+    let way = 1.5 * here.quantum.to_f64() / 48000.0
     for o in x.onsets {
         let .Some(at) = r.samples.time_of(o.sample) else { continue }
         let rings = !(r.pitch is .Off) && ringing(r.last, o)
@@ -235,7 +235,7 @@ priv fn GamesRoom.play(mut r: GamesRoom, file: str, here: Here) -> Vec<Act> {
     if !(r.click is .Opening) { return [] }
     let end = applogic.games_screen.Game.Pocket.seconds() + 60.0
     let play = learning.player.Playback { record: file.clone(), cue: 0.0, end, speed: 1.0, gain_db: 0.0, looped: false, paused: false }
-    let to = learning.player.jack(OUTPUT, GIG_QUANTUM)
+    let to = learning.player.jack(OUTPUT, here.quantum)
     let argv: Vec<str> = ["env"]
     for x in to.env { argv.push(x.clone()) }
     argv.push("mpv")
