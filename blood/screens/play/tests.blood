@@ -5,6 +5,7 @@ priv struct Rig<S, D> { s: S, t: drawing.Theme, did: Vec<D> = [] }
 
 priv fn look() -> drawing.Theme { drawing.Theme.new(.Forge, 1200.0, 700.0) }
 
+priv fn ended() -> ui.Id { ui.key("ended").child("page") }
 priv fn body() -> ui.Id { ui.key("page").child("body") }
 priv fn spot(row: ui.Id, i: u64) -> ui.Id { row.child("spot").index(i).child("press") }
 priv fn tab(row: ui.Id, i: u64) -> ui.Id { row.child("tab").index(i).child("face").child("press") }
@@ -69,12 +70,12 @@ test "the song list: arrows and clicks pick a song, Enter and Play start it, Esc
     assert gig(made_gig(), [.Key { key: .Right }]).s.s.song == "beta"
     assert gig(made_gig(), [.Key { key: .Right }, .Key { key: .Right }, .Key { key: .Left }]).s.s.song == "beta"
     let sides = body().child("sides")
-    assert gig(made_gig(), [.Activate { id: sides.child("others").child("song").index(3) }]).s.s.song == "delta"
+    assert gig(made_gig(), [.Activate { id: sides.child("others").child("song").index(3).child("press") }]).s.s.song == "delta"
     assert gig(made_gig(), [.Key { key: .Enter }]).s.s.phase is .Loading
     assert gig(made_gig(), [.Activate { id: ui.key("page").child("go").child("start") }]).s.s.phase is .Loading
     let away = gig(made_gig(), [.Key { key: .Escape }])
     assert away.did.len() == 1 && away.did[0] is .Leave
-    let game = gig(made_gig(), [.Activate { id: sides.child("others").child("game").index(1).child("open") }])
+    let game = gig(made_gig(), [.Activate { id: sides.child("others").child("game").index(1).child("press") }])
     assert game.did.len() == 1 && game.did[0] is .OpenGame(.Pocket)
 }
 
@@ -116,14 +117,14 @@ test "a judged note scores, lights its mark on the road, and a run is said in wo
 }
 
 test "the end: again, next, all songs, practice" {
-    let what = ui.key("page").child("what")
+    let what = ended().child("what")
     assert gig(made_end(look()), [.Activate { id: spot(what, 0) }]).s.s.phase is .Loading | .CountIn
     assert gig(made_end(look()), [.Key { key: .Enter }]).s.s.phase is .Loading | .CountIn
     let next = gig(made_end(look()), [.Activate { id: spot(what, 1) }]).s
     assert next.s.song == "beta"
     assert gig(made_end(look()), [.Activate { id: spot(what, 2) }]).s.s.phase is .List
     assert gig(made_end(look()), [.Key { key: .Escape }]).s.s.phase is .List
-    let bars = gig(made_end(look()), [.Activate { id: body().child("next").child("do").child("practice") }])
+    let bars = gig(made_end(look()), [.Activate { id: ended().child("body").child("next").child("do").child("practice") }])
     let sent = false
     for d in bars.did { if d is .Host(.MakeSection { .. }) { sent = true } }
     assert sent
@@ -134,9 +135,9 @@ test "the end: again, next, all songs, practice" {
 test "a game is picked, started, stopped and left" {
     assert games(made_games(.Hunt), [.Key { key: .Right }]).s.s.game is .Pocket
     assert games(made_games(.Hunt), [.Key { key: .Left }]).s.s.game is .Shapes
-    let card = games(made_games(.Hunt), [.Activate { id: body().child("game").index(2).child("open") }]).s
+    let card = games(made_games(.Hunt), [.Activate { id: body().child("game").index(2).child("press") }]).s
     assert card.s.phase is .Card && card.s.game is .Shapes
-    let open = body().child("game").index(0).child("open")
+    let open = body().child("game").index(0).child("press")
     assert games(made_games(.Hunt), [.Key { key: .Enter }]).s.s.opening  // the lit game starts at once
     let on = games(made_games(.Hunt), [.Activate { id: open }, .Activate { id: tab(body().child("on"), 1) }]).s
     assert on.s.phase is .Card && on.s.on_string
@@ -145,8 +146,8 @@ test "a game is picked, started, stopped and left" {
     assert games(made_games(.Hunt), [.Activate { id: open }, .Key { key: .Space }]).s.s.opening
     assert games(made_games(.Hunt), [.Activate { id: open }, .Activate { id: spot(what, 1) }]).s.s.game is .Pocket
     assert games(made_round(.Hunt, 2.0), [.Key { key: .Escape }]).s.s.phase is .End
-    assert games(made_round(.Hunt, 2.0), [.Activate { id: ui.key("stage").child("foot").child("stop") }]).s.s.phase is .End
-    assert games(made_round(.Shapes, 2.0), [.Key { key: .Escape }, .Activate { id: spot(what, 0) }]).s.s.opening
+    assert games(made_round(.Hunt, 2.0), [.Activate { id: ui.key("round").child("stage").child("foot").child("stop") }]).s.s.phase is .End
+    assert games(made_round(.Shapes, 2.0), [.Key { key: .Escape }, .Activate { id: spot(ended().child("what"), 0) }]).s.s.opening
     let away = games(made_games(.Hunt), [.Key { key: .Escape }])
     let left = false
     for d in away.did { if d is .LeavePage { left = true } }
@@ -201,32 +202,32 @@ test "asking, cancelling and using the markers" {
 
 // ---- nothing cut off
 
-/// The Forge road lets notes leave over the window's edges, which the check calls unclipped, so there the road is left out.
+/// Notes may leave over the window's sides, and nothing else.
 priv fn all_fit(t: drawing.Theme) -> str {
     for g in [made_gig(), made_song(t, 0), made_song(t, 40), made_end(t)] {
         let r = Rig<Gig, GigDo> { s: g.clone(), t }
-        if t.skin == .Forge { r.s.road = .None }
+        let road: Option<drawing.Rect> = if g.s.running() && r.s.road is .Some(x) { .Some(x.road()) } else { .None }
         let w = ui.Scene.open<GigMsg>(2048, t.ui.w.to_f32(), t.ui.h.to_f32())
         let sh = ui.FakeShell {}
         let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
-        for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { return "gig: ${f.rule.slug()} ${f.detail}" }
+        for f in kit.faults(w, t.ui.w, t.ui.h, road) { return "gig: $f" }
     }
     for g in [made_games(.Hunt), made_round(.Hunt, 2.0), made_round(.Pocket, 9.0), made_round(.Shapes, 2.0)] {
         let r = Rig<Games, applogic.games_screen.Effect> { s: g.clone(), t }
         let w = ui.Scene.open<GamesMsg>(1024, t.ui.w.to_f32(), t.ui.h.to_f32())
         let sh = ui.FakeShell {}
         let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
-        for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { return "games: ${f.rule.slug()} ${f.detail}" }
+        for f in kit.faults(w, t.ui.w, t.ui.h) { return "games: $f" }
     }
     let r = Rig<Gear, GearDo> { s: made_gear(), t }
     let w = ui.Scene.open<GearMsg>(1024, t.ui.w.to_f32(), t.ui.h.to_f32())
     let sh = ui.FakeShell {}
     let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
-    for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { return "gear: ${f.rule.slug()} ${f.detail}" }
+    for f in kit.faults(w, t.ui.w, t.ui.h) { return "gear: $f" }
     let q = Rig<Ask, AskDo> { s: made_ask("done"), t }
     let x = ui.Scene.open<AskMsg>(1024, t.ui.w.to_f32(), t.ui.h.to_f32())
     let _ = x.step_with(q, mut sh, ui.OutlineText {}) { r, mut v => ask_alone(r.s, r.t, mut v) }
-    for f in ui.lint_layout(x, ui.LayoutLintConfig.strict()) { return "ask: ${f.rule.slug()} ${f.detail}" }
+    for f in kit.faults(x, t.ui.w, t.ui.h) { return "ask: $f" }
     ""
 }
 
@@ -238,4 +239,43 @@ test "every screen fits in Forge, wide and tall" {
 test "every screen fits in Plain, wide and tall" {
     assert all_fit(drawing.Theme.new(.Plain, 1200.0, 700.0)) == ""
     assert all_fit(drawing.Theme.new(.Plain, 600.0, 800.0)) == ""
+}
+
+// ---- the effects
+
+test "no more than 60 sparks fly, and none with less motion" {
+    for still in [false, true] {
+        let t = drawing.Theme.new(.Forge, 1200.0, 700.0, still)
+        let w = ui.Scene.open<GigMsg>(256, 1200.0, 700.0)
+        let sh = ui.FakeShell {}
+        let most: u64 = 0
+        for k in 0..20u64 {
+            let b = kit.Burst { n: k, x: 600.0, y: 300.0, age: 0.05 * k.to_f64(), count: 40, reach: 300.0, hue: t.c.cyan }
+            w.invalidate()
+            let _ = w.step_with(t, mut sh, ui.OutlineText {}) { t, mut v => v.stack("s", ui.Box { w: .Fill, h: .Fill }) { mut v => most = std.num.max(most, kit.sparks(mut v, t, "sparks", 1200.0, 700.0, [b, b, b, b])) } }
+        }
+        assert if still { most == 0 } else { most > 30 && most <= drawing.CHEER }
+    }
+}
+
+test "a score counts up to what it is and its stars land after it, at once with less motion" {
+    assert drawing.counted(14400, 0.0, true) == 0 && drawing.counted(14400, 0.9, true) == 14400 && drawing.counted(14400, 0.0, false) == 14400
+    let was: i64 = 0
+    for k in 0..100u64 {
+        let n = drawing.counted(14400, 0.01 * k.to_f64(), true)
+        assert n >= was && n <= 14400
+        was = n
+    }
+    assert drawing.landed(4, 0.5, true) == 0 && drawing.landed(4, 0.95, true) == 1 && drawing.landed(4, 2.0, true) == 4 && drawing.landed(4, 0.0, false) == 4
+}
+
+test "a hit, a slip and the end are timed, and the screen rests once it's over" {
+    let g = made_round(.Hunt, 2.0)
+    assert g.hits > 0 && g.hit_at > 100.0 && g.slip_at > g.hit_at && g.moving()
+    let _ = g.update(.Stop)
+    assert g.hits == 0 && g.moving()
+    let _ = g.update(.At(applogic.games_screen.Now { mono: g.now.mono + 3.0 }))
+    assert !g.moving()
+    let s = made_song(look(), 60)
+    assert s.mult_at > 100.0 && s.miles >= 1 && s.moving()
 }
