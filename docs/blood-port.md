@@ -191,7 +191,7 @@ the retired `biasfx2.py` aren't listed.
 |---|---|---|
 | not started | 8 | 2036 |
 | partly ported | 17 | 9508 |
-| partly proven | 39 | 23045 |
+| partly proven | 39 | 23070 |
 | partly wired in | 2 | 1328 |
 | ported | 18 | 1734 |
 | proven | 50 | 22541 |
@@ -262,7 +262,7 @@ the retired `biasfx2.py` aren't listed.
 | `guitarmood/src/guitarmood/history_bridge.py` | 141 | partly proven | window/history.blood, screens/pages/history.blood | undoing a tone.csv edit and an installed tone |
 | `guitarmood/src/guitarmood/install.py` | 80 | proven | shell/install.blood, app/install.blood |  |
 | `guitarmood/src/guitarmood/live_bridge.py` | 823 | partly proven | learning/live_screen.blood | its drawing, and doing what it asks |
-| `guitarmood/src/guitarmood/metronome_bridge.py` | 379 | partly proven | learning/metronome.blood | its drawing, and doing what it asks |
+| `guitarmood/src/guitarmood/metronome_bridge.py` | 404 | partly proven | learning/metronome.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/minigames.py` | 677 | proven | applogic/arcade.blood |  |
 | `guitarmood/src/guitarmood/minigames_bridge.py` | 824 | partly proven | applogic/games_screen.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/notes_bridge.py` | 641 | not started |  | its drawing and state |

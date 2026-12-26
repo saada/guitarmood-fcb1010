@@ -203,7 +203,7 @@ def alone(desk):
     app = SCRATCH / "app/app"  # with the stand-in beside it
     app.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(window.APP, app)
-    (app.parent / "app-click").write_text(CLICK)
+    (app.parent / "app-click").write_text(CLICK.replace("/usr/bin/env python3", sys.executable))
     (app.parent / "app-click").chmod(0o755)
     window.APP = app
     c = life.Case("alone")

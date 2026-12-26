@@ -18,12 +18,17 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+# started from a script's background, Ctrl-C is off for everything below it, and a camera is ended with one
+signal.signal(signal.SIGINT, signal.default_int_handler)
+
 from alsa_midi import ControlChangeEvent, PortCaps, SequencerClient
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 SIDE, GUARD, ROUTER = (str(Path(p).resolve()) for p in sys.argv[1:4])
 CLIENTS = Path("/proc/asound/seq/clients")
+# LIFE_TRAPS: a folder with a `python3`, a `uv` and so on that only tell on whoever runs them, found before the real ones
+TRAPS = os.environ["LIFE_TRAPS"] + ":" if "LIFE_TRAPS" in os.environ else ""
 
 
 def ours(folder):
@@ -56,7 +61,7 @@ class Case:
         browser = self.dir / "bin/xdg-open"
         browser.write_text(f'#!/bin/sh\necho "$1" >> "{self.dir}/opened"\n')
         browser.chmod(0o755)
-        self.env = {"PATH": f"{self.dir}/bin:/usr/bin", "HOME": str(self.dir), "LIFE_DIR": str(self.dir), "LIFE_RIG": self.rig,
+        self.env = {"PATH": f"{TRAPS}{self.dir}/bin:/usr/bin", "HOME": str(self.dir), "LIFE_DIR": str(self.dir), "LIFE_RIG": self.rig,
                     "GUITARMOOD_PORTS": tag}  # the pedal's setup sees this case's ports only
         self.client = SequencerClient(self.pedal)
         self.port = self.client.create_port("out", PortCaps.READ | PortCaps.SUBS_READ)
@@ -263,13 +268,14 @@ def started_or_not(c):
         c.ask(f"keep s{i} /usr/bin/echo word{i}")
         c.until(f"Ended {{ id: s{i}, code: 0")
         news = c.news()
-        c.check(0 < news.find(f"Started {{ 0: s{i} }}") < news.find(f"word{i}") < news.find(f"Ended {{ id: s{i},"), "started, said, ended")
+        c.check(0 < news.find(f"Started {{ 0: s{i} }}") < news.find(f"word{i}") < news.find(f"Ended {{ id: s{i},"), f"started, said, ended: {[x for x in news.splitlines() if f's{i}' in x or f'word{i}' in x]}")
     c.ask(f"keep own {script(c, 'own', 'exit 127')}")
     c.until("Ended { id: own, code: 127")
     c.check("Started { 0: own }" in c.news(), "one that ends with 127 did start")
     (c.dir / "text").write_text("not a program")
+    words = script(c, "words", "echo last words >&2; exit 3")
     for i in range(40):
-        c.ask(f"keep e{i} {script(c, 'words', 'echo last words >&2; exit 3')}")
+        c.ask(f"keep e{i} {words}")
     for i in range(40):
         c.until(f"Ended {{ id: e{i}, code: 3, err: last words")
     for how in ("keep", "raw", "camera"):
