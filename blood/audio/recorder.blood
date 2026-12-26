@@ -1,0 +1,179 @@
+/// The rig's recorder (rig-host/src/recorder.rs): MMC record arms, play starts a take if armed, stop ends it, record exit
+/// disarms. A take is three 32-bit float WAVs, sample-aligned, the same bytes as hound writes.
+namespace audio
+
+priv const STOP: u8 = 0x01
+priv const PLAY: u8 = 0x02
+priv const RECORD: u8 = 0x06
+priv const RECORD_EXIT: u8 = 0x07
+
+priv const HEADER: u64 = 68
+/// Written to the disk in pieces of this many bytes.
+priv const PIECE: u64 = 65536
+
+/// A WAV being written.
+struct Wav { fd: std.os.Fd, path: str, channels: u16, held: std.bytes.Bytes, data: u64 = 0 }
+
+/// hound's header for 32-bit float (WAVEFORMATEXTENSIBLE), for `data` bytes of samples.
+priv fn header(channels: u16, rate: u32, data: u64) -> std.bytes.Bytes {
+    let h = std.bytes.Bytes.with_capacity(HEADER)
+    h.push_str("RIFF")
+    h.push_u32_le(if data == 0 { 0 } else { (data + HEADER - 8).to_u32() })
+    h.push_str("WAVEfmt ")
+    h.push_u32_le(40)
+    h.push_u16_le(0xfffe)
+    h.push_u16_le(channels)
+    h.push_u32_le(rate)
+    h.push_u32_le(rate * channels.to_u32() * 4)
+    h.push_u16_le(channels * 4)
+    h.push_u16_le(32)
+    h.push_u16_le(22)
+    h.push_u16_le(32)
+    h.push_u32_le(if channels == 1 { 1 } else { 3 })
+    for b in [3u8, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71] { h.push_byte(b) }
+    h.push_str("data")
+    h.push_u32_le(data.to_u32())
+    h
+}
+
+priv fn Wav.create(path: str, channels: u16, rate: u32) -> Wav needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    Wav { fd, path: path.clone(), channels, held: header(channels, rate, 0) }
+}
+
+priv fn Wav.write(mut w: Wav, x: f32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    w.held.push_u32_le(x.to_bits())
+    w.data += 4
+    if w.held.len() >= PIECE {
+        std.sys.Fs.write_all(w.fd, w.held)?
+        w.held.clear()
+    }
+}
+
+/// The last samples, and the lengths in the header.
+priv fn Wav.settle(mut w: Wav, rate: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_all(w.fd, w.held)?
+    let _ = std.sys.Fs.write_at(w.fd, 0, header(w.channels, rate, w.data))?
+}
+
+/// Closed, whatever went wrong on the way.
+priv fn Wav.finish(move w: Wav, rate: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let settled = try w.settle(rate)
+    std.sys.Fs.close(move w.fd)?
+    settled?
+}
+
+/// The next take's file names: one number for the three parts, past any take already there.
+priv fn take_paths(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n: u64 = 1
+    loop {
+        let paths = [std.path.join(dir, "rig-$part-$n.wav") for part in ["Rig_Print", "DI", "Record_Print"]]
+        let free = true
+        for p in paths { if std.sys.Fs.exists(p)? { free = false } }
+        if free { return paths }
+        n += 1
+    }
+}
+
+/// The three files of a take.
+struct Take { rig: Wav, di: Wav, print: Wav }
+
+priv fn open_take(dir: str, rate: u32) -> Take needs { std.sys.Fs } fails { std.sys.IoError } {
+    let paths = take_paths(dir)?
+    let rig = Wav.create(paths[0], 2, rate)?
+    errdefer std.sys.Fs.close_quiet(move rig.fd)
+    let di = Wav.create(paths[1], 1, rate)?
+    errdefer std.sys.Fs.close_quiet(move di.fd)
+    let print = Wav.create(paths[2], 2, rate)?
+    Take { rig, di, print }
+}
+
+/// Whole frames of the five channels.
+priv fn write_take(mut t: Take, x: [f32]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in 0..x.len() / CHANNELS {
+        t.rig.write(x[f * CHANNELS])?
+        t.rig.write(x[f * CHANNELS + 1])?
+        t.di.write(x[f * CHANNELS + 2])?
+        t.print.write(x[f * CHANNELS + 3])?
+        t.print.write(x[f * CHANNELS + 4])?
+    }
+}
+
+priv fn finish_take(move t: Take, rate: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let a = try Wav.finish(move t.rig, rate)
+    let b = try Wav.finish(move t.di, rate)
+    Wav.finish(move t.print, rate)?
+    a?
+    b?
+}
+
+/// The rings between the recorder and the audio thread, as addresses, so they can go to the writer's thread.
+@derive(Copy)
+struct Wires { samples: u64, orders: u64, answers: u64 }
+
+/// The writer's thread: MMC commands in, takes out, until the commands end.
+priv fn writer(dir: str, rate: u32, w: Wires, commands: std.sync.Channel<u8>) needs { Rings, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let armed = false
+    while (try commands.recv()).ok() is .Some(command) {
+        if command == RECORD { armed = true }
+        if command == RECORD_EXIT { armed = false }
+        if command != PLAY || !armed { continue }
+        match move try open_take(dir, rate) {
+            .Ok(t) => {
+                std.sys.Stdio.eprintln("rigd: recording $dir")
+                armed = roll(mut t, w, commands)
+                finish_take(move t, rate) catch { e => std.sys.Stdio.eprintln("rigd: closing a take: $e") }
+            },
+            .Err(e) => std.sys.Stdio.eprintln("rigd: can't record into $dir: $e"),
+        }
+    }
+}
+
+/// One take, from the order to roll to its last sample. It looks 20 times a second. -> whether it's still armed.
+priv fn roll(mut t: Take, w: Wires, commands: std.sync.Channel<u8>) -> bool needs { Rings, std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let answers = ring_at(w.answers)
+    let held: Vec<f32> = Vec.filled(MOST * CHANNELS, 0.0)
+    let armed = true
+    let halted: u64 = 0 // when the audio thread was told to stop, or 0
+    // what a take whose audio thread died may have left
+    while hear(answers).is_some() {}
+    while Rings.waiting(ring_at(w.samples)) > 0 { let _ = Rings.take_samples(ring_at(w.samples), mut held, MOST * CHANNELS * 4) }
+    say(ring_at(w.orders), ROLL)
+    loop {
+        let stop = false
+        match commands.recv_timeout(50_000_000) {
+            .Ok(RECORD) => { armed = true },
+            .Ok(RECORD_EXIT) => { armed = false },
+            .Ok(c) => { stop = c == STOP },
+            .Err(.Timeout) => {},
+            .Err(.Closed) => {
+                stop = true
+                std.sys.Clock.sleep(std.time.millis(10)) // it no longer waits
+            },
+        }
+        if stop && halted == 0 {
+            say(ring_at(w.orders), HALT)
+            halted = std.sys.Clock.now()
+        }
+        // Looked at before the samples: the answer comes after the take's last one.
+        let answer = hear(answers)
+        drain(mut t, ring_at(w.samples), mut held) catch { e => std.sys.Stdio.eprintln("rigd: writing a take: $e") }
+        if answer is .Some(lost) {
+            std.sys.Stdio.eprintln(if lost > 0 { "rigd: take saved ($lost frames lost)" } else { "rigd: take saved" })
+            return armed
+        }
+        if halted > 0 && std.sys.Clock.now() - halted > 1_000_000_000 {
+            std.sys.Stdio.eprintln("rigd: take saved, but the audio thread never answered: its end may be missing")
+            return armed
+        }
+    }
+}
+
+/// What the ring holds, into the files.
+priv fn drain(mut t: Take, samples: std.ffi.MutPtr<Ring>, mut held: [f32]) needs { Rings, std.sys.Fs } fails { std.sys.IoError } {
+    while Rings.waiting(samples) >= CHANNELS * 4 {
+        let n = std.num.min(Rings.waiting(samples) / (CHANNELS * 4), MOST) * CHANNELS
+        let _ = Rings.take_samples(samples, mut held, n * 4)
+        write_take(mut t, held[0..n])?
+    }
+}
