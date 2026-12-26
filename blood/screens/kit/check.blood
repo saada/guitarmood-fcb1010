@@ -16,7 +16,23 @@ pub fn faults<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64, road: Option<drawing.
         if f.rule.slug() == "clip_violation" && rides(f.detail, f.rect, road) { continue }
         out.push("${f.rule.slug()}: ${f.detail} at ${f.rect.x.to_i64()}, ${f.rect.y.to_i64()}, ${f.rect.w.to_i64()} x ${f.rect.h.to_i64()}")
     }
+    for x in lost(w) { out.push("painted after a child of its group opened, so it never shows: $x") }
     for c in cuts(w, wide, high, road) { out.push("\"${c.words}\" ${c.why}, at ${c.x.to_i64()}, ${c.y.to_i64()}") }
+    out
+}
+
+/// What a group painted after one of its children: `ui` draws the marks in the groups' order, in one pass, and skips those out of it.
+fn lost<Msg>(w: ui.Scene<Msg>) -> Vec<str> {
+    let out: Vec<str> = []
+    let d = w.slab.v.decl
+    let last = 0u64
+    for p in d.paint_texts {
+        if p.node.to_u64() < last { out.push("\"${letters(d.bytes.view_of(), p.byte_off.to_u64(), p.byte_len.to_u64())}\"") } else { last = p.node.to_u64() }
+    }
+    last = 0
+    for p in d.paints {
+        if p.node.to_u64() < last { out.push("a box at ${p.mark.at.x.to_i64()}, ${p.mark.at.y.to_i64()}") } else { last = p.node.to_u64() }
+    }
     out
 }
 

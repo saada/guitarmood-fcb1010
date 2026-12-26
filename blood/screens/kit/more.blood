@@ -115,7 +115,6 @@ pub fn file_box<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str
     let narrow = w < 460.0
     let st = v.style(ui.Style { bg: .Some(color(t.c.background)), radius: u.radius_m.to_f32(), border_w: 1.5, border: .Some(color(t.c.quiet)), pad: pad(u.gap_m, u.gap_m) })
     v.col(key, ui.Box { w: pt(w), h: .Hug, gap: u.gap_s.to_f32(), style: st }) { mut v =>
-        say(mut v, t, "label", label, .Body, t.c.bright, true)
         if narrow {
             field(mut v, t, "path", label, value) { move s => typed(move s) }
             button(mut v, t, "choose", choose, Btn {}, move pick)

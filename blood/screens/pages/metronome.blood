@@ -1,0 +1,62 @@
+/// The metronome: a click on the record's own beats (HighwayView.qml's button, sound and level, on a page of their own). The state is
+/// `learning.metronome`'s; `bpm` is the record's, at the speed it plays.
+namespace screens.pages
+
+pub struct Metronome { m: learning.metronome.State, bpm: f64 = 0.0 }
+
+/// The message `learning.metronome` takes for an ask of this page.
+pub fn metronome_msg(a: Ask) -> Option<learning.metronome.Msg> {
+    match a { .Click => .Some(.Toggle), .ClickSound { name } => .Some(.SetSound(name.clone())), .ClickLevel { n } => .Some(.SetLevel(n)), _ => .None }
+}
+
+pub fn Metronome.draw(s: Metronome, t: drawing.Theme, mut v: ui.View<Ask>) {
+    let u = t.ui
+    let c = t.c
+    let w = kit.inner(t)
+    let on = s.m.mode == .On
+    let narrow = kit.narrow(t)
+    kit.page(mut v, t, "Metronome", "", .Close, { mut v =>
+        v.key(.Char { ch: 109 }, ui.Mods {}, .Click)
+        let half = if narrow { w } else { (w - u.gap_xl) / 2.0 }
+        let tempo = std.f64.min(u.h * 0.32, half * 0.5)
+        kit.grid(mut v, "top", 2, if narrow { 1 } else { 2 }, u.gap_xl) { mut v, i =>
+            if i == 0 {
+                kit.big(mut v, t, "bpm", if s.bpm > 0.0 { "${drawing.round(s.bpm).to_i64()}" } else { "—" }, half, tempo, if on { c.bright } else { c.light })
+                kit.say(mut v, t, "unit", if s.bpm > 0.0 { "beats per minute, on the record's own beats" } else { "It clicks on a record's beats: play a song first" }, .Large, c.light)
+            } else {
+                v.col("switch", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v =>
+                    let state = if s.m.error != "" { s.m.error.clone() } else if on && s.m.playing { "Clicking now" } else if on { "Clicks with the next record" } else if s.m.mode == .CountIn { "Only the count-in clicks" } else { "Press M or the button" }
+                    kit.big(mut v, t, "state", if on { "On" } else if s.m.mode == .CountIn { "Count-in" } else { "Off" }, half, u.stage * 1.2, if on { c.yellow } else { c.light })
+                    v.row("why", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .Center }) { mut v =>
+                        if s.m.error != "" { kit.mark(mut v, t, "mark", .Warn, u.title) }
+                        kit.say(mut v, t, "words", state, .Large, if s.m.error != "" { c.yellow } else { c.light })
+                    }
+                    kit.button(mut v, t, "click", if on { "Turn it off" } else { "Turn it on" }, kit.Btn { tone: .Warn, primary: !on }, .Click)
+                }
+            }
+        }
+        kit.panel(mut v, t, "sound", "Its sound", .None) { mut v =>
+            let all: Vec<kit.Choice<Ask>> = []
+            for name in listen.sounds() { all.push(kit.Choice { label: applogic.text.title(name), look: kit.Btn { on: name == s.m.sound, tone: .Warn }, msg: Ask.ClickSound { name: name.clone() } }) }
+            kit.buttons(mut v, t, "all", all, w - 2.0 * u.gap_l)
+        }
+        kit.panel(mut v, t, "level", "Its volume", .None) { mut v =>
+            let n = learning.metronome.LEVELS
+            let step = std.f64.min(u.dp(96.0), (w - 2.0 * u.gap_l - u.gap_s * (n - 1).to_f64()) / n.to_f64())
+            let high = u.touch * 1.6
+            v.row("steps", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32(), align: .End }) { mut v =>
+                for i in 1..n + 1 {
+                    // the bars climb, and the picked one says its number in bold on a border
+                    let lit = i <= s.m.level.to_i64()
+                    let mine = i == s.m.level.to_i64()
+                    v.stack_at("step", i.to_u64(), ui.Box { w: kit.pt(step), h: kit.pt(high) }) { mut v =>
+                        let bar = high * (0.4 + 0.6 * i.to_f64() / n.to_f64())
+                        kit.framed(mut v, kit.at(0.0, high - bar, step, bar), if lit { c.yellow.alpha(if mine { 0.45 } else { 0.25 }).on(c.background) } else { c.background }, u.radius_s, 2.0, if mine { c.yellow } else { c.selection })
+                        kit.text(mut v, "$i", kit.at(0.0, high - bar, step, bar), kit.Ink { px: u.body_large, color: if lit { c.bright } else { c.quiet }, bold: mine, align: .Center })
+                        kit.over(mut v, t, "Volume $i of $n", step, high, u.radius_s, .ClickLevel { n: i })
+                    }
+                }
+            }
+        }
+    }, { mut _v => })
+}
