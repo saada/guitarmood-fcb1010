@@ -164,6 +164,24 @@ fn Place.notes(mut p: Place, name: str, x: filming.py.Val) -> Vec<filming.py.Pai
             keep("tab", x.text_at("title"), files, "")
             []
         }
+        // Ctrl+Z: the newest change to this song's tab that still stands is put back
+        "notes-undo" => {
+            let store = pedal.Folders { shipped: "", saved: "", history: history() }
+            let folder = "${std.sys.Fs.resolve(dir) ?? dir}/"
+            for e in pedal.entries(store, 100) {
+                if e.at("kind").as_text() != "tab" || e.at("undone_by").is_set() || e.at("is_undo").is_set() { continue }
+                let here = !e.at("files").items().is_empty()
+                for f in e.at("files").items() { here = here && f.at("path").as_text().starts_with(folder) }
+                if !here { continue }
+                let .Some(now) = moment() else { break }
+                let _ = pedal.undo_files(store, now, e.at("id").as_text()) catch {
+                    pedal.Refused { .. } => fail Refused { why: "that change can't be taken back" }
+                    std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+                }
+                return [field("title", words(e.at("title").as_text()))]
+            }
+            fail Refused { why: "nothing to take back" }
+        }
         "notes-hear" => {
             let _ = listen.transcribe(song, false)?
             []

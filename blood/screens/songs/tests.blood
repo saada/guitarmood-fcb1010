@@ -4,7 +4,7 @@ namespace screens.songs
 /// A message in a few words, to compare.
 priv fn heard(m: NotesMsg) -> str {
     match m {
-        .Back => "back", .Fewer => "fewer", .More => "more", .Details => "details", .PickFile => "file", .Undo => "undo", .Settle => "settle",
+        .Back => "back", .Fewer => "fewer", .More => "more", .Details => "details", .PickFile => "file", .Path { s } => "path $s", .Take => "take", .Undo => "undo", .Settle => "settle",
         .Pick { id } => "pick $id", .Spot { string, .. } => "spot $string", .Digit { n } => "digit $n", .Step { by } => "step $by", .Pitch { by } => "pitch $by", .String { by } => "string $by",
         .Tech => "tech", .Delete => "delete", .Hear => "hear", .Check => "check",
         .Do { m } => match m {

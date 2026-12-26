@@ -17,8 +17,6 @@ pub enum Ask {
     Do { e: learning.notes_screen.Effect }
     /// Send `NotesMsg.Settle` in 0.7 s.
     SettleSoon
-    /// Let the owner pick a tab file, and send it as `File`.
-    PickFile
     /// Take back the last correction (HISTORY's).
     Undo
 }
@@ -36,6 +34,8 @@ pub struct Notes {
     spot: Option<(f64, i64)> = .None
     typed: str = ""
     more: bool = false
+    /// The box for a pasted path is open, and what's in it.
+    adding: bool = false, path: str = ""
     closed: bool = false
     asks: Vec<Ask> = []
 }
@@ -43,6 +43,7 @@ pub struct Notes {
 pub enum NotesMsg {
     Do { m: learning.notes_screen.Msg }
     Back, Fewer, More, Details, PickFile, Undo
+    Path { s: str }, Take
     Pick { id: str }
     Spot { t: f64, string: i64 }
     Digit { n: i64 }
@@ -62,17 +63,33 @@ pub fn Notes.show(mut s: Notes, move sheet: learning.drawn.Sheet) {
     s.sheet = .Some(move sheet)
 }
 
+/// Nothing to draw: the song has no notes yet.
+pub fn Notes.clear(mut s: Notes) {
+    s.bars = []
+    s.names = []
+    s.sheet = .None
+}
+
 pub fn Notes.update(mut s: Notes, move m: NotesMsg) {
     match move m {
         .Do { m } => s.send(m),
-        .Back => if s.editing() { s.unpick() } else {
+        .Back => if s.adding { s.adding = false } else if s.editing() { s.unpick() } else {
             s.closed = true
             s.send(.Close)
         },
         .Fewer => s.zoom = drawing.clamp(s.zoom * drawing.ZOOM_STEP, drawing.ZOOM_MIN, drawing.ZOOM_MAX),
         .More => s.zoom = drawing.clamp(s.zoom / drawing.ZOOM_STEP, drawing.ZOOM_MIN, drawing.ZOOM_MAX),
         .Details => s.more = !s.more,
-        .PickFile => s.asks.push(.PickFile),
+        .PickFile => {
+            s.unpick()
+            s.adding = !s.adding
+        }
+        .Path { s: x } => { s.path = x.clone() }
+        .Take => {
+            for p in kit.paths(s.path) { s.send(.File { url: p.clone() }) }
+            s.path = ""
+            s.adding = false
+        }
         .Undo => s.asks.push(.Undo),
         .Pick { id } => {
             let again = s.picked == id
@@ -187,6 +204,7 @@ pub fn Notes.draw(s: Notes, t: drawing.Theme, mut v: ui.View<NotesMsg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         kit.page(mut v, t, "Tab", if s.s.view is .Some(x) { x.name.clone() } else { "" }, .Back, { mut v =>
             keys(s, mut v)
+            if s.adding { kit.file_box(mut v, t, "file", "Paste the path of a tab: Guitar Pro 3 to 8, or MusicXML", s.path, "Read it", w, { move x => .Path { s: move x } }, .Take) }
             s.tools(t, w, real, mut v)
             if !live { s.source(t, w, real, mut v) }
             if s.bars.is_empty() {
@@ -200,7 +218,7 @@ pub fn Notes.draw(s: Notes, t: drawing.Theme, mut v: ui.View<NotesMsg>) {
         }, { mut v =>
             kit.say(mut v, t, "words", s.words(real, kit.narrow(t)), .Label, if s.editing() { t.c.bright } else { t.c.light })
             let all: Vec<kit.Choice<NotesMsg>> = []
-            choice(mut all, if real { "Another tab…" } else { "Import a tab…" }, kit.Btn { primary: !real }, .PickFile)
+            choice(mut all, if real { "Another tab…" } else { "Import a tab…" }, kit.Btn { primary: !real, on: s.adding }, .PickFile)
             if real { choice(mut all, "Use the guess", kit.Btn {}, tell(.RemoveTab)) }
             kit.buttons(mut v, t, "foot", all, w)
         })

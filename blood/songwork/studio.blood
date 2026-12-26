@@ -67,18 +67,25 @@ priv fn Place.suggested(mut p: Place, id: str, record: str) -> filming.py.Val ne
     } catch { _ => .Null }
 }
 
-/// Keeps the files as they are, for an undo, before a change.
-pub fn keep(kind: str, title: str, paths: Vec<str>, section: str) needs { std.sys.Host } {
+pub fn history() -> str needs { std.sys.Env } { tabs.expand(std.sys.Env.var("GUITARMOOD_HISTORY") ?? "~/.local/state/guitarmood/history") }
+
+/// Now, as history names an entry.
+pub fn moment() -> Option<pedal.Moment> needs { std.sys.Host } {
     let ns = std.sys.Clock.wall().ns
     let c = std.sys.argv_command(["date", "-d", "@${ns / 1_000_000_000}", "+%Y%m%d-%H%M%S"])
     c.stdout = .Capture
-    let local = (std.sys.Process.run_status(c) catch { _ => return }).stdout.trim().clone()
+    let local = (std.sys.Process.run_status(c) catch { _ => return .None }).stdout.trim().clone()
     let token = ""
     for b in std.sys.Random.bytes(2) ?? [0u8, 0] { for d in [b / 16, b % 16] { token.push("0123456789abcdef"[d.to_u64()..d.to_u64() + 1]) } }
+    .Some(pedal.Moment { local, ns: ns.to_u64(), token })
+}
+
+/// Keeps the files as they are, for an undo, before a change.
+pub fn keep(kind: str, title: str, paths: Vec<str>, section: str) needs { std.sys.Host } {
+    let .Some(now) = moment() else { return }
     let more = pyjson.Json.of_object()
     if section != "" { more.put("section", pyjson.Json.of_text(section)) }
-    let store = tabs.expand(std.sys.Env.var("GUITARMOOD_HISTORY") ?? "~/.local/state/guitarmood/history")
-    let _ = pedal.record(pedal.Folders { shipped: "", saved: "", history: store }, pedal.Moment { local, ns: ns.to_u64(), token }, kind, title, paths, more)
+    let _ = pedal.record(pedal.Folders { shipped: "", saved: "", history: history() }, now, kind, title, paths, more)
 }
 
 priv fn Place.section_file(p: Place, id: str) -> str { "${p.at.shorts}/sections/$id.json" }

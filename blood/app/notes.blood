@@ -1,25 +1,267 @@
-/// NOTES: what was written down about a song.
+/// NOTES: a Section's part as a tab, and the owner's corrections. `learning.notes_screen` decides, `screens.songs.Notes` draws, and
+/// `songwork` does the work, as for Studio (studio.blood).
+///
+/// Showing, playing or looping a tab never moves the rig's pitch shift: only the owner does, on its own screen (AGENTS.md, D124).
 namespace app
 
-pub struct NotesRoom { pub page: Option<screens.songs.Notes> = .None }
-
-pub fn NotesRoom.hear(mut _r: NotesRoom, _h: Heard, _here: Here) -> Vec<Act> {
-    []
+pub struct NotesRoom {
+    pub page: Option<screens.songs.Notes> = .None
+    desk: SongDesk = SongDesk { name: "notes" }
+    player: Preview = Preview {}
+    live: bool = false
+    shown: bool = false
 }
 
-pub fn NotesRoom.on(mut r: NotesRoom, move m: screens.songs.NotesMsg, _here: Here) -> Vec<Act> {
-    let held = std.mem.replace(mut r.page, .None)
+pub fn NotesRoom.hear(mut r: NotesRoom, h: Heard, here: Here) -> Vec<Act> {
+    if h is .Shown(true) && r.page.is_none() {
+        r.live = true
+        r.page = .Some(screens.songs.Notes { s: learning.notes_screen.State.new() })
+    }
+    if !r.live { return [] }
     let out: Vec<Act> = []
+    match h {
+        .Shown(true) => {
+            r.shown = true
+            out.push(r.desk.start(here))
+            r.tell(.Open, here, mut out)
+        }
+        .Shown(false) => {
+            r.shown = false
+            r.tell(.Close, here, mut out)
+            out.push(.Forget { key: "settle" })
+            out.push(r.desk.stop())
+        }
+        .Fired { key: "settle" } => {
+            let held = std.mem.replace(mut r.page, .None)
+            if move held is .Some(x) {
+                x.update(.Settle)
+                r.page = .Some(move x)
+            }
+        }
+        // a closed Notes isn't written to: what's still running is read again when it opens
+        .Line { key, text } if r.shown && (key == r.desk.key() || key.contains(" ")) => { if filming.py.parse(text) is .Some(a) { r.answer(a, here, mut out) } }
+        .Ended { key, code, err } => {
+            if key == r.player.key() && r.player.on {
+                r.player.on = false
+                r.tell(.Listened(if code == 0 { .None } else { .Some("mpv didn't play it") }), here, mut out)
+            } else if key == r.desk.key() && r.shown && r.desk.open {
+                r.desk.open = false
+                r.tell(.Said("Notes' own worker stopped${if err.trim() == "" { "" } else { ": ${err.trim()}" }}. Open Notes again."), here, mut out)
+            } else if key.contains(" ") && code != 0 { r.answer(no_answer(key, err), here, mut out) }
+        }
+        _ => {}
+    }
+    out
+}
+
+priv fn NotesRoom.tell(mut r: NotesRoom, m: learning.notes_screen.Msg, here: Here, mut out: Vec<Act>) {
+    let held = std.mem.replace(mut r.page, .None)
     if move held is .Some(x) {
-        x.update(move m)
-        if x.closed { out.push(.Go(.Back)) } else if !x.asks.is_empty() { out.push(.NotYet("That part of Notes")) }
-        x.closed = false
-        x.asks = []
+        x.update(.Do { m: m.clone() })
         r.page = .Some(move x)
     }
+    r.asked(here, mut out)
+}
+
+priv fn NotesRoom.asked(mut r: NotesRoom, here: Here, mut out: Vec<Act>) {
+    let asks: Vec<screens.songs.Ask> = []
+    let part = ""
+    let song = ""
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        asks = std.mem.replace(mut x.asks, [])
+        if x.s.view is .Some(v) {
+            part = x.s.part_of(v.id, v.name)
+            song = v.song.clone()
+        }
+        r.page = .Some(move x)
+    }
+    for a in asks {
+        match a {
+            .SettleSoon => {
+                out.push(.Forget { key: "settle" })
+                out.push(.After { key: "settle", ms: 700 })
+            }
+            .Undo => {
+                out.push(r.desk.quick("notes-undo", [word("song", song)]))
+                out.push(r.desk.quick("notes", [word("part", part)]))
+            }
+            .Do { e } => r.does(e, part, here, mut out),
+        }
+    }
+}
+
+priv fn NotesRoom.does(mut r: NotesRoom, e: learning.notes_screen.Effect, part: str, here: Here, mut out: Vec<Act>) {
+    match e {
+        .Load => out.push(r.desk.quick("notes", [word("part", part)])),
+        .Transcribe(song) => out.push(slow("notes-hear", song, [], here)),
+        .Realign(song) => out.push(r.desk.quick("notes-realign", [word("song", song)])),
+        // "stop" is for Practice's player, which isn't in this window yet
+        .Practice { action, word: bars } => { if action == "loop" { out.push(r.desk.quick("notes-loop", [word("word", bars)])) } }
+        .Correct { song, title, change } => out.push(r.desk.quick("notes-correct", [word("song", song), word("title", title), filming.py.pair("edit", edit_val(change))])),
+        .ReadTracks { song, file } => out.push(slow("tab-tracks", song, [word("path", file)], here)),
+        .Import { song, file, track } => out.push(slow("tab-import", song, [word("path", file), filming.py.pair("track", .Int(track))], here)),
+        .History { song, title } => out.push(r.desk.quick("notes-history", [word("song", song), word("title", title), filming.py.pair("settings", .Bool(title.ends_with(": imported")))])),
+        .Setting { song, name, word: to } => out.push(r.desk.quick("notes-set", [word("song", song), word("name", name), word("word", to)])),
+        // a note in the Section's file about the record's tuning: nothing here moves the rig's own shift
+        .SetPitch { id, st } => out.push(r.desk.quick("pitch", [word("section", id), filming.py.pair("semitones", match st { .Some(n) => .Int(n), .None => .Null })])),
+        .MoveTab { song, by } => out.push(r.desk.quick("notes-move", [word("song", song), filming.py.pair("by", .Int(by))])),
+        .RemoveTab(song) => out.push(r.desk.quick("notes-remove", [word("song", song)])),
+        .Listen { song, from, to, speed } => out.push(slow("notes-listen", song, [filming.py.pair("from", .Num(from)), filming.py.pair("to", .Num(to)), filming.py.pair("speed", .Num(speed))], here)),
+        .StopListening => { for a in r.player.stop() { out.push(a.clone()) } }
+    }
+}
+
+/// A correction as `songwork` reads it.
+priv fn edit_val(c: learning.notes_screen.Correction) -> filming.py.Val {
+    match c {
+        .Verify { bar, yes } => .Obj([filming.py.pair("bar", .Num(bar)), filming.py.pair("yes", .Bool(yes))]),
+        .Add { t, string, fret, midi } => .Obj([filming.py.pair("t", .Num(t)), filming.py.pair("string", .Int(string)), filming.py.pair("fret", .Int(fret)), filming.py.pair("midi", .Int(midi))]),
+        .Edit { id, edit } => {
+            let ps: Vec<filming.py.Pair> = [word("id", id)]
+            if edit.del is .Some(x) { ps.push(filming.py.pair("del", .Bool(x))) }
+            if edit.string is .Some(x) { ps.push(filming.py.pair("string", .Int(x))) }
+            if edit.fret is .Some(x) { ps.push(filming.py.pair("fret", .Int(x))) }
+            if edit.midi is .Some(x) { ps.push(filming.py.pair("midi", .Int(x))) }
+            if edit.tech is .Some(x) { ps.push(word("tech", x)) }
+            .Obj(ps)
+        }
+    }
+}
+
+priv fn part_in<T: std.Json>(a: filming.py.Val, key: str) -> Option<T> { (try std.json.decode<T>(filming.py.dumps(a.at(key) ?? .Null))).ok() }
+
+priv fn NotesRoom.answer(mut r: NotesRoom, a: filming.py.Val, here: Here, mut out: Vec<Act>) {
+    let song = a.text_at("song")
+    let error = a.text_at("error")
+    let why: Option<str> = if error == "" { .None } else { .Some(error.clone()) }
+    let m: learning.notes_screen.Msg = match a.text_at("do") {
+        "notes" => {
+            r.loaded(a, error, here, mut out)
+            return
+        }
+        "notes-correct" => if a.truth_at("gone") { .Gone } else { .Saved { added: a.text_at("added"), why } },
+        "notes-hear" => .Transcribed { song, why },
+        "notes-move" => if error == "" { .Nudged { by: a.int_at("by") ?? 0, total: a.num_at("total") ?? 0.0 } } else { .Said("Tab: $error") },
+        "pitch" => .PitchSet(why),
+        "tab-tracks" => {
+            let keep = a.text_at("keep")
+            if error != "" { .JobFailed { song, why: error } } else {
+                .Tracks { song, title: a.text_at("title"), tracks: part_in<Vec<learning.notes_screen.Track>>(a, "tracks") ?? [], pick: a.int_at("pick") ?? 0, keep: if keep == "" { .None } else { .Some(keep) } }
+            }
+        }
+        "tab-import" => if error != "" { .JobFailed { song, why: error } } else {
+            .Imported { song, result: learning.notes_screen.Import { track_name: a.text_at("track_name"), track: a.int_at("track") ?? 0, tuning: a.text_at("tuning"), played: a.int_at("played") ?? 0, error_ms: a.num_at("error_ms"), found: a.num_at("found") } }
+        },
+        "notes-listen" => {
+            // stopped, or another bar asked for, while the clip was being made
+            let wanted = if r.page is .Some(x) { x.s.listening.is_some() } else { false }
+            if !wanted { return }
+            if error == "" {
+                for x in r.player.start(learning.player.Playback { record: a.text_at("path"), cue: 0.0, end: 1000000.0, speed: a.num_at("speed") ?? 1.0, looped: false }, here) { out.push(x.clone()) }
+                return
+            }
+            .Listened(why)
+        }
+        _ => if error == "" { return } else { .Said("Tab: $error") },
+    }
+    r.tell(m, here, mut out)
+}
+
+/// The Section and its tab, read again.
+priv fn NotesRoom.loaded(mut r: NotesRoom, a: filming.py.Val, error: str, here: Here, mut out: Vec<Act>) {
+    let .Some(view) = part_in<learning.notes_screen.View>(a, "view") else {
+        r.tell(.NoSection, here, mut out)
+        if error != "" { r.tell(.Said(error.clone()), here, mut out) }
+        return
+    }
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(x) {
+        // a Section with a part picked before: asked for without knowing that, so once more
+        let want = x.s.part_of(view.id, view.name)
+        let had = a.text_at("part")
+        if had == "" { had = learning.notes_screen.default_part(view.name) }
+        x.about = screens.songs.About {
+            file: a.text_at("file"), track: a.text_at("track"), error_ms: a.num_at("error_ms"), found: a.num_at("found"), tuning: a.text_at("tuning"), differs: a.truth_at("differs"),
+            mode: a.text_at("mode"), shift: a.int_at("shift") ?? 0, pitch: a.int_at("pitch") ?? 0,
+        }
+        let bars = view.bars.clone()
+        let end = view.to
+        let beats = part_in<Vec<f64>>(a, "beats") ?? []
+        let passes = part_in<Vec<learning.pass_marks.Record>>(a, "passes") ?? []
+        if part_in<tabs.SectionNotes>(a, "notes") is .Some(sn) {
+            let now = learning.weak_spots.Bars { starts: bars.clone(), end: .Some(end), beats: beats.clone() }
+            x.show(learning.drawn.sheet(sn, end, learning.drawn.Grid { bars, beats: if a.truth_at("grid") { beats } else { [] } }, learning.notes_screen.marked_passes(passes), learning.notes_files.status(passes, now)))
+        } else { x.clear() }
+        r.page = .Some(move x)
+        if !view.from_tab && want != had { out.push(r.desk.quick("notes", [word("part", want)])) }
+    }
+    r.tell(.Loaded(view), here, mut out)
+}
+
+pub fn NotesRoom.on(mut r: NotesRoom, move m: screens.songs.NotesMsg, here: Here) -> Vec<Act> {
+    let held = std.mem.replace(mut r.page, .None)
+    let out: Vec<Act> = []
+    let closed = false
+    if move held is .Some(x) {
+        x.update(move m)
+        closed = x.closed
+        x.closed = false
+        if !r.live {
+            if !closed && !x.asks.is_empty() { out.push(.NotYet("That part of Notes")) }
+            x.asks = []
+        }
+        r.page = .Some(move x)
+    }
+    r.asked(here, mut out)
+    if closed { out.push(.Go(.Back)) }
     out
 }
 
 pub fn NotesRoom.draw(r: NotesRoom, t: drawing.Theme, mut v: ui.View<screens.songs.NotesMsg>) { if r.page is .Some(x) { x.draw(t, mut v) } }
 
-pub fn NotesRoom.missing(r: NotesRoom) -> str { if r.page.is_some() { "" } else { "Notes isn't connected to your songs in Blood yet" } }
+pub fn NotesRoom.missing(_r: NotesRoom) -> str { "" }
+
+// ---- tests
+
+const A_VIEW: str = "{\"song\":\"a\",\"id\":\"a-riff\",\"name\":\"Riff\",\"to\":12.0,\"speed\":0.8,\"bars\":[4.0,6.0,8.0],\"loop_bars\":null,\"verified\":[false,false,false],\"notes\":[{\"id\":\"n1\",\"t\":4.0,\"d\":0.5,\"midi\":64,\"amp\":0.6,\"string\":1,\"fret\":0,\"tech\":\"\",\"techs\":[],\"edited\":false,\"added\":false}],\"shown\":[64,59,55,50,45,40,35],\"first\":1,\"has_tab\":true,\"from_tab\":true,\"stem\":true,\"transcribed\":true}"
+
+test "Notes opens the Section, corrects, checks and loops it, and never touches the rig or its pitch shift" {
+    for rig in [false, true] {
+        let h = Here { me: "gm", repo: "/repo", rig }
+        let r = NotesRoom {}
+        let all = acts_said(r.hear(.Shown(true), h))
+        assert std.text.join(all, "; ") == "keep notes1 gm songs serve /repo; notes1 {\"do\":\"notes\",\"part\":\"\"}"
+        for x in acts_said(r.hear(.Line { key: "notes1", text: "{\"do\":\"notes\",\"view\":$A_VIEW,\"notes\":null,\"beats\":[],\"grid\":false,\"shift\":-1,\"pitch\":-1,\"passes\":[],\"error\":\"\"}" }, h)) { all.push(x.clone()) }
+        assert r.page is .Some(x) && x.s.view.is_some() && x.about.pitch == -1
+        let loops = acts_said(r.on(.Do { m: .TapBar(1) }, h))
+        assert loops[0] == "notes1 {\"do\":\"notes-loop\",\"word\":\"1-1\"}"
+        let fix = acts_said(r.on(.Do { m: .SetNote { id: "n1", string: 2, fret: 5 } }, h))
+        assert fix.len() == 1 && fix[0].contains("\"edit\":{\"id\":\"n1\",\"string\":2,\"fret\":5,\"midi\":64}")
+        let check = acts_said(r.on(.Do { m: .ToggleVerified(2) }, h))
+        assert check[0].contains("\"edit\":{\"bar\":8.0,\"yes\":true}")
+        let listen = acts_said(r.on(.Do { m: .Listen(0) }, h))
+        for x in acts_said(r.hear(.Line { key: "notes-listen a", text: "{\"do\":\"notes-listen\",\"song\":\"a\",\"path\":\"/tmp/x.wav\",\"speed\":0.8,\"error\":\"\"}" }, h)) { listen.push(x.clone()) }
+        assert listen[listen.len() - 1].starts_with("keep play1 env ") && listen[listen.len() - 1].ends_with(" /tmp/x.wav")
+        for some in [loops, fix, check, listen, acts_said(r.on(.Do { m: .LoopAll }, h)), acts_said(r.on(.Do { m: .Follow }, h)), acts_said(r.hear(.Shown(false), h))] { for x in some { all.push(x.clone()) } }
+        assert std.text.join(moves_the_rig(all), "; ") == ""
+    }
+}
+
+test "a pasted tab is read, its track picked, and the import kept in history before Notes is read again" {
+    let h = Here { me: "gm", repo: "/repo" }
+    let r = NotesRoom {}
+    let _ = r.hear(.Shown(true), h)
+    let _ = r.hear(.Line { key: "notes1", text: "{\"do\":\"notes\",\"view\":$A_VIEW,\"error\":\"\"}" }, h)
+    let _ = r.on(.PickFile, h)
+    let _ = r.on(.Path { s: "/t/x.gp5" }, h)
+    assert std.text.join(acts_said(r.on(.Take, h)), "; ") == "run tab-tracks a: {\"do\":\"tab-tracks\",\"song\":\"a\",\"path\":\"/t/x.gp5\"}"
+    let two = "{\"do\":\"tab-tracks\",\"song\":\"a\",\"title\":\"X\",\"tracks\":[{\"index\":0,\"name\":\"One\",\"notes\":4},{\"index\":1,\"name\":\"Two\",\"notes\":9}],\"pick\":1,\"keep\":\"\",\"error\":\"\"}"
+    assert acts_said(r.hear(.Line { key: "tab-tracks a", text: two }, h)).is_empty()
+    assert r.page is .Some(x) && x.s.picker.is_some()
+    assert acts_said(r.on(.Do { m: .PickTrack(1) }, h))[0] == "run tab-import a: {\"do\":\"tab-import\",\"song\":\"a\",\"path\":\"/t/x.gp5\",\"track\":1}"
+    let after = acts_said(r.hear(.Line { key: "tab-import a", text: "{\"do\":\"tab-import\",\"song\":\"a\",\"track_name\":\"Two\",\"track\":1,\"tuning\":\"E standard\",\"played\":8,\"error\":\"\"}" }, h))
+    assert after.len() == 2 && after[0] == "notes1 {\"do\":\"notes-history\",\"song\":\"a\",\"title\":\"Tab · a: imported\",\"settings\":true}" && after[1].contains("\"do\":\"notes\"")
+    let _ = r.hear(.Ended { key: "tab-import a", code: 1, err: "songs: not a tab\n" }, h)
+    assert r.page is .Some(x) && x.s.message == "Tab: songs: not a tab"
+}
