@@ -368,8 +368,147 @@ def health_cases():
     return {"spans": spans, "logs": logs, "rows": parsed, "runs": runs}
 
 
+# ---------------------------------------------------------------- the board
+def board_cases():
+    """The layout and presets are the repo's own; the odd songs and references are made up."""
+    import rig as fcb
+    from guitarmood import board
+    b = board.Board()
+    row = lambda x: [vars(x[sw]) for sw in sorted(x)]
+    keep = ("pc", "name", "reference", "song", "fx", "scene", "instance")
+    rigs = [{**{k: r[k] for k in keep if k in r}, "left": [{k: x[k] for k in ("type", "label", "enabled") if k in x} for x in r.get("left", [])[:2]]} for r in b.rigs.values()]
+    refs = ["", "Crazy Train (138 BPM): Someone, An Album (1980, take 2)", "The tone of Things (A Band, 1992, x)", "Thing: Who / What (1949)", "~120 BPM", "E minor (A minor): X", "Sonata majority (x): 2050",
+            "A Band (F# major, 1999)", "Thing (1984): 1984", "Thing in 19845 and 1977", "A very long band name that goes on for much more than forty letters, 2001", "thing one: (a) b", "é1980 (ü, 1980)", "Thing: "]
+    notes = ["E natural minor (x)", "f# Dorian", "Bb  major", "Bb MIXOLYDIAN y", "H minor", "b phrygian", "bb minor", "", "É minor"]
+    infos = [{"pc": r["pc"], "bank": r.get("bank"), "name": r["name"], "scene": r.get("scene"), "instance": r.get("instance"), "vibe": r["pc"] in b.vibe} for r in b.rigs.values()]
+    return {"songs": [{"bank": n, "switch": sw, "pc": pc, "name": name} for n, sw, pc, name in fcb.SONGS], "infos": infos, "rigs": rigs, "titles": [fcb.BANK_NAMES.get(n, f"Songs {n}") for n in range(10)],
+            "names": json.loads(board.NAMES.read_text()),
+            "banks": [{"number": n, "title": x.title, "name": x.name, "tagline": x.tagline, "switches": row(x.switches)} for n, x in sorted(b.banks.items())],
+            "playing": [{"bank": n, "pc": pc, "boost": bool(b.fx.get(pc, {}).get("boost")), "switches": row(b.switches(n, pc))} for pc, (at, _) in b.song_pc.items() for n in (at, (at + 1) % 4)],
+            "blocks": [{"pc": pc, "drive": t == "drive", "on": b.block_default(pc, t), "label": b.block_label(pc, t)} for pc in (*b.rigs, 126) for t in ("boost", "drive")],
+            "details": [{"name": n, "reference": x, "says": board.song_detail(n, x)} for n in ("Thing One", "Crazy") for x in refs],
+            "keys": [{"song": x, "says": board.key_name(x)} for x in [{"harmony_scale_note": n, "harmony_scale": "C Major"} for n in notes] + [{}, {"harmony_scale": "A Minor"}]]}
+
+
+# ---------------------------------------------------------------- calibrating
+def calibrate_cases():
+    from guitarmood import calibrate as c
+    import numpy as np
+    c.guitars.save = lambda g: g
+    runs = []
+    for k in range(8):
+        clock, says, blocks = [0.0], [], []
+        cal = c.Calibration("x", lambda r: says.append(r), *((1.5, 4.0) if k % 2 else (30, 2.0)))
+        real = c.gm.yin
+        chunks = []
+        for _ in range(R.choice((5, 45))):
+            amp, n = R.choice((0.0, 0.001, 0.2, 0.9)), R.choice((4800, 4800, 4800, 1200))
+            pattern = [round(amp * R.uniform(-1, 1), 6) for _ in range(3)]
+            chunks.append((n, pattern, R.choice((0.1, 0.1, 0.02))))
+        todo = list(chunks)
+
+        def read(_):
+            if not todo:
+                return b""
+            n, pattern, dt = todo.pop(0)
+            clock[0] += dt
+            return np.resize(np.array(pattern, "<f4"), n).tobytes()
+        c.capture_command = lambda: []
+        c.subprocess = types.SimpleNamespace(PIPE=0, DEVNULL=0, Popen=lambda *_, **__: types.SimpleNamespace(stdout=types.SimpleNamespace(read=read), poll=lambda: 0))
+        c.time = types.SimpleNamespace(monotonic=lambda: clock[0])
+        heard = []
+        c.gm.yin = lambda _: (heard.append(R.choice((0.0, 110.0, 82.4))), [heard[-1]])[1]
+        cal._listen()
+        c.gm.yin = real
+        notes = [c.gm.note_name(c.gm.midi(f)) if f > 0 else "" for f in heard]
+        runs.append({"target": float(cal.play_seconds), "longest": float(cal.max_seconds), "blocks": [{"n": n, "pattern": [float(np.float32(v)) for v in p], "dt": dt} for n, p, dt in chunks], "notes": notes, "says": says})
+    guitar = {"id": "a", "name": "A", "strings": 6, "tuning": "E A D G B E", "scale": 25.5, "match": {"trim_db": 1.0}, "notes": "n"}
+    base = {"at": "now", "level_db": -1.25, "level_notes": 5, "quality": "good", "seconds": 30.1, "attacks": 9, "peak_dbfs": -3.5, "warnings": ["w"]}
+    applies = []
+    for matches in ({"level": {"trim_db": 2.0}}, {"level": {"trim_db": 2.0}, "tone": {"trim_db": 3.0}}, {"level": {"trim_db": 2.0}, "tone": {}}):
+        for mode in ("level", "tone"):
+            for name in (None, "My New Guitar"):
+                for tone in (None, {"quality": "good"}):
+                    r = {**base, "matches": matches, "tone": tone}
+                    if tone:
+                        r.pop("quality")
+                    applies.append({"result": r, "mode": mode, "name": name or "", "guitar": c.apply(r, guitar, mode, name)})
+    gates = []
+    for r in ({"ok": True, "threshold_db": -60.5, "floor_db": -72.0, "at": "t", "x": 1}, {"ok": False, "warning": "a string rang"}, {"ok": False, "warning": ""}):
+        try:
+            gates.append({"result": r, "guitar": c.apply_gate(r, guitar), "says": ""})
+        except ValueError as e:
+            gates.append({"result": r, "guitar": None, "says": str(e)})
+    return {"runs": runs, "guitar": guitar, "taken": [g["id"] for g in c.guitars.load_all()], "applies": applies, "gates": gates}
+
+
+# ---------------------------------------------------------------- the engine
+def engine_cases():
+    import threading
+    from guitarmood import engine as e
+    words = lambda ev: [str(x) for x in ev]
+    pool = [("pc", 0, 5), ("cc", 0, 27, 3), ("cc", 0, 27, 90), ("cc", 0, 7, 100), ("cc", 1, 7, 9), ("cc", 0, 20, 127), ("cc", 11, 110, 127), ("pb", 0, 8192), ("pb", 0, 100), ("pb", 2, 5),
+            ("whammy", "on"), ("whammy", "off"), ("volume", "-3"), ("c14", 0, 12, 700), ("c14", 0, 12, 800), ("c14", 0, 13, 1)]
+    routes = []
+    for k in range(20):
+        g = object.__new__(e.Engine)
+        g._pedal_lock, g._pedal_latest = threading.Lock(), {}
+        out, woke, steps = [], [], []
+        g.on_event, g.on_pedals = out.append, lambda: woke.append(1)
+        for _ in range(12):
+            evs = [R.choice(pool if R.random() < 0.3 else pool[7:] + pool[1:5]) for _ in range(R.randrange(4))]
+            addr = (R.randrange(8), R.randrange(1, 11)) if R.random() < 0.2 else None
+            out.clear(), woke.clear()
+            g._routed(addr, evs)
+            steps.append({"address": addr, "events": [words(x) for x in evs], "out": [words(x) for x in out if x[0] != "addr"], "says": [x[1:] for x in out if x[0] == "addr"], "wake": bool(woke)})
+        routes.append({"steps": steps, "left": [words(x) for x in g.take_pedals()]})
+    acts = []
+    shipped = [g for g in e.qr.guitars.load_all()]
+
+    class Stop(BaseException):
+        pass
+    for only in (False, True):
+        for port in ("9:0", ""):
+            for runs in (True, False):
+                asks = [("preview", [("cc", 0, 85, 3), ("cc", 0, 86, 4)]), ("preview", []), ("send", [pool[0], pool[5]]), ("song", 1), ("song", 2), ("tuner", True), ("tuner", False), ("retune", -1), ("knob", "k"),
+                        *(("guitar", x) for x in shipped)]
+                for kind, arg in asks:
+                    log, turn = [], [(kind, arg)]
+
+                    def get():
+                        if not turn:
+                            raise Stop
+                        return turn.pop()
+                    g = object.__new__(e.Engine)
+                    g.actions, g._take_preview, g.no_rig, g.port, g.in_app_tuner = types.SimpleNamespace(get=get), lambda a: a, only, "", True
+                    g.settings = {1: (430.0, "E Minor"), 2: (333.3, "C Major")}
+                    g.on_status = lambda s: log.append(["status", str(s)])
+                    g.pitch_status = lambda st, phase, detail="": log.append(["pitch", detail])
+                    g.knob_status = lambda a, phase, detail="": log.append(["knob", str(a), detail])
+                    g._retune, g._set_knob, g._newest_turn = lambda st, p: log.append(["retune", str(st)]), lambda a, p: log.append(["turn", a]), lambda a: True
+                    fake = types.SimpleNamespace(run=lambda cmd, **_: log.append(["midi", "".join(cmd[3:])]))
+                    e.subprocess, e.qr.subprocess = fake, fake
+                    e.qr.qtractor_port, e.qr.pid = lambda: port, lambda: 1 if runs else None
+                    e.retune.current = lambda: 0
+                    with contextlib.suppress(Stop):
+                        g._act_loop()
+                    acts.append({"kind": kind, "events": [words(x) for x in arg] if isinstance(arg, list) else [], "echo": g.settings.get(arg, (0.0,))[0] if kind == "song" else 0.0,
+                                 "scale": g.settings[arg][1] if kind == "song" else "", "on": arg is True, "guitar": arg["id"] if kind == "guitar" else "",
+                                 "display_only": only, "port": bool(port), "runs": runs, "log": log})
+    sends = []
+    for mode in (False, True):
+        for evs in ([pool[5]], [pool[0], pool[5], pool[1]], [pool[0]], []):
+            queued, injected = [], []
+            g = object.__new__(e.Engine)
+            g.router = types.SimpleNamespace(translator=types.SimpleNamespace(whammy=types.SimpleNamespace(mode=mode)), inject=injected.append)
+            g.actions = types.SimpleNamespace(put=lambda x: queued.extend(x[1]))
+            g.send(evs)
+            sends.append({"whammy": mode, "events": [words(x) for x in evs], "left": [words(x) for x in queued], "arm": ("arm",) in injected})
+    return {"routes": routes, "guitars": shipped, "acts": acts, "sends": sends}
+
+
 def build():
-    return {"silence": silence_cases(), "setup": setup_cases(), "covers": cover_cases(), "tuner": tuner_cases(), "vibe": vibe_cases(), "health": health_cases()}
+    return {"silence": silence_cases(), "setup": setup_cases(), "covers": cover_cases(), "tuner": tuner_cases(), "vibe": vibe_cases(), "health": health_cases(), "board": board_cases(), "calibrate": calibrate_cases(), "engine": engine_cases()}
 
 
 if __name__ == "__main__":
