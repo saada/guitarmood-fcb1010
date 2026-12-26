@@ -27,10 +27,7 @@ fn shoot<S, Msg: std.Clone + std.Storable>(o: Shot, t: drawing.Theme, move first
         let _ = sh.present(mut w, kind, true)
     }
     if !sh.screenshot(o.out) { return .None }
-    let out: Vec<str> = []
-    for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { out.push("${f.rule.slug()}: ${f.detail} at ${f.rect.x.to_i64()}, ${f.rect.y.to_i64()}, ${f.rect.w.to_i64()} x ${f.rect.h.to_i64()}") }
-    for c in kit.cuts(w, o.w, o.h) { out.push("\"${c.words}\" ${c.why}, at ${c.x.to_i64()}, ${c.y.to_i64()}") }
-    .Some(out)
+    .Some(kit.faults(w, o.w, o.h))
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
