@@ -1,5 +1,5 @@
 #!/bin/bash
-# `host blood`'s rule with the two real programs: bash fallback.sh SCRATCH (as box.sh wants it, plus t/di.f32, t/stall.so). The
+# `host blood`'s rule with the two real programs: bash fallback.sh SCRATCH (as box.sh wants it, plus t/di.f32). The
 # starts of one config folder, one after another, through rig-host/blood-host.sh: asked to stop -> Blood again; a cycle that
 # never ends -> its watchdog ends it, and the Rust rigd plays the next one; a config it can't use -> the same.
 set -eu
@@ -11,6 +11,7 @@ cat >"$s/t/start" <<'SH'
 exec /repo/rig-host/blood-host.sh /blood /rust "$2"
 SH
 chmod +x "$s/t/start"
+clang -O2 -shared -fPIC -o "$s/t/stall.so" "$here/stall.c" -ldl
 go() { # WHAT WANTED(blood|rust) KEPT(yes|no) ENV...
     local what=$1 want=$2 kept=$3 out="$s/t/fall" who=blood note=no; shift 3
     timeout 60 bash "$here/box.sh" "$s" env FREEWHEEL=2 PACE=2 FRAMES=1024 RIGD_MAX_FRAMES=1024 SETTLE=3 "$@" \
@@ -24,7 +25,7 @@ go() { # WHAT WANTED(blood|rust) KEPT(yes|no) ENV...
 rm -f "$s/t/kept"
 go "first start" blood no
 go "after a clean stop" blood no
-go "a cycle that never ends" blood yes PRELOAD=/t/stall.so STALL=spin
+go "a cycle that never ends" blood yes PRELOAD=/t/stall.so STALL=spin STALL_FROM=300
 go "the start after it" rust yes
 rm -f "$s/t/kept" # what \`host blood\` does
 go "chosen again" blood no
