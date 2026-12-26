@@ -1128,6 +1128,149 @@ def make_screens():
     del app
 
 
+def make_film_screen():
+    """The FILM IT screen: checks, arming, the tuner, a session's states and the hand-off, on a clock from the script."""
+    import threading
+
+    from PySide6.QtCore import QCoreApplication
+    app = QCoreApplication.instance() or QCoreApplication([])
+    from guitarmood import filming_bridge as fb
+    names = "B E A".split()
+    lib = [{"id": "s1", "name": "Night solo", "record": "/r/a", "cue": 0.0, "first_note": 4.0, "end": 44.0, "keeper": True}, {"id": "s2", "name": "Night é", "record": "/r/a", "cue": 0.0, "first_note": 2.0, "end": 90.0, "keeper": False},
+           {"id": "s3", "name": "Odd", "record": "/r/b", "cue": 1.0, "first_note": 1.0, "end": 31.0, "keeper": False}]
+    cur = [None, None]
+    pending = []
+    was = []
+
+    def patch(mod, name, value):
+        was.append((mod, name, getattr(mod, name)))
+        setattr(mod, name, value)
+
+    def thread(target=None, args=(), name="", **_):
+        t = SimpleNamespace(alive=False, join=lambda *a: None)
+        t.is_alive = lambda: t.alive
+
+        def go():
+            if name != "film-preflight":
+                return
+            t.alive = True
+            pending.append((t, target, args))
+        t.start = go
+        return t
+
+    def specs():
+        return R.choice([[], [{"name": "wide", "kind": "v4l2", "device": "/dev/v"}], [{"name": "wide", "kind": "v4l2", "device": "/dev/v"}, {"name": "neck", "kind": "srt", "port": 9001}]])
+
+    def answers():
+        cur_clock[0] += R.choice([0.05, 0.5, 0.5, 2.5, 6.0, 40.0])
+        state = R.choice([None, None, None, "armed", "recording", "between", "done", "stopped", "failed"])
+        keeper = {"n": 2, "dir": R.choice(["/t/1", "/t/2"]), "score": 80.5, "clean": True, "dropped": [], "take": 4}
+        st = lambda state, live: {"state": state, "section": R.choice(["s1", "s2", "s3"]), "name": "N", "of": 3, "n": 1, "takes": [{"n": 1, "state": "done", "score": 70.0, "clean": False, "dropped": ["wide"], "dir": "/t/1", "take": 3}], "left_s": None,  # noqa: E731
+                                  "keeper": keeper if state == "done" and R.random() < 0.8 else None, "message": "m", "job": R.choice([None, {"state": "waiting", "progress": 0.0, "note": "", "error": "x"}]), "live": live}
+        return {"clock": round(cur_clock[0], 3), "wall": 5000.0, "rig": R.random() < 0.8, "take_state": R.choice(["", "", "", "", "recording"]), "take_n": 3, "plan_running": R.random() < 0.2, "session": st(state, True) if state else None, "last": R.choice([None, st("done", False), st("stopped", False)]),
+                "library": R.choice([lib, lib, lib, lib, lib, lib[:2], []]), "current": R.choice(["s1", "s3", "gone"]), "song_record": R.choice(["/r/a", "/r/b", ""]), "drops": R.choice([[], [{"t": 4990.0, "kind": "drop", "count": 2}]]), "load": R.choice([None, 20, 90]), "remote": R.random() < 0.5, "phones": R.choice([0, 1, 2]), "tuning": names,
+                "tuner_error": R.choice(["", "", "", "", "no input"]),
+                "read": {"section": R.choice([True, True, True, False]), "section_error": R.choice(["", "gone"]), "specs": specs(), "specs_error": R.choice(["", "", "", "", "bad é"]), "ok": R.random() < 0.8, "luma": R.choice([20.0, 120.0]), "free": R.choice([None, 1e9, 5e11, 5e11]),
+                         "di": R.choice([None, {"clipped": 0, "peak_db": -6.0, "p95_db": -20.0, "age_s": 60.0}]), "ms": 12}}
+    cur_clock = [100.0]
+
+    def film(log, ans):
+        cur[:] = [log, ans]
+        pending.clear()
+        ans.update(answers())
+        box = SimpleNamespace(film=None, take=None, _plan_running=lambda: cur[1]["plan_running"])
+
+        class Router:
+            @property
+            def practice(self):
+                a = cur[1]
+                box.film = SimpleNamespace(state=a["session"]["state"], status=lambda: a["session"]) if a["session"] else None
+                box.take = {"state": a["take_state"], "n": a["take_n"]} if a["take_state"] else None
+                return box if a["rig"] or a["session"] else None
+
+            def inject(self, msg):
+                cur[0].append(["tell", msg[2]])
+
+        class Tuner:
+            def __init__(self, *_a, **_k):
+                pass
+
+            def start(self):
+                cur[0].append(["tuner on"])
+                if cur[1]["tuner_error"]:
+                    raise RuntimeError(cur[1]["tuner_error"])
+                return self
+
+            def stop(self):
+                cur[0].append(["tuner off"])
+
+        class Health:
+            log = property(lambda self: SimpleNamespace(events=cur[1]["drops"]))
+            state = property(lambda self: {"audio": {"load": cur[1]["load"]}})
+        rt = Router()
+        it = fb.FilmIt(router=lambda: rt if cur[1]["rig"] else None, health=Health(), remote=type('Remote', (), {})(), tuning=lambda: names, tuner_cls=Tuner)
+        it._practice = lambda: rt.practice  # a session can outlive the rig for a moment
+        type(it.remote).state = property(lambda self: {"on": cur[1]["remote"], "clients": cur[1]["phones"]})
+        it.keeperReady.connect(lambda d, s: cur[0].append(["ready", d, s]))
+        for t in (it._poll, it._settler, it._first_settle):
+            t.stop()
+        it._save_framing = lambda d: cur[0].append(["framing", d])
+        it._recheck.start = lambda: setattr(it, "rechecking", True)
+        it._recheck.stop = lambda: setattr(it, "rechecking", False)
+        it.rechecking = False
+        return it
+
+    def preflight(self, sid, where):
+        r = cur[1]["read"]
+        s = next((x for x in lib if x["id"] == sid), None) if r["section"] else None
+        shots = {x["name"]: {"ok": r["ok"], "why": "" if r["ok"] else "busy", "thumb": "", "luma": r["luma"], "gray": None} for x in r["specs"][:1]}
+        self._done.emit({"section_id": sid, "section": s, "section_error": r["section_error"], "specs": r["specs"], "specs_error": r["specs_error"], "shots": shots, "refs": {}, "free": r["free"], "di": r["di"], "ms": r["ms"]})
+
+    def finish(self):
+        if pending:
+            t, target, args = pending.pop(0)
+            t.alive = False
+            target(*args)
+
+    def record_path(song):
+        if not cur[1]["song_record"]:
+            raise studio.StudioError("none")
+        return cur[1]["song_record"]
+    try:
+        patch(threading, "Thread", thread)
+        patch(fb, "time", SimpleNamespace(monotonic=lambda: cur[1]["clock"], time=lambda: cur[1]["wall"]))
+        patch(fb.FilmIt, "_library", staticmethod(lambda: cur[1]["library"]))
+        patch(fb.FilmIt, "_has_keeper", staticmethod(lambda s: s["keeper"]))
+        patch(fb.FilmIt, "_preflight", preflight)
+        patch(fb.practice, "current_id", lambda: cur[1]["current"])
+        patch(fb.practice, "library", lambda: cur[1]["library"])
+        patch(filming, "last_status", lambda: cur[1]["last"])
+        patch(studio, "record_path", record_path)
+        fb.FilmIt._finish_ = finish
+
+        def press(it):
+            op = R.choice(["filmIt", "filmSection", "filmSection", "choose", "close", "check", "_tick_check", "_finish_", "_finish_", "_finish_", "_finish_", "_finish_", "tuner_reading", "tuner_reading", "tuner_reading", "tuner_reading", "start", "start", "stop", "next", "_tick", "_tick", "_tick", "_tick", "handoff", "act", "act"])
+            who = R.choice(["s1", "s2", "s3", "song"])
+            return op, {"filmIt": [who], "filmSection": [who], "choose": [who], "act": [R.choice(["open:s1", "open", "check", "start", "start", "stop", "next", "close", "zap:é"])],
+                        "tuner_reading": [R.choice([{"error": "gone"}] + [{"live": True, "pitched": True, "string": k % 3, "stringCents": u(-12, 12, 1), "level_db": u(-50, -5, 1)} for k in range(9)])]}.get(op, [])
+        said = []
+        real_act = fb.FilmIt.act
+        patch(fb.FilmIt, "act", lambda self, a: said.append(real_act(self, a)))
+
+        def shown(it):
+            st = it._state
+            out = [{k: st[k] for k in ("open", "song", "section", "name", "checking", "message", "handoff_in", "checked_ms", "view", "verdict", "session")}, [dict(c) for c in st["checks"]], it.brief(), it.rechecking, it._poll.interval(), it._armed, it._tuner is not None, said[-1] if said else None]
+            said.clear()
+            return out
+        for ops, want in play_script(film, press, shown, answers, 13, 24):
+            case("film.presses", {"ops": ops}, want)
+        del fb.FilmIt._finish_
+    finally:
+        for m, n, v in reversed(was):
+            setattr(m, n, v)
+    del app
+
+
 def make_desk():
     """The TAKES screen: random presses on today's bridge, its files and programs answered from a script."""
     import shutil as sh
@@ -1242,14 +1385,14 @@ def build():
     make_render()
     for name in ("make_qc", "make_filming", "make_pipeline", "make_studio", "make_tab", "make_reach", "make_measure", "make_board", "make_files", "make_session", "make_media", "make_desk", "make_screens", "make_film_screen", "make_odd"):
         if name in globals():
-            if name in ("make_reach", "make_media", "make_desk", "make_screens"):
+            if name in ("make_reach", "make_media", "make_desk", "make_screens", "make_film_screen"):
                 SPLIT.append(len(CASES))
             globals()[name]()
 
 
 if __name__ == "__main__":
     build()
-    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:SPLIT[2]], "screens.jsonl": CASES[SPLIT[2]:SPLIT[3]], "desk.jsonl": CASES[SPLIT[3]:]}
+    half = {"cases.jsonl": CASES[:SPLIT[0]], "more.jsonl": CASES[SPLIT[0]:SPLIT[1]], "media.jsonl": CASES[SPLIT[1]:SPLIT[2]], "screens.jsonl": CASES[SPLIT[2]:SPLIT[3]], "desk.jsonl": CASES[SPLIT[3]:SPLIT[4]], "film.jsonl": CASES[SPLIT[4]:]}
     if "--check" in sys.argv:
         same = all((HERE / f).read_text() == "\n".join(c) + "\n" for f, c in half.items())
         print("the cases match the Python" if same else "the cases differ from the Python")
