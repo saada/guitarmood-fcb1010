@@ -1,0 +1,687 @@
+/// TONE's worker (`tone_bridge.py`): what applogic.tone_screen's jobs do to tone.csv, the live preset files and the rig, one step at
+/// a time. `next` asks for a step and gets its answer, so nothing here reads, writes or sends.
+///
+/// What holds after every job, whatever fails:
+/// - tone.csv has the whole word or none of it. A word whose rebuild fails is taken back, in the sheet and in the preset files;
+/// - A/B never writes tone.csv. A marker is there from before the first file of A until the last file of B, and `recover` reads it;
+/// - what someone else wrote in the sheet meanwhile stays.
+namespace rigapp.tone
+
+const WAIT_S: f64 = 2.5
+const LOOKS: u64 = 500
+const TRIES: u64 = 5
+
+@derive(Eq)
+pub enum Do {
+    /// tone.csv as it is now. -> Text
+    ReadSheet
+    /// tone.csv as committed at HEAD. -> Text, or Failed outside a checkout
+    ReadShipped
+    /// HISTORY's entry, before anything is written. It never stops a word.
+    Record(Entry)
+    /// Atomically, and only if the sheet still is `was`. -> Yes, false when it isn't
+    WriteSheet { was: str, text: str }
+    /// tone-ab.json: this preset's live file is about to be A's. -> Ok or Failed
+    WriteMarker(str)
+    /// -> Text, "" when it names no preset, or Failed when there is none or it can't be read
+    ReadMarker
+    RemoveMarker
+    /// Builds these presets from this sheet, kept in memory. -> Ok or Failed
+    Build { stem: str, text: str, names: Vec<str> }
+    /// One of them over its live file. -> Put or Failed
+    Put(str)
+    /// That live file as it was before this job. -> Ok or Failed
+    PutBack(str)
+    /// The board plays the preset as this sheet makes it.
+    ShowRig(str)
+    /// -> Text, "" when the rig doesn't answer
+    FindPort
+    MarkLog
+    /// One burst: `first`, then with `tails` the host's mix of the reverbs that run there, then `last`. Nothing when all are empty.
+    /// -> Ok or Failed
+    Send { first: Vec<presets.Midi>, tails: bool, last: Vec<presets.Midi> }
+    /// Has TONE3000 logged a load since the mark? -> Yes
+    AskLoaded
+    Wait(f64)
+    /// Does a tap wait (`State.tap_waits`)? -> Yes
+    AskTap
+}
+
+@derive(Copy, Eq)
+pub enum Written { Wrote, Same, Missing }
+
+@derive(Eq)
+pub enum Answer { Ok, Yes(bool), Text(str), Put(Written), Failed(str) }
+
+/// What HISTORY keeps of a word: the cells' text before it, "" for an empty one.
+@derive(Eq)
+pub struct Entry { title: str, stem: str, word: str, pc: i64, cells: Vec<(str, str)>, diff: Vec<str> }
+
+/// What a job came to.
+pub enum Outcome {
+    Running
+    Say(applogic.tone_screen.Msg)
+    /// A tap came in: this words list goes behind it.
+    Later(applogic.tone_screen.Job)
+    /// `recover` is over. `clean`: every file is tone.csv's and the marker is gone.
+    Recovered { clean: bool }
+}
+
+/// A column that a change moved.
+struct Moved { col: str, now: Vec<Option<f64>>, text: str }
+
+/// A word worked out on a sheet's text.
+struct Change { word: str, key: str, cells: Vec<presets.CellEdit>, old: Vec<presets.CellEdit>, notes: Vec<str>, diff: Vec<Moved> }
+
+/// How the playing preset stands at the pedal.
+pub struct Pedal { pub flipped: Vec<i64> = [], pub lamps: Option<presets.Lamps> = .None, pub rigd: bool = true }
+
+@derive(Copy, Eq)
+priv enum At {
+    Idle, Plan, Recorded, Sheet, Written, SheetFor, Marker, Built, Putting(u64), Unmark, Board, Port, Marked, Sent, Asked(u64), Waited(u64), Pressed
+    Shape, Shipped, Words, WordsShipped, WordAt(u64), Undo(u64), UndoSheet(u64), UndoRead(u64), Unmarked, RecoverSheet
+}
+
+pub struct Worker {
+    pub files: Vec<presets.RigFile>
+    pub vocab: presets.Vocab
+    /// This sitting's A: each preset's word cells before its first word.
+    bases: Vec<(str, Vec<presets.CellEdit>)> = []
+    job: applogic.tone_screen.Job = .Words("")
+    recovers: bool = false
+    pedal: Pedal = Pedal {}
+    at: At = .Idle
+    /// tone.csv as it was read, and as this job wrote it.
+    before: str = ""
+    text: str = ""
+    change: Option<Change> = .None
+    names: Vec<str> = []
+    wrote: Vec<str> = []
+    missing: Vec<str> = []
+    rig_name: str = ""
+    ccs: Vec<presets.Midi> = []
+    effects: Vec<presets.Midi> = []
+    tries: u64 = 0
+    notes: Vec<str> = []
+    how: str = "saved"
+    why: str = ""
+    list: Vec<applogic.tone_screen.Word> = []
+    shape: Vec<applogic.tone_screen.Fader> = []
+    shipped: Option<bool> = .None
+    outcome: Outcome = .Running
+}
+
+pub fn Worker.new(files: Vec<presets.RigFile>, vocab: presets.Vocab) -> Worker { Worker { files: files.clone(), vocab: vocab.clone() } }
+
+/// Takes the next job. The one before it is over.
+pub fn Worker.begin(mut w: Worker, job: applogic.tone_screen.Job, pedal: Pedal) {
+    w.job = job.clone()
+    w.pedal = pedal.clone()
+    w.clear()
+    w.at = if job is .Hear { .. } | .Replay(_) { .SheetFor } else if job is .Words(_) { .Words } else { .Plan }
+}
+
+/// At the start, and before the end: A's files go back to tone.csv's if a marker is there.
+pub fn Worker.recover(mut w: Worker) {
+    w.clear()
+    w.recovers = true
+    w.at = .RecoverSheet
+}
+
+priv fn Worker.clear(mut w: Worker) {
+    w.recovers = false
+    w.before = ""
+    w.text = ""
+    w.change = .None
+    w.names = []
+    w.wrote = []
+    w.missing = []
+    w.tries = 0
+    w.notes = []
+    w.how = "saved"
+    w.why = ""
+    w.list = []
+    w.shape = []
+    w.shipped = .None
+    w.outcome = .Running
+}
+
+pub fn Worker.outcome(w: Worker) -> Outcome { w.outcome.clone() }
+
+priv fn stem_in(job: applogic.tone_screen.Job) -> str {
+    match job { .Words(s) => s.clone(), .Say { on, .. } => on.stem.clone(), .Hear { on, .. } => on.stem.clone(), .Reset(p) => p.stem.clone(), .Replay(p) => p.stem.clone() }
+}
+
+priv fn Worker.stem(w: Worker) -> str { stem_in(w.job) }
+
+priv fn Worker.hears_a(w: Worker) -> bool { !w.recovers && w.job is .Hear { side: .A, .. } }
+
+/// The preset at the pedal, none when it no longer plays: its file is only put right.
+priv fn Worker.playing(w: Worker) -> Option<applogic.tone_screen.Playing> {
+    if w.recovers { return .None }
+    match w.job {
+        .Say { on, .. } => .Some(on.clone()),
+        .Reset(p) => .Some(p.clone()),
+        .Hear { on, playing, .. } => if playing { .Some(on.clone()) } else { .None },
+        .Replay(p) => if p.name.is_empty() { .None } else { .Some(p.clone()) },
+        .Words(_) => .None,
+    }
+}
+
+priv fn Worker.base(w: Worker, stem: str) -> Option<Vec<presets.CellEdit>> {
+    for b in w.bases { if b.0 == stem { return .Some(b.1.clone()) } }
+    .None
+}
+
+// ---------------------------------------------------------------- the steps
+
+/// The next thing to do, none once `outcome` says what came of it. `scale` is `presets.echo_scale` over the reverbs an echo has.
+pub fn Worker.next(mut w: Worker, answer: Answer, scale: (presets.Json, u64, f64) -> Option<f64>) -> Option<Do> {
+    match w.at {
+        .Idle => .None,
+        .Plan => {
+            if answer is .Text(text) {
+                w.before = text.clone()
+                if w.job is .Reset(_) {
+                    w.at = .Shipped
+                    return .Some(.ReadShipped)
+                }
+                return w.planned(plan(w.files, w.vocab, w.stem(), w.word(), w.before, scale) catch { Refused { why } => return w.fail(why) })
+            }
+            if answer is .Failed(why) { return w.fail(why) }
+            .Some(.ReadSheet)
+        },
+        .Shipped => {
+            let .Text(ship) = answer else { return w.fail("no shipped version to go back to (not a git checkout)") }
+            let c = reset(w.files, w.vocab, w.stem(), w.before, ship, scale) catch { Refused { why } => return w.fail(why) }
+            if c is .Some(change) { return w.planned(change) }
+            w.at = .Idle
+            let heard = applogic.tone_screen.Heard { word: "reset", say: "Already as shipped" }
+            w.outcome = .Say(.Done { job: w.job.clone(), heard, shape: [], based: false, kept: false })
+            .None
+        },
+        .Recorded => {
+            w.at = .Sheet
+            .Some(.ReadSheet)
+        },
+        .Sheet => {
+            // the sheet as it is at this moment: another's edit since the plan stays
+            let .Text(now) = answer else { return w.fail(why_of(answer)) }
+            let .Some(c) = w.change.clone() else { return w.over() }
+            for o in c.old {
+                if presets.cell_text(now, c.key, o.col) != o.text { return w.fail("tone.csv was changed meanwhile: tap it again") }
+            }
+            let text = presets.cells_text(now, c.key, c.cells) catch { presets.NoColumn { name } => return w.fail("tone.csv has no column $name") }
+            // a sheet that no longer resolves is never written
+            w.prepare(text, scale) catch { Refused { why } => return w.fail(why) }
+            w.before = now.clone()
+            w.text = text
+            w.at = .Written
+            .Some(.WriteSheet { was: now.clone(), text: w.text.clone() })
+        },
+        .Written => {
+            if answer is .Yes(false) {
+                w.tries += 1
+                if w.tries >= TRIES { return w.fail("tone.csv is being changed by something else: tap it again") }
+                w.at = .Sheet
+                return .Some(.ReadSheet)
+            }
+            if answer is .Failed(why) { return w.fail(why) }
+            w.build()
+        },
+        .SheetFor => {
+            if answer is .Failed(why) { return w.fail(why) }
+            let .Text(now) = answer else { return .Some(.ReadSheet) }
+            w.before = now.clone()
+            w.text = now.clone()
+            if w.hears_a() {
+                let base = w.base(w.stem()) ?? []
+                w.text = presets.cells_text(now, w.stem(), base) catch { presets.NoColumn { name } => return w.fail("tone.csv has no column $name") }
+            }
+            w.prepare(w.text, scale) catch { Refused { why } => return w.fail(why) }
+            if w.hears_a() {
+                w.at = .Marker
+                return .Some(.WriteMarker(w.stem()))
+            }
+            w.build()
+        },
+        .Marker => {
+            if answer is .Failed(why) { return w.fail(why) }
+            w.build()
+        },
+        .Built => {
+            if answer is .Failed(why) { return w.take_back(why) }
+            w.put(0)
+        },
+        .Putting(i) => {
+            if answer is .Failed(why) { return w.take_back(why) }
+            if answer is .Put(.Wrote) { w.wrote.push(w.names[i].clone()) }
+            if answer is .Put(.Missing) { w.missing.push(w.names[i].clone()) }
+            w.put(i + 1)
+        },
+        .Unmark => {
+            if w.recovers {
+                w.at = .Idle
+                w.outcome = .Recovered { clean: !(answer is .Failed(_)) }
+                return .None
+            }
+            w.at = .Board
+            .Some(.ShowRig(w.text.clone()))
+        },
+        .Board => {
+            if !w.missing.is_empty() { w.notes.push("not built yet: ${std.text.join(w.missing, ", ")} (the next rig start builds it)") }
+            if w.playing().is_none() { return w.heard() }
+            w.at = .Port
+            .Some(.FindPort)
+        },
+        .Port => {
+            let port = if answer is .Text(p) { p.clone() } else { "" }
+            if port.is_empty() {
+                w.notes.push("the rig isn't answering: it plays when the preset next loads")
+                return w.heard()
+            }
+            if w.wrote.contains(w.rig_name) {
+                w.how = "reload"
+                w.at = .Marked
+                return .Some(.MarkLog)
+            }
+            w.how = "cc"
+            w.at = .Pressed
+            .Some(.Send { first: w.ccs.clone(), tails: w.pedal.rigd, last: w.effects.clone() })
+        },
+        .Marked => {
+            // one burst: the Program Change, then what the host plays. TONE3000's switches only after it has loaded
+            let .Some(p) = w.playing() else { return w.over() }
+            let first: Vec<presets.Midi> = [.Pc { ch: p.channel, a: p.pc }]
+            for m in w.ccs { first.push(m) }
+            w.at = .Sent
+            .Some(.Send { first, tails: w.pedal.rigd, last: w.effects.clone() })
+        },
+        .Sent => {
+            if answer is .Failed(_) { return w.unheard() }
+            w.at = .Asked(0)
+            .Some(.AskLoaded)
+        },
+        .Asked(n) => {
+            if answer is .Yes(true) { return w.press() }
+            if n + 1 >= LOOKS {
+                w.notes.push("TONE3000 logged no reload in ${WAIT_S} s")
+                return w.press()
+            }
+            w.at = .Waited(n + 1)
+            .Some(.Wait(WAIT_S / LOOKS.to_f64()))
+        },
+        .Waited(n) => {
+            w.at = .Asked(n)
+            .Some(.AskLoaded)
+        },
+        .Pressed => if answer is .Failed(_) { w.unheard() } else { w.heard() },
+        .Shape => {
+            w.at = .Words
+            if answer is .Text(ship) { w.look(.Some(ship.clone()), scale) } else { w.look(.None, scale) }
+            w.done()
+        },
+        .Words => {
+            if answer is .Failed(why) { return w.fail(why) }
+            let .Text(now) = answer else { return .Some(.ReadSheet) }
+            w.text = now.clone()
+            w.at = .WordsShipped
+            .Some(.ReadShipped)
+        },
+        .WordsShipped => {
+            if answer is .Text(ship) {
+                let same = true
+                for c in word_cells(w.vocab, w.stem(), ship) { same = same && presets.cell_text(w.text, w.stem(), c.col) == c.text }
+                w.shipped = .Some(same)
+                w.look(.Some(ship.clone()), scale)
+            } else { w.look(.None, scale) }
+            w.at = .WordAt(0)
+            .Some(.AskTap)
+        },
+        .WordAt(i) => {
+            if i < w.vocab.words.len() && answer is .Yes(true) {
+                w.at = .Idle
+                w.outcome = .Later(w.job.clone())
+                return .None
+            }
+            if i >= w.vocab.words.len() { return w.listed() }
+            w.list.push(word_here(w.files, w.vocab, w.stem(), i, w.text, scale))
+            if i + 1 >= w.vocab.words.len() { return w.listed() }
+            w.at = .WordAt(i + 1)
+            .Some(.AskTap)
+        },
+        .Undo(i) => {
+            if answer is .Failed(more) { w.why = "${w.why}; a preset file didn't go back: $more" }
+            w.undo(i)
+        },
+        .UndoSheet(n) => {
+            if answer is .Yes(false) && n < TRIES {
+                w.at = .UndoRead(n + 1)
+                return .Some(.ReadSheet)
+            }
+            if !(answer is .Yes(true) | .Ok) { w.why = "${w.why}; tone.csv kept the word: UNDO takes it back" }
+            w.over()
+        },
+        .UndoRead(n) => {
+            let .Text(now) = answer else {
+                w.why = "${w.why}; tone.csv kept the word: UNDO takes it back"
+                return w.over()
+            }
+            // someone else wrote since: only what this word put there goes back
+            let .Some(c) = w.change.clone() else { return w.over() }
+            let back: Vec<presets.CellEdit> = []
+            for i in 0..c.cells.len() {
+                if presets.cell_text(now, c.key, c.cells[i].col) == c.cells[i].text { back.push(c.old[i].clone()) }
+            }
+            let text = presets.cells_text(now, c.key, back) catch { presets.NoColumn { .. } => return w.over() }
+            w.at = .UndoSheet(n)
+            .Some(.WriteSheet { was: now.clone(), text })
+        },
+        .Unmarked => w.over(),
+        .RecoverSheet => w.recover_step(answer, scale),
+    }
+}
+
+priv fn Worker.recover_step(mut w: Worker, answer: Answer, scale: (presets.Json, u64, f64) -> Option<f64>) -> Option<Do> {
+    let .Text(got) = answer else {
+        if answer is .Failed(_) { return w.unrecovered() }
+        return .Some(.ReadMarker)
+    }
+    if w.tries == 0 {
+        if got.is_empty() {
+            w.at = .Unmark
+            return .Some(.RemoveMarker)
+        }
+        w.tries = 1
+        w.job = .Words(got.clone())
+        return .Some(.ReadSheet)
+    }
+    w.text = got.clone()
+    w.prepare(got, scale) catch { Refused { .. } => return w.unrecovered() }
+    w.build()
+}
+
+/// The marker stays, so the next start tries again.
+priv fn Worker.unrecovered(mut w: Worker) -> Option<Do> {
+    w.at = .Idle
+    w.outcome = .Recovered { clean: false }
+    .None
+}
+
+priv fn why_of(a: Answer) -> str { if a is .Failed(why) { why.clone() } else { "tone.csv can't be read" } }
+
+priv fn Worker.word(w: Worker) -> str { if w.job is .Say { word, .. } { word.clone() } else { "" } }
+
+priv fn Worker.planned(mut w: Worker, c: Change) -> Option<Do> {
+    let stem = w.stem()
+    if w.base(stem).is_none() { w.bases.push((stem.clone(), word_cells(w.vocab, stem, w.before))) }
+    let .Some(p) = w.playing() else { return w.over() }
+    let lines: Vec<str> = [m.text.clone() for m in c.diff]
+    let what = if w.job is .Reset(_) { "tone words reset" } else { c.word.clone() }
+    let cells: Vec<(str, str)> = [(o.col.clone(), o.text.clone()) for o in c.old]
+    w.change = .Some(c.clone())
+    w.at = .Recorded
+    .Some(.Record(Entry {
+        title: "${if p.name.is_empty() { stem.clone() } else { p.name.clone() }}: $what (${std.text.join(lines, ", ")})"
+        stem: c.key.clone(), word: c.word.clone(), pc: p.pc, cells, diff: lines
+    }))
+}
+
+/// What this sheet makes: which presets, and what the playing one needs sent.
+priv fn Worker.prepare(mut w: Worker, text: str, scale: (presets.Json, u64, f64) -> Option<f64>) fails { Refused } {
+    let stem = w.stem()
+    let j = presets.Json.new()
+    let sheet = sheet_of(w.files, text)
+    let rigs = rigs_of(mut j, w.files, sheet, scale)?
+    let .Some(rig) = presets.find_rig(j, rigs, stem) else { fail Refused { why: "no preset $stem" } }
+    w.names = presets.affected(j, rigs, sheet, stem)
+    w.rig_name = j.text(rig, "name")
+    let p = w.playing() ?? applogic.tone_screen.Playing { stem }
+    w.ccs = applogic.turns.cc_messages(mut j, rig, "hicut.freq", p.channel.to_u64(), presets.Lamps {})
+    w.effects = []
+    if w.pedal.rigd { if w.pedal.lamps is .Some(lamps) { w.effects = applogic.turns.fx_messages(mut j, rig, lamps) } }
+}
+
+priv fn Worker.build(mut w: Worker) -> Option<Do> {
+    w.at = .Built
+    .Some(.Build { stem: w.stem(), text: w.text.clone(), names: w.names.clone() })
+}
+
+priv fn Worker.put(mut w: Worker, i: u64) -> Option<Do> {
+    if i < w.names.len() {
+        w.at = .Putting(i)
+        return .Some(.Put(w.names[i].clone()))
+    }
+    if w.hears_a() {
+        w.at = .Board
+        return w.next(.Ok, { _, _, _ => .None })
+    }
+    w.at = .Unmark
+    .Some(.RemoveMarker)
+}
+
+/// The switches that were flipped since the preset loaded: a load sets the preset's own.
+priv fn Worker.press(mut w: Worker) -> Option<Do> {
+    let first: Vec<presets.Midi> = [.Cc { ch: 0, a: cc, b: 127 } for cc in w.pedal.flipped]
+    let last: Vec<presets.Midi> = []
+    if w.pedal.rigd { if w.pedal.lamps is .Some(lamps) { last = presets.restore_messages(lamps) } }
+    w.at = .Pressed
+    .Some(.Send { first, tails: false, last })
+}
+
+/// The files are right and the rig didn't take the message. B stays as it is. A goes, or it would stay with B on the screen.
+priv fn Worker.unheard(mut w: Worker) -> Option<Do> {
+    let why = "the rig's MIDI port didn't take it"
+    if w.hears_a() { w.take_back(why) } else { w.fail(why) }
+}
+
+priv fn Worker.fail(mut w: Worker, why: str) -> Option<Do> {
+    w.why = why.clone()
+    w.over()
+}
+
+priv fn Worker.over(mut w: Worker) -> Option<Do> {
+    w.at = .Idle
+    w.outcome = .Say(.Failed { job: w.job.clone(), why: w.why.clone() })
+    .None
+}
+
+/// A rebuild that failed halfway. B and an undo stay where they got to: tone.csv is right already, and a marker still says so.
+priv fn Worker.take_back(mut w: Worker, why: str) -> Option<Do> {
+    if w.recovers { return w.unrecovered() }
+    w.why = why.clone()
+    if w.job is .Replay(_) | .Hear { side: .B, .. } { return w.over() }
+    w.undo(w.wrote.len())
+}
+
+priv fn Worker.undo(mut w: Worker, left: u64) -> Option<Do> {
+    if left > 0 {
+        w.at = .Undo(left - 1)
+        return .Some(.PutBack(w.wrote[left - 1].clone()))
+    }
+    if w.hears_a() {
+        if w.why.contains("didn't go back") { return w.over() }
+        w.at = .Unmarked
+        return .Some(.RemoveMarker)
+    }
+    w.at = .UndoSheet(0)
+    .Some(.WriteSheet { was: w.text.clone(), text: w.before.clone() })
+}
+
+priv fn Worker.heard(mut w: Worker) -> Option<Do> {
+    if w.job is .Say { .. } | .Reset(_) {
+        w.at = .Shape
+        return .Some(.ReadShipped)
+    }
+    w.done()
+}
+
+priv fn Worker.done(mut w: Worker) -> Option<Do> {
+    let c = w.change.clone()
+    let word = match w.job {
+        .Hear { side, .. } => if side is .A { "A · before" } else { "B · now" },
+        .Replay(_) => "undo",
+        _ => if c is .Some(x) { x.word.clone() } else { "" },
+    }
+    let diff: Vec<str> = if c is .Some(x) { [m.text.clone() for m in x.diff] } else { [] }
+    w.at = .Idle
+    let heard = applogic.tone_screen.Heard { word, diff, how: w.how.clone(), notes: w.notes.clone() }
+    w.outcome = .Say(.Done { job: w.job.clone(), heard, shape: w.shape.clone(), based: c.is_some(), kept: c.is_some() })
+    .None
+}
+
+priv fn Worker.listed(mut w: Worker) -> Option<Do> {
+    w.at = .Idle
+    w.outcome = .Say(.WordsDone { stem: w.stem(), words: w.list.clone(), shipped: w.shipped, shape: w.shape.clone() })
+    .None
+}
+
+/// The faders. A sheet they can't be read from has none: a picture never fails a word.
+priv fn Worker.look(mut w: Worker, ship: Option<str>, scale: (presets.Json, u64, f64) -> Option<f64>) {
+    w.shape = shape(w.files, w.vocab, w.stem(), w.base(w.stem()), w.text, ship, scale) catch { Refused { .. } => [] }
+}
+
+// ---------------------------------------------------------------- a word on a sheet's text
+
+/// Why a word can't be done, as the screen says it.
+pub struct Refused { why: str }
+
+priv fn sheet_of(files: Vec<presets.RigFile>, text: str) -> presets.Sheet {
+    presets.tone_sheet(text, [presets.stem_of(f.name) for f in files], "tone.csv")
+}
+
+priv fn rigs_of(mut j: presets.Json, files: Vec<presets.RigFile>, sheet: presets.Sheet, scale: (presets.Json, u64, f64) -> Option<f64>) -> Vec<u64> fails { Refused } {
+    presets.load_rigs(mut j, files, sheet, scale) catch {
+        presets.ToneError { errors } => fail Refused { why: applogic.tone_screen.plain_error(std.text.join(errors, "\n")) },
+        std.json.Bad { .. } => fail Refused { why: "a preset in rigs/ isn't JSON" },
+    }
+}
+
+/// Every column's value on this preset, as the sheet's text makes it.
+priv fn settings(files: Vec<presets.RigFile>, stem: str, text: str, scale: (presets.Json, u64, f64) -> Option<f64>) -> Vec<(str, Vec<Option<f64>>)> fails { Refused } {
+    let j = presets.Json.new()
+    let rigs = rigs_of(mut j, files, sheet_of(files, text), scale)?
+    for r in rigs {
+        if presets.rig_stem(j, r) != .Some(stem.clone()) { continue }
+        let s = presets.tone_settings(mut j, r)
+        let out: Vec<(str, Vec<Option<f64>>)> = []
+        for c in presets.columns() { out.push((c.name.clone(), values(j, j.get(s, c.name) ?? 0))) }
+        return out
+    }
+    fail Refused { why: "no preset $stem" }
+}
+
+priv fn values(j: presets.Json, v: u64) -> Vec<Option<f64>> {
+    if j.is_num(v) { return [.Some(j.n(v).f())] }
+    let kids = j.kids(v)
+    if kids.is_empty() { return [.None] }
+    let out: Vec<Option<f64>> = []
+    for k in kids { out.push(if j.is_num(k) { .Some(j.n(k).f()) } else { .None }) }
+    out
+}
+
+priv fn moved(was: Vec<(str, Vec<Option<f64>>)>, now: Vec<(str, Vec<Option<f64>>)>) -> Vec<Moved> {
+    let out: Vec<Moved> = []
+    for i in 0..now.len() {
+        if was[i].1 == now[i].1 { continue }
+        let col = now[i].0.clone()
+        let text = "${applogic.tone_screen.label(col)} ${applogic.tone_screen.say_value(col, was[i].1)} → ${applogic.tone_screen.say_value(col, now[i].1)}"
+        out.push(Moved { col, now: now[i].1.clone(), text })
+    }
+    out
+}
+
+priv fn plan(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, word: str, text: str, scale: (presets.Json, u64, f64) -> Option<f64>) -> Change fails { Refused } {
+    let t = presets.tune_cells(stem, word, 1, text, files, vocab, scale) catch {
+        presets.TuneError { why } => fail Refused { why },
+        presets.ToneError { errors } => fail Refused { why: applogic.tone_screen.plain_error(std.text.join(errors, "\n")) },
+        std.json.Bad { .. } | std.Malformed { .. } => fail Refused { why: "tone.csv or a preset can't be read" },
+    }
+    if t.cells.is_empty() { fail Refused { why: if t.notes.is_empty() { "nothing to move here" } else { std.text.join(t.notes, "; ") } } }
+    let i = presets.vocab_word(word, vocab) catch { presets.TuneError { why } => fail Refused { why } }
+    changed(files, vocab.words[i].name, stem, t.key, t.cells, t.notes, text, scale)?
+}
+
+priv fn changed(files: Vec<presets.RigFile>, word: str, stem: str, key: str, cells: Vec<presets.CellEdit>, notes: Vec<str>, text: str, scale: (presets.Json, u64, f64) -> Option<f64>) -> Change fails { Refused } {
+    let new = presets.cells_text(text, key, cells) catch { presets.NoColumn { name } => fail Refused { why: "tone.csv has no column $name" } }
+    let diff = moved(settings(files, stem, text, scale)?, settings(files, stem, new, scale)?)
+    if diff.is_empty() && word != "reset" { fail Refused { why: "changes nothing on this sound" } }
+    let old: Vec<presets.CellEdit> = [presets.CellEdit { col: c.col.clone(), text: presets.cell_text(text, key, c.col) } for c in cells]
+    Change { word: word.clone(), key: key.clone(), cells: cells.clone(), old, notes: notes.clone(), diff }
+}
+
+/// The columns the words move, by name.
+priv fn word_columns(vocab: presets.Vocab) -> Vec<str> {
+    let cols = presets.columns()
+    let out: Vec<str> = []
+    for w in vocab.words { for m in w.moves { if !out.contains(cols[m.col].name) { out.push(cols[m.col].name.clone()) } } }
+    out.sort()
+    out
+}
+
+/// A preset's cells that words move, as a sheet has them.
+priv fn word_cells(vocab: presets.Vocab, stem: str, text: str) -> Vec<presets.CellEdit> {
+    [presets.CellEdit { col: c.clone(), text: presets.cell_text(text, stem, c) } for c in word_columns(vocab)]
+}
+
+/// Every word cell back as committed, or none when it is already.
+priv fn reset(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, text: str, ship: str, scale: (presets.Json, u64, f64) -> Option<f64>) -> Option<Change> fails { Refused } {
+    let cells: Vec<presets.CellEdit> = []
+    for c in word_cells(vocab, stem, ship) { if presets.cell_text(text, stem, c.col) != c.text { cells.push(c.clone()) } }
+    if cells.is_empty() { return .None }
+    .Some(changed(files, "reset", stem, stem, cells, [], text, scale)?)
+}
+
+/// One word on this preset: what it moves, or why it can't.
+priv fn word_here(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, i: u64, text: str, scale: (presets.Json, u64, f64) -> Option<f64>) -> applogic.tone_screen.Word {
+    let cols = presets.columns()
+    let v = vocab.words[i].clone()
+    let steps: Vec<str> = [applogic.tone_screen.say_step(cols[m.col].name, m.step) for m in v.moves]
+    let out = applogic.tone_screen.Word { word: v.name.clone(), why: v.why.clone(), does: std.text.join(steps, " · ") }
+    let mine = word_columns(vocab)
+    try {
+        for m in plan(files, vocab, stem, v.name, text, scale)?.diff {
+            out.diff.push(m.text.clone())
+            if mine.contains(m.col) { out.to.push(applogic.tone_screen.Goal { col: m.col.clone(), at: applogic.tone_screen.fader(m.col, m.now) }) }
+        }
+    } catch { Refused { why } => {
+        out.ok = false
+        out.reason = if why.is_empty() { "not here" } else { why.split("\n")[0].clone() }
+    } }
+    out
+}
+
+/// TONE's faders, left to right: into the amp, the tone low to high, the room, the gate and the level.
+const FADERS: [str; 12] = ["in_db", "eq_100", "eq_250", "eq_650", "eq_1k6", "eq_3k5", "eq_8k", "hicut_hz", "verb_db", "gate_hold", "gate_release", "out_db"]
+
+priv fn shape(files: Vec<presets.RigFile>, vocab: presets.Vocab, stem: str, base: Option<Vec<presets.CellEdit>>, text: str, ship: Option<str>, scale: (presets.Json, u64, f64) -> Option<f64>) -> Vec<applogic.tone_screen.Fader> fails { Refused } {
+    let now = settings(files, stem, text, scale)?
+    let a = if base is .Some(b) { settings(files, stem, edited(text, stem, b)?, scale)? } else { now.clone() }
+    let was: Vec<(str, Vec<Option<f64>>)> = []
+    if ship is .Some(s) { was = settings(files, stem, edited(text, stem, word_cells(vocab, stem, s))?, scale)? }
+    let mine = word_columns(vocab)
+    let order: Vec<str> = []
+    for f in FADERS { if mine.contains(f) { order.push(f.clone()) } }
+    for c in mine { if !order.contains(c) { order.push(c.clone()) } }
+    let out: Vec<applogic.tone_screen.Fader> = []
+    for c in order {
+        let v = value_of(now, c)
+        if applogic.tone_screen.fader(c, v) is .Some(at) {
+            out.push(applogic.tone_screen.Fader {
+                col: c.clone(), label: applogic.tone_screen.short(c), name: applogic.tone_screen.label(c), at
+                a: applogic.tone_screen.fader(c, value_of(a, c)), shipped: applogic.tone_screen.fader(c, value_of(was, c))
+                text: applogic.tone_screen.say_value(c, v)
+            })
+        }
+    }
+    out
+}
+
+priv fn edited(text: str, stem: str, cells: Vec<presets.CellEdit>) -> str fails { Refused } {
+    presets.cells_text(text, stem, cells) catch { presets.NoColumn { name } => fail Refused { why: "tone.csv has no column $name" } }
+}
+
+priv fn value_of(all: Vec<(str, Vec<Option<f64>>)>, col: str) -> Vec<Option<f64>> {
+    for v in all { if v.0 == col { return v.1.clone() } }
+    [.None]
+}

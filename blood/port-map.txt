@@ -42,14 +42,19 @@ weak_spots.py|learning/weak_spots.blood|golden/learning/make.py||
 whammy.py|router/whammy.blood pedal/whammy.blood|pedal/golden/make.py|blood_router.py:class BloodRouter|
 youtube.py|filming/youtube.blood|golden/filming/youtube_fake.py||the requests themselves, and the sign-in
 guitarmood/src/guitarmood/app.py|app/main.blood app/work.blood app/screen.blood app/shot.blood shell/nav.blood shell/rig.blood shell/listen.blood shell/vibes.blood runner/service.blood|golden/shell/make_nav.py||opening the window; most screens; the rig's side of the shell
+=======
 guitarmood/src/guitarmood/board.py|applogic/state.blood applogic/snapshot.blood rigapp/board.blood rigapp/peek.blood|golden/rigapp/make.py||
-guitarmood/src/guitarmood/calibrate.py|rigapp/calibrate.blood rigapp/match.blood|golden/rigapp/make.py||the recorder
+guitarmood/src/guitarmood/calibrate.py|rigapp/calibrate.blood rigapp/match.blood rigapp/record.blood|golden/rigapp/make.py||
 guitarmood/src/guitarmood/cameras_bridge.py|filming/cameras.blood|golden/filming/make.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/covers.py|rigapp/covers.blood|golden/rigapp/make.py||the downloads
 guitarmood/src/guitarmood/doctor.py|applogic/doctor.blood|golden/applogic/make.py||reading the system
 guitarmood/src/guitarmood/doctor_bridge.py|learning/doctor_screen.blood|golden/learning/make_doctor.py||its drawing, reading the facts and running the fixes
 guitarmood/src/guitarmood/drops.py|applogic/drops.blood|golden/applogic/make.py||following the journal
 guitarmood/src/guitarmood/engine.py|rigapp/engine.blood rigapp/work.blood|golden/rigapp/make_work.py||doing what the steps ask, and the router's and the log's loops
+>>
+=======
+guitarmood/src/guitarmood/engine.py|rigapp/engine.blood rigapp/work.blood rigapp/listen.blood|golden/rigapp/make.py||the rig's processes and threads
+>>>>>>> theirs
 guitarmood/src/guitarmood/fcb_setup.py|rigapp/setup.blood|golden/rigapp/make.py||the MIDI port
 guitarmood/src/guitarmood/filming_bridge.py|filming/filmdesk.blood|golden/filming/make.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/gear.py|applogic/gear.blood|golden/applogic/make.py||
@@ -79,7 +84,7 @@ guitarmood/src/guitarmood/studio_bridge.py|filming/desk.blood|golden/filming/mak
 guitarmood/src/guitarmood/suggest.py|applogic/suggest.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/takes_bridge.py|filming/takes.blood|||its drawing, and doing what it asks
 guitarmood/src/guitarmood/theme.py||||all of it
-guitarmood/src/guitarmood/tone_bridge.py|applogic/tone_screen.blood|golden/applogic/make.py||its drawing, and doing what it asks
+guitarmood/src/guitarmood/tone_bridge.py|applogic/tone_screen.blood rigapp/tone.blood|golden/applogic/make.py||its drawing, and the files and messages it asks for
 guitarmood/src/guitarmood/tuner.py|rigapp/tuner.blood|golden/rigapp/make.py||
 guitarmood/src/guitarmood/turns.py|applogic/turns.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/vibe.py|rigapp/vibe.blood|golden/rigapp/make.py||running the agent

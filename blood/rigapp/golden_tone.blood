@@ -1,0 +1,305 @@
+/// Runs golden/rigapp/tone.json (its make_tone.py) through tone.blood, on files in memory: the same messages, notes, faders, words,
+/// tone.csv, live files and marker as today's worker after every step. Where a job fails, this port takes it back and today's code
+/// doesn't, so there the files must be as they were. Then the first story's jobs, and an A/B on another preset, are stopped after every one of their steps, as a crash would:
+/// `recover` must leave the live files as tone.csv makes them.
+///
+///     cd blood && blood run rigapp.golden_tone.main -- golden/rigapp/tone.json
+namespace rigapp.golden_tone
+
+@derive(Copy, std.Json)
+struct Lamps { lead: bool, delay: bool, @std.Json(rename: "mod") modulation: bool }
+
+@derive(std.Json)
+struct Want {
+    error: Option<str>, word: str, diff: Vec<str>, how: str, notes: Vec<str>, say: str, shape: Vec<applogic.tone_screen.Fader>
+    words: Vec<applogic.tone_screen.Word>, shipped: Option<bool>, log: Vec<Vec<str>>, marker: str, sheet: Option<str>, live: Vec<Vec<str>>
+}
+
+@derive(std.Json)
+struct Step {
+    op: str, arg: str, stem: str, name: str, pc: i64, channel: i64, flipped: Vec<i64>, lamps: Option<Lamps>, boom: Vec<Vec<str>>, loads: bool
+    port: str, gone: Vec<str>, meanwhile: Option<str>, want: Want
+}
+
+@derive(std.Json)
+struct Story { what: str, rigd: bool, head: bool, steps: Vec<Step> }
+
+@derive(std.Json)
+struct Cases { files: Vec<Vec<str>>, vocab: str, sheet: str, live: Vec<Vec<str>>, stories: Vec<Story> }
+
+/// The laptop, in memory.
+struct Desk {
+    files: Vec<presets.RigFile>
+    shipped: str
+    rigd: bool
+    head: bool
+    sheet: str
+    live: Vec<(str, str)>
+    marker: str = ""
+    kept: Vec<(str, str)> = []
+    built: Vec<(str, str)> = []
+    /// What was built before, which isn't built again.
+    known: Vec<str> = []
+    boom: Vec<(str, i64)> = []
+    loads: bool = true
+    port: str = ""
+    meanwhile: Option<str> = .None
+    log: Vec<Vec<str>> = []
+}
+
+fn pairs(v: Vec<Vec<str>>) -> Vec<(str, str)> { [(x[0].clone(), x[1].clone()) for x in v] }
+
+fn Desk.breaks(mut d: Desk, what: str) -> bool {
+    for i in 0..d.boom.len() {
+        if d.boom[i].0 != what { continue }
+        let left = d.boom[i].1
+        d.boom[i].1 = left - 1
+        if left == 0 {
+            d.log.push(["fails", what.clone()])
+            return true
+        }
+    }
+    false
+}
+
+fn file_in(files: Vec<(str, str)>, name: str) -> Option<str> {
+    for f in files { if f.0 == name { return .Some(f.1.clone()) } }
+    .None
+}
+
+fn Desk.set(mut d: Desk, name: str, text: str) { for i in 0..d.live.len() { if d.live[i].0 == name { d.live[i].1 = text.clone() } } }
+
+/// A stand-in for a preset's file: its settings but the High Cut, which the host plays.
+fn stand_in(files: Vec<presets.RigFile>, sheet: str, names: Vec<str>) -> Vec<(str, str)> fails { presets.ToneError, std.json.Bad } {
+    let j = presets.Json.new()
+    let rigs = presets.load_rigs(mut j, files, presets.tone_sheet(sheet, [presets.stem_of(f.name) for f in files], "tone.csv"), { _, _, _ => .None })?
+    let out: Vec<(str, str)> = []
+    for r in rigs {
+        let name = j.text(r, "name")
+        if !names.is_empty() && !names.contains(name) { continue }
+        let all = presets.tone_settings(mut j, r)
+        let s = j.obj()
+        for c in presets.columns() { if c.name != "hicut_hz" { if j.get(all, c.name) is .Some(v) { j.set(s, c.name, v) } } }
+        out.push((name.clone(), "$name\n${j.dumps(s, presets.Style { sort_keys: true })}"))
+    }
+    out.sort_by({ a, b => a.0.cmp(b.0) })
+    out
+}
+
+fn midi(events: Vec<presets.Midi>) -> Vec<str> {
+    [match m { .Cc { ch, a, b } => "cc:$ch:$a:$b", .Pc { ch, a } => "pc:$ch:$a" } for m in events]
+}
+
+fn Desk.carry(mut d: Desk, x: rigapp.tone.Do) -> rigapp.tone.Answer fails { presets.ToneError, std.json.Bad } {
+    match x {
+        .ReadSheet => .Text(d.sheet.clone()),
+        .ReadShipped => if d.head { .Text(d.shipped.clone()) } else { .Failed("no head") },
+        .Record(e) => {
+            let cells = std.text.join(["[${presets.quoted(c.0).replace("'", "\"")}, ${presets.quoted(c.1).replace("'", "\"")}]" for c in e.cells], ", ")
+            let diff = std.text.join(["\"$l\"" for l in e.diff], ", ")
+            d.log.push(["record", e.title.clone(), e.stem.clone(), e.word.clone(), "${e.pc}", "[$cells]", "[$diff]"])
+            if d.meanwhile is .Some(text) { d.sheet = text.clone() }
+            .Ok
+        },
+        .WriteSheet { was, text } => {
+            if d.sheet != was { return .Yes(false) }
+            if d.breaks("sheet") { return .Failed("sheet broke") }
+            d.log.push(["sheet"])
+            d.sheet = text.clone()
+            .Yes(true)
+        },
+        .WriteMarker(stem) => {
+            d.marker = stem.clone()
+            .Ok
+        },
+        .ReadMarker => if d.marker.is_empty() { .Failed("no marker") } else { .Text(d.marker.clone()) },
+        .RemoveMarker => {
+            d.marker = ""
+            .Ok
+        },
+        .Build { names, text, stem } => {
+            d.built = []
+            d.kept = d.live.clone()
+            let key = "$stem $text"
+            let first = !d.known.contains(key)
+            for _ in names { if first && d.breaks("build") { return .Failed("build broke") } }
+            d.built = stand_in(d.files, text, names)?
+            if first { d.known.push(key) }
+            .Ok
+        },
+        .Put(name) => {
+            let .Some(old) = file_in(d.live, name) else { return .Put(.Missing) }
+            let new = file_in(d.built, name) ?? ""
+            if old == new { return .Put(.Same) }
+            if d.breaks("put") { return .Failed("put broke") }
+            d.log.push(["put", name.clone()])
+            d.set(name, new)
+            .Put(.Wrote)
+        },
+        .PutBack(name) => {
+            let old = file_in(d.kept, name) ?? ""
+            d.set(name, old)
+            .Ok
+        },
+        .ShowRig(_) => .Ok,
+        .FindPort => .Text(d.port.clone()),
+        .MarkLog => .Ok,
+        .Send { first, tails, last } => {
+            let all = midi(first)
+            if tails { all.push("tails") }
+            all.append_move(midi(last))
+            if all.is_empty() { return .Ok }
+            if d.breaks("send") { return .Failed("send broke") }
+            d.log.push(["send", std.text.join(all, " ")])
+            .Ok
+        },
+        .AskLoaded => .Yes(d.loads),
+        .Wait(_) => .Ok,
+        .AskTap => .Yes(false),
+    }
+}
+
+fn begin(mut w: rigapp.tone.Worker, s: Step, rigd: bool) {
+    if s.op == "recover" {
+        w.recover()
+        return
+    }
+    let on = applogic.tone_screen.Playing { stem: s.stem.clone(), name: s.name.clone(), pc: s.pc, channel: s.channel }
+    let lamps: Option<presets.Lamps> = if s.lamps is .Some(l) { .Some(presets.Lamps { lead: l.lead, delay: l.delay, modulation: l.modulation }) } else { .None }
+    let side: applogic.tone_screen.Side = if s.arg == "a" { .A } else { .B }
+    let job: applogic.tone_screen.Job = match s.op {
+        "word" => .Say { on, word: s.arg.clone() }, "ab" => .Hear { on, side, playing: s.pc >= 0 }
+        "reset" => .Reset(on), "replay" => .Replay(on), _ => .Words(s.stem.clone()),
+    }
+    w.begin(job, rigapp.tone.Pedal { flipped: s.flipped.clone(), lamps, rigd })
+}
+
+/// Runs the job, at most `steps` of it. How many it took.
+fn run(mut w: rigapp.tone.Worker, mut d: Desk, steps: u64) -> u64 fails { presets.ToneError, std.json.Bad } {
+    let answer: rigapp.tone.Answer = .Ok
+    let n = 0u64
+    while n < steps {
+        let .Some(x) = w.next(answer, { _, _, _ => .None }) else { break }
+        answer = d.carry(x)?
+        n += 1
+    }
+    n
+}
+
+@derive(Copy)
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+fn check(mut t: Tally, ok: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if ok { return }
+    t.wrong += 1
+    if t.wrong <= 12 { std.sys.Stdio.write_out("MISMATCH $what\n")? }
+}
+
+/// This port's own answer where today's code differs, by the step's failure.
+fn differs(s: Step) -> bool { s.want.error.is_some() && !s.boom.is_empty() && (s.op == "word" || s.op == "reset" || s.op == "ab" && s.arg == "a") }
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, presets.ToneError } {
+    let c = std.json.decode<Cases>(std.sys.Fs.read_text(std.os.args()[0])?)?
+    let files: Vec<presets.RigFile> = [presets.RigFile { name: f[0].clone(), text: f[1].clone() } for f in c.files]
+    let started = pairs(c.live)
+    let t = Tally {}
+    let own = 0u64
+    let stops = 0u64
+    check(mut t, stand_in(files, c.sheet, [])? == started, "the live files at the start")?
+    for story in c.stories {
+        let d = Desk { files: files.clone(), shipped: c.sheet.clone(), rigd: story.rigd, head: story.head, sheet: c.sheet.clone(), live: started.clone() }
+        let w = rigapp.tone.Worker.new(files, presets.read_vocab(c.vocab, "vocab.csv"))
+        let sheet = c.sheet.clone()
+        let live = started.clone()
+        let parted = false
+        for s in story.steps {
+            let name = "${story.what}: ${s.op} ${s.arg}"
+            for g in s.gone {
+                d.live = d.live.filter { f => f.0 != g }
+                live = live.filter { f => f.0 != g }
+            }
+            d.boom = [(x[0].clone(), std.num.parse_i64(x[1]) ?? 0) for x in s.boom]
+            d.loads = s.loads
+            d.port = s.port.clone()
+            d.meanwhile = s.meanwhile.clone()
+            d.log = []
+            let sheet_was = d.sheet.clone()
+            let live_was = d.live.clone()
+            // killed after each step, with nothing else wrong
+            if (story.what == c.stories[0].what || story.what == c.stories[1].what && s.op == "ab") && s.boom.is_empty() && s.meanwhile.is_none() && s.op != "words" && s.op != "recover" && s.want.error.is_none() && s.gone.is_empty() && s.loads {
+                let whole_w = w.clone()
+                let whole_d = d.clone()
+                begin(mut whole_w, s, story.rigd)
+                let steps = run(mut whole_w, mut whole_d, 5000)?
+                for k in 0..steps {
+                    let cut = d.clone()
+                    let first = w.clone()
+                    begin(mut first, s, story.rigd)
+                    let _ = run(mut first, mut cut, k + 1)?
+                    let marked = !cut.marker.is_empty()
+                    let at_kill = cut.sheet.clone()
+                    let next = rigapp.tone.Worker.new(files, w.vocab)
+                    next.recover()
+                    let _ = run(mut next, mut cut, 5000)?
+                    stops += 1
+                    check(mut t, cut.sheet == at_kill && (cut.sheet == sheet_was || cut.sheet == whole_d.sheet), "$name, killed after ${k + 1}: tone.csv is neither as it was nor whole")?
+                    if marked || s.op == "ab" {
+                        check(mut t, cut.live == stand_in(files, cut.sheet, [])? && cut.marker.is_empty(), "$name, killed after ${k + 1}: A stayed")?
+                    }
+                }
+            }
+            begin(mut w, s, story.rigd)
+            let _ = run(mut w, mut d, 5000)?
+            if s.want.sheet is .Some(x) { sheet = x.clone() }
+            for f in pairs(s.want.live) { for i in 0..live.len() { if live[i].0 == f.0 { live[i].1 = f.1.clone() } } }
+            let kept = [l.clone() for l in s.want.log if l[0] != "board" && (l[0] != "sheet" || story.what != "a sheet broken meanwhile")] // this port never writes that one
+            let out = w.outcome()
+            let error = if out is .Say(.Failed { why, .. }) { why.clone() } else { "" }
+            if parted && s.op != "recover" {
+                // today's code went on from another sheet: here the next jobs only have to work
+                check(mut t, error.is_empty() && d.marker == "" && d.live == stand_in(files, d.sheet, [])?, "$name: '$error' after a job that was taken back")?
+                continue
+            }
+            if s.op == "recover" {
+                check(mut t, d.marker == "" && d.live == stand_in(files, d.sheet, [])? && d.sheet == sheet_was, "$name: not as tone.csv makes it")?
+                sheet = d.sheet.clone()
+                live = d.live.clone()
+                continue
+            }
+            let same_cell = story.what == "the same cell changed meanwhile"
+            if differs(s) || same_cell {
+                own += 1
+                parted = !(s.boom.len() > 0 && s.boom[0][0] == "send" && s.op != "ab")
+                // a message that wasn't taken comes after the word is whole: that word stays
+                let sent = s.boom.len() > 0 && s.boom[0][0] == "send" && s.op != "ab"
+                if same_cell {
+                    check(mut t, error.starts_with("tone.csv was changed meanwhile") && d.sheet == (s.meanwhile ?? "") && d.live == live_was, "$name: the other's cell didn't stay")?
+                } else {
+                    check(mut t, error == (s.want.error ?? ""), "$name: '$error' not '${s.want.error ?? ""}'")?
+                    if sent { check(mut t, d.sheet == sheet && d.live == live && d.log == kept, "$name: the word isn't whole")? }
+                    else { check(mut t, d.sheet == sheet_was && d.live == live_was && d.marker == "", "$name: not taken back")? }
+                }
+                sheet = d.sheet.clone()
+                live = d.live.clone()
+                continue
+            }
+            check(mut t, error == (s.want.error ?? ""), "$name: '$error' not '${s.want.error ?? ""}'")?
+            check(mut t, d.log == kept, "$name: ${std.json.encode(d.log)} not ${std.json.encode(kept)}")?
+            check(mut t, d.sheet == sheet, "$name: tone.csv")?
+            check(mut t, d.live == live, "$name: the live files")?
+            check(mut t, d.marker == s.want.marker, "$name: marker '${d.marker}' not '${s.want.marker}'")?
+            if out is .Say(.Done { heard, shape, .. }) {
+                check(mut t, heard.word == s.want.word && heard.diff == s.want.diff && heard.how == s.want.how && heard.say == s.want.say, "$name: ${heard.word} ${heard.how} ${heard.say}")?
+                check(mut t, heard.notes == s.want.notes, "$name: ${std.json.encode(heard.notes)} not ${std.json.encode(s.want.notes)}")?
+                check(mut t, shape == s.want.shape, "$name: ${std.json.encode(shape)} not ${std.json.encode(s.want.shape)}")?
+            } else if out is .Say(.WordsDone { words, shipped, shape, .. }) {
+                check(mut t, shipped == s.want.shipped && shape == s.want.shape, "$name: ${std.json.encode(shape)} not ${std.json.encode(s.want.shape)}")?
+                check(mut t, words.len() == s.want.words.len(), "$name: ${words.len()} words")?
+                for i in 0..std.num.min(words.len(), s.want.words.len()) { check(mut t, words[i] == s.want.words[i], "$name: ${std.json.encode(words[i])} not ${std.json.encode(s.want.words[i])}")? }
+            } else { check(mut t, s.want.error.is_some(), "$name: nothing came of it")? }
+        }
+    }
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong; $stops kills; $own steps that this port takes back and today's code doesn't\n")?
+    if t.wrong > 0 { 1 } else { 0 }
+}
