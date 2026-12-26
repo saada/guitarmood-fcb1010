@@ -327,3 +327,30 @@ test "the phone page: one code on the screen, what a phone may press, and no way
     let _ = r.hear(.Ended { key: "phone1", code: 0, err: "" }, learn, h)
     assert r.page is .Some(p) && p.error == ""
 }
+
+test "Vibe: a build is asked for with its words, watched, heard against the one before, and installed by the restart that lands on it" {
+    let h = here(true)
+    let r = VibeRoom {}
+    assert asks(r.hear(.Shown(true), h)) == "run jobs: vibe jobs"
+    let done = "{\"error\":\"\",\"id\":\"\",\"press\":\"\",\"jobs\":[{\"id\":\"a\",\"state\":\"done\",\"renders\":[{\"which\":\"before\",\"file\":\"/b.wav\",\"lufs\":-18.0,\"seconds\":8.0},{\"which\":\"after\",\"file\":\"/a.wav\",\"lufs\":-14.0,\"seconds\":8.0}]}],\"log\":[],\"shown\":[\"{\\\"id\\\":\\\"a\\\",\\\"state\\\":\\\"done\\\"}\"]}"
+    assert asks(r.hear(line("jobs", done), h)) == "forget look; after look 1000; run log: vibe log a"
+    let _ = r.hear(line("log", "{\"error\":\"\",\"id\":\"other\",\"press\":\"\",\"jobs\":[],\"log\":[{\"kind\":\"say\",\"text\":\"late\"}],\"shown\":[]}"), h)
+    assert r.page is .Some(x) && x.log.is_empty() && x.jobs.len() == 1
+    // both at -16 LUFS, and the other one goes on where this one was
+    let first = r.on(.Do(.Hear { id: "a", which: "before" }), h)
+    assert first[0] is .StopPractice && first[1] is .Keep { argv, .. } && std.text.join(argv, " ").contains("volume=2") && !argv.contains("--loop-file=inf")
+    let _ = r.hear(line(r.player.key(), "3.5"), h)
+    let other = r.on(.Do(.Hear { id: "a", which: "after" }), h)
+    assert other[0] is .End { .. } && other[2] is .Keep { argv, .. } && std.text.join(argv, " ").contains("3.5")
+    // a new one is a song, with no words of the preset that plays
+    let _ = r.on(.Type("a glassy clean for the verse"), h)
+    assert asks(r.on(.Build, h)) == "run start: vibe start /r song a glassy clean for the verse  "
+    let _ = r.hear(.Ended { key: "start", code: 1, err: "No network\n" }, h)
+    assert r.page is .Some(x) && x.s.error == "No network" && x.s.busy == ""
+    // one merge for two presses
+    assert asks(r.on(.Do(.Install { id: "a" }), h)) == "run merge: vibe merge a /r"
+    assert r.on(.Do(.Install { id: "a" }), h).is_empty()
+    let landed = r.hear(line("merge", "{\"error\":\"\",\"id\":\"\",\"press\":\"3,5\",\"jobs\":[],\"log\":[],\"shown\":[]}"), h)
+    assert landed.len() == 1 && landed[0] is .Rig(.Restart { press, pull: true }) && press == "3,5"
+    assert asks(r.on(.Do(.Connect { client: "a key" }), h)) == "not yet Connecting TONE3000"
+}

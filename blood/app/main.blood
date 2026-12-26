@@ -17,6 +17,7 @@ const USAGE: str = """
     guitarmood rigwork HOME REPO VERB      what the window's rig screens ask for: guitars, sounds, learn, mix
     guitarmood play REPO songs|song|section|select ...   Gig's songs, for the window
     guitarmood practice REPO serve|look|road   LEARN's Practice and today's plan, for the window
+    guitarmood vibe jobs|log|start|cancel|discard|merge ...   Vibe's builds, for the window
     guitarmood phone HOST PORT PAGE        the phone page's server (remote/README.md)
     guitarmood listen ...                  the scorer and the beat finder, as programs of their own
     guitarmood tone serve REPO LIVE ...     what Gear and Tone ask for: knobs and words, kept and heard
@@ -55,6 +56,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         "rigwork" => rigwork.command(rest),
         "songs" => songwork.command(rest, [std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood", "songs"]),
         "play" => playing.command(rest),
+        "vibe" => vibe_command(rest),
         "phone" => remote.app.command(rest),
         "practice" => practice.command(rest, std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood"),
         "listen" => listen.cli.command(rest),
