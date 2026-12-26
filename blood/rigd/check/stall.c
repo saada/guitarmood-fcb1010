@@ -24,7 +24,7 @@ void *jack_port_get_buffer(void *p, unsigned n) {
     static void *(*real)(void *, unsigned);
     if (!real) real = dlsym(RTLD_NEXT, "jack_port_get_buffer");
     const char *how = getenv("STALL");
-    if (how && ++calls > 7000 && !atomic_exchange(&taken, 1)) {
+    if (how && ++calls > (getenv("STALL_FROM") ? atol(getenv("STALL_FROM")) : 7000) && !atomic_exchange(&taken, 1)) {
         if (!strcmp(how, "sleep")) for (;;) pause();
         if (!strcmp(how, "starve")) {
             struct sched_param q = {0};

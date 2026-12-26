@@ -4,6 +4,7 @@
 # what host/plugin/golden/tone3000/rig.py made. As that box.sh, and with the ALSA sequencer, which the whole machine shares:
 # a config here needs a `seq_client` of its own, never `rigd`. RIGD_FX_LIB and RIGD_DSP_LIB may be in SCRATCH/libs.
 set -eu
+"$(dirname "$0")/../../quiet-check" "The live rigd check"
 s=$(cd "$1" && pwd); shift
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
 for d in ${RO-}; do set -- --ro-bind "$d" "$d" "$@"; done
@@ -13,4 +14,4 @@ exec nice -n 19 bwrap --ro-bind /usr /usr --ro-bind /etc/fonts /etc/fonts --ro-b
     --ro-bind "$s/rust" /rust --ro-bind "$s/blood" /blood --ro-bind "$s/guitar" /guitar --ro-bind "$repo" /repo \
     --ro-bind "$HOME/.cache/tone3000-rig" /cache --ro-bind "$HOME/.lv2/mod-spliceshifter.lv2" /lv2/mod-spliceshifter.lv2 \
     --unshare-all --die-with-parent --clearenv --setenv HOME /t/home --setenv PATH /usr/bin --setenv PYTHONDONTWRITEBYTECODE 1 \
-    --setenv LV2_PATH /lv2:/usr/lib/lv2 "$@"
+    --setenv IN_BOX 1 --setenv LV2_PATH /lv2:/usr/lib/lv2 "$@"

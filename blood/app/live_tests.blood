@@ -1,0 +1,57 @@
+namespace app
+
+priv fn asked(acts: Vec<Act>) -> str {
+    let out: Vec<str> = []
+    for a in acts {
+        out.push(match a {
+            .Read { key, path } => "read $key $path",
+            .Write { key, text, .. } => "write $key $text",
+            .Wire { key, socket, first } => "wire $key $socket $first",
+            .End { key } => "end $key",
+            .After { key, ms } => "after $key $ms",
+            .Forget { key } => "forget $key",
+            .Go(_) => "go",
+            .Say(x) => "say $x",
+            .NotYet(x) => "not yet $x",
+            _ => "other",
+        })
+    }
+    std.text.join(out, "; ")
+}
+
+test "the tuner listens while it's shown, reads the ears, keeps A4 beside other settings, and tries again when the rig goes" {
+    let h = Here { config: "/c", state: "/s.json", now: 10.0 }
+    let r = TunerRoom {}
+    assert asked(r.hear(.Shown(true), h)) == "read a4 /c/tuner.json; read state /s.json"
+    assert r.page.r.strings.len() == 7
+    assert asked(r.hear(.Text { key: "a4", text: "{\"other\": 1, \"a4\": 442.0}", error: "" }, h)) == ""
+    assert asked(r.hear(.Text { key: "state", text: "{\"ears\": \"/run/ears.sock\"}", error: "" }, h)) == "wire ears1 /run/ears.sock tuner\n"
+    for _ in 0..7u64 {
+        h.now += 0.1
+        assert asked(r.hear(.Line { key: "ears1", text: "{\"hz\": 110.5, \"db\": -20.0}" }, h)) == ""
+    }
+    assert r.page.r.pitched && r.page.r.note == "A" && r.page.r.cents.abs() < 0.5 && r.page.r.held
+    // a line from an older listening isn't heard
+    h.now += 0.1
+    let _ = r.hear(.Line { key: "ears0", text: "{\"hz\": 82.4, \"db\": -20.0}" }, h)
+    assert r.page.r.note == "A"
+    assert asked(r.on(.SetA4 { hz: 440.0 }, h)) == "write a4 {\"other\": 1, \"a4\": 440.0}\n"
+    assert asked(r.hear(.Ended { key: "ears1", code: 0, err: "" }, h)) == "after again 1000"
+    assert r.page.error == "The guitar input stopped"
+    assert asked(r.hear(.Fired { key: "again" }, h)) == "read state /s.json"
+    assert asked(r.hear(.Text { key: "state", text: "", error: "gone" }, h)) == "after again 1000"
+    assert asked(r.hear(.Shown(false), h)) == "forget again; end ears1"
+    assert asked(r.hear(.Fired { key: "again" }, h)) == ""
+}
+
+test "every live screen has a name of its own, and only one shows at a time" {
+    for r in ROOMS { assert room_named(room_name(r.0)) is .Some(x) && x == r.0 }
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.rooms.made_up()
+    for p in [("gig", Room.Gig), ("tone", Room.Gear), ("film", Room.Filming)] {
+        let _ = on(mut s, .Mode { mode: p.0.clone() })
+        assert s.room is .Some(x) && x == p.1
+    }
+    let _ = on(mut s, .Mode { mode: "play" })
+    assert s.room is .None
+}

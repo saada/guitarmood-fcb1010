@@ -327,7 +327,7 @@ non-numbers and out-of-range cells, and names the line, row and column.
 A preset cell overrides its blocks on both chains. Where the two chains differ today (U2 and
 Radiohead echoes, Van Halen I ambience, the acoustic's cab EQ), `csv --init` left the cell empty
 and the JSON keeps the numbers; `*` and `@tag` offsets still reach both chains. Pickup
-voicings (`voicing`, `eq_pre`), `echo2`'s time and feedback, reverb tails and `params` stay in the JSON.
+voicings (`voicing`, `eq_pre`; that block's `eq_*` cells stay empty too), `echo2`'s time and feedback, reverb tails and `params` stay in the JSON.
 `csv --init [--force]` regenerates the sheet from the JSONs. The bootstrap built all 19 presets
 byte for byte as before, also with every CSV-covered JSON field deleted.
 

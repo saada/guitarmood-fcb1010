@@ -15,6 +15,7 @@ struct Status {
     ears: Option<str>
     take: Vec<str> = []
     last: str = ""
+    seen: u64 = 0 // `words` when `last` was made
 }
 
 priv const INSERTS: [str; 3] = ["Selector", "Tuner Mute", "Harmony In"]
@@ -48,16 +49,36 @@ priv fn Status.text(s: Status) -> str needs { std.Unsafe, std.sys.Process } {
     out
 }
 
+/// One number for everything `text` reads from the audio threads, so the text is made only when something changed (FNV-1a).
+priv fn Status.words(s: Status) -> u64 needs { std.Unsafe } {
+    let h: u64 = 0xcbf29ce484222325
+    for w in s.switches { h = mix(h, word_at(w)) }
+    for i in 0..3u64 { h = mix(h, word_at(s.inserts + 8 * i)) }
+    for w in [s.tuning, s.board.armed, s.board.writing, s.lost] { h = mix(h, word_at(w)) }
+    for i in 0..host.plugin.FX_PARAMS + 3 { h = mix(h, word_at(s.effects + 8 * i)) }
+    for t in s.take { for b in std.bytes.of_str(t) { h = mix(h, b.to_u64()) } }
+    h
+}
+
+priv fn mix(h: u64, v: u64) -> u64 { std.u64.wrapping_mul(h ^ v, 0x100000001b3) }
+
 /// Written when something changed, and whole: a reader never sees half of it.
 priv fn write_state(mut s: Status) needs { std.Unsafe, std.sys.Process, std.sys.Fs } {
+    let words = s.words()
+    if words == s.seen && !s.last.is_empty() { return }
     let text = s.text()
-    if text == s.last { return }
-    let tmp = "${s.path}.tmp"
+    if text == s.last {
+        s.seen = words
+        return
+    }
     let ok = try {
         std.sys.Fs.write_atomic(s.path, std.bytes.of_str(text))?
         true
     } catch { std.sys.IoError { .. } => false }
-    if ok { s.last = text }
+    if ok {
+        s.last = text
+        s.seen = words
+    }
 }
 
 /// As serde_json's pretty printer: two spaces a level, keys in order, the last of two with one name.
