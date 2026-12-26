@@ -56,7 +56,7 @@ playing|a whole song and the mini-games in the real window: golden/app/gig.py an
 practice|a Section played, scored and changed in the real window: golden/app/learn.py; its player and plan are learnings, checked there
 songwork|the library, tabs and Studio against the Python, with pyguitarpro: golden/songwork/check.py; the window with them: golden/songwork/see.py
 remote|its answers against remote.py: remote/side/compare.py, limits.py and pairing.py, with Python
-runner|the rig's whole life with stand-ins, a minute: runner/side/life.py, with Python
+runner|the rig's whole life with stand-ins, a minute: runner/side/life.py, with Python; that no check leaves a program running: runner/side/leave_check.py
 vendor|the ui package of Blood 0.0.23, unchanged: vendor-ui.sh
 "
 

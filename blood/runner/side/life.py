@@ -18,8 +18,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-# started from a script's background, Ctrl-C is off for everything below it, and a camera is ended with one
-signal.signal(signal.SIGINT, signal.default_int_handler)
+import leave  # noqa: E402
+
+leave.nothing()
 
 from alsa_midi import ControlChangeEvent, PortCaps, SequencerClient
 

@@ -24,6 +24,11 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runner/side"))
+import leave  # noqa: E402
+
+leave.nothing()
+
 HERE = Path(__file__).resolve().parent
 BLOOD = HERE.parents[1]
 APP, GUARD, SCRATCH = (Path(p).resolve() for p in sys.argv[1:4])

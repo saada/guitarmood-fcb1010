@@ -16,6 +16,11 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runner/side"))
+import leave  # noqa: E402
+
+leave.nothing()
+
 import rtmidi
 
 app, source = Path(sys.argv[1]).resolve(), Path(__file__).resolve().parents[3]
@@ -57,10 +62,6 @@ def run(argv, stdin=""):
     return r.returncode, r.stdout, r.stderr, list(heard)
 
 
-# started from a script's background, Ctrl-C is off for everything below it
-signal.signal(signal.SIGINT, signal.default_int_handler)
-
-
 def listening(argv, say, until=None):
     """Starts it, plays `say` once it listens, and ends it with Ctrl-C, or waits for its own end."""
     before = connected()
@@ -86,9 +87,9 @@ def connected():
 
 
 try:
-    for _ in range(20):  # other programs' ports come and go: only a list that held still is compared
+    for _ in range(20):  # other programs' ports come and go, even between two looks: once the list holds still, the two agree
         a, b = run([*old, "ports"]), run([*new, "ports"])
-        if a[:2] == run([*old, "ports"])[:2]:
+        if a[:2] == b[:2] == run([*old, "ports"])[:2]:
             break
     ok("ports", a[:2] == b[:2] and tag in a[1], (a, b))
     port = [x for x in json.loads(b[1])["out"] if tag in x]
