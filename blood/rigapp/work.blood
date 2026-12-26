@@ -223,9 +223,9 @@ pub struct Retune {
     pub outcome: Outcome = .Running
 }
 
-/// `rigd_pitch` says that rigd's state names a tuning: an older one's doesn't, and restarts.
-pub fn Retune.new(st: i64, now: Now, has_port: bool, rigd_pitch: bool, first: Option<u64>) -> Retune {
-    Retune { st, now, live: has_port && now.host == .Rigd && rigd_pitch, start: Start.new(Now { runs: false, ..now }, first) }
+/// `live` says that there's a port and that rigd's state names a tuning: an older one's doesn't, and restarts.
+pub fn Retune.new(st: i64, now: Now, live: bool, first: Option<u64>) -> Retune {
+    Retune { st, now, live: live && now.host == .Rigd, start: Start.new(Now { runs: false, ..now }, first) }
 }
 
 priv fn Retune.says(r: Retune, phase: str, detail: str) -> Option<Do> { .Some(.PitchSays { st: r.st, phase: phase.clone(), detail: detail.clone() }) }
