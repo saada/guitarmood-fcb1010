@@ -10,7 +10,7 @@ const HIT_S: f64 = 0.025
 const PHASE_HALF: u64 = 16
 const PHASE_MARGIN: f64 = 0.15
 
-/// ffmpeg's reading of a file from `from` for `long` seconds, one channel at RATE. A .f32 or .raw file is 48 kHz floats.
+/// ffmpeg's reading of a file, its channels averaged, from `from` for `long` seconds, one channel at RATE. A .f32 or .raw file is 48 kHz floats.
 pub fn sound(path: str, from: f64, long: Option<f64>) -> Vec<f64> needs { std.sys.Process } fails { tabs.Error, std.sys.IoError } {
     let cmd = std.sys.command("ffmpeg")
     let args: Vec<str> = ["-nostdin", "-threads", "1", "-v", "error"]
@@ -18,7 +18,7 @@ pub fn sound(path: str, from: f64, long: Option<f64>) -> Vec<f64> needs { std.sy
     if low.ends_with(".f32") || low.ends_with(".raw") { for a in ["-f", "f32le", "-ar", "48000", "-ac", "1"] { args.push(a.clone()) } }
     if from > 0.0 { for a in ["-ss", "$from"] { args.push(a.clone()) } }
     if long is .Some(s) { for a in ["-t", "$s"] { args.push(a.clone()) } }
-    for a in ["-i", path.clone(), "-ac", "1", "-af", "aresample=22050:resampler=soxr:precision=20", "-f", "f32le", "-"] { args.push(a.clone()) }
+    for a in ["-i", path.clone(), "-ac", "1", "-af", "aresample=22050:resampler=soxr:precision=20:ochl=mono:rematrix_maxval=1", "-f", "f32le", "-"] { args.push(a.clone()) }
     for a in args { std.sys.arg(mut cmd, a.clone()) }
     let got = std.sys.run_bytes(cmd, 1_073_741_824)?
     if !(got.status is .Code(0)) { fail tabs.Error.NotATab("can't read the sound in $path") }

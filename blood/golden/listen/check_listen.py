@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import wave
 from pathlib import Path
 
@@ -215,6 +216,36 @@ def main():
     want = sorted([round(s - lag, 4), round(e - s, 4), m, round(a, 3)] for s, e, m, a in events)
     check(p.returncode == 0 and n["notes"] == [w for w in want if w[0] + w[1] > 0] and n["version"] == 1 and n["stem_lag"] == lag, "transcribe", p.stderr, n["notes"])
     check(not list((root / "records/stems/made-up").glob(".*")), "transcribe: nothing left over")
+
+    # Demucs, played by a stand-in for uv; pgrep, by one that says the rig is live while a file is there
+    work = root / "work"
+    work.mkdir()
+    live = root / "live"
+    live.touch()
+    (fake / "pgrep").write_text(f"#!/bin/sh\ntest -e {live}\n")
+    (fake / "uv").write_text("""#!/bin/sh
+printf ' 25%%|##  | 11.7/46.8 [00:10<00:30]' >&2
+for i in 1 2 3 4 5 6; do sleep 0.5; echo $i >> "$COUNT"; done
+[ -n "$BREAK" ] && { echo 'no memory left' >&2; exit 4; }
+while [ "$1" != -o ]; do shift; done
+d="$2/htdemucs_6s/$(basename "$3" .flac)"; mkdir -p "$d"
+for s in drums bass other vocals guitar piano; do echo x > "$d/$s.wav"; done
+""")
+    (fake / "pgrep").chmod(0o755)
+    env["COUNT"] = str(root / "count")
+    p = subprocess.Popen([str(binary), "separate", "made-up", str(work)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    time.sleep(2)
+    count = root / "count"
+    a = count.read_text() if count.exists() else ""
+    time.sleep(1.5)
+    b = count.read_text() if count.exists() else ""
+    live.unlink()
+    out, err = p.communicate(timeout=30)
+    check(a == b and len(a) < 12, "demucs: frozen while the rig is live", a, b)
+    check(p.returncode == 0 and out.strip() == str(work / "htdemucs_6s/made-up"), "demucs: its stems", p.returncode, out, err)
+    check("25 %, paused: the rig is live" in err and "25 %\n" in err, "demucs: how far", err)
+    p = subprocess.run([str(binary), "separate", "made-up", str(work)], capture_output=True, text=True, env={**env, "BREAK": "1"}, timeout=30)
+    check(p.returncode == 1 and "Demucs failed: " in p.stderr and "no memory left" in p.stderr, "demucs: a failure", p.stderr)
     print(f"{checked} checks, {wrong} wrong")
     return 1 if wrong else 0
 
