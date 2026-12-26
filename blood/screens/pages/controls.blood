@@ -1,9 +1,9 @@
 /// Every control in the kit on one page, to look at and to test.
 namespace screens.pages
 
-pub enum ControlsMsg { Press, Tab { i: u64 }, Type { s: str }, Level { v: f64 }, Flip, Pick { i: u64 }, Ask { on: bool }, Close }
+pub enum ControlsMsg { Press, Tab { i: u64 }, Type { s: str }, Level { v: f64 }, Flip, Pick { i: u64 }, Turn { v: f64, done: bool }, File { s: str }, Ask { on: bool }, Close }
 
-pub struct Controls { tab: u64 = 0, name: str = "Midnight riff", level: f64 = 65.0, on: bool = true, picked: u64 = 1, asking: bool = false, presses: u64 = 0, toast: str = "", closed: bool = false }
+pub struct Controls { tab: u64 = 0, name: str = "Midnight riff", level: f64 = 65.0, on: bool = true, picked: u64 = 1, delay: f64 = 380.0, kept: f64 = 380.0, file: str = "", asking: bool = false, presses: u64 = 0, toast: str = "", closed: bool = false }
 
 pub fn Controls.update(mut s: Controls, move m: ControlsMsg) {
     match move m {
@@ -13,6 +13,14 @@ pub fn Controls.update(mut s: Controls, move m: ControlsMsg) {
         .Level { v } => s.level = v,
         .Flip => s.on = !s.on,
         .Pick { i } => s.picked = i,
+        .Turn { v, done } => {
+            s.delay = v
+            if done { s.kept = v }
+        },
+        .File { s: words } => {
+            let all = kit.paths(words)
+            s.file = if all.is_empty() { "" } else { all[0].clone() }
+        },
         .Ask { on } => s.asking = on,
         .Close => s.closed = true,
     }
@@ -42,13 +50,23 @@ pub fn Controls.draw(s: Controls, t: drawing.Theme, mut v: ui.View<ControlsMsg>)
                 kit.slider(mut v, t, "level", "Backing volume", s.level, 0.0, 100.0, 5.0, std.f64.min(420.0, w - 2.0 * u.gap_l)) { x => .Level { v: x } }
                 kit.toggle(mut v, t, "count", "Count me in", s.on, .Flip)
             }
+            kit.panel(mut v, t, "more", "Dial, stars and a file", .None) { mut v =>
+                v.row("knobs", ui.Box { w: .Fill, h: .Hug, gap: u.gap_l.to_f32(), align: .Center }) { mut v =>
+                    kit.dial(mut v, t, "delay", "Delay time", s.delay, 20.0, 1200.0, 10.0, u.dp(72.0), .Some(300.0)) { x, done => .Turn { v: x, done: done } }
+                    v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                        kit.say(mut v, t, "now", "Delay time, ${drawing.round(s.delay).to_i64()} ms", .Body, c.bright, true)
+                        kit.say(mut v, t, "was", "Shipped at 300 ms", .Label, c.quiet)
+                    }
+                }
+                kit.stars(mut v, t, "stars", 3, u.headline)
+                kit.file_box(mut v, t, "file", "Paste a file's path", s.file, "Choose a file", std.f64.min(620.0, w - 2.0 * u.gap_l), { move x => .File { s: move x } }, .Press)
+            }
             kit.panel(mut v, t, "list", "List", .None) { mut v =>
                 for i in 0..3u64 {
                     let names: [str; 3] = ["Verse, bars 1 to 8", "Chorus, bars 9 to 16", "Solo, bars 33 to 40"]
                     let marks: [drawing.Tone; 3] = [.Good, .Warn, .Calm]
                     let words: [str; 3] = ["Clean at 100 %", "Clean at 85 %", "Not started"]
-                    kit.item(mut v, t, "item", i, s.picked == i) { mut v =>
-                        v.on_click(.Pick { i: i })
+                    kit.card(mut v, t, "item", i, s.picked == i, names[i], .Hug, .Pick { i: i }) { mut v =>
                         kit.mark(mut v, t, "mark", marks[i], u.title)
                         kit.say(mut v, t, "name", names[i], .Body, c.bright, true)
                         kit.word(mut v, t, "words", words[i], .Label, c.light)
