@@ -1,0 +1,301 @@
+/// The dropout log (DROPS): what a journal line means, what probably caused a dropout, and how repeats merge.
+/// A port of `drops.py`'s logic. Reading the journals, /sys and /proc, and the log file, stays outside.
+namespace applogic.drops
+
+const MERGE_S: f64 = 20.0
+const INCIDENT_S: f64 = 6.0
+const KEEP: u64 = 300
+const HOT_C: f64 = 90.0
+const BUSY_PCT: i64 = 50
+
+/// A USB port, "3-1.1.4", and what's on it.
+@derive(std.Json)
+pub struct Device { port: str, name: str }
+
+/// Something that happened. The highest `rank` in an incident is its headline.
+@derive(Eq, std.Json)
+pub struct Event {
+    kind: str
+    title: str
+    detail: str = ""
+    key: str = ""
+    rank: i64 = 0
+    ports: Vec<str> = []
+    t: f64 = 0.0
+    count: i64 = 1
+    clues: Vec<str> = []
+}
+
+/// The ports above `port`, nearest first: "3-1.1.4" gives "3-1.1", "3-1".
+pub fn ancestors(port: str) -> Vec<str> {
+    let up: Vec<str> = []
+    let end = port.len()
+    while end > 0 {
+        end -= 1
+        if port.byte(end) == '-' { break }
+        if port.byte(end) == '.' { up.push(port[..end].clone()) }
+    }
+    up
+}
+
+priv fn name_at(devices: Vec<Device>, port: str) -> Option<str> {
+    for d in devices { if d.port == port { return .Some(d.name.clone()) } }
+    .None
+}
+
+priv struct UsbLine { port: str, rest: str }
+
+/// Splits "usb 3-1.1: text", or none for another kernel line.
+priv fn usb_line(msg: str) -> Option<UsbLine> {
+    let line = msg.trim()
+    if !line.starts_with("usb ") || line.contains("\n") { return .None }
+    let colon = line.find(": ") ?? 0
+    if colon < 5 { return .None }
+    let port = line[4..colon].clone()
+    let dash = port.find("-") ?? 0
+    if dash == 0 || dash + 1 == port.len() { return .None }
+    for i in 0..port.len() {
+        let c = port.byte(i)
+        if i != dash && !(c >= '0' && c <= '9') && !(c == '.' && i > dash) { return .None }
+    }
+    .Some(UsbLine { port, rest: line[colon + 2..].clone() })
+}
+
+priv fn fails_to_connect(rest: str) -> bool {
+    for sign in ["device descriptor read", "device not accepting address", "unable to enumerate", "can't set config",
+        "Cannot enable", "cannot reset", "not running at top speed"] {
+        if rest.contains(sign) { return true }
+    }
+    false
+}
+
+/// The names in order, each once, with "and" between them.
+priv fn together(names: Vec<str>) -> str {
+    let sorted: Vec<str> = []
+    for n in names { if !sorted.contains(n) { sorted.push(n.clone()) } }
+    sorted.sort()
+    std.text.join(sorted, " and ")
+}
+
+/// What a kernel line says about the watched sound cards and the hubs above them, or none.
+pub fn classify_kernel(msg: str, watched: Vec<Device>, hubs: Vec<Device>) -> Option<Event> {
+    let .Some(l) = usb_line(msg) else { return .None }
+    let port = l.port
+    let rest = l.rest
+    let gone = rest.starts_with("USB disconnect")
+    let reset = rest.contains("reset")
+    if name_at(watched, port) is .Some(name) {
+        let ports: Vec<str> = [port.clone()]
+        if gone { return .Some(Event { kind: "cut", title: "$name dropped off USB", detail: "port $port", key: "gone:$port", rank: 50, ports }) }
+        if reset { return .Some(Event { kind: "usb", title: "$name was reset on USB", detail: rest, key: "reset:$port", rank: 30, ports }) }
+        if rest.starts_with("new ") && rest.contains("USB device") {
+            return .Some(Event { kind: "back", title: "$name is back on USB", detail: "port $port", key: "back:$port", ports })
+        }
+        if fails_to_connect(rest) {
+            return .Some(Event { kind: "usb", title: "$name is failing to connect", detail: rest, key: "enum:$port", rank: 35, ports })
+        }
+        return .None
+    }
+    let hub = name_at(hubs, port)
+    let names: Vec<str> = []
+    let ports: Vec<str> = []
+    for d in watched {
+        if ancestors(d.port).contains(port) {
+            names.push(d.name.clone())
+            ports.push(d.port.clone())
+        }
+    }
+    if hub is .Some(h) && !names.is_empty() {
+        let who = together(names)
+        if gone {
+            let rank = 100 - std.text.count(port, ".").to_i64() // the higher the hub, the likelier it's the cause
+            return .Some(Event { kind: "cut", title: "$who dropped off USB with their hub", detail: "$h at $port disconnected", key: "hub:$port", rank, ports })
+        }
+        if reset { return .Some(Event { kind: "usb", title: "The USB hub above $who was reset", detail: "$h at $port: $rest", key: "hubreset:$port", rank: 31, ports }) }
+        return .None
+    }
+    let above = ancestors(port)
+    if above.is_empty() || name_at(hubs, above[0]).is_none() || !fails_to_connect(rest) { return .None }
+    let mates: Vec<str> = []
+    for d in watched { if ancestors(d.port).contains(above[0]) { mates.push(d.name.clone()) } }
+    .Some(Event {
+        kind: "usb", title: "A device on ${together(mates)}'s hub keeps failing to connect",
+        detail: "port $port: $rest (a bad cable or device there can upset the whole hub)", key: "mate:$port", rank: 10,
+    })
+}
+
+priv fn first_chars(s: str, n: u64) -> str {
+    let out = ""
+    let k: u64 = 0
+    for c in s.chars() {
+        if k < n { std.text.push_scalar(mut out, c) }
+        k += 1
+    }
+    out
+}
+
+/// The sound card in "spa.alsa: hw:X ... No such device", or none.
+priv fn lost_card(msg: str) -> Option<str> {
+    let at = msg.find("spa.alsa: hw:") ?? msg.len()
+    if at == msg.len() { return .None }
+    let from = at + 10
+    let end = from + 3
+    while end < msg.len() && msg.byte(end) != ':' && msg.byte(end) != ' ' && !(msg.byte(end) >= '\t' && msg.byte(end) <= '\r') { end += 1 }
+    let rest = msg[end..]
+    if end > from + 3 && (rest.contains("No such device") || rest.contains("No such file or directory")) { .Some(msg[from..end].clone()) } else { .None }
+}
+
+pub fn classify_pipewire(msg: str) -> Option<Event> {
+    let detail = first_chars(msg.trim(), 160)
+    if lost_card(msg) is .Some(card) {
+        return .Some(Event { kind: "cut", title: "PipeWire lost the audio device ($card)", detail, key: "pwgone:$card", rank: 40 })
+    }
+    if !msg.contains("spa.alsa") { return .None }
+    let low = applogic.text.lower(msg)
+    for sign in ["xrun", "underrun", "under-run", "overrun", "over-run"] {
+        if low.contains(sign) { return .Some(Event { kind: "drop", title: "PipeWire reported an ALSA xrun", detail, key: "pwxrun" }) }
+    }
+    .None
+}
+
+// ---------------------------------------------------------------- the cause
+
+/// A program that joined the audio graph, or a preset that loaded, `ago` seconds before.
+@derive(std.Json)
+pub struct Before { name: str, ago: f64 }
+
+@derive(std.Json)
+pub struct Busy { name: str, pct: i64 }
+
+/// What was going on at a dropout. `throttled` is none when the kernel doesn't count it.
+@derive(std.Json)
+pub struct Context {
+    quantum: i64 = 0
+    joined: Vec<Before> = []
+    preset: Option<Before> = .None
+    load: Option<i64> = .None
+    temp: Option<f64> = .None
+    throttled: Option<bool> = .None
+    top: Vec<Busy> = []
+    nodes: Vec<str> = []
+}
+
+priv fn ours(name: str) -> bool {
+    match name {
+        "qtractor" => true, "pipewire" => true, "pipewire-pulse" => true, "wireplumber" => true,
+        "TONE3000" => true, "guitarmood" => true, "python3" => true, "pw-top" => true,
+        _ => false,
+    }
+}
+
+/// The clues behind an event, most likely first.
+pub fn likely_cause(kind: str, detail: str, ctx: Context, rig_quantum: i64) -> Vec<str> {
+    let clues: Vec<str> = []
+    if kind == "cut" || kind == "usb" {
+        if !detail.is_empty() { clues.push(detail.clone()) }
+        return clues
+    }
+    if ctx.quantum != 0 && rig_quantum != 0 && ctx.quantum != rig_quantum {
+        clues.push("the audio buffer is ${ctx.quantum} samples, not the rig's $rig_quantum: something changed it (an OBS PulseAudio capture did that once)")
+    }
+    for j in ctx.joined { clues.push("${j.name} joined the audio graph ${applogic.num.one_decimal(j.ago, false)} s before") }
+    if ctx.preset is .Some(p) && p.ago <= 2.0 { clues.push("a preset was loading (${p.name}, ${applogic.num.one_decimal(p.ago, false)} s before)") }
+    if ctx.load is .Some(load) && load >= 70 { clues.push("Qtractor was near its deadline ($load % of each cycle)") }
+    if ctx.throttled ?? false {
+        let at = match ctx.temp { .Some(t) => " (${applogic.num.whole(t)} °C)", .None => "" }
+        clues.push("the CPU throttled for heat$at")
+    } else if ctx.throttled.is_none() && ctx.temp is .Some(t) && t >= HOT_C {
+        clues.push("the CPU was hot (${applogic.num.whole(t)} °C) and may have throttled")
+    }
+    let busy: Vec<str> = []
+    for b in ctx.top { if b.pct >= BUSY_PCT && !ours(b.name) && busy.len() < 2 { busy.push("${b.name} at ${b.pct} % CPU") } }
+    if !busy.is_empty() { clues.push(std.text.join(busy, ", ")) }
+    if clues.is_empty() && kind == "drop" {
+        let nodes: Vec<str> = []
+        for n in ctx.nodes { if nodes.len() < 3 { nodes.push(n.clone()) } }
+        clues.push(if nodes.is_empty() { "no clear cause" } else { "no clear cause: dropouts on ${std.text.join(nodes, ", ")}" })
+    }
+    if clues.is_empty() && kind == "silence" {
+        clues.push("no clear cause: the guitar came in, the rig's output didn't (a plugin, a bypass, a level?)")
+    }
+    clues
+}
+
+// ---------------------------------------------------------------- the log
+
+/// An event as the log keeps it: `last` is its newest repeat, `parts` the rest of its incident, `back` when the device returned.
+@derive(Eq, std.Json)
+pub struct Entry { id: str, event: Event, last: f64, parts: Vec<str> = [], back: Option<f64> = .None }
+
+/// Newest first, at most 300.
+pub struct Log { entries: Vec<Entry> = [] }
+
+priv fn share(a: Vec<str>, b: Vec<str>) -> bool {
+    for x in a { if b.contains(x) { return true } }
+    false
+}
+
+priv fn seen(old: Entry, e: Event) -> bool { (e.t - old.event.t).abs() < 1e-3 && e.key == old.event.key }
+
+/// Adds an event and returns where it is now, or none when it was a reconnection that closed nothing.
+/// USB trouble within 6 s joins its incident, a repeat within 20 s counts, and a reconnection ends its cut.
+pub fn Log.add(mut log: Log, e: Event) -> Option<u64> {
+    if e.kind == "back" {
+        for i in 0..std.num.min(log.entries.len(), 50) {
+            let old = log.entries[i]
+            if old.event.kind == "cut" && (old.back ?? 0.0) == 0.0 && e.t >= old.event.t && share(e.ports, old.event.ports) {
+                log.entries[i].back = .Some(e.t)
+                return .Some(i)
+            }
+        }
+        return .None
+    }
+    if e.kind == "cut" || e.kind == "usb" {
+        for i in 0..std.num.min(log.entries.len(), 10) {
+            let since = e.t - log.entries[i].last
+            let kind = log.entries[i].event.kind
+            if (kind == "cut" || kind == "usb") && 0.0 <= since && since <= INCIDENT_S {
+                if !seen(log.entries[i], e) { join(mut log.entries[i], e) }
+                return .Some(i)
+            }
+        }
+    }
+    for i in 0..std.num.min(log.entries.len(), 20) {
+        if log.entries[i].event.key != e.key { continue }
+        let since = e.t - log.entries[i].last
+        if 0.0 <= since && since <= MERGE_S {
+            log.entries[i].event.count += e.count
+            log.entries[i].last = e.t
+            if log.entries[i].event.clues.is_empty() { log.entries[i].event.clues = e.clues.clone() }
+            return .Some(i)
+        }
+        if seen(log.entries[i], e) { return .Some(i) }
+    }
+    let name = if e.key.is_empty() { e.kind } else { e.key }
+    let entries: Vec<Entry> = [Entry { id: "${applogic.num.three_decimals(e.t)}-$name", event: e.clone(), last: e.t }]
+    entries.append_move(std.mem.take(mut log.entries))
+    entries.truncate(KEEP)
+    log.entries = entries
+    .Some(0)
+}
+
+priv fn join(mut old: Entry, e: Event) {
+    let part = if e.key.starts_with("mate") { "${e.title} (${e.key[5..]})" } else { e.title.clone() }
+    if e.key == old.event.key || old.parts.contains(part) {
+        old.event.count += 1
+    } else if e.rank > old.event.rank {
+        let parts: Vec<str> = [old.event.title.clone()]
+        parts.append_move(std.mem.take(mut old.parts))
+        old.parts = parts
+        old.event.title = e.title.clone()
+        old.event.detail = e.detail.clone()
+        old.event.key = e.key.clone()
+        old.event.rank = e.rank
+    } else if e.title != old.event.title {
+        old.parts.push(part)
+    }
+    if e.kind == "cut" { old.event.kind = "cut" }
+    for p in e.ports { if !old.event.ports.contains(p) { old.event.ports.push(p.clone()) } }
+    old.event.ports.sort()
+    old.last = e.t
+}
