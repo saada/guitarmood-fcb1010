@@ -1,0 +1,334 @@
+/// ShortPreview.qml: one Take's Short before it leaves the laptop. What the check found with a fix for each, how it's cut, and the words it
+/// goes up with. Uploading always asks first, and the question lists all that goes and where.
+namespace screens.film
+
+const EDITS: [(str, str); 3] = [("title", "Title"), ("description", "Description"), ("tags", "Tags, with commas between")]
+
+/// The verdict in one line.
+pub fn verdict(x: filming.takes.Short) -> (str, drawing.Tone) {
+    let s = x.view
+    if part(s, "job") is .Some(j) {
+        match j.text_at("state") {
+            "paused" => return ("Render paused while the rig plays", .Info),
+            "waiting" => return ("Render queued: it runs when you're done for today", .Info),
+            "running" => return ("Rendering ${percent(j.num_at("progress") ?? 0.0)}", .Info),
+            "failed" => if !s.truth_at("short") { return ("Render failed: ${if j.text_at("error") != "" { j.text_at("error") } else if j.text_at("note") != "" { j.text_at("note") } else { "see Takes" }}", .Bad) },
+            _ => {},
+        }
+    }
+    if !s.truth_at("short") { return ("No Short yet", .Calm) }
+    if x.checking { return ("Checking the Short", .Info) }
+    let Option.Some(q) = part(s, "qc") else { return ("Not checked yet", .Warn) }
+    if q.truth_at("stale") { return ("Checked before the last render: check it again", .Warn) }
+    let bad = names_in(q, "problems").len()
+    if !q.truth_at("ok") { return ("$bad problem${filming.py.plural(bad)}: fix ${if bad == 1 { "it" } else { "them" }}, or upload anyway", .Bad) }
+    let warns = names_in(q, "warnings").len()
+    if warns > 0 { return ("Ready to upload, with $warns thing${filming.py.plural(warns)} to look at", .Warn) }
+    ("Ready to upload: all ${q.int_at("passed") ?? 0} checks passed", .Good)
+}
+
+fn Takes.signed_in(s: Takes) -> bool { match s.desk.youtube { .Some(y) => y.signed_in, .None => false } }
+
+/// A Short that's rendered, not up already nor going, its words in order, and YouTube signed in.
+pub fn Takes.can_publish(s: Takes) -> bool {
+    let .Some(x) = s.desk.short else { return false }
+    x.view.truth_at("short") && x.uploading == "" && !rendering(x.view) && part(x.view, "youtube") is .None && !x.view.truth_at("meta_error") && s.signed_in()
+}
+
+/// A field's words: what's typed, or what the Take has.
+pub fn Takes.words(s: Takes, view: filming.py.Val, key: str) -> str {
+    for x in s.typed { if x.id == key { return x.name.clone() } }
+    match view.at("meta") { .Some(m) => m.text_at(key), .None => "" }
+}
+
+/// What goes to YouTube and where: a line each, what it is and what it says.
+pub fn Takes.goes(s: Takes) -> Vec<(str, str)> {
+    let .Some(x) = s.desk.short else { return [] }
+    let channel = match s.desk.youtube { .Some(y) => y.channel.clone(), .None => "" }
+    let tags = s.words(x.view, "tags")
+    [
+        ("Where", if channel == "" { "YouTube, the channel you're signed in to" } else { "YouTube, the channel $channel" }),
+        ("Who sees it", "Only you. It goes up private, and only you can make it public, in the YouTube app."),
+        ("The video", "Take ${x.view.int_at("take") ?? 0} of ${x.view.text_at("name")}: its Short, with the rig's sound"),
+        ("Title", s.words(x.view, "title")),
+        ("Description", s.words(x.view, "description").replace("\n\n", " ").replace("\n", " ")),
+        ("Tags", if tags == "" { "none" } else { tags }),
+        ("Playlist", if s.playlist == "" { "the band's, made private if it isn't there" } else { "${s.playlist}, made private if it isn't there" }),
+        ("Its picture", if x.view.text_at("thumb") == "" { "YouTube picks one" } else { "The thumbnail shown here" }),
+        ("First comment", filming.youtube.COMMENT),
+        ("Stays here", "The Takes, the camera files and the separate sound"),
+    ]
+}
+
+/// The preview, and the question over it.
+fn Takes.draw_short(s: Takes, x: filming.takes.Short, t: drawing.Theme, mut v: ui.View<TakesMsg>) {
+    v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        s.short_page(x, t, mut v)
+        if s.questioned() { s.question(x, t, mut v) }
+    }
+}
+
+fn Takes.question(s: Takes, x: filming.takes.Short, t: drawing.Theme, mut v: ui.View<TakesMsg>) {
+    let c = t.c
+    let u = t.ui
+    let risky = filming.takes.needs_confirm(x.view)
+    let wide = std.f64.min(u.dp(760.0), u.w - 2.0 * u.gap_l)
+    let inside = wide - 2.0 * u.gap_xl - 4.0
+    kit.dialog(mut v, t, "publish", "Send this to YouTube?", wide, .CancelPublish) { mut v =>
+        if risky {
+            v.row("risk", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+                kit.mark(mut v, t, "mark", .Bad, u.body_large)
+                kit.say(mut v, t, "words", risk(x.view), .Body, c.bright, true)
+            }
+        }
+        v.scroll("goes", ui.Box { w: .Fill, h: kit.pt(std.f64.min(u.h * 0.56, u.dp(if kit.narrow(t) { 400.0 } else { 330.0 }))), gap: u.gap_s.to_f32() }) { mut v =>
+            let lines = s.goes()
+            for i in 0..lines.len() {
+                v.row_at("line", i, ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+                    v.col("what", ui.Box { w: kit.pt(std.f64.min(u.dp(120.0), inside * 0.34)), h: .Hug }) { mut v => kit.say(mut v, t, "words", lines[i].0, .Body, c.quiet) }
+                    kit.say(mut v, t, "says", lines[i].1, .Body, c.bright)
+                }
+            }
+        }
+        kit.buttons(mut v, t, "answer", [
+            kit.Choice { label: "Cancel", look: kit.Btn {}, msg: TakesMsg.CancelPublish },
+            kit.Choice { label: if risky { "Upload anyway (private)" } else { "Upload (private)" }, look: kit.Btn { tone: .Bad, primary: true, off: !s.can_publish() }, msg: TakesMsg.Publish },
+        ], inside)
+    }
+}
+
+fn risk(view: filming.py.Val) -> str {
+    let Option.Some(q) = part(view, "qc") else { return "It hasn't been checked." }
+    if q.truth_at("stale") { return "It was checked before the last render." }
+    let found = names_in(q, "problems")
+    "The check found ${found.len()} problem${filming.py.plural(found.len())}: ${std.text.join(found, "; ")}"
+}
+
+/// The buttons at the bottom.
+pub fn Takes.short_actions(s: Takes, x: filming.takes.Short) -> Vec<kit.Choice<TakesMsg>> {
+    let out: Vec<kit.Choice<TakesMsg>> = []
+    if part(x.view, "youtube") is .Some(y) {
+        out.push(kit.Choice { label: "Open on YouTube", look: kit.Btn { primary: true }, msg: .Open { url: y.text_at("url") } })
+        return out
+    }
+    if rendering(x.view) {
+        let running = match part(x.view, "job") { .Some(j) => j.text_at("state") == "running", .None => false }
+        if !running && s.rig_idle { out.push(kit.Choice { label: "Done for today (SW10 x3)", look: kit.Btn { tone: .Good, primary: true }, msg: .DoneForToday }) }
+        return out
+    }
+    match s.desk.youtube {
+        .Some(y) => {
+            if !y.signed_in {
+                let going = s.busy("youtube") != ""
+                if y.client_secret { out.push(kit.Choice { label: if going { "Signing in" } else { "Sign in to YouTube" }, look: kit.Btn { primary: true, off: going }, msg: .Do(.SignIn) }) }
+                return out
+            }
+        },
+        .None => {},
+    }
+    out.push(kit.Choice { label: if x.uploading != "" { "Uploading" } else { "Upload (private)..." }, look: kit.Btn { tone: .Bad, primary: true, off: !s.can_publish() }, msg: .AskPublish })
+    out
+}
+
+/// What's true about where it is, under the page.
+pub fn Takes.short_foot(s: Takes, x: filming.takes.Short) -> str {
+    if part(x.view, "youtube") is .Some(y) { return "Uploaded, ${y.text_at("privacy")}: ${y.text_at("url")}. Make it public in the YouTube app when you're happy with it." }
+    if s.desk.message != "" { return s.desk.message.clone() }
+    if x.uploading != "" { return opened(x.uploading) }
+    if s.desk.youtube is .Some(y) && !y.signed_in && !y.client_secret { return "YouTube: one-time setup first (uv run youtube.py setup-help). Nothing leaves this laptop until you say so." }
+    "Nothing leaves this laptop until you press Upload and say yes. It always goes up private."
+}
+
+/// A check whose fix is a render setting has a button for it: its label and what it sends.
+pub fn fix(dir: str, k: filming.py.Val) -> Option<(str, filming.takes.Msg)> {
+    match k.text_at("fix_kind") {
+        "render" => .Some(("Render again", .Render { dir: dir.clone() })),
+        "render_without" => if k.text_at("angle") == "" { .None } else { .Some(("Render without ${k.text_at("angle")}", .Alter { dir: dir.clone(), change: .Angle { name: k.text_at("angle"), without: true } })) },
+        "render_with" => match filming.py.parse(k.text_at("set")) {
+            .Some(set) => .Some((if k.text_at("button") == "" { "Render again" } else { plain(k.text_at("button")) }, .Alter { dir: dir.clone(), change: .Options { set: filming.py.fields(set) } })),
+            .None => .None,
+        },
+        _ => .None,
+    }
+}
+
+fn cut_choice(dir: str, label: str, on: bool, off: bool, set: Vec<filming.py.Pair>) -> kit.Choice<TakesMsg> {
+    kit.Choice { label: label.clone(), look: kit.Btn { on: on, off: off }, msg: .Do(.Alter { dir: dir.clone(), change: .Options { set: set.clone() } }) }
+}
+
+fn Takes.short_page(s: Takes, x: filming.takes.Short, t: drawing.Theme, mut v: ui.View<TakesMsg>) {
+    let c = t.c
+    let u = t.ui
+    let w = kit.inner(t)
+    let view = x.view
+    let slim = kit.narrow(t)
+    kit.page(mut v, t, "Your Short", "Take ${view.int_at("take") ?? 0} of ${view.text_at("name")}", .Do(.CloseShort), { mut v =>
+        let wide = if slim { u.dp(130.0) } else { std.f64.min(w * 0.26, u.h * 0.36) }
+        let high = drawing.round(wide * 16.0 / 9.0)
+        if slim {
+            v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v =>
+                s.picture(view, t, mut v, wide, high)
+                v.col("told", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.said(x, t, mut v, w - wide - u.gap_m) }
+            }
+            s.details(x, t, mut v, w)
+        } else {
+            v.row("top", ui.Box { w: .Fill, h: .Hug, gap: u.gap_l.to_f32() }) { mut v =>
+                s.picture(view, t, mut v, wide, high)
+                v.col("told", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v =>
+                    s.said(x, t, mut v, w - wide - u.gap_l)
+                    s.details(x, t, mut v, w - wide - u.gap_l)
+                }
+            }
+        }
+    }, { mut v =>
+        v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+            kit.say(mut v, t, "where", s.short_foot(x), .Body, c.light)
+            kit.buttons(mut v, t, "actions", s.short_actions(x), w)
+        }
+    })
+}
+
+fn Takes.picture(s: Takes, view: filming.py.Val, t: drawing.Theme, mut v: ui.View<TakesMsg>, wide: f64, high: f64) {
+    let dir = view.text_at("dir")
+    let on = s.desk.playing == dir && dir != ""
+    v.col("short", ui.Box { w: kit.pt(wide), h: .Hug, gap: t.ui.gap_s.to_f32() }) { mut v =>
+        viewfinder(mut v, t, "picture", wide, high, "fretboard", view.truth_at("short"), .Calm)
+        if view.truth_at("short") { kit.button(mut v, t, "play", if on { "Stop" } else { "Watch" }, kit.Btn { on: on }, .Do(if on { .Stop } else { .Watch { dir: dir.clone(), file: view.text_at("short") } })) }
+    }
+}
+
+/// The verdict, with its button.
+fn Takes.said(s: Takes, x: filming.takes.Short, t: drawing.Theme, mut v: ui.View<TakesMsg>, w: f64) {
+    let u = t.ui
+    let view = x.view
+    let dir = view.text_at("dir")
+    let (words, tone) = verdict(x)
+    kit.panel(mut v, t, "verdict", "", .Some(tone)) { mut v =>
+        v.row("line", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+            kit.mark(mut v, t, "mark", tone, u.title)
+            kit.say(mut v, t, "words", words, .Title, t.c.bright, true)
+        }
+        let all: Vec<kit.Choice<TakesMsg>> = []
+        let idle = !rendering(view)
+        if view.truth_at("short") && idle {
+            let fresh = match part(view, "qc") { .Some(q) => !q.truth_at("stale"), .None => false }
+            all.push(kit.Choice { label: if x.checking { "Checking" } else if fresh { "Check again" } else { "Check" }, look: kit.Btn { off: x.checking }, msg: .Do(.Recheck { dir: dir.clone() }) })
+        }
+        let failed = match part(view, "job") { .Some(j) => j.text_at("state") == "failed", .None => false }
+        if idle && (!view.truth_at("short") || failed) { all.push(kit.Choice { label: "Render it", look: kit.Btn { primary: true }, msg: .Do(.Render { dir: dir.clone() }) }) }
+        if !all.is_empty() { kit.buttons(mut v, t, "actions", all, w - 2.0 * u.gap_l) }
+        if part(view, "job") is .Some(j) && j.text_at("state") == "running" { kit.progress(mut v, t, "done", j.num_at("progress") ?? 0.0, w - 2.0 * u.gap_l, .Info) }
+    }
+}
+
+/// The checks, the cut, the shots and the words.
+fn Takes.details(s: Takes, x: filming.takes.Short, t: drawing.Theme, mut v: ui.View<TakesMsg>, w: f64) {
+    let c = t.c
+    let u = t.ui
+    let view = x.view
+    let dir = view.text_at("dir")
+    let busy = rendering(view)
+    if part(view, "qc") is .Some(q) {
+        let checks = list_of(q, "checks")
+        for i in 0..checks.len() {
+            let k = checks[i]
+            let level = k.text_at("level")
+            if level == "ok" && !s.show_all { continue }
+            kit.item(mut v, t, "check", i, false) { mut v =>
+                kit.mark(mut v, t, "mark", level_tone(level), u.body_large)
+                v.col("words", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+                    kit.say(mut v, t, "what", "${k.text_at("label")}${if k.text_at("detail") == "" { "" } else { ": ${k.text_at("detail")}" }}", .Body, c.bright, level != "ok")
+                    if level != "ok" {
+                        match fix(dir, k) {
+                            .Some(f) => kit.buttons(mut v, t, "fix", [kit.Choice { label: f.0.clone(), look: kit.Btn { off: busy }, msg: TakesMsg.Do(f.1.clone()) }], w - 2.0 * u.gap_m - u.body_large - u.gap_m - 4.0),
+                            .None => kit.say(mut v, t, "how", k.text_at("fix"), .Body, c.light),
+                        }
+                    }
+                }
+            }
+        }
+        let passed = q.int_at("passed") ?? 0
+        if passed > 0 { kit.buttons(mut v, t, "all", [kit.Choice { label: if s.show_all { "Hide the checks that passed" } else { "Show the $passed that passed" }, look: kit.Btn {}, msg: TakesMsg.ShowAll }], w) }
+    }
+    let gone = names_in(view, "skip")
+    if !gone.is_empty() {
+        let back: Vec<kit.Choice<TakesMsg>> = []
+        for a in gone { back.push(kit.Choice { label: "Put $a back", look: kit.Btn { off: busy }, msg: .Do(.Alter { dir: dir.clone(), change: .Angle { name: a.clone(), without: false } }) }) }
+        kit.buttons(mut v, t, "skipped", back, w)
+    }
+    kit.heading(mut v, t, "cut", "The cut")
+    let o = view.at("options") ?? .Null
+    let hook = o.text_at("cut") == "hook"
+    let tab = o.truth_at("tab")
+    let three = o.truth_at("cuts")
+    kit.buttons(mut v, t, "cuts", [
+        if hook { cut_choice(dir, "Hook first", true, busy, []) } else { cut_choice(dir, "Hook first", false, busy, [filming.py.pair("cut", filming.py.text("hook")), filming.py.pair("hook_rank", .Int(0))]) },
+        if !hook { cut_choice(dir, "Straight", true, busy, []) } else { cut_choice(dir, "Straight", false, busy, [filming.py.pair("cut", filming.py.text("plain"))]) },
+        cut_choice(dir, "Tab on screen", tab, busy, [filming.py.pair("tab", filming.py.text(if tab { "off" } else { "auto" }))]),
+        cut_choice(dir, "Three cuts", three, busy, [filming.py.pair("cuts", .Bool(!three))]),
+    ], w)
+    if part(view, "cut") is .Some(k) && k.text_at("kind") != "" {
+        kit.say(mut v, t, "how", if k.text_at("kind") == "hook" { "This one opens on the hook (${k.text_at("hook")} of the Section), then plays it and loops." } else { "This one plays the Section from its first note to its end." }, .Body, c.light)
+    }
+    if part(view, "test_cuts") is .Some(tests) {
+        let cuts = list_of(tests, "cuts")
+        if !cuts.is_empty() {
+            kit.heading(mut v, t, "tests", "Test cuts")
+            let all: Vec<kit.Choice<TakesMsg>> = []
+            for k in cuts {
+                let on = s.desk.playing == k.text_at("file")
+                all.push(kit.Choice { label: if on { "Stop ${k.text_at("name")}" } else { "Watch ${k.text_at("name")}" }, look: kit.Btn { on: on }, msg: .Do(if on { .Stop } else { .WatchFile { path: k.text_at("file"), there: true } }) })
+            }
+            kit.buttons(mut v, t, "watch", all, w)
+            let titles = names_in(tests, "titles")
+            for i in 0..titles.len() { v.row_at("idea", i, ui.Box { w: .Fill, h: .Hug }) { mut v => kit.say(mut v, t, "words", "${i + 1}. ${titles[i]}", .Body, c.light) } }
+        }
+    }
+    let shots = list_of(view, "shots")
+    if !shots.is_empty() {
+        kit.heading(mut v, t, "shots", "Shots")
+        let (n, _) = split(w, u.dp(96.0), u.gap_s, 8)
+        kit.grid(mut v, "each", shots.len(), n, u.gap_s) { mut v, i =>
+            let wide = u.dp(64.0)
+            v.col("shot", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                viewfinder(mut v, t, "picture", wide, drawing.round(wide * 16.0 / 9.0), shots[i].text_at("angle"), true, .Calm)
+                let at = std.f64.max(0.0, shots[i].num_at("start") ?? 0.0).to_i64()
+                kit.say(mut v, t, "at", "${at / 60}:${filming.py.two(at % 60)}", .Label, c.light)
+                kit.say(mut v, t, "angle", shots[i].text_at("angle"), .Label, c.light)
+            }
+        }
+    }
+    s.edits(view, t, mut v)
+}
+
+/// The words it goes up with. The description has a field for each of its lines, because `ui`'s field is one line.
+fn Takes.edits(s: Takes, view: filming.py.Val, t: drawing.Theme, mut v: ui.View<TakesMsg>) {
+    let u = t.ui
+    let c = t.c
+    if part(view, "youtube") is .Some(_) { return }
+    for e in 0..EDITS.len() {
+        let key = EDITS[e].0
+        let label = EDITS[e].1
+        kit.heading(mut v, t, "name-$key", label)
+        let now = s.words(view, key)
+        let lines: Vec<str> = if key == "description" { now.lines().map { l => l.clone() } } else { [now.clone()] }
+        if lines.is_empty() { lines.push("") }
+        for i in 0..lines.len() {
+            if lines[i] == "" && lines.len() > 1 { continue }
+            v.row_at(key, i, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                kit.field(mut v, t, "field", if lines.len() > 1 { "$label, line ${i + 1}" } else { label }, lines[i]) { move text =>
+                    let all = lines.clone()
+                    all[i] = text
+                    TakesMsg.Type { key: key.clone(), value: std.text.join(all, "\n") }
+                }
+            }
+        }
+    }
+    let wrong = view.text_at("meta_error")
+    if wrong != "" { kit.say(mut v, t, "wrong", "$wrong${if s.words(view, "title") == "" { " (or type a title above)" } else { "" }}", .Body, c.red) } else if !view.truth_at("edited") && s.typed.is_empty() { kit.say(mut v, t, "from", "Filled from the song's tags. Edit anything.", .Body, c.light) }
+    let all: Vec<kit.Choice<TakesMsg>> = []
+    if !s.typed.is_empty() { all.push(kit.Choice { label: "Keep these words", look: kit.Btn { primary: true }, msg: .KeepWords }) }
+    if view.truth_at("edited") { all.push(kit.Choice { label: "Undo edits", look: kit.Btn {}, msg: .Do(.ResetMeta) }) }
+    if !all.is_empty() { kit.buttons(mut v, t, "words", all, kit.inner(t)) }
+    v.spacer("end", .Fill, kit.pt(u.gap_s))
+}

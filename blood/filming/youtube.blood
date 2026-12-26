@@ -2,7 +2,7 @@
 /// nothing is sent unless the order says so. Who carries the requests is `Api`; the sign-in stays inside that layer.
 namespace filming.youtube
 
-const COMMENT: str = "Which section next?"
+pub const COMMENT: str = "Which section next?"
 const MUSIC: str = "10"
 const MAX_S: f64 = 60.0
 const PROCESS_S: f64 = 900.0

@@ -1,0 +1,62 @@
+/// The tuner's places, and a knob's angles. The tuner is read from two meters with both hands on the guitar: the note and the cents get
+/// the room, side by side in a wide window and one over the other in a tall one.
+namespace drawing
+
+@derive(Copy)
+pub struct TunerRoom {
+    ui: Tokens
+    head: Rect, note: Rect
+    /// Which way to turn the peg, and the cents under it.
+    words: Rect, cents: Rect
+    /// The needle over 50 cents each way, and the strobe under it.
+    meter: Rect, strobe: Rect
+    strings: Rect, foot: Rect
+}
+
+pub fn TunerRoom.new(w: f64, h: f64, foot_h: f64) -> TunerRoom {
+    let ui = Tokens.new(w, h)
+    let m = ui.gap_l
+    let in_w = w - 2.0 * m
+    let head = Rect { x: m, y: ui.gap_m, w: in_w, h: ui.touch }
+    let foot = Rect { x: m, y: h - ui.gap_m - foot_h, w: in_w, h: foot_h }
+    let strings_h = round(clamp(h * 0.12, 48.0, 150.0))
+    let strings = Rect { x: m, y: foot.y - ui.gap_m - strings_h, w: in_w, h: strings_h }
+    let strobe_h = round(clamp(h * 0.03, 14.0, 36.0))
+    let strobe = Rect { x: m, y: strings.y - ui.gap_l - strobe_h, w: in_w, h: strobe_h }
+    let meter_h = round(clamp(h * 0.11, 40.0, 130.0))
+    let meter = Rect { x: m, y: strobe.y - ui.gap_xs - meter_h, w: in_w, h: meter_h }
+    let top = head.y + head.h + ui.gap_s
+    let room = meter.y - ui.gap_s - top
+    let wide = in_w > room * 1.5
+    let note = if wide { Rect { x: m, y: top, w: round(in_w * 0.44), h: room } } else { Rect { x: m, y: top, w: in_w, h: round(room * 0.52) } }
+    let x = if wide { note.x + note.w + ui.gap_l } else { m }
+    let y = if wide { top } else { note.y + note.h }
+    let side = m + in_w - x
+    let left = top + room - y
+    let words_h = round(left * 0.36)
+    TunerRoom { ui: ui, head: head, note: note, words: Rect { x: x, y: y, w: side, h: words_h }, cents: Rect { x: x, y: y + words_h, w: side, h: left - words_h },
+        meter: meter, strobe: strobe, strings: strings, foot: foot }
+}
+
+/// Where `cents` is on the meter: the middle is in tune, and 50 off is the end.
+pub fn TunerRoom.x(r: TunerRoom, cents: f64) -> f64 { r.meter.x + r.meter.w / 2.0 + clamp(cents, -50.0, 50.0) * (r.meter.w - 2.0 * r.ui.dp(10.0)) / 100.0 }
+pub fn TunerRoom.string(r: TunerRoom, i: u64, n: u64) -> Rect {
+    let gap = r.ui.gap_s
+    let w = (r.strings.w - gap * (n - 1).to_f64()) / n.to_f64()
+    Rect { x: r.strings.x + i.to_f64() * (w + gap), w: w, ..r.strings }
+}
+
+// ---- a knob: from seven o'clock round the top to five
+
+priv const SWEEP: f64 = 0.75
+/// The way a knob points, as (right, down), at `k` of its range.
+pub fn knob_way(k: f64) -> (f64, f64) {
+    let a = std.f64.PI * 2.0 * SWEEP * (clamp(k, 0.0, 1.0) - 0.5)
+    (std.f64.sin(a), 0.0 - std.f64.cos(a))
+}
+/// Where a hand at (right, down) of a knob's middle turns it: none too near the middle to tell, and the nearer end below it.
+pub fn knob_at(right: f64, down: f64) -> Option<f64> {
+    if right * right + down * down < 16.0 { return .None }
+    let a = std.f64.atan2(right, 0.0 - down) / (std.f64.PI * 2.0)
+    .Some(clamp(a / SWEEP + 0.5, 0.0, 1.0))
+}

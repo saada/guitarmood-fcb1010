@@ -111,6 +111,11 @@ pub fn field<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, v
 
 /// A value from `lo` to `hi`: drag it, or the arrows by `step`, with Home and End for the ends.
 pub fn slider<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, value: f64, lo: f64, hi: f64, step: f64, width: f64, send: (f64) -> Msg) {
+    slider_held(mut v, t, key, label, value, lo, hi, step, width) { x, _done => send(x) }
+}
+
+/// The same, and `send` also gets whether the hand let go: try the value out while it moves, and keep it then. A key lets go at once.
+pub fn slider_held<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, label: str, value: f64, lo: f64, hi: f64, step: f64, width: f64, send: (f64, bool) -> Msg) {
     let u = t.ui
     let h = u.touch
     let knob = drawing.round(h * 0.56)
@@ -122,17 +127,17 @@ pub fn slider<Msg: std.Clone>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, l
         fill(mut v, at(0.0, (h - bar) / 2.0, x + knob / 2.0, bar), t.c.accent, bar / 2.0)
         framed(mut v, at(x, (h - knob) / 2.0, knob, knob), t.c.bright, if t.skin == .Plain { knob / 2.0 } else { u.radius_s }, 2.0, t.c.accent)
         let none = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(color(t.c.bright)), radius: u.radius_s.to_f32(), font: ui.Font.sized(0.0, 0u8), text_align: .Some(.Center) })
-        v.button_box("knob", label, pt(width), pt(h), none, send(drawing.clamp(value + step, lo, hi)))
+        v.button_box("knob", label, pt(width), pt(h), none, send(drawing.clamp(value + step, lo, hi), true))
         v.describe_u64(0u8, (k * 100.0 + 0.5).to_u64())
         v.on_drag { ev =>
-            if ev.kind is .Cancel { return .None }
+            if ev.kind is .Cancel { return .Some(send(value, true)) }
             let want = lo + (hi - lo) * drawing.clamp((ev.x - ev.rect.x).to_f64() / width, 0.0, 1.0)
-            .Some(send(lo + drawing.round((want - lo) / step) * step))
+            .Some(send(lo + drawing.round((want - lo) / step) * step, ev.kind is .End))
         }
-        v.on_key(.Left, ui.Mods {}, send(drawing.clamp(value - step, lo, hi)))
-        v.on_key(.Right, ui.Mods {}, send(drawing.clamp(value + step, lo, hi)))
-        v.on_key(.Home, ui.Mods {}, send(lo))
-        v.on_key(.End, ui.Mods {}, send(hi))
+        v.on_key(.Left, ui.Mods {}, send(drawing.clamp(value - step, lo, hi), true))
+        v.on_key(.Right, ui.Mods {}, send(drawing.clamp(value + step, lo, hi), true))
+        v.on_key(.Home, ui.Mods {}, send(lo, true))
+        v.on_key(.End, ui.Mods {}, send(hi, true))
     }
 }
 

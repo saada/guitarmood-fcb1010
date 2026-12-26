@@ -1,0 +1,198 @@
+/// Made-up states for the pictures and the tests, put through the real logic. No song, camera or address here is anyone's.
+namespace screens.film
+
+/// JSON, with ' for ".
+fn val(json: str) -> filming.py.Val { filming.py.parse(json.replace("'", "\"")) ?? .Null }
+
+const NAMES: [str; 7] = ["B", "E", "A", "D", "G", "B", "E"]
+
+pub fn made_world() -> filming.filmdesk.World {
+    let tuning: Vec<str> = []
+    for n in NAMES { tuning.push(n.clone()) }
+    filming.filmdesk.World { clock: 100.0, wall: 1000.0, rig: true, tuning, load: .Some(12), remote: true, phones: 1 }
+}
+
+fn library() -> Vec<filming.filmdesk.Section> {
+    [
+        filming.filmdesk.Section { id: "lanterns-solo", name: "Paper Lanterns: Solo", record: "lanterns.flac", seconds: 24.0 },
+        filming.filmdesk.Section { id: "lanterns-verse", name: "Paper Lanterns: Verse", record: "lanterns.flac", seconds: 31.0, keeper: true },
+    ]
+}
+
+/// Before filming: "checking", "fix" (a camera's gone and a string is flat) or "ready".
+pub fn made_filming(name: str) -> Filming {
+    let s = Filming { desk: filming.filmdesk.State {} }
+    let w = made_world()
+    if name == "empty" {
+        let _ = s.on(.Do(.FilmSection { section: "", current: "", library: [] }), w)
+        return s
+    }
+    let _ = s.on(.Do(.FilmSection { section: "lanterns-solo", current: "", library: library() }), w)
+    if name == "checking" { return s }
+    let bad = name == "fix"
+    let gray: Vec<f64> = Vec.filled<f64>(64, 0.5)
+    let shot = filming.preflight.Picture { ok: true, thumb: "/made/up.jpg", luma: .Some(110.0), gray: gray.clone() }
+    let gone = filming.preflight.Picture { ok: false, why: "no phone on its port" }
+    for i in 0..7u64 { s.desk.heard.push(filming.preflight.Strum { i, cents: if bad && i == 0 { [-14.0, -13.0, -14.5] } else { [1.0, 1.0, 1.5] } }) }
+    let _ = s.on(.Do(.Checked { readings: filming.filmdesk.Readings {
+        id: "lanterns-solo", section: .Some(("Paper Lanterns: Solo", 24.0, 31.0)),
+        specs: [val(r"{'name': 'fretboard', 'kind': 'srt', 'port': 9001}"), val(r"{'name': 'picking', 'kind': 'srt', 'port': 9002}"), val(r"{'name': 'wide', 'kind': 'v4l2', 'device': '/dev/made-up'}")],
+        shots: [filming.filmdesk.Shot { name: "fretboard", picture: shot.clone() }, filming.filmdesk.Shot { name: "picking", picture: if bad { gone } else { shot.clone() } }, filming.filmdesk.Shot { name: "wide", picture: shot.clone() }],
+        free: .Some(200.0e9), di: .Some(filming.preflight.Input { clipped: 0, peak_db: -9.0, p95_db: -20.0, age_s: 60.0 }), ms: 900,
+    } }), w)
+    s
+}
+
+/// While filming: any state `filming.session` can be in.
+pub fn made_session(state: str) -> Filming {
+    let s = made_filming("ready")
+    let _ = s.on(.Do(.Start), made_world())
+    let one = r"{'n': 1, 'state': 'done', 'score': 88, 'clean': false, 'dropped': [], 'dir': '/t/1', 'take': 11}"
+    let two = r"{'n': 2, 'state': 'done', 'score': 96, 'clean': true, 'dropped': ['picking'], 'dir': '/t/2', 'take': 12}"
+    let three = r"{'n': 3, 'state': 'done', 'score': 91, 'clean': true, 'dropped': [], 'dir': '/t/3', 'take': 13}"
+    let going = r"{'n': 2, 'state': 'recording', 'score': null, 'clean': null, 'dropped': [], 'dir': '/t/2', 'take': 12}"
+    let (takes, n, left, keeper): (str, str, str, str) = match state {
+        "starting" => ("", "1", "null", "null"),
+        "recording" => ("$one, $going", "2", "null", "null"),
+        "scoring" => ("$one, ${going.replace("recording", "scoring")}", "2", "null", "null"),
+        "between" => ("$one, $two", "3", "7", "null"),
+        "deciding" => ("$one, $two, $three", "3", "null", "null"),
+        "done" => ("$one, $two, $three", "3", "null", two),
+        "stopped" => (going.replace("recording", "stopped"), "2", "null", "null"),
+        "failed" => (going.replace("recording", "failed"), "2", "null", "null"),
+        _ => ("", "1", "null", "null"),
+    }
+    let why = if state == "failed" { "The recorder stopped: no space left" } else { "" }
+    let w = made_world()
+    w.session = val("{'state': '$state', 'section': 'lanterns-solo', 'name': 'Paper Lanterns: Solo', 'of': 3, 'n': $n, 'takes': [$takes], 'left_s': $left, 'keeper': $keeper, 'message': '$why', 'live': true}")
+    if state == "done" || state == "stopped" || state == "failed" {
+        let before = made_world()
+        before.session = val(r"{'state': 'deciding', 'live': true}")
+        let _ = s.on(.Do(.Tick), before)
+    }
+    let _ = s.on(.Do(.Tick), w)
+    s
+}
+
+const ROWS: str = """
+[
+{'dir': '/t/13', 'name': 'Paper Lanterns: Solo', 'section': 'lanterns-solo', 'take': 13, 'recorded': '2026-12-09 21:14:40', 'seconds': 26, 'keeper': true, 'angles': ['fretboard', 'picking'], 'dropped': [], 'short': '/t/13/short.mp4', 'qc': {'state': 'ok', 'line': 'OK'}, 'job': null, 'youtube': null},
+{'dir': '/t/12', 'name': 'Paper Lanterns: Solo', 'section': 'lanterns-solo', 'take': 12, 'recorded': '2026-12-09 21:09:02', 'seconds': 26, 'keeper': false, 'angles': ['fretboard'], 'dropped': ['picking'], 'short': '', 'qc': null, 'job': null, 'youtube': null},
+{'dir': '/t/11', 'name': 'Paper Lanterns: Verse', 'section': 'lanterns-verse', 'take': 11, 'recorded': '20261208-190500', 'seconds': 33, 'keeper': true, 'angles': ['fretboard'], 'dropped': [], 'short': '', 'qc': null, 'job': {'state': 'running', 'progress': 0.42, 'note': ''}, 'youtube': null},
+{'dir': '/t/10', 'name': 'Harbor Glass: Riff', 'section': 'harbor-riff', 'take': 10, 'recorded': '20261205-180210', 'seconds': 18, 'keeper': false, 'angles': [], 'dropped': [], 'short': '', 'qc': null, 'job': null, 'youtube': null},
+{'dir': '/t/9', 'name': 'Harbor Glass: Riff', 'section': 'harbor-riff', 'take': 9, 'recorded': '20261204-201500', 'seconds': 18, 'keeper': true, 'angles': ['wide'], 'dropped': [], 'short': '/t/9/short.mp4', 'qc': {'state': 'fail', 'line': '2 problems: the sound clips; a black frame'}, 'job': null, 'youtube': null},
+{'dir': '/t/8', 'name': 'Night Study: Intro', 'section': 'night-intro', 'take': 8, 'recorded': '20261201-111500', 'seconds': 21, 'keeper': true, 'angles': ['wide'], 'dropped': [], 'short': '/t/8/short.mp4', 'qc': {'state': 'ok', 'line': 'OK'}, 'job': null, 'youtube': {'url': 'https://youtube.com/shorts/made-up', 'privacy': 'private'}}
+]
+"""
+
+/// "", "empty", "more" (the first card turned) or "delete" (asked once).
+pub fn made_takes(name: str) -> Takes {
+    let s = Takes { desk: filming.takes.State {}, sections: [Named { id: "lanterns-solo", name: "Paper Lanterns: Solo" }, Named { id: "lanterns-verse", name: "Paper Lanterns: Verse" }, Named { id: "harbor-riff", name: "Harbor Glass: Riff" }], playlist: "Vesper Lane playthroughs" }
+    let _ = s.on(.Do(.Open { section: "" }))
+    let _ = s.on(.Do(.YoutubeSaid { out: if name == "empty" { "Not signed in" } else { "Signed in: Made-up Channel" }, err: "", secret: true }))
+    let _ = s.on(.Do(.Listed { takes: if name == "empty" { .List([]) } else { val(ROWS) }, error: "" }))
+    if name == "more" || name == "delete" { let _ = s.on(.More { dir: "/t/13" }) }
+    if name == "delete" { let _ = s.on(.Do(.Remove { dir: "/t/13" })) }
+    s
+}
+
+const VIEW: str = """
+{'dir': '/t/13', 'name': 'Paper Lanterns: Solo', 'take': 13, 'options': {'cut': 'hook', 'tab': true, 'cuts': true, 'hook_rank': 0},
+'cut': {'kind': 'hook', 'hook': '11.2-12.9 s', 'tab': true, 'encoder': 'vaapi'},
+'test_cuts': {'cuts': [{'name': 'hook', 'file': '/t/13/cuts/hook.mp4', 'seconds': 24}, {'name': 'plain', 'file': '/t/13/cuts/plain.mp4', 'seconds': 24}], 'titles': ['Seven strings, one take', 'Paper Lanterns, the solo']},
+'short': '/t/13/short.mp4', 'thumb': 'file:///t/13/thumb.jpg', 'job': null, 'angles': ['fretboard', 'picking'], 'skip': ['wide'],
+'qc': QC,
+'shots': [{'start': 0, 'end': 1.7, 'angle': 'picking', 'frame': ''}, {'start': 1.7, 'end': 9, 'angle': 'fretboard', 'frame': ''}, {'start': 9, 'end': 15, 'angle': 'picking', 'frame': ''}, {'start': 15, 'end': 24, 'angle': 'fretboard', 'frame': ''}],
+'meta': {'title': 'Paper Lanterns solo on a seven-string', 'description': 'Paper Lanterns solo on a seven-string\\n\\n#guitar #sevenstring', 'tags': 'guitar, seven string, playthrough'},
+'meta_error': '', 'edited': false, 'youtube': null}
+"""
+
+const GOOD: str = """
+{'ok': true, 'stale': false, 'checked': '2026-12-09', 'problems': [], 'warnings': ['Loudness'], 'summary': '', 'passed': 9, 'checks': [
+{'id': 'loud', 'label': 'Loudness', 'level': 'warn', 'detail': '-16.4 LUFS, quieter than most', 'fix': 'Render it again', 'fix_kind': 'render', 'angle': '', 'set': '', 'button': ''},
+{'id': 'size', 'label': 'Size', 'level': 'ok', 'detail': '1080 x 1920', 'fix': '', 'fix_kind': '', 'angle': '', 'set': '', 'button': ''}]}
+"""
+
+const BAD: str = """
+{'ok': false, 'stale': false, 'checked': '2026-12-09', 'problems': ['the picking camera is black', 'the loop clicks'], 'warnings': [], 'summary': '', 'passed': 7, 'checks': [
+{'id': 'black', 'label': 'Picture', 'level': 'fail', 'detail': 'the picking camera is black for 3 s', 'fix': 'Render it without that camera', 'fix_kind': 'render_without', 'angle': 'picking', 'set': '', 'button': ''},
+{'id': 'loop', 'label': 'The loop', 'level': 'fail', 'detail': 'it clicks where it starts over', 'fix': 'Try another hook', 'fix_kind': 'render_with', 'angle': '', 'set': '{\\"hook_rank\\": 1}', 'button': 'TRY ANOTHER HOOK'},
+{'id': 'dark', 'label': 'Light', 'level': 'warn', 'detail': 'the first second is dark', 'fix': 'Turn a light on and film it again', 'fix_kind': '', 'angle': '', 'set': '', 'button': ''}]}
+"""
+
+/// The preview: "" (ready, one thing to look at), "bad", "asking", "asking-bad", "rendering", "failed" or "up".
+pub fn made_short(name: str) -> Takes {
+    let s = made_takes("")
+    let _ = s.on(.Do(.OpenShort { dir: "/t/13", is_take: true }))
+    let bad = name == "bad" || name == "asking-bad"
+    let ps = filming.py.fields(val(VIEW.replace("QC", if bad { BAD } else { GOOD })))
+    if name == "rendering" { filming.py.put(mut ps, "job", val(r"{'state': 'waiting', 'progress': 0, 'note': '', 'error': ''}")) }
+    if name == "failed" {
+        filming.py.put(mut ps, "job", val(r"{'state': 'failed', 'progress': 0, 'note': '', 'error': 'no space left'}"))
+        filming.py.put(mut ps, "short", filming.py.text(""))
+        filming.py.put(mut ps, "qc", .Null)
+    }
+    if name == "up" { filming.py.put(mut ps, "youtube", val(r"{'url': 'https://youtube.com/shorts/made-up', 'privacy': 'private'}")) } else { ps = filming.py.without(ps, "youtube") }
+    s.rig_idle = true
+    let _ = s.on(.Do(.ShortRead { view: .Obj(ps), error: "" }))
+    if name.starts_with("asking") { let _ = s.on(.AskPublish) }
+    s
+}
+
+/// "" or "empty".
+pub fn made_cameras(name: str) -> filming.cameras.State {
+    let s = filming.cameras.State {}
+    let specs: Vec<filming.py.Val> = if name == "empty" { [] } else {
+        [val(r"{'name': 'fretboard', 'kind': 'srt', 'port': 9001, 'role': 'fretboard'}"), val(r"{'name': 'picking', 'kind': 'srt', 'port': 9002, 'role': 'picking', 'crop': 'left'}"), val(r"{'name': 'room', 'kind': 'v4l2', 'device': '/dev/made-up-0', 'role': 'wide', 'rotate': 90}")]
+    }
+    let _ = filming.cameras.on(mut s, .Open { specs })
+    let _ = filming.cameras.on(mut s, .Found { devices: [val(r"{'device': '/dev/made-up-0', 'label': 'Desk camera', 'modes': ['1920x1080@30'], 'audio': ''}"), val(r"{'device': '/dev/made-up-1', 'label': 'Shelf camera', 'modes': ['1280x720@30', '1920x1080@60'], 'audio': ''}")], lan: ["laptop.example"] })
+    let _ = filming.cameras.on(mut s, .Shot { name: "fretboard", ok: true, why: "", thumb: "file:///made/up.jpg" })
+    let _ = filming.cameras.on(mut s, .Shot { name: "picking", ok: false, why: "waiting for the phone: open Moblin and go live", thumb: "" })
+    let _ = filming.cameras.on(mut s, .Shot { name: "room", ok: true, why: "", thumb: "file:///made/up.jpg" })
+    if name == "" { let _ = filming.cameras.on(mut s, .Turn { i: 2 }) }
+    s
+}
+
+fn made_song(id: str, title: str, artist: str, c: filming.pipeline.Card, lane: u64) -> filming.py.Val {
+    let ps = filming.py.fields(filming.pipeline.card_val(c, filming.pipeline.Plan {}))
+    let names = filming.pipeline.stage_names()
+    for x in [("id", id.clone()), ("title", title.clone()), ("artist", artist.clone()), ("record", "$id.flac"), ("cover", ""), ("stage", names[lane].0.clone()), ("stage_title", names[lane].1.clone())] { filming.py.put(mut ps, x.0, filming.py.text(x.1)) }
+    filming.py.put(mut ps, "lane", .Int(lane.to_i64()))
+    .Obj(ps)
+}
+
+/// "" or "empty".
+pub fn made_songs(name: str) -> Songs {
+    let s = Songs { board: filming.songboard.State {} }
+    let _ = s.on(.Do(.SetOpen { open: true }))
+    if name == "empty" { return s }
+    let none = filming.pipeline.gate([], [], "")
+    let one: Vec<filming.pipeline.Section> = [filming.pipeline.Section { id: "lanterns-solo", name: "Paper Lanterns: Solo" }]
+    let clean: Vec<filming.pipeline.Pass> = []
+    for _ in 0..3u64 { clean.push(filming.pipeline.Pass { section: "lanterns-solo", current: true, clean: true, speed: 1.0, score: 97.0 }) }
+    let take = filming.pipeline.Take { dir: "/t/8", name: "take-8", folder: "night-intro", section: "night-intro", section_name: "Night Study: Intro", recorded: "20261201-111500", kept: true, short: "/t/8/short.mp4", qc: .Some(filming.pipeline.Verdict { ok: true }) }
+    let up = take.clone()
+    up.youtube = .Some(filming.pipeline.Video { privacy: "public", url: "https://youtube.com/shorts/made-up" })
+    let making = take.clone()
+    making.short = ""
+    making.job = .Some(filming.pipeline.Job { state: "running", progress: 0.3 })
+    let songs: Vec<filming.py.Val> = [
+        made_song("lanterns", "Paper Lanterns", "Vesper Lane - Topic", filming.pipeline.Card { id: "lanterns", gate: filming.pipeline.gate(one, clean, "Paper Lanterns"), backing_ready: true, backing_job: .None, take: .None }, 4),
+        made_song("night", "Night Study", "Harbor Glass", filming.pipeline.Card { id: "night", gate: none.clone(), backing_ready: true, backing_job: .None, take: .Some(take) }, 7),
+        made_song("harbor", "The Long Way Back From the Harbor", "Vesper Lane", filming.pipeline.Card { id: "harbor", gate: filming.pipeline.gate(one, [clean[0].clone()], "Harbor"), backing_ready: true, backing_job: .None, take: .None }, 3),
+        made_song("glass", "Glass", "", filming.pipeline.Card { id: "glass", gate: none.clone(), backing_ready: true, backing_job: .None, take: .Some(making) }, 5),
+        made_song("up", "Up", "Tin Orchard", filming.pipeline.Card { id: "up", gate: none, backing_ready: true, backing_job: .None, take: .Some(up) }, 9),
+    ]
+    let lanes: Vec<filming.py.Val> = []
+    let names = filming.pipeline.stage_names()
+    for i in 0..names.len() {
+        let n: i64 = 0
+        for x in songs { if x.int_at("lane") == .Some(i.to_i64()) { n += 1 } }
+        lanes.push(.Obj([filming.py.pair("key", filming.py.text(names[i].0)), filming.py.pair("title", filming.py.text(names[i].1)), filming.py.pair("count", .Int(n))]))
+    }
+    let next: Vec<filming.py.Pair> = [filming.py.pair("song", filming.py.text("lanterns")), filming.py.pair("title", filming.py.text("Paper Lanterns"))]
+    for p in filming.py.fields(songs[0].at("next") ?? .Null) { filming.py.put(mut next, p.key, p.val.clone()) }
+    let _ = s.on(.Do(.Read { board: .Obj([filming.py.pair("songs", .List(songs)), filming.py.pair("lanes", .List(lanes)), filming.py.pair("next", .Obj(next))]), art: [], error: "" }))
+    s
+}

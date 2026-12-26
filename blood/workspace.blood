@@ -65,6 +65,7 @@ Workspace {
         "presets/bench",
         "presets/sim",
         "screens/play",
+        "screens/film",
     ]
     toolchain: "0.0.23"
 }

@@ -57,9 +57,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
                 say("couldn't save ${args[a + 2]}")?
                 return 1
             }
-            let all = kit.cuts(w, W, H)
-            for c in all { say("  \"${c.words}\" ${c.why}, at ${c.x.to_i64()}, ${c.y.to_i64()}")? }
-            say("$style at $at s: ${all.len()} cut")?
+            let all = kit.faults(w, W, H, .Some(s.road()))
+            for x in all { say("  $x")? }
+            say("$style at $at s: ${all.len()} found")?
             return if all.len() > 0 { 1 } else { 0 }
         }
         let n = std.num.parse_u64(args[a + 2])?

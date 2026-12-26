@@ -268,3 +268,30 @@ test "words fill their box, on two lines when that's bigger, and end in an ellip
     assert fitted("Paper Lanterns Over the Harbor", 94.0, 90.0, 40.0, 12.0, 0.6, 1.32).lines == ["Paper Lanter…", "Over the Har…"]
     assert cut("—éa", 3) == "—éa" && cut("—éab", 3) == "—é…"
 }
+
+test "a knob points where the hand is" {
+    for i in 0..=20u64 {
+        let k = i.to_f64() / 20.0
+        let way = knob_way(k)
+        let .Some(back) = knob_at(way.0 * 30.0, way.1 * 30.0) else { assert false; return }
+        assert (back - k).abs() < 1.0e-9
+    }
+    assert knob_way(0.0).0 < 0.0 && knob_way(0.0).1 > 0.0 && knob_way(1.0).0 > 0.0  // from bottom left to bottom right
+    assert knob_at(1.0, 1.0) is .None && knob_at(-1.0, 30.0) == .Some(0.0) && knob_at(1.0, 30.0) == .Some(1.0)
+}
+
+test "the tuner's parts never touch, and the note and the cents get the room" {
+    let sizes: [(f64, f64); 7] = [(420.0, 800.0), (600.0, 800.0), (700.0, 480.0), (900.0, 560.0), (1200.0, 700.0), (1920.0, 1080.0), (2560.0, 1440.0)]
+    for z in sizes {
+        let r = TunerRoom.new(z.0, z.1, 40.0)
+        let all: Vec<Rect> = [r.head, r.note, r.words, r.cents, r.meter, r.strobe, r.strings, r.foot]
+        for i in 0..all.len() {
+            let a = all[i]
+            assert a.w > 0.0 && a.h >= 14.0 && a.x >= 4.0 && a.y >= 4.0 && a.x + a.w <= z.0 - 4.0 && a.y + a.h <= z.1 - 4.0
+            for j in i + 1..all.len() { let b = all[j]; assert a.x + a.w <= b.x + 0.01 || b.x + b.w <= a.x + 0.01 || a.y + a.h <= b.y + 0.01 || b.y + b.h <= a.y + 0.01 }
+        }
+        assert r.note.h >= z.1 * 0.2 && r.cents.h >= z.1 * 0.13
+        assert r.x(-60.0) == r.x(-50.0) && r.x(0.0) == r.meter.x + r.meter.w / 2.0 && r.x(10.0) > r.x(0.0)
+        assert r.string(6, 7).x + r.string(6, 7).w <= r.strings.x + r.strings.w + 0.01
+    }
+}

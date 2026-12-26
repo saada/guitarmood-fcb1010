@@ -46,6 +46,16 @@ priv const ZOOMS: [f64; 8] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]
 
 pub fn State.room(s: State) -> drawing.Room { drawing.Room.new(s.wide(), s.high(), s.view.song, s.zoom) }
 
+/// The band the notes ride through, for `kit.faults`: the lanes, and the names and bar numbers that go with them.
+pub fn State.road(s: State) -> drawing.Rect {
+    if s.skin == .Forge {
+        let f = drawing.Forge.new(s.w, s.h, s.view.song, s.zoom)
+        return kit.at(0.0, f.hud_h, s.w, f.tools_y - f.hud_h)
+    }
+    let r = s.room()
+    kit.at(s.edge(), s.edge() + r.chips_y, s.wide(), r.tools_y - r.chips_y)
+}
+
 pub fn State.update(mut s: State, m: Msg) {
     match m {
         .SongAt { t } => {
