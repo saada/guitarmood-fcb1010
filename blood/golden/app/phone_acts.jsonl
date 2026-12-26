@@ -1,0 +1,225 @@
+{"world": "live", "action": "practice", "arg": "", "error": "", "did": ["practice practice"]}
+{"world": "live", "action": "slower", "arg": "", "error": "", "did": ["practice slower"]}
+{"world": "live", "action": "faster", "arg": "", "error": "", "did": ["practice faster"]}
+{"world": "live", "action": "next", "arg": "", "error": "", "did": ["practice next"]}
+{"world": "live", "action": "record", "arg": "", "error": "", "did": ["practice record"]}
+{"world": "live", "action": "discard", "arg": "", "error": "", "did": ["practice discard"]}
+{"world": "live", "action": "drill", "arg": "", "error": "", "did": ["practice drill"]}
+{"world": "live", "action": "refresh", "arg": "", "error": "", "did": []}
+{"world": "live", "action": "tone_open", "arg": "", "error": "", "did": []}
+{"world": "live", "action": "tone_undo", "arg": "", "error": "", "did": ["tone undo"]}
+{"world": "live", "action": "tone_reset", "arg": "", "error": "", "did": ["tone reset"]}
+{"world": "live", "action": "tone_sing", "arg": "", "error": "unknown action 'tone_sing'", "did": []}
+{"world": "live", "action": "quit", "arg": "", "error": "unknown action 'quit'", "did": []}
+{"world": "live", "action": "rm -rf", "arg": "", "error": "unknown action 'rm -rf'", "did": []}
+{"world": "live", "action": "pitch", "arg": "", "error": "unknown action 'pitch'", "did": []}
+{"world": "live", "action": "select", "arg": "", "error": "no such Section", "did": []}
+{"world": "live", "action": "press", "arg": "", "error": "press: ''?", "did": []}
+{"world": "live", "action": "loop", "arg": "", "error": "", "did": ["practice loop"]}
+{"world": "live", "action": "mix", "arg": "", "error": "mix: ''?", "did": []}
+{"world": "live", "action": "click", "arg": "off", "error": "", "did": ["practice click off"]}
+{"world": "live", "action": "click", "arg": "count-in", "error": "", "did": ["practice click count-in"]}
+{"world": "live", "action": "click", "arg": "on", "error": "", "did": ["practice click on"]}
+{"world": "live", "action": "click", "arg": "loud", "error": "click: 'loud'?", "did": []}
+{"world": "live", "action": "click", "arg": "", "error": "click: ''?", "did": []}
+{"world": "live", "action": "trainer", "arg": "on", "error": "", "did": ["practice trainer on"]}
+{"world": "live", "action": "trainer", "arg": "off", "error": "", "did": ["practice trainer off"]}
+{"world": "live", "action": "trainer", "arg": "maybe", "error": "trainer: 'maybe'?", "did": []}
+{"world": "live", "action": "hear", "arg": "song", "error": "", "did": ["practice hear song"]}
+{"world": "live", "action": "hear", "arg": "backing", "error": "", "did": ["practice hear backing"]}
+{"world": "live", "action": "hear", "arg": "drums", "error": "hear: 'drums'?", "did": []}
+{"world": "live", "action": "plan", "arg": "start", "error": "", "did": ["practice plan start"]}
+{"world": "live", "action": "plan", "arg": "next", "error": "", "did": ["practice plan next"]}
+{"world": "live", "action": "plan", "arg": "resume", "error": "", "did": ["practice plan resume"]}
+{"world": "live", "action": "plan", "arg": "stop", "error": "", "did": ["practice plan stop"]}
+{"world": "live", "action": "plan", "arg": "explode", "error": "plan: 'explode'?", "did": []}
+{"world": "live", "action": "guide", "arg": "0", "error": "", "did": ["practice guide 0"]}
+{"world": "live", "action": "guide", "arg": "25", "error": "", "did": ["practice guide 25"]}
+{"world": "live", "action": "guide", "arg": "50", "error": "", "did": ["practice guide 50"]}
+{"world": "live", "action": "guide", "arg": "100", "error": "", "did": ["practice guide 100"]}
+{"world": "live", "action": "guide", "arg": "75", "error": "guide: '75'?", "did": []}
+{"world": "live", "action": "hearfirst", "arg": "on", "error": "", "did": ["practice hearfirst on"]}
+{"world": "live", "action": "hearfirst", "arg": "off", "error": "", "did": ["practice hearfirst off"]}
+{"world": "live", "action": "hearfirst", "arg": "it's", "error": "hearfirst: \"it's\"?", "did": []}
+{"world": "live", "action": "select", "arg": "two", "error": "", "did": ["practice select two"]}
+{"world": "live", "action": "select", "arg": "nobody", "error": "no such Section", "did": []}
+{"world": "live", "action": "select", "arg": "../one", "error": "no such Section", "did": []}
+{"world": "live", "action": "loop", "arg": "1-2", "error": "", "did": ["practice loop 1-2"]}
+{"world": "live", "action": "loop", "arg": "12-3", "error": "", "did": ["practice loop 12-3"]}
+{"world": "live", "action": "loop", "arg": "1-x", "error": "loop: '1-x'?", "did": []}
+{"world": "live", "action": "loop", "arg": "1-2-3", "error": "loop: '1-2-3'?", "did": []}
+{"world": "live", "action": "loop", "arg": "-1-2", "error": "loop: '-1-2'?", "did": []}
+{"world": "live", "action": "loop", "arg": "../../etc", "error": "loop: '../../etc'?", "did": []}
+{"world": "live", "action": "mix", "arg": "drums=40", "error": "", "did": ["practice mix drums=40"]}
+{"world": "live", "action": "mix", "arg": "guitar=0", "error": "", "did": ["practice mix guitar=0"]}
+{"world": "live", "action": "mix", "arg": "vocals=100", "error": "", "did": ["practice mix vocals=100"]}
+{"world": "live", "action": "mix", "arg": "drums=101", "error": "mix: 'drums=101'?", "did": []}
+{"world": "live", "action": "mix", "arg": "cowbell=10", "error": "mix: 'cowbell=10'?", "did": []}
+{"world": "live", "action": "mix", "arg": "drums=-5", "error": "mix: 'drums=-5'?", "did": []}
+{"world": "live", "action": "mix", "arg": "drums=", "error": "mix: 'drums='?", "did": []}
+{"world": "live", "action": "mix", "arg": "reset", "error": "", "did": ["practice mix reset"]}
+{"world": "live", "action": "press", "arg": "1:1", "error": "", "did": ["press 1 1"]}
+{"world": "live", "action": "press", "arg": "3:2", "error": "", "did": ["press 3 2"]}
+{"world": "live", "action": "press", "arg": "1:4", "error": "that switch is empty in this bank", "did": []}
+{"world": "live", "action": "press", "arg": "0:10", "error": "", "did": ["press 0 10"]}
+{"world": "live", "action": "press", "arg": "0:11", "error": "press: '0:11'?", "did": []}
+{"world": "live", "action": "press", "arg": "0:0", "error": "press: '0:0'?", "did": []}
+{"world": "live", "action": "press", "arg": "9:1", "error": "press: '9:1'?", "did": []}
+{"world": "live", "action": "press", "arg": "0", "error": "press: '0'?", "did": []}
+{"world": "live", "action": "press", "arg": "../0:1", "error": "press: '../0:1'?", "did": []}
+{"world": "live", "action": "press", "arg": "1:2:3", "error": "press: '1:2:3'?", "did": []}
+{"world": "live", "action": "tone_word", "arg": "brighter", "error": "", "did": ["tone say brighter"]}
+{"world": "live", "action": "tone_word", "arg": "drier", "error": "this sound has no reverb to change", "did": []}
+{"world": "live", "action": "tone_word", "arg": "tighter", "error": "that word changes nothing here", "did": []}
+{"world": "live", "action": "tone_word", "arg": "louder", "error": "no word 'louder' for this sound", "did": []}
+{"world": "live", "action": "tone_ab", "arg": "a", "error": "", "did": ["tone a"]}
+{"world": "live", "action": "tone_ab", "arg": "b", "error": "", "did": ["tone b"]}
+{"world": "live", "action": "tone_ab", "arg": "toggle", "error": "", "did": ["tone a"]}
+{"world": "live", "action": "tone_ab", "arg": "c", "error": "tone_ab: 'c'?", "did": []}
+{"world": "live", "action": "take_keep", "arg": "da14026a3b9d", "error": "", "did": ["keep /t/one/20260101-100000"]}
+{"world": "live", "action": "take_keep", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "live", "action": "take_keep", "arg": "", "error": "no such Take", "did": []}
+{"world": "live", "action": "take_delete", "arg": "da14026a3b9d", "error": "", "did": ["remove /t/one/20260101-100000", "remove /t/one/20260101-100000"]}
+{"world": "live", "action": "take_delete", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "live", "action": "take_delete", "arg": "", "error": "no such Take", "did": []}
+{"world": "live", "action": "take_upload", "arg": "da14026a3b9d", "error": "", "did": ["upload /t/one/20260101-100000"]}
+{"world": "live", "action": "take_upload", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "live", "action": "take_upload", "arg": "", "error": "no such Take", "did": []}
+{"world": "live", "action": "take_upload_anyway", "arg": "da14026a3b9d", "error": "", "did": ["upload /t/one/20260101-100000 anyway"]}
+{"world": "live", "action": "take_upload_anyway", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "live", "action": "take_upload_anyway", "arg": "", "error": "no such Take", "did": []}
+{"world": "asks", "action": "tone_open", "arg": "", "error": "", "did": []}
+{"world": "asks", "action": "tone_undo", "arg": "", "error": "Nothing to undo on this sound", "did": []}
+{"world": "asks", "action": "tone_reset", "arg": "", "error": "Already as shipped", "did": []}
+{"world": "asks", "action": "tone_sing", "arg": "", "error": "unknown action 'tone_sing'", "did": []}
+{"world": "asks", "action": "tone_word", "arg": "brighter", "error": "", "did": ["tone say brighter"]}
+{"world": "asks", "action": "tone_word", "arg": "drier", "error": "this sound has no reverb to change", "did": []}
+{"world": "asks", "action": "tone_word", "arg": "tighter", "error": "that word changes nothing here", "did": []}
+{"world": "asks", "action": "tone_word", "arg": "louder", "error": "no word 'louder' for this sound", "did": []}
+{"world": "asks", "action": "tone_ab", "arg": "a", "error": "Tap a word first, then compare it with the sound before", "did": []}
+{"world": "asks", "action": "tone_ab", "arg": "b", "error": "Tap a word first, then compare it with the sound before", "did": []}
+{"world": "asks", "action": "tone_ab", "arg": "toggle", "error": "Tap a word first, then compare it with the sound before", "did": []}
+{"world": "asks", "action": "tone_ab", "arg": "c", "error": "tone_ab: 'c'?", "did": []}
+{"world": "asks", "action": "take_keep", "arg": "da14026a3b9d", "error": "", "did": ["keep /t/one/20260101-100000"]}
+{"world": "asks", "action": "take_keep", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "asks", "action": "take_keep", "arg": "", "error": "no such Take", "did": []}
+{"world": "asks", "action": "take_delete", "arg": "da14026a3b9d", "error": "", "did": ["remove /t/one/20260101-100000"]}
+{"world": "asks", "action": "take_delete", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "asks", "action": "take_delete", "arg": "", "error": "no such Take", "did": []}
+{"world": "asks", "action": "take_upload", "arg": "da14026a3b9d", "error": "The check found problems: confirm to upload it anyway", "did": ["upload /t/one/20260101-100000", "cancel upload"]}
+{"world": "asks", "action": "take_upload", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "asks", "action": "take_upload", "arg": "", "error": "no such Take", "did": []}
+{"world": "asks", "action": "take_upload_anyway", "arg": "da14026a3b9d", "error": "", "did": ["upload /t/one/20260101-100000 anyway"]}
+{"world": "asks", "action": "take_upload_anyway", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "asks", "action": "take_upload_anyway", "arg": "", "error": "no such Take", "did": []}
+{"world": "short", "action": "tone_open", "arg": "", "error": "", "did": []}
+{"world": "short", "action": "tone_undo", "arg": "", "error": "", "did": ["tone undo"]}
+{"world": "short", "action": "tone_reset", "arg": "", "error": "", "did": ["tone reset"]}
+{"world": "short", "action": "tone_sing", "arg": "", "error": "unknown action 'tone_sing'", "did": []}
+{"world": "short", "action": "tone_word", "arg": "brighter", "error": "", "did": ["tone say brighter"]}
+{"world": "short", "action": "tone_word", "arg": "drier", "error": "this sound has no reverb to change", "did": []}
+{"world": "short", "action": "tone_word", "arg": "tighter", "error": "that word changes nothing here", "did": []}
+{"world": "short", "action": "tone_word", "arg": "louder", "error": "no word 'louder' for this sound", "did": []}
+{"world": "short", "action": "tone_ab", "arg": "a", "error": "", "did": ["tone a"]}
+{"world": "short", "action": "tone_ab", "arg": "b", "error": "", "did": ["tone b"]}
+{"world": "short", "action": "tone_ab", "arg": "toggle", "error": "", "did": ["tone a"]}
+{"world": "short", "action": "tone_ab", "arg": "c", "error": "tone_ab: 'c'?", "did": []}
+{"world": "short", "action": "take_keep", "arg": "da14026a3b9d", "error": "", "did": ["keep /t/one/20260101-100000"]}
+{"world": "short", "action": "take_keep", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "short", "action": "take_keep", "arg": "", "error": "no such Take", "did": []}
+{"world": "short", "action": "take_delete", "arg": "da14026a3b9d", "error": "", "did": ["remove /t/one/20260101-100000", "remove /t/one/20260101-100000"]}
+{"world": "short", "action": "take_delete", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "short", "action": "take_delete", "arg": "", "error": "no such Take", "did": []}
+{"world": "short", "action": "take_upload", "arg": "da14026a3b9d", "error": "No Short yet: it's still rendering", "did": ["upload /t/one/20260101-100000"]}
+{"world": "short", "action": "take_upload", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "short", "action": "take_upload", "arg": "", "error": "no such Take", "did": []}
+{"world": "off", "action": "practice", "arg": "", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "slower", "arg": "", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "faster", "arg": "", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "next", "arg": "", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "record", "arg": "", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "discard", "arg": "", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "drill", "arg": "", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "refresh", "arg": "", "error": "", "did": []}
+{"world": "off", "action": "tone_open", "arg": "", "error": "", "did": []}
+{"world": "off", "action": "tone_undo", "arg": "", "error": "The rig is off: nothing was changed", "did": []}
+{"world": "off", "action": "tone_reset", "arg": "", "error": "The rig is off: nothing was changed", "did": []}
+{"world": "off", "action": "tone_sing", "arg": "", "error": "The rig is off: nothing was changed", "did": []}
+{"world": "off", "action": "quit", "arg": "", "error": "unknown action 'quit'", "did": []}
+{"world": "off", "action": "rm -rf", "arg": "", "error": "unknown action 'rm -rf'", "did": []}
+{"world": "off", "action": "pitch", "arg": "", "error": "unknown action 'pitch'", "did": []}
+{"world": "off", "action": "select", "arg": "", "error": "no such Section", "did": []}
+{"world": "off", "action": "press", "arg": "", "error": "The rig isn't running: open it in GuitarMood to play", "did": []}
+{"world": "off", "action": "loop", "arg": "", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "mix", "arg": "", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "click", "arg": "off", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "click", "arg": "count-in", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "click", "arg": "on", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "click", "arg": "loud", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "click", "arg": "", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "trainer", "arg": "on", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "trainer", "arg": "off", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "trainer", "arg": "maybe", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "hear", "arg": "song", "error": "", "did": ["practice hear song"]}
+{"world": "off", "action": "hear", "arg": "backing", "error": "", "did": ["practice hear backing"]}
+{"world": "off", "action": "hear", "arg": "drums", "error": "hear: 'drums'?", "did": []}
+{"world": "off", "action": "plan", "arg": "start", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "plan", "arg": "next", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "plan", "arg": "resume", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "plan", "arg": "stop", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "plan", "arg": "explode", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "guide", "arg": "0", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "guide", "arg": "25", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "guide", "arg": "50", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "guide", "arg": "100", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "guide", "arg": "75", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "hearfirst", "arg": "on", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "hearfirst", "arg": "off", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "hearfirst", "arg": "it's", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "select", "arg": "two", "error": "", "did": ["practice select two"]}
+{"world": "off", "action": "select", "arg": "nobody", "error": "no such Section", "did": []}
+{"world": "off", "action": "select", "arg": "../one", "error": "no such Section", "did": []}
+{"world": "off", "action": "loop", "arg": "1-2", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "loop", "arg": "12-3", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "loop", "arg": "1-x", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "loop", "arg": "1-2-3", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "loop", "arg": "-1-2", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "loop", "arg": "../../etc", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "mix", "arg": "drums=40", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "mix", "arg": "guitar=0", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "mix", "arg": "vocals=100", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "mix", "arg": "drums=101", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "mix", "arg": "cowbell=10", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "mix", "arg": "drums=-5", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "mix", "arg": "drums=", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "mix", "arg": "reset", "error": "The rig isn't running: open it in GuitarMood to practice", "did": []}
+{"world": "off", "action": "press", "arg": "1:1", "error": "The rig isn't running: open it in GuitarMood to play", "did": []}
+{"world": "off", "action": "press", "arg": "3:2", "error": "The rig isn't running: open it in GuitarMood to play", "did": []}
+{"world": "off", "action": "press", "arg": "1:4", "error": "The rig isn't running: open it in GuitarMood to play", "did": []}
+{"world": "off", "action": "press", "arg": "0:10", "error": "The rig isn't running: open it in GuitarMood to play", "did": []}
+{"world": "off", "action": "press", "arg": "0:11", "error": "The rig isn't running: open it in GuitarMood to play", "did": []}
+{"world": "off", "action": "press", "arg": "0:0", "error": "The rig isn't running: open it in GuitarMood to play", "did": []}
+{"world": "off", "action": "press", "arg": "9:1", "error": "The rig isn't running: open it in GuitarMood to play", "did": []}
+{"world": "off", "action": "press", "arg": "0", "error": "The rig isn't running: open it in GuitarMood to play", "did": []}
+{"world": "off", "action": "press", "arg": "../0:1", "error": "The rig isn't running: open it in GuitarMood to play", "did": []}
+{"world": "off", "action": "press", "arg": "1:2:3", "error": "The rig isn't running: open it in GuitarMood to play", "did": []}
+{"world": "off", "action": "tone_word", "arg": "brighter", "error": "The rig is off: nothing was changed", "did": []}
+{"world": "off", "action": "tone_word", "arg": "drier", "error": "The rig is off: nothing was changed", "did": []}
+{"world": "off", "action": "tone_word", "arg": "tighter", "error": "The rig is off: nothing was changed", "did": []}
+{"world": "off", "action": "tone_word", "arg": "louder", "error": "The rig is off: nothing was changed", "did": []}
+{"world": "off", "action": "tone_ab", "arg": "a", "error": "", "did": ["tone a"]}
+{"world": "off", "action": "tone_ab", "arg": "b", "error": "", "did": ["tone b"]}
+{"world": "off", "action": "tone_ab", "arg": "toggle", "error": "", "did": ["tone a"]}
+{"world": "off", "action": "tone_ab", "arg": "c", "error": "tone_ab: 'c'?", "did": []}
+{"world": "off", "action": "take_keep", "arg": "da14026a3b9d", "error": "", "did": ["keep /t/one/20260101-100000"]}
+{"world": "off", "action": "take_keep", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "off", "action": "take_keep", "arg": "", "error": "no such Take", "did": []}
+{"world": "off", "action": "take_delete", "arg": "da14026a3b9d", "error": "", "did": ["remove /t/one/20260101-100000", "remove /t/one/20260101-100000"]}
+{"world": "off", "action": "take_delete", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "off", "action": "take_delete", "arg": "", "error": "no such Take", "did": []}
+{"world": "off", "action": "take_upload", "arg": "da14026a3b9d", "error": "Sign in to YouTube in GuitarMood first (TAKES)", "did": []}
+{"world": "off", "action": "take_upload", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "off", "action": "take_upload", "arg": "", "error": "no such Take", "did": []}
+{"world": "off", "action": "take_upload_anyway", "arg": "da14026a3b9d", "error": "Sign in to YouTube in GuitarMood first (TAKES)", "did": []}
+{"world": "off", "action": "take_upload_anyway", "arg": "nope", "error": "no such Take", "did": []}
+{"world": "off", "action": "take_upload_anyway", "arg": "", "error": "no such Take", "did": []}

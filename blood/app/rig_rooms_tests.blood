@@ -357,34 +357,6 @@ test "a code is segno's, module for module" {
     assert seen > 30 && qr(std.text.repeat("x", 107)).is_empty()
 }
 
-test "the phone page: one code on the screen, what a phone may press, and no way in when it's off" {
-    let h = here(true)
-    h.engine = "live"
-    let learn = LearnRoom {}
-    let r = PhoneRoom {}
-    let _ = r.hear(.Shown(true), learn, h)
-    assert asks(r.on(.Phone { on: true }, h)) == "keep phone1: phone 127.0.0.1 0 /r/guitarmood/src/guitarmood/remote.html"
-    // the first line may come before the start is told
-    let _ = r.hear(.Started { key: "phone1" }, learn, h)
-    let _ = r.hear(line("phone1", "listening 4100"), learn, h)
-    let _ = r.hear(line("phone1", "code 0123456789abcdef0123456789abcdef"), learn, h)
-    assert r.page is .Some(p) && p.on && p.url == "http://127.0.0.1:4100/?c=0123456789abcdef0123456789abcdef" && p.qr.len() == 33
-    let _ = r.hear(line("phone1", "stream 1"), learn, h)
-    assert r.page is .Some(p) && p.clients == 1
-    assert asks(r.hear(line("phone1", "ask 3 {\"action\": \"practice\", \"arg\": \"\"}"), learn, h)) == "tell phone1 answer 3 {\"ok\":true,\"error\":\"\",\"v\":1}; practice play "
-    for x in [("click", "loud"), ("loop", "1-x"), ("mix", "drums=101"), ("mix", "kazoo=5"), ("select", "nobody"), ("pitch", "-1"), ("press", "1:2"), ("quit", "")] {
-        let (acts, error) = phone_act(x.0, x.1, learn, h)
-        assert "${x.0}: ${acts.len()} $error" != "${x.0}: 0 "
-        assert acts.is_empty()
-    }
-    h.engine = "off"
-    assert phone_act("play", "", learn, h).0.is_empty() && phone_act("practice", "", learn, h).1 == "The rig isn't running: open it in GuitarMood to practice"
-    let _ = r.on(.Phone { on: false }, h)
-    assert r.page is .Some(p) && !p.on && p.url == "" && p.qr.is_empty()
-    let _ = r.hear(.Ended { key: "phone1", code: 0, err: "" }, learn, h)
-    assert r.page is .Some(p) && p.error == ""
-}
-
 test "Vibe: a build is asked for with its words, watched, heard against the one before, and installed by the restart that lands on it" {
     let h = here(true)
     let r = VibeRoom {}

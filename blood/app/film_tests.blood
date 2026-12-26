@@ -20,6 +20,7 @@ priv fn wants(acts: Vec<Act>) -> str {
             .Picture { key, rgba, .. } => "picture $key ${rgba[0]} ${rgba.len()}",
             .Say(x) => "say $x",
             .NotYet(x) => "not yet $x",
+            .Url(x) => "url $x",
             _ => "other",
         })
     }
@@ -72,9 +73,9 @@ test "songs: each next step opens its own screen" {
     let note = "write /h/.cache/guitarmood/open-next.json"
     for x in [
         ("film", "$note {\"film\":\"lanterns\"}; go film/"), ("preview", "$note {\"short\":\"/t/1\"}; go film/takes"), ("render", "queue /t/1; $note {\"short\":\"/t/1\"}; go film/takes"),
-        ("practise", "go learn/"), ("plan", "go learn/"), ("studio", "go learn/studio"), ("backing", "go learn/studio"), ("url", "not yet Opening YouTube"),
+        ("practise", "go learn/"), ("plan", "go learn/"), ("studio", "go learn/studio"), ("backing", "go learn/studio"), ("url", "url https://example.com/a"),
     ] {
-        let next = filming.py.Val.Obj([filming.py.pair("kind", filming.py.text(x.0)), filming.py.pair("song", filming.py.text("lanterns")), filming.py.pair("take", filming.py.text("/t/1"))])
+        let next = filming.py.Val.Obj([filming.py.pair("kind", filming.py.text(x.0)), filming.py.pair("song", filming.py.text("lanterns")), filming.py.pair("take", filming.py.text("/t/1")), filming.py.pair("url", filming.py.text("https://example.com/a"))])
         assert wants(step_to(next, h)) == x.1
     }
 }
