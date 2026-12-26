@@ -3,11 +3,12 @@
 The owner wants the rig in [Blood](https://github.com/anomalyco/blood), with no Python and, soon after, no Rust,
 because fast compiles matter to them. This file has the facts, the gaps, and the order of work.
 
-**Status, 25 December 2026:** nothing is ported and no Blood compiler has been downloaded or run. Everything about
-Blood below was read in its repository (branch `dev` at `d20adcf9`) and its v0.0.23 release, not tried.
-The golden data for the first module is ready.
+**Status, 25 December 2026:** nothing is ported. The v0.0.23 compiler archive is downloaded and its checksum matches,
+but it hasn't been unpacked or run: Claude Code's auto mode blocked that step. Everything about Blood below was read
+in its repository (branch `dev` at `d20adcf9`) and its v0.0.23 release, not tried. The golden data for the first
+module is ready.
 
-**Waiting for the owner:** the compiler download in the next section.
+**Waiting for the owner:** permission to unpack the archive into `~/.local/opt/blood-0.0.23` and run it from there.
 
 ## The compiler
 
@@ -19,12 +20,13 @@ pre-alpha, with no backward compatibility before 1.0
 |---|---|
 | File | `blood-0.0.23-linux-x86_64.tar.gz` |
 | Source | <https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz> |
-| Size | 134,322,005 bytes (128 MiB); the unpacked size isn't published |
+| Size | 134,322,005 bytes (128 MiB); the unpacked size isn't known yet |
 | SHA-256 | `22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a` |
 | Checksum list | [`SHA256SUMS.txt`](https://github.com/anomalyco/blood/releases/download/v0.0.23/SHA256SUMS.txt), 631 bytes |
 | Installer | [`tools/install/install.sh`](https://github.com/anomalyco/blood/blob/dev/tools/install/install.sh), 28,821 bytes |
 
-The installer is a shell script that needs no root. It downloads the two release files over HTTPS and refuses the
+We skip the installer and unpack the archive ourselves, so `PATH` and the shell files stay as they are. The installer is
+a shell script that needs no root. It downloads the two release files over HTTPS and refuses the
 archive if its SHA-256 or its file list looks wrong. It runs `blood --version` once, installs to
 `~/.blood/toolchains/v0.0.23`, and links `~/.blood/bin/blood`. It prints the `PATH` line and leaves shell files alone.
 The checksum list comes from the same release as the archive, so it catches a damaged download, not a hacked
@@ -86,11 +88,21 @@ is a check, not a build, and we haven't measured either. A release build still g
 
 Our numbers to beat, for rigd (7,971 lines of Rust, `cargo` 1.100.1) on the owner's laptop, at `nice 19`:
 
-<!-- TIMES -->
+| Build | Quiet machine (load 4 to 8) | Busy machine (load 10 to 18) |
+|---|---|---|
+| `cargo check`, clean | 4.6 s | 21.8 s |
+| `cargo check`, one line changed | 0.32 to 0.39 s | 0.49 to 0.68 s |
+| `cargo build --release`, clean | 14.5 s | 38.1 s |
+| `cargo build --release`, one line changed | 8.7, 8.8 and 17.2 s | 20.4, 24.4 and 37.0 s |
+
+Crates were already downloaded. "Clean" is one run, "one line" is three: a new constant in `pitch.rs`. Other programs
+were running both times, so these are upper bounds.
 
 A Blood check has little left to win over `cargo check`. The one to beat is the release build after a small change.
 
 ## What we have
+
+Counted at `791a3e7`.
 
 | Part | Files | Lines |
 |---|---|---|
@@ -98,7 +110,7 @@ A Blood check has little left to win over `cargo check`. The one to beat is the 
 | GuitarMood's Python | 49 | 19,529 |
 | GuitarMood's QML | 72 | 15,745 |
 | Tests (Python) | 79 | 20,032 |
-| rigd (Rust, one crate) | 21 | 7,971 |
+| rigd (Rust, one crate) | 20 | 7,971 |
 | Experiments: benches behind the lab notebook | 213 Python files | 23,447 |
 
 The live judge's onset detector and the tuner are modules of the rigd crate, not crates of their own. The only other Rust is
@@ -115,10 +127,10 @@ Lines are in parentheses. "Used by" leaves out tests.
 | Learning | `practice` (2320), `live_judge` (821), `plan` (574), `progress` (462), `practice_coach` (391), `weak_spots` (300), `pass_marks` (175), `live_levels` (159), `rig_ears` (132), `metronome` (123) | GuitarMood; the router talks to `practice` |
 | Songs | `tabs` (1614), `studio` (752), `notes` (650), `pipeline` (627), `coach` (530), `studio_analysis` (382), `coach_worker` (58) | GuitarMood, `practice`, `render` |
 | Filming | `render` (1641), `qc` (1175), `filming` (938), `youtube` (591), `angles` (330), `cues` (209) | GuitarMood, `practice` |
-| Sound benches | `rigsim` (723), `guitar_match` (615), `live_levels` is not one, `rigsim_validate` (146), `quiet` (61) | the command line; GuitarMood's calibration uses `guitar_match` |
+| Sound benches | `rigsim` (723), `guitar_match` (615), `rigsim_validate` (146), `quiet` (61) | the command line; GuitarMood's calibration uses `guitar_match` |
 | Retired | `biasfx2` (403) | nobody |
 
-GuitarMood's Python: `app` (1397) starts everything. Twenty modules import PySide6; most are the `*_bridge` files that
+GuitarMood's Python: `app` (1397) starts everything. Twenty-one modules import PySide6; most are the `*_bridge` files that
 give QML its data. The rest is plain logic: `state` (689), `minigames` (677), `gig` (636), `engine` (606), `vibe` (484),
 `doctor` (475), `drops` (407), `onboarding` (380), `board` (306), `highway` (300), `gear` (293), `tuner` (282),
 `turns` (261), `silence` (242), `calibrate` (206), `covers` (203), `session` (178), `suggest` (174), `retune` (154),
@@ -197,14 +209,13 @@ The golden data is in [`blood/golden/live_levels/`](../blood/golden/live_levels/
   `live_levels.py` goes.
 
 To test the data, we put 19 single mistakes into a copy of `live_levels.py`. It catches 17. The other two remove
-rounding margins of a billionth and a millionth of a second, and no case here reaches them, so a port must keep both
-margins as written.
+rounding margins of a billionth and a millionth of a second. In 5,000 random tabs built to hit those margins, neither
+changed an answer, but a port should keep both as written.
 
 ## Not confirmed
 
 - Anything that takes running Blood: that our kind of code compiles, how fast, and how fast the result runs.
 - How a Blood callback behaves on a realtime thread, including the memory a thread takes on its first call.
-- The unpacked size of the toolchain.
 - Variadic C calls, beyond the parser accepting them.
 - That `ui` can draw the note highway smoothly on this laptop's Intel GPU.
 - That `basic-pitch`'s model gives the same notes through ONNX Runtime's C interface.
