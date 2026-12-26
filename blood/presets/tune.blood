@@ -29,7 +29,7 @@ pub fn read_vocab(text: str, name: str) -> Vocab {
         for raw in named_cell(records[0], records[r], "moves").split(";") {
             let part = raw.trim()
             let gap = part.find(" ") catch { NotFound { .. } => part.len() }
-            let step: Option<N> = try { parse_number(part[gap..])? } catch { std.Malformed { .. } => .None }
+            let step: Option<pyjson.N> = try { parse_number(part[gap..])? } catch { std.Malformed { .. } => .None }
             let .Some(s) = step else {
                 out.errors.push("$at: '$part' is not '<column> <step>'")
                 continue
@@ -66,11 +66,11 @@ pub fn vocab_word(word: str, vocab: Vocab) -> u64 fails { TuneError } {
         let spaced = names[i].replace("-", " ")
         if said == names[i] || said == spaced || said.replace("-", " ") == spaced { return i }
     }
-    fail TuneError { why: "unknown word ${quoted(word)}; known: ${std.text.join(names, ", ")}" }
+    fail TuneError { why: "unknown word ${pyjson.quoted(word)}; known: ${std.text.join(names, ", ")}" }
 }
 
 /// The row a target names: `*`, a tag some preset carries, or a preset's stem.
-priv fn tune_row_key(j: Json, target: str, sheet: Sheet, rigs: Vec<u64>) -> str fails { TuneError } {
+priv fn tune_row_key(j: pyjson.Json, target: str, sheet: Sheet, rigs: Vec<u64>) -> str fails { TuneError } {
     if target == "*" { return "*" }
     if target.starts_with("@") {
         let tags: Vec<str> = []
@@ -80,7 +80,7 @@ priv fn tune_row_key(j: Json, target: str, sheet: Sheet, rigs: Vec<u64>) -> str 
         fail TuneError { why: "no preset carries the tag '${target[1..]}' (tags: ${std.text.join(tags, ", ")})" }
     }
     if find_rig(j, rigs, target) is .Some(r) { if rig_stem(j, r) is .Some(stem) { return stem.clone() } }
-    fail TuneError { why: "no preset ${quoted(target)}: give @tag, * or a rigs/*.json stem, name or PC" }
+    fail TuneError { why: "no preset ${pyjson.quoted(target)}: give @tag, * or a rigs/*.json stem, name or PC" }
 }
 
 /// What a word writes: the row, its new cells, the presets in reach, and the columns skipped.
@@ -88,14 +88,14 @@ pub struct Tuned { key: str, cells: Vec<CellEdit>, names: Vec<str>, notes: Vec<s
 
 /// Works a word out without writing it. An empty cell of an "add" column starts from the preset's JSON value, and one of a "set"
 /// column from what every preset in reach plays today, if they agree.
-pub fn tune_cells(target: str, word: str, times: i64, text: str, files: Vec<RigFile>, vocab: Vocab, echo_scale: (Json, u64, f64) -> Option<f64>) -> Tuned fails { TuneError, ToneError, std.json.Bad, std.Malformed } {
+pub fn tune_cells(target: str, word: str, times: i64, text: str, files: Vec<RigFile>, vocab: Vocab, echo_scale: (pyjson.Json, u64, f64) -> Option<f64>) -> Tuned fails { TuneError, ToneError, std.json.Bad, std.Malformed } {
     if !vocab.errors.is_empty() { fail TuneError { why: std.text.join(vocab.errors, "\n") } }
     let w = vocab_word(word, vocab)?
     let stems: Vec<str> = []
     for f in files { stems.push(stem_of(f.name)) }
     let sheet = tone_sheet(text, stems, "tone.csv")
     if !sheet.errors.is_empty() { fail TuneError { why: std.text.join(sheet.errors, "\n") } }
-    let j = Json.new()
+    let j = pyjson.Json.new()
     let rigs = load_rigs(mut j, files, sheet, echo_scale)?
     let key = tune_row_key(j, target, sheet, rigs)?
     let names = affected(j, rigs, sheet, key)
@@ -137,8 +137,8 @@ pub fn tune_cells(target: str, word: str, times: i64, text: str, files: Vec<RigF
             }
             base = first ?? 0.0
         }
-        let new = N.F(round_to(base + m.step * times.to_f64(), 2))
-        if !c.add { new = most(c.lo, least(c.hi, new)) }
+        let new = pyjson.N.F(pyjson.round_to(base + m.step * times.to_f64(), 2))
+        if !c.add { new = pyjson.most(c.lo, pyjson.least(c.hi, new)) }
         let blank = new.is_zero() && c.add && key.starts_with("@")
         let edit = CellEdit { col: c.name.clone(), text: if blank { "" } else { format_number(new) } }
         let again: Option<u64> = .None

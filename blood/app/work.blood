@@ -10,10 +10,10 @@ pub enum Work {
     /// The old file stands until the new one is whole on the disk.
     Write { id: u64, path: str, text: str }
     Remove { id: u64, path: str }
-    /// The history's newest edits (history.blood). -> Edits
-    Edits { id: u64, folder: str }
-    /// Undoes one of them, or redoes it when it's an undo. -> Saved
-    Undo { id: u64, folder: str, entry: str }
+    /// The history of `blood/window`, on the store in `folder`: `panel` comes back as it is after `ask`. -> History
+    History { id: u64, folder: str, panel: history.Panel, ask: history.Ask }
+    /// The checklist, after what `skip` or `dismiss` says. -> Setup
+    Setup { id: u64, skip: Option<(str, bool)>, dismiss: Option<bool> }
     /// Each line it prints comes back as `Line`, then `Ended`. A `limit_ms` of 0 is no limit.
     Run { id: u64, program: str, args: Vec<str>, folder: str, limit_ms: u64 }
     /// Sends a text to a local socket and reads until the other side closes.
@@ -26,12 +26,13 @@ pub enum Work {
 }
 
 /// `error` is "" when it went well.
-@derive(Eq)
 pub enum Answer {
     Start
     Text { id: u64, text: str, error: str }
     Saved { id: u64, error: str }
-    Edits { id: u64, edits: Vec<Edit> }
+    /// `effects` are what the rest of the app still has to do: revert_install, after or restart.
+    History { id: u64, panel: history.Panel, effects: Vec<(str, str)>, error: str }
+    Setup { id: u64, data: onboarding.Shown, error: str }
     Line { id: u64, text: str }
     /// `code` is -1 when it was killed or never started. `err` is what it said on stderr.
     Ended { id: u64, code: i64, err: str, error: str }
@@ -129,7 +130,7 @@ priv fn ask_socket(id: u64, socket: str, text: str, limit_ms: u64, stop: std.syn
     .Text { id, text: std.text.from_utf8_lossy(got.view_of()), error: "" }
 }
 
-priv fn do_file(w: Work) -> Option<Answer> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+priv fn do_file(w: Work) -> Option<Answer> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, window.Libc } {
     match w {
         .Read { id, path } => .Some(try { Answer.Text { id, text: std.sys.Fs.read_text(path)?, error: "" } } catch {
             std.sys.IoError { path: at, kind } => .Text { id, text: "", error: "$at: $kind" },
@@ -143,8 +144,20 @@ priv fn do_file(w: Work) -> Option<Answer> needs { std.sys.Fs, std.sys.Clock, st
             std.sys.Fs.remove(path)?
             Answer.Saved { id, error: "" }
         } catch { std.sys.IoError { path: at, kind } => .Saved { id, error: "$at: $kind" } }),
-        .Edits { id, folder } => .Some(.Edits { id, edits: read_edits(folder) }),
-        .Undo { id, folder, entry } => .Some(.Saved { id, error: undo_edit(folder, entry) }),
+        .History { id, folder, panel, ask } => {
+            let p = panel.clone()
+            let hex = ""
+            for b in std.sys.Random.bytes(2) ?? [0, 0] {
+                hex.push(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"][(b >> 4).to_u64()])
+                hex.push(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"][(b & 15).to_u64()])
+            }
+            let ns = std.sys.Clock.wall().ns
+            let at = history.Moment { now: std.json.Value.parse("${ns.to_f64() / 1.0e9}") ?? std.json.Value.Null, ns: ns.to_u64(), hex: hex }
+            .Some(try {
+                let out = history.on(mut p, folder, at, ask)?
+                Answer.History { id, panel: p.clone(), effects: out.effects.clone(), error: "" }
+            } catch { window.Broken { what } => .History { id, panel: p.clone(), effects: [], error: "Couldn't: $what" } })
+        }
         _ => .None,
     }
 }
@@ -164,7 +177,7 @@ priv fn do_beside(w: Work, answers: std.sync.Channel<Answer>, stop: std.sync.Wai
     }
 }
 
-priv fn files(jobs: std.sync.Channel<Work>, answers: std.sync.Channel<Answer>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+priv fn files(jobs: std.sync.Channel<Work>, answers: std.sync.Channel<Answer>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, window.Libc } {
     loop {
         let w = jobs.recv() catch { std.sync.ChannelClosed {} => return }
         if do_file(w) is .Some(a) { let _ = answers.send(a.clone()) }
@@ -180,11 +193,56 @@ priv fn beside(jobs: std.sync.Channel<Work>, answers: std.sync.Channel<Answer>, 
     }
 }
 
-/// Runs a screen until it asks to quit: `on` first gets `Start`, then every answer. -> the code it quit with.
-/// Inlined so that `on` may draw: only then does the compiler see that it never runs on another thread.
+/// The checklist reads the environment, which no other thread may, so it's done on the loop's own: a few small files.
+priv fn setup(id: u64, skip: Option<(str, bool)>, dismiss: Option<bool>) -> Answer needs { std.sys.Fs, std.sys.Env, window.Libc } {
+    let error = ""
+    try {
+        if skip is .Some(s) { onboarding.skip(s.0, s.1)? }
+        if dismiss is .Some(on) { onboarding.dismiss(on)? }
+    } catch { window.Broken { what } => { error = what.clone() } }
+    .Setup { id, data: onboarding.look(0), error: error }
+}
+
+/// What the loop's own thread keeps of the work: its timers, and that it must end. The channels to the lanes come beside it.
+pub struct Lanes { timers: Vec<Timer> = [], done: Vec<Answer> = [], pub quit: Option<u8> = .None }
+
+/// Never waits. `Quit` only sets `quit`: the loop leaves by itself.
+pub fn Lanes.ask(mut l: Lanes, w: Work, files: std.sync.Channel<Work>, beside: std.sync.Channel<Work>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, window.Libc } {
+    match w {
+        .Read { .. } | .Write { .. } | .Remove { .. } | .History { .. } => { let _ = files.send(w.clone()) }
+        .Setup { id, skip, dismiss } => l.done.push(setup(id, skip, dismiss)),
+        .Run { .. } | .Ask { .. } => { let _ = beside.send(w.clone()) }
+        .After { id, ms } => l.timers.push(Timer { id, at: std.sys.Clock.now() + ms * 1_000_000 }),
+        .Forget { id } => l.timers.retain { t => t.id != id },
+        .Quit { code } => { l.quit = .Some(code) }
+    }
+}
+
+/// The next answer within `most` ns: a timer that's due before anything that came in, so a flood of lines can't hold a clock back.
+pub fn Lanes.next(mut l: Lanes, answers: std.sync.Channel<Answer>, most: u64) -> Option<Answer> needs { std.sys.Clock } {
+    if (try l.done.pop()).ok() is .Some(a) { return .Some(a.clone()) }
+    let first: Option<u64> = .None
+    for i in 0..l.timers.len() { if first is .Some(k) { if l.timers[i].at < l.timers[k].at { first = .Some(i) } } else { first = .Some(i) } }
+    let now = std.sys.Clock.now()
+    let left = most
+    if first is .Some(k) {
+        let t = l.timers[k]
+        if t.at <= now {
+            let _ = l.timers.remove(k) ?? t
+            return .Some(.Fired { id: t.id })
+        }
+        left = std.num.min(most, t.at - now)
+    }
+    if left == 0 { return answers.try_recv().ok() }
+    if answers.recv_timeout(left) is .Ok(a) { return .Some(a.clone()) }
+    .None
+}
+
+/// Runs `body` with the lanes, and ends them after: files already asked for are still done, processes are killed.
+/// Inlined so that `body` may draw: only then does the compiler see that it never runs on another thread.
 @inline
-pub fn run<S>(mut state: S, on: (mut S, move Answer) -> Vec<Work>) -> u8
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.tasks.Tasks } {
+pub fn beside_lanes(body: (mut Lanes, std.sync.Channel<Answer>, std.sync.Channel<Work>, std.sync.Channel<Work>) -> ())
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.tasks.Tasks, window.Libc } {
     let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
     defer answers.release()
     let to_files: std.sync.Channel<Work> = std.sync.Channel.unbounded()
@@ -193,7 +251,6 @@ pub fn run<S>(mut state: S, on: (mut S, move Answer) -> Vec<Work>) -> u8
     defer to_lanes.release()
     let stop = std.sync.WaitFlag.new()
     defer stop.close()
-    let code: u8 = 0
     scope {
         let file_lane = fork { files(to_files, answers) }
         defer file_lane.join_ok()
@@ -214,42 +271,26 @@ pub fn run<S>(mut state: S, on: (mut S, move Answer) -> Vec<Work>) -> u8
             to_files.close()
             to_lanes.close()
         }
-        let timers: Vec<Timer> = []
-        let next: Answer = .Start
+        let l = Lanes {}
+        body(mut l, answers, to_files, to_lanes)
+    }
+}
+
+/// Runs a screen with no window until it asks to quit: `on` first gets `Start`, then every answer. -> the code it quit with.
+@inline
+pub fn run<S>(mut state: S, on: (mut S, move Answer) -> Vec<Work>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.tasks.Tasks, window.Libc } {
+    let code: u8 = 0
+    beside_lanes { mut l, answers, to_files, to_lanes =>
+        let next: Option<Answer> = .Some(.Start)
         loop {
-            for w in on(mut state, move next) {
-                match w {
-                    .Read { .. } | .Write { .. } | .Remove { .. } | .Edits { .. } | .Undo { .. } => { let _ = to_files.send(w.clone()) }
-                    .Run { .. } | .Ask { .. } => { let _ = to_lanes.send(w.clone()) }
-                    .After { id, ms } => timers.push(Timer { id, at: std.sys.Clock.now() + ms * 1_000_000 }),
-                    .Forget { id } => timers.retain { t => t.id != id },
-                    .Quit { code: c } => {
-                        code = c
-                        return code
-                    }
-                }
+            if move next is .Some(a) { for w in on(mut state, move a) { l.ask(w, to_files, to_lanes) } }
+            if l.quit is .Some(c) {
+                code = c
+                break
             }
-            next = wait(answers, mut timers)
+            next = l.next(answers, 3_600_000_000_000)
         }
     }
     code
-}
-
-/// The next answer: a timer that's due before anything that came in, so a flood of lines can't hold a clock back.
-priv fn wait(answers: std.sync.Channel<Answer>, mut timers: Vec<Timer>) -> Answer needs { std.sys.Clock } {
-    loop {
-        let first: Option<u64> = .None
-        for i in 0..timers.len() { if first is .Some(k) { if timers[i].at < timers[k].at { first = .Some(i) } } else { first = .Some(i) } }
-        let now = std.sys.Clock.now()
-        let left: u64 = 3_600_000_000_000
-        if first is .Some(k) {
-            let t = timers[k]
-            if t.at <= now {
-                let _ = try timers.remove(k)
-                return .Fired { id: t.id }
-            }
-            left = t.at - now
-        }
-        if answers.recv_timeout(left) is .Ok(a) { return a.clone() }
-    }
 }

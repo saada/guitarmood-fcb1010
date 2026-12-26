@@ -10,7 +10,7 @@
 /// - At `.CloseParts` the window closes its parts (`shell.wiring.CLOSING`) and goes on. `.Bye` is the last news: leave the braces.
 /// - Leaving them early closes the rig all the same, and `beside` returns only when it's down.
 ///
-/// The window's own long-lived programs (a recorder, the phone's server) are `.Keep`, `.Tell` and `.End`, by a name it picks;
+/// The window's own long-lived programs (a recorder, the phone's server) are `.Keep`, `.KeepAs`, `.Tell`, `.Pause` and `.End`, by a name it picks;
 /// timers are `.After` and `.Forget`. A kept program dies with this one, however this one ends. Files, sockets and short
 /// commands stay with `blood/app`'s own loop: nothing here needs it.
 ///
@@ -23,17 +23,21 @@ pub enum Ask {
     Rig(shell.rig.Msg)
     /// A line for the router (blood/router/README.md, "Commands"). A router that starts later gets where things stand first.
     Router(str)
-    /// Each line it prints comes back as `Line`, then `Ended`.
+    /// `Started` once it really runs, each line it prints as `Line`, then `Ended`. Without `Started` it never ran.
     Keep { id: str, argv: Vec<str> }
+    /// The same, for a recorder, a camera or heavy work.
+    KeepAs { id: str, argv: Vec<str>, how: How }
+    /// Heavy work stands still while the rig plays.
+    Pause { id: str, on: bool }
     /// To its stdin, as it is.
     Tell { id: str, text: str }
-    /// Its stdin closes and it gets a SIGTERM; 1.5 s later it's killed. -> Ended
+    /// Its stdin closes and it gets a SIGTERM; 1.5 s later it's killed, with all it started. -> Ended
     End { id: str }
     After { id: str, ms: u64 }
     Forget { id: str }
 }
 
-@derive(std.Eq, std.Show)
+@derive(std.Show)
 pub enum News {
     /// What the board shows of the rig.
     Engine { engine: str, detail: str }
@@ -49,10 +53,43 @@ pub enum News {
     Fresh
     CloseParts
     Line { id: str, text: str }
+    /// The program itself runs now, not only what launches it.
+    Started(str)
+    /// What one that is kept `raw` printed, as it came. `samples` makes 32-bit floats of it.
+    Bytes { id: str, bytes: Vec<u8> }
     /// `code` is -1 when it was killed or never started. `err` is the end of what it said on stderr.
     Ended { id: str, code: i64, err: str }
     Fired(str)
     Bye
+}
+
+@derive(std.Eq, Copy)
+pub enum Stop { Term, Interrupt }
+
+/// How a program is kept.
+pub struct How {
+    /// The folder it runs in; "" for ours.
+    pub cwd: str = ""
+    /// Its stdout comes back as `Bytes`, not as lines.
+    pub raw: bool = false
+    /// At the lowest priority.
+    pub quiet: bool = false
+    /// What `End` sends, and what it gets when this program dies first. SIGINT lets ffmpeg close its file: give it 3 s.
+    pub stop: Stop = .Term
+    pub grace_ms: u64 = 1500
+}
+
+/// The whole 32-bit float samples in `held`; what is left over stays for the next bytes.
+pub fn samples(mut held: std.bytes.Bytes) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let n = held.len() / 4
+    for i in 0..n {
+        let bits: u32 = 0
+        for k in 0..4u64 { bits = bits | (held.byte(4 * i + k).to_u32() << (8 * k).to_u32()) }
+        out.push(std.f32.from_bits(bits).to_f64())
+    }
+    held.consume(4 * n)
+    out
 }
 
 /// How it ended. `again`: a RESTART was asked for.
@@ -104,7 +141,8 @@ pub fn Tools.rigd(repo: str, home: str, python: str, guard: str, router: str, qu
     }
 }
 
-/// Runs the rig's life while `window` runs, and ends it after.
+/// Runs the rig's life while `window` runs, and ends it after. Inlined so that `window` may draw: it stays on this thread.
+@inline
 pub fn beside(tools: Tools, rig: shell.rig.Rig, window: |std.sync.Channel<Ask>, std.sync.Channel<News>| -> ()) -> Bye
     needs { std.sys.Fs, std.sys.Process, System, std.sys.Clock, std.sys.Signals, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError } {
     // held back on this thread and all it starts; the rig's thread reads them

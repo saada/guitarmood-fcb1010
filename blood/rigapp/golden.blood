@@ -145,7 +145,7 @@ struct FetchCase { record: AnyRecord, answer: std.json.Value, kind: str, size: u
 @derive(std.Json)
 struct CoverCases { missing: Vec<MissingCase>, fetches: Vec<FetchCase>, uris: Vec<Vec<str>> }
 
-fn json_of(v: std.json.Value) -> pedal.Json fails { std.json.Bad } { pedal.Json.parse(std.json.encode(v))? }
+fn json_of(v: std.json.Value) -> pyjson.Json fails { std.json.Bad } { pyjson.Json.read(std.json.encode(v))? }
 
 fn run_covers(c: CoverCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
     for i in 0..c.missing.len() {
@@ -180,16 +180,19 @@ struct PaceCase { hops: Vec<Vec<f64>>, drawn: Vec<std.json.Value> }
 struct TunerCases { runs: Vec<TunerRun>, paces: Vec<PaceCase>, a4: Vec<Vec<f64>> }
 
 /// The same value, with numbers held to CLOSE.
-fn near(a: pedal.Json, b: pedal.Json) -> bool {
-    if a is .Number(_) && b is .Number(_) { return (a.as_f64() - b.as_f64()).abs() <= CLOSE }
-    if a is .List(xs) && b is .List(ys) {
+fn near(a: pyjson.Json, b: pyjson.Json) -> bool {
+    if a.kind() is .Int | .Big | .Num && b.kind() is .Int | .Big | .Num { return (a.as_f64() - b.as_f64()).abs() <= CLOSE }
+    if a.kind() is .List && b.kind() is .List {
+        let xs = a.items()
+        let ys = b.items()
         if xs.len() != ys.len() { return false }
         for i in 0..xs.len() { if !near(xs[i], ys[i]) { return false } }
         return true
     }
-    if a is .Object(xs) && b is .Object(ys) {
-        if xs.len() != ys.len() { return false }
-        for m in xs { if !b.has(m.key) || !near(m.value, b.at(m.key)) { return false } }
+    if a.kind() is .Obj && b.kind() is .Obj {
+        let xs = a.members()
+        if xs.len() != b.members().len() { return false }
+        for m in xs { if !b.holds(m.key) || !near(m.value, b.at(m.key)) { return false } }
         return true
     }
     a == b
@@ -202,13 +205,13 @@ fn run_tuner(c: TunerCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sy
             let r = c.runs[k].reads[i]
             let got = tuner.reading(r.hz, r.level, r.now)
             let want = json_of(r.shows)?
-            check(mut t, near(got, want), "tuner $k, reading $i: ${got.dumps(0)} not ${want.dumps(0)}")?
+            check(mut t, near(got, want), "tuner $k, reading $i: ${got.to_text(0)} not ${want.to_text(0)}")?
         }
     }
     for k in 0..c.paces.len() {
         let tuner = rigapp.tuner.Tuner { tuning: "E A D G B E" }
         let pace = rigapp.tuner.Pace {}
-        let drawn: Vec<pedal.Json> = []
+        let drawn: Vec<pyjson.Json> = []
         let now = 1.0
         for h in c.paces[k].hops {
             now += h[2]
@@ -271,7 +274,7 @@ fn run_vibe(c: VibeCases, prompts: str, mut t: Tally) needs { std.sys.Fs, std.sy
         let l = c.logs[i]
         let files = rigapp.vibe.JobFiles { job: json_of(l.job)?, events: l.events.clone(), result: l.result.clone(), errors: l.errors.clone(), running: l.running }
         let status = rigapp.vibe.status(files, 1000.25)
-        check(mut t, status.dumps(0) == json_of(l.status)?.dumps(0), "vibe log $i: ${status.dumps(0)}")?
+        check(mut t, status.to_text(0) == json_of(l.status)?.to_text(0), "vibe log $i: ${status.to_text(0)}")?
         check(mut t, rigapp.vibe.event_lines(l.events, 5) == l.lines, "vibe log $i: its lines")?
         let says = ""
         let install: Vec<str> = rigapp.vibe.install(status) catch { rigapp.vibe.Refused { why } => {
@@ -318,7 +321,7 @@ fn run_health(c: HealthCases, mut t: Tally) needs { std.sys.Stdio } fails { std.
         let same = got.is_none() == r.row.is_none()
         if got is .Some(g) { if r.row is .Some(v) {
             let w = json_of(v)?
-            let bq = if g.bq is .Some(x) { pedal.Json.float(x) } else { pedal.Json.Null }
+            let bq = if g.bq is .Some(x) { pyjson.Json.of_float(x) } else { pyjson.Json.of_null() }
             same = w.at("name").is_text(g.name) && w.at("status").is_text(g.status) && w.at("err").as_f64() == g.err.to_f64() && w.at("bq") == bq
                 && w.at("quant").as_f64() == g.quant.to_f64() && w.at("rate").as_f64() == g.rate.to_f64()
                 && w.at("follower").is_set() == g.follower && w.at("async").is_set() == g.async_

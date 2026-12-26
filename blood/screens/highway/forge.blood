@@ -285,6 +285,7 @@ pub fn draw_forge(s: State, mut v: ui.View<Msg>, glow: bool) {
         if !s.still { v.canvas("sparks", all) { mut c, _t => sparks(s, g, mut c) } }  // they fly out from behind the plate
         kit.place(mut v, "struck", whole_, true) { mut v => for i in first..end { struck(s, g, mut v, i) } }
         kit.place(mut v, "plates", whole_, true) { mut v => plates(s, g, mut v, first, end) }
+        if s.bare { return }
         kit.place(mut v, "hud", whole_, false) { mut v => hud(s, g, mut v) }
         kit.place(mut v, "tools", kit.at(0.0, g.f.tools_y, s.w, look.ui.touch), false) { mut v =>
             chips(s, look, mut v, look.ui.gap_l, look.ui.touch / 2.0)

@@ -1,0 +1,80 @@
+/// What the filming screens share: a camera's picture, and words.
+namespace screens.film
+
+/// The guitar as a camera sees it, in the viewfinder's four corners. `shows` is the camera's role: fretboard, picking or wide.
+/// It's drawn, not filmed: the app puts the camera's last picture here once it has one to give.
+fn viewfinder<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, w: f64, h: f64, shows: str, ok: bool, tone: drawing.Tone) {
+    let c = t.c
+    let st = v.style(ui.Style { clip_children: true })
+    v.stack(key, ui.Box { w: kit.pt(w), h: kit.pt(h), style: st }) { mut v =>
+        kit.fill(mut v, kit.at(0.0, 0.0, w, h), c.darker, t.ui.radius_s)
+        if ok { guitar(mut v, t, w, h, shows) } else {
+            kit.text(mut v, "No picture", kit.at(0.0, 0.0, w, h), kit.Ink { px: drawing.fit_px(10, w * 0.86, h, t.ui.label, 9.0, kit.ADVANCE, kit.LINE), color: c.red, bold: true, align: .Center })
+        }
+        let long = drawing.round(w * 0.16)
+        let thick = std.f64.max(2.0, t.ui.dp(2.0))
+        let edge = std.f64.max(4.0, t.ui.dp(6.0))
+        for side in 0..4u64 {
+            let x = if side % 2 == 0 { edge } else { w - edge - long }
+            let y = if side < 2 { edge } else { h - edge - long }
+            kit.fill(mut v, kit.at(x, if side < 2 { y } else { y + long - thick }, long, thick), c.tone(tone))
+            kit.fill(mut v, kit.at(if side % 2 == 0 { x } else { x + long - thick }, y, thick, long), c.tone(tone))
+        }
+    }
+}
+
+fn guitar<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, w: f64, h: f64, shows: str) {
+    let c = t.c
+    let wood = c.selection
+    // How high the neck is in the picture, and how much of it is seen.
+    let (top, neck, body): (f64, f64, f64) = match shows { "fretboard" => (0.36, 0.26, 1.1), "picking" => (0.42, 0.20, 0.30), _ => (0.52, 0.09, 0.62) }
+    if body < 1.0 {
+        let tall = std.f64.min(0.5, neck * 2.6)
+        kit.fill(mut v, kit.at(w * body, h * (top + neck / 2.0 - tall / 2.0), w * (1.0 - body), h * tall), drawing.blend(wood, c.accent, 0.35), w * 0.12)
+    }
+    kit.fill(mut v, kit.at(0.0, h * top, w * std.f64.min(1.0, body + 0.18), h * neck), wood)
+    let frets: u64 = if shows == "wide" { 9 } else { 5 }
+    for i in 1..frets { kit.fill(mut v, kit.at(w * std.f64.min(1.0, body) * i.to_f64() / frets.to_f64(), h * top, 2.0, h * neck), c.dim) }
+    for s in 0..7u64 { kit.fill(mut v, kit.at(0.0, h * (top + neck * (s.to_f64() + 0.5) / 7.0), w * std.f64.min(1.0, body + 0.45), 1.0), c.string(s.to_i64() + 1)) }
+}
+
+/// How many equal columns of at least `least` fit, and how wide each is.
+fn split(w: f64, least: f64, gap: f64, most: u64) -> (u64, f64) {
+    let n = std.num.max(1, drawing.columns(w, least, gap, most))
+    (n, ((w - gap * (n - 1).to_f64()) / n.to_f64()).floor())
+}
+
+fn level_tone(level: str) -> drawing.Tone { match level { "ok" => .Good, "warn" => .Warn, "fail" => .Bad, _ => .Calm } }
+
+fn pair_at(d: Vec<u8>, i: u64) -> u64 { (d[i] - '0').to_u64() * 10 + (d[i + 1] - '0').to_u64() }
+
+/// "2026-12-09 21:04:11" or "20261209-210411" is "Dec 9, 21:04".
+pub fn when(recorded: str) -> str {
+    let d: Vec<u8> = []
+    for b in std.bytes.of_str(recorded) { if b >= '0' && b <= '9' { d.push(b) } }
+    if d.len() < 12 { return recorded.clone() }
+    let months: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let m = pair_at(d, 4)
+    if m < 1 || m > 12 { return recorded.clone() }
+    let clock = "${filming.py.two(pair_at(d, 8).to_i64())}:${filming.py.two(pair_at(d, 10).to_i64())}"
+    "${months[m - 1]} ${pair_at(d, 6)}, $clock"
+}
+
+/// The logic's button words are capitals: here a sentence, with the names it uses as names.
+pub fn plain(caps: str) -> str {
+    let s = filming.py.capitalize(caps)
+    for w in [(" db", " dB"), ("youtube", "YouTube"), ("short", "Short"), ("backing", "Backing"), ("section", "Section"), (" take", " Take")] { s = s.replace(w.0, w.1) }
+    s
+}
+
+fn list_of(v: filming.py.Val, key: str) -> Vec<filming.py.Val> { if v.at(key) is .Some(.List(xs)) { xs.clone() } else { [] } }
+fn names_in(v: filming.py.Val, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in list_of(v, key) { if x is .Str(s) { out.push(s.clone()) } }
+    out
+}
+/// The object at `key`, or none when it's empty or null.
+fn part(v: filming.py.Val, key: str) -> Option<filming.py.Val> { if v.truth_at(key) { v.at(key) } else { .None } }
+fn percent(x: f64) -> str { "${filming.py.whole(100.0 * x)} %" }
+/// Its first letter a capital, and the rest as it was.
+fn opened(s: str) -> str { "${filming.py.upper(filming.py.first_chars(s, 1))}${filming.py.after(s, 1)}" }

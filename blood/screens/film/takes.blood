@@ -1,0 +1,247 @@
+/// TakesPanel.qml: every Take, newest first, each with one thing to know and one next step. "More" turns its card to the rest. The logic is
+/// `filming.takes`; the Short's preview (short.blood) is drawn over the list while it's open.
+namespace screens.film
+
+pub struct Named { id: str, name: str }
+
+pub struct Takes {
+    desk: filming.takes.State
+    sections: Vec<Named> = []
+    /// The Take whose card shows its rare actions.
+    more: str = ""
+    /// The playlist the open Short would go in: `filming.youtube.fill`'s.
+    playlist: str = ""
+    /// Whether the rig is up with nothing being played or filmed: then a waiting render needs "Done for today".
+    rig_idle: bool = false
+    /// The question before anything goes to YouTube.
+    asking: bool = false
+    show_all: bool = false
+    /// Words typed and not kept yet, by field.
+    typed: Vec<Named> = []
+}
+
+pub enum TakesMsg {
+    Do(filming.takes.Msg)
+    More { dir: str }
+    Open { url: str }
+    FilmIt
+    DoneForToday
+    /// Asks. Only `Publish`, from the question, sends.
+    AskPublish
+    Publish
+    CancelPublish
+    ShowAll
+    Type { key: str, value: str }
+    KeepWords
+}
+
+pub enum TakesDo {
+    Desk(filming.takes.Do)
+    Open { url: str }
+    FilmIt { section: str }
+    DoneForToday
+}
+
+fn Takes.tell(mut s: Takes, m: filming.takes.Msg, mut out: Vec<TakesDo>) { for d in filming.takes.on(mut s.desk, m) { out.push(.Desk(d.clone())) } }
+
+/// The words typed go to disk before anything reads them.
+fn Takes.keep_words(mut s: Takes, mut out: Vec<TakesDo>) {
+    let typed = s.typed.clone()
+    s.typed = []
+    for x in typed { s.tell(.SetMeta { key: x.id.clone(), value: x.name.clone() }, mut out) }
+}
+
+pub fn Takes.on(mut s: Takes, m: TakesMsg) -> Vec<TakesDo> {
+    let out: Vec<TakesDo> = []
+    match m {
+        .Do(x) => {
+            if x is .Alter { change, .. } && change is .Options { set } && set.is_empty() { return out }  // the cut it has already
+            if x is .CloseShort { s.keep_words(mut out) }
+            if x is .CloseShort || x is .OpenShort { .. } {
+                s.asking = false
+                s.show_all = false
+            }
+            if x is .Show { .. } || x is .Keep { .. } || x is .Render { .. } { s.more = "" }
+            s.tell(x, mut out)
+        },
+        .More { dir } => {
+            s.tell(.CancelConfirm, mut out)
+            s.more = if s.more == dir { "" } else { dir.clone() }
+        },
+        .Open { url } => out.push(.Open { url: url.clone() }),
+        .FilmIt => out.push(.FilmIt { section: s.desk.section.clone() }),
+        .DoneForToday => out.push(.DoneForToday),
+        .AskPublish => {
+            s.keep_words(mut out)
+            if s.can_publish() { s.asking = true }
+        },
+        .Publish => {
+            if !s.questioned() || !s.can_publish() { return out }
+            s.asking = false
+            let .Some(x) = s.desk.short.clone() else { return out }
+            s.tell(.Upload { dir: x.view.text_at("dir"), anyway: filming.takes.needs_confirm(x.view) }, mut out)
+        },
+        .CancelPublish => {
+            s.asking = false
+            s.tell(.CancelUpload, mut out)
+        },
+        .ShowAll => s.show_all = !s.show_all,
+        .Type { key, value } => {
+            s.typed = s.typed.filter { x => x.id != key }
+            s.typed.push(Named { id: key.clone(), name: value.clone() })
+        },
+        .KeepWords => s.keep_words(mut out),
+    }
+    out
+}
+
+/// The question is on screen: the owner asked to upload, or the logic wants a second word.
+pub fn Takes.questioned(s: Takes) -> bool { s.asking || (s.desk.upload_confirm != "" && s.desk.upload_confirm == s.desk.short_dir) }
+
+fn Takes.busy(s: Takes, key: str) -> str {
+    for b in s.desk.busy { if b.key == key { return b.what.clone() } }
+    ""
+}
+
+fn rendering(row: filming.py.Val) -> bool {
+    match part(row, "job") { .Some(j) => j.text_at("state") == "waiting" || j.text_at("state") == "running" || j.text_at("state") == "paused", .None => false }
+}
+
+/// A Take's next step toward YouTube.
+pub fn step(row: filming.py.Val) -> (str, TakesMsg) {
+    let dir = row.text_at("dir")
+    if part(row, "youtube") is .Some(y) { if y.text_at("url") != "" { return ("Open on YouTube", .Open { url: y.text_at("url") }) } }
+    if rendering(row) { return ("See the render", .Do(.OpenShort { dir: dir.clone(), is_take: true })) }
+    if row.truth_at("short") { return ("Check and upload", .Do(.OpenShort { dir: dir.clone(), is_take: true })) }
+    if row.truth_at("keeper") { return ("Render its Short", .Do(.Render { dir: dir.clone() })) }
+    ("Keep", .Do(.Keep { dir: dir.clone() }))
+}
+
+/// The one thing to know about a Take, or "".
+pub fn Takes.note(s: Takes, row: filming.py.Val) -> (str, drawing.Tone) {
+    let doing = s.busy(row.text_at("dir"))
+    if doing != "" { return (opened(doing), .Info) }
+    if part(row, "job") is .Some(j) {
+        match j.text_at("state") {
+            "paused" => return ("The render waits while the rig plays", .Info),
+            "waiting" => return ("Renders when you're done for today", .Info),
+            "running" => return ("Rendering ${percent(j.num_at("progress") ?? 0.0)}", .Info),
+            "failed" => return ("Render failed: ${j.text_at("note")}", .Bad),
+            _ => {},
+        }
+    }
+    if part(row, "qc") is .Some(q) {
+        if q.text_at("state") == "fail" { return (q.text_at("line"), .Bad) }
+        if q.text_at("state") == "warn" { return (q.text_at("line"), .Warn) }
+    }
+    let lost = names_in(row, "dropped")
+    if !lost.is_empty() { return ("Lost the ${std.text.join(lost, " and ")} camera", .Warn) }
+    if names_in(row, "angles").is_empty() { return ("Sound only: no camera", .Calm) }
+    if part(row, "youtube") is .Some(y) { return ("On YouTube (${y.text_at("privacy")})", .Good) }
+    ("", .Calm)
+}
+
+/// The one card whose button is filled: the keeper's, or the newest Take's while nothing is kept.
+fn leading(rows: Vec<filming.py.Val>) -> str {
+    for r in rows { if r.truth_at("keeper") { return r.text_at("dir") } }
+    if rows.is_empty() { "" } else { rows[0].text_at("dir") }
+}
+
+pub fn Takes.rows(s: Takes) -> Vec<filming.py.Val> { if s.desk.takes is .List(xs) { xs.clone() } else { [] } }
+
+pub fn Takes.draw(s: Takes, t: drawing.Theme, mut v: ui.View<TakesMsg>) {
+    if s.desk.short is .Some(x) {
+        s.draw_short(x, t, mut v)
+        return
+    }
+    let c = t.c
+    let u = t.ui
+    let w = kit.inner(t)
+    let all = s.rows()
+    kit.page(mut v, t, "Takes", "", .Do(.Close), { mut v =>
+        if !s.sections.is_empty() {
+            let labels: Vec<str> = ["All"]
+            let ids: Vec<str> = [""]
+            let picked: u64 = 0
+            for x in s.sections {
+                if x.id == s.desk.section { picked = labels.len() }
+                labels.push(x.name.clone())
+                ids.push(x.id.clone())
+            }
+            kit.tabs(mut v, t, "sections", labels.view_of(), picked, w) { i => TakesMsg.Do(.Show { section: ids[i].clone() }) }
+        }
+        if all.is_empty() {
+            kit.panel(mut v, t, "none", "", .None) { mut v =>
+                kit.say(mut v, t, "title", "No Takes yet", .Title, c.bright, true)
+                kit.say(mut v, t, "words", "Film this Section and its 3 Takes land here, the best one kept.", .Large, c.light)
+                kit.button(mut v, t, "film", "Film it", kit.Btn { primary: true }, .FilmIt)
+            }
+        }
+        let first = leading(all)
+        let (n, wide) = split(w, u.dp(340.0), u.gap_m, 3)
+        kit.grid(mut v, "takes", all.len(), n, u.gap_m) { mut v, i => s.card(all[i], t, mut v, wide, all[i].text_at("dir") == first) }
+    }, { mut v =>
+        v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
+            kit.say(mut v, t, "message", s.desk.message, .Body, c.bright, true)
+            if s.desk.youtube is .Some(y) && !y.signed_in && y.client_secret { sign_in(s, t, mut v) }
+        }
+    })
+}
+
+fn sign_in(s: Takes, t: drawing.Theme, mut v: ui.View<TakesMsg>) {
+    let going = s.busy("youtube") != ""
+    kit.button(mut v, t, "signin", if going { "Signing in" } else { "Sign in to YouTube" }, kit.Btn { off: going }, .Do(.SignIn))
+}
+
+fn Takes.card(s: Takes, row: filming.py.Val, t: drawing.Theme, mut v: ui.View<TakesMsg>, wide: f64, first: bool) {
+    let c = t.c
+    let u = t.ui
+    let dir = row.text_at("dir")
+    let keeper = row.truth_at("keeper")
+    let doing = s.busy(dir) != ""
+    let sure = s.desk.confirm == dir
+    let turned = s.more == dir || sure
+    let high = u.dp(170.0)
+    let pic = drawing.round(high * 9.0 / 16.0)
+    let face = if keeper { c.green.alpha(0.12).on(c.background) } else { c.lighter }
+    let st = v.style(ui.Style { bg: .Some(kit.color(face)), radius: u.radius_m.to_f32(), pad: kit.pad(u.gap_m, u.gap_m), border_w: 2.0, border: .Some(kit.color(if keeper { c.green } else { face })) })
+    v.row("take", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32(), style: st }) { mut v =>
+        v.col("left", ui.Box { w: kit.pt(pic), h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+            viewfinder(mut v, t, "picture", pic, high, if names_in(row, "angles").is_empty() { "none" } else { names_in(row, "angles")[0] }, !names_in(row, "angles").is_empty(), if keeper { .Good } else { .Calm })
+            let playing = s.desk.playing == dir
+            let play: (str, filming.takes.Msg) = if playing { ("Stop", .Stop) } else if row.truth_at("short") { ("Watch", .Watch { dir: dir.clone(), file: row.text_at("short") }) } else { ("Hear", .Hear { dir: dir.clone() }) }
+            kit.button(mut v, t, "play", play.0, kit.Btn { on: playing, off: doing && !playing }, .Do(play.1.clone()))
+        }
+        let room = wide - pic - 3.0 * u.gap_m - 4.0
+        v.col("right", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+            kit.say(mut v, t, "name", "Take ${row.int_at("take") ?? 0}", .Title, c.bright, true)
+            if keeper { kit.say(mut v, t, "keeper", "The keeper", .Label, c.green, true) }
+            if turned {
+                let all: Vec<kit.Choice<TakesMsg>> = []
+                let word = step(row).0
+                if row.truth_at("short") { all.push(kit.Choice { label: "Hear its sound", look: kit.Btn { off: doing }, msg: .Do(.Hear { dir: dir.clone() }) }) }
+                if !keeper && word != "Keep" { all.push(kit.Choice { label: "Keep", look: kit.Btn {}, msg: .Do(.Keep { dir: dir.clone() }) }) }
+                if !rendering(row) && word != "Render its Short" { all.push(kit.Choice { label: if row.truth_at("short") { "Render again" } else { "Render its Short" }, look: kit.Btn {}, msg: .Do(.Render { dir: dir.clone() }) }) }
+                all.push(kit.Choice { label: if sure { "Delete for good" } else { "Delete" }, look: kit.Btn { tone: .Bad, primary: sure, off: doing }, msg: .Do(.Remove { dir: dir.clone() }) })
+                all.push(kit.Choice { label: "Back", look: kit.Btn {}, msg: .More { dir: dir.clone() } })
+                kit.buttons(mut v, t, "rare", all, room)
+            } else {
+                if s.desk.section == "" { kit.say(mut v, t, "section", row.text_at("name"), .Body, c.light) }
+                kit.say(mut v, t, "when", when(row.text_at("recorded")), .Body, c.light)
+                let (words, tone) = s.note(row)
+                if words != "" {
+                    v.row("note", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xs.to_f32() }) { mut v =>
+                        kit.mark(mut v, t, "mark", tone, u.body_large)
+                        kit.say(mut v, t, "words", words, .Body, c.bright)
+                    }
+                }
+                if part(row, "job") is .Some(j) && j.text_at("state") == "running" { kit.progress(mut v, t, "done", j.num_at("progress") ?? 0.0, room, .Info) }
+                let next = step(row)
+                kit.buttons(mut v, t, "steps", [
+                    kit.Choice { label: next.0, look: kit.Btn { primary: first && s.desk.confirm == "", off: doing }, msg: next.1.clone() },
+                    kit.Choice { label: "More", look: kit.Btn {}, msg: TakesMsg.More { dir: dir.clone() } },
+                ], room)
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-/// rigd, the rig's audio host (rig-host/src/main.rs), in Blood. Here so far: `rigd ears stdin SOCKET` and `rigd metronome OUT_L OUT_R`.
+/// rigd, the rig's audio host (rig-host/src/main.rs), in Blood. Here so far: `rigd run CONFIG`, `rigd ears stdin SOCKET` and `rigd metronome OUT_L OUT_R`.
 namespace rigd
 
 /// Why rigd ends with 1.

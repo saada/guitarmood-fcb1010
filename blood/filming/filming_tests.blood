@@ -16,7 +16,7 @@ test "the hook cut starts with the hook and ends on a downbeat" {
 test "a time in the Short reads as minutes and seconds" { assert filming.qc.clock(74.9) == "1:14" }
 
 /// A rig by a name of our own, and a watch that goes on until a file is there.
-layer Dummy(rig: str): filming.child.Rig needs { std.sys.Process } { fn live() -> bool { filming.child.named(rig) } }
+layer Dummy(rig: str): filming.child.Rig needs { std.sys.Fs } { fn live() -> bool { filming.child.named(rig) } }
 
 layer Until(file: str): filming.child.Watch needs { std.sys.Fs } { fn on(_done: f64, _note: str) -> bool { !(std.sys.Fs.exists(file) ?? false) } }
 
@@ -270,5 +270,34 @@ test "a picture from a camera arrives whole or says why not" {
         // The phone's relay has nothing, its own port does.
         assert filming.recorder.snapshot(stand_in(dir, "case \"$$*\" in *udp*) exit 1;; esac; printf pic > \"$$f\"")?, phone, out, 1.0)? == ""
         assert alive(dir) == 0 && filming.files.names_in("$dir/pics", [".part.jpg"]).is_empty()
+    }
+}
+
+test "a silent file's level reads and writes as Python has it" {
+    let told = "[-Infinity,Infinity,NaN,\"-Infinity \\\" NaN\",{\"a\":-Infinity},-1.5]"
+    assert filming.py.dumps(filming.py.parse(told) ?? .Null) == told
+    assert filming.py.parse("[-Infinit]") is .None
+}
+
+/// Keeps how far the work said it was.
+layer Noted(file: str): filming.child.Watch needs { std.sys.Fs } {
+    fn on(done: f64, note: str) -> bool {
+        std.sys.Fs.write(file, std.bytes.of_str("${std.sys.Fs.read_text(file) ?? ""}$note ${filming.py.fx(done, 2)}\n")) ?? ()
+        true
+    }
+}
+
+test "an encode says how far it is" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/bf-far-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all(dir)?
+        defer std.sys.Fs.remove_tree(dir) ?? ()
+        let work = "for t in 1000000 2000000 4000000; do echo out_time_us=$$t >> $dir/progress; sleep 0.7; done"
+        provide { Dummy("no-rig-here"), Noted("$dir/said") } {
+            assert filming.child.run(filming.child.Job { argv: ["sh", "-c", work], progress: "$dir/progress", seconds: 4.0, from: 0.3, to: 0.95, note: "encoding" })?.good()
+        }
+        let steps: Vec<str> = []
+        for l in std.sys.Fs.read_text("$dir/said")?.lines() { if steps.is_empty() || steps[steps.len() - 1] != l { steps.push(l.clone()) } }
+        assert steps == ["encoding 0.46", "encoding 0.62", "encoding 0.95"]
     }
 }

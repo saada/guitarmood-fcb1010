@@ -67,7 +67,7 @@ Each is matched on purpose or fixed in both, so old and new can be compared.
 
 The page is plain HTTP, and the token is in its address (`?t=`). Anyone who can read the network's traffic, the phone's history or
 a photo of the QR code can press switches, and watch and delete Takes, until the remote is turned off. On a home Wi-Fi with a
-password that is few people. On a venue's or a hotel's it can be anyone. The Blood server has the same exposure.
+password that is few people. On a venue's or a hotel's it can be anyone. The Blood server has the same exposure in its `token` mode.
 
 | Option | Stops | Doesn't stop | Costs |
 |---|---|---|---|
@@ -78,8 +78,8 @@ password that is few people. On a venue's or a hotel's it can be anyone. The Blo
 | A private network between phone and laptop (WireGuard, Tailscale) | listening, and strangers reaching the page at all | | an app on the phone |
 
 Recommended: the first two together. They need nothing on the phone, and end what a leaked address is worth. Against someone
-listening, only the last two help: until then, turn the remote off on a network that isn't yours. Nothing here is built yet, and
-the live server is unchanged.
+listening, only the last two help: until then, turn the remote off on a network that isn't yours. The Blood server has
+both, behind its `pair` line (blood/remote/README.md). The live server is unchanged.
 
 ## `app.py` and `engine.py`, starting and closing
 
@@ -127,3 +127,30 @@ The port copies the old behavior unless a line here says otherwise. The old code
 
 - `rig_live` counts every rigd, so Demucs also stood still for an offline render, a bench or a `--silent` test copy. The Blood worker
   uses the shared rule in `blood/quiet`: only a host the owner plays through.
+## Practice, NOTES and "Done for today"
+| Where | What the owner sees | The port |
+|---|---|---|
+| `studio.job` and `session_bridge.Session._tick` | After "Done for today", a queue file that can't be read (cut short when the disk filled up, say) counts as a job that isn't there. The screen says the queue is finished and shows the recap, though a Backing or a render may still be waiting and never ran. No message | Differs on purpose: the screen stays on the queue, names the broken file and says to delete it and queue that job again (`learning.queue`, `learning.session_screen`). It goes on by itself once the file is gone |
+| `notes_bridge.ab_clip` | The listen check of a bar with a note up to 1 ms before its start plays nothing and says "listen: operands could not be broadcast together…" | Differs on purpose: it plays, with that note on the bar's start |
+| `notes_bridge.ab_clip` | The listen check of a bar that starts after the stem's end plays nothing and says "listen: zero-size array…" | Differs on purpose: it plays the tab, and nothing follows it |
+| `board.py` `_toggle` | GuitarMood doesn't start (`KeyError: 30`) once `rig.SCENE_BANK_NUMBERS` lists a bank that has all four scene presets: a scene bank's SW9 is CC 30, which `board.TOGGLES` doesn't know | Two entries: `30: ("echo", "t3k")` in `TOGGLES`, and `"echo": "Echo"` among `_toggle`'s labels. Tried on a copy: bank 1 then loads with all ten switches | Not fixed in Python: no bank is listed. Blood names it "echo" already |
+| `tone_bridge.py`, a word or a reset whose rebuild fails | The screen shows an error, but tone.csv keeps the word, and one of two preset files can have it | All of it or none | `blood/rigapp/tone.blood` puts back the sheet's cells and the files. HISTORY keeps the entry, whose undo then changes nothing |
+| `tone_bridge.py`, A whose rebuild or MIDI send fails | The screen goes back to B while the live file can be A's until the next word, B or start | B's files back at once | Fixed in Blood |
+| `tone_bridge.py` `write` | A cell someone else changes between the plan and the write is overwritten, and undo brings back the value before theirs | Their value stays, and the tap says so | Fixed in Blood. An edit of any other cell is kept by both |
+| `calibrate.py` `_listen` | A take whose last read is 1 to 3 bytes is lost (`ValueError: zero-size array`) | The take without them | Fixed in Blood (`rigapp/record.blood`) |
+
+## `rigsim.py`
+
+- **Every render has the gate at -60 dB, whatever tone.csv's `gate_db` says.** `state_for` loads the preset, then writes
+  `GLOBAL_PARAMS` over it, and that holds `gateThreshold`. The result's name in the cache does include `gate_db`, so a changed
+  value renders again and sounds the same. `gate_hold`, `gate_release` and `gate_range` aren't touched and render as set. The port
+  (`presets/sim`) matches it.
+  - **Presets with another value: none.** Only the `*` row sets `gate_db`, to -60. Master of Puppets has its own hold and
+    release (10 and 15 ms), which rigsim does render.
+  - **It never was another value.** All 40 commits of `rigs/tone.csv`, on every branch, have -60 there and nowhere else. No
+    `rigs/*.json` in git ever set `gateThreshold`. The builder's own number has been -60 since before rigsim's first commit; the
+    -35 dB of the first days is older than rigsim.
+  - **So no committed level or tone was measured with a wrong gate threshold.** That covers every notebook entry that levels or
+    voices with rigsim. The one thing git can't show is a what-if sheet (`--sheet`) that tried another `gate_db` and wasn't
+    committed. The notebook names none: D52's gate work was on the guitar gate before TONE3000, which rigsim doesn't render.
+  - It matters from the first preset that gets its own `gate_db`: rigsim would say "no change".

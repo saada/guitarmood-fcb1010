@@ -28,7 +28,7 @@ priv fn player(name: str, kind: u64, g: Common) -> Player needs { audio.Jack, au
         seat: Seat {
             kind, index: 0, client: c.raw(), most: g.most, inputs: [0; 5], outputs: [0; 2], config: g.config, config_len: g.config_len
             voice: host.plugin.Voice.none(), guard: 0, midi: ring(MESSAGES * 8 + 1)?, hand_on: [0; 16], others: 0
-            orders: ring(64)?, news: ring(256)?, beat: words(1)?, switches: 0, inserts: 0, tuning: 0, effects: 0
+            orders: ring(64)?, news: ring(256)?, beat: words(1)?, thread: words(1)?, switches: 0, inserts: 0, tuning: 0, effects: 0
             tap: g.tap, samples: 0, rolls: 0, answers: 0, lost: 0, verbose: if g.verbose { 1 } else { 0 }
         }
     }
@@ -210,7 +210,7 @@ priv fn rig(cfg: host.Config, room: Room, commands: std.sync.Channel<u8>, takes:
     let players: Vec<Player> = [move bus, move front]
     for p in move amps { players.push(move p) }
     let looks: Vec<Watched> = []
-    for p in players { looks.push(Watched { name: p.name.clone(), beat: p.seat.beat }) }
+    for p in players { looks.push(Watched { name: p.name.clone(), beat: p.seat.beat, thread: p.seat.thread }) }
     let plugins: Vec<host.plugin.Plugin> = []
     scope {
         let watching = fork { watch(looks, room.note, room.me, stop) }

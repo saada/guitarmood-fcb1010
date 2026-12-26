@@ -1,0 +1,100 @@
+/// What NOTES draws: the tab's bars laid out, each note's marks from the newest passes, the weak bars and the newest pass
+/// in words. A port of `notes_bridge.section_view`. The window draws a `Sheet` and works nothing out itself.
+///
+/// How to draw one:
+/// - `bars` go left to right, `bar.w` cells wide: 1.2 cells for the time signature when `ts_shown`, 0.3 of room, the notes,
+///   0.3 of room. `beat.x` and `note.nx` run from 0 to 1 across the notes, and `beat.tgx` is a tuplet's number likewise.
+/// - A note stands on line `note.s - first`, where line 0 is the top one and `labels` name the lines. `note.lbl` is its
+///   text. A note with `s` 0 has no place on this tuning and isn't drawn.
+/// - `sheet.mark_of(note, beat)` is what's laid over the note.
+/// - `bar.cb` is the bar's number in Practice, for loops, weak bars and the pass's bars, or -1. `Msg.TapBar` takes it.
+/// - Under a bar stands `err_ms` ("±12 ms", a real tab) or `conf` ("~80 %", a guess).
+namespace learning.drawn
+
+/// What's laid over a drawn note. `marks` has one per pass, newest first, and none where that pass didn't cover the note.
+@derive(Eq)
+pub struct Marked { t: f64, marks: Vec<Option<learning.pass_marks.Mark>> = [], missed: bool = false, edited: bool = false, added: bool = false }
+
+/// One of the worst bars: `level` 0 to 3, `rank` 1 the worst.
+@derive(std.Json, Eq, Copy)
+pub struct WeakBar { bar: i64, level: u64, rank: u64 }
+
+/// The newest pass, for the strip under the tab.
+pub struct PassStrip { when: str, score: Option<f64>, clean: Option<bool>, speed: Option<f64>, summary: learning.pass_marks.Summary, lines: Vec<str>, bars: Vec<learning.notes_screen.PassBar> }
+
+pub struct Sheet {
+    bars: Vec<tabs.DrawnBar>
+    /// The strings shown, the highest first, and the owner's number for the first of them.
+    labels: Vec<str>
+    tuning: Vec<i64>
+    first: i64
+    /// "file" for a real tab, "auto" for a guess.
+    source: str
+    /// The song has no beat yet, so the bars are guessed from the notes.
+    guessed_grid: bool
+    weak: Vec<WeakBar>
+    pass: Option<PassStrip>
+    priv marked: Map<str, Marked>
+}
+
+/// A tie or a muted note has no attack of its own, so it has no marks and its beat's time.
+pub fn Sheet.mark_of(s: Sheet, n: tabs.DrawnNote, beat: tabs.DrawnBeat) -> Marked { s.marked.lookup(n.id) ?? Marked { t: beat.t } }
+
+/// Practice's side of the Section: its bars, and its beats when the grid is known.
+pub struct Grid { bars: Vec<f64> = [], beats: Vec<f64> = [] }
+
+/// `passes` are `notes_screen.marked_passes`, and `weak` is the Section's `notes_files.status`.
+pub fn sheet(sn: tabs.SectionNotes, end: f64, grid: Grid, passes: Vec<learning.pass_marks.Record>, weak: learning.notes_files.Status) -> Sheet {
+    let plain: Vec<learning.pass_marks.TabNote> = []
+    for x in sn.notes { plain.push(learning.pass_marks.TabNote { t: x.t, midi: .Some(x.midi) }) }
+    let missed: Vec<f64> = []
+    for m in weak.marks { missed.push(m.t) }
+    let per_pass: Vec<Vec<Option<learning.pass_marks.Mark>>> = []
+    for r in passes { per_pass.push(learning.pass_marks.tab_marks(plain, r)) }
+    let marked: Map<str, Marked> = Map.new()
+    for k in 0..sn.notes.len() {
+        let x = sn.notes[k]
+        let marks: Vec<Option<learning.pass_marks.Mark>> = []
+        for p in per_pass { marks.push(p[k]) }
+        marked.insert(x.id.clone(), Marked { t: x.t, marks, missed: learning.notes_screen.is_missed(x.t, missed), edited: x.edited, added: x.added })
+    }
+    let real = sn.bars.is_some()
+    let bars = if sn.bars is .Some(b) { b.clone() } else { guessed(sn, end, grid) }
+    tabs.layout(mut bars)
+    tabs.cb_map(mut bars, grid.bars)
+    Sheet {
+        bars, labels: tabs.labels(sn.shown), tuning: sn.shown.clone(), first: sn.first.to_i64(), source: sn.source.clone()
+        guessed_grid: !real && grid.bars.is_empty(), weak: weak_bars(weak), pass: strip(passes, plain, grid.bars.len()), marked
+    }
+}
+
+/// The AUTO guess on the grid's bars, or on bars guessed from its notes.
+priv fn guessed(sn: tabs.SectionNotes, end: f64, grid: Grid) -> Vec<tabs.DrawnBar> {
+    let notes: Vec<tabs.AutoNote> = []
+    let placed: Vec<f64> = []
+    for x in sn.notes {
+        if x.string != 0 { placed.push(x.t) }
+        notes.push(tabs.AutoNote { id: x.id.clone(), t: x.t, d: x.d, midi: x.midi, string: x.string, fret: x.fret, tech: x.tech.clone(), amp: x.amp })
+    }
+    let starts = if grid.bars.is_empty() { learning.notes_screen.guess_bars(placed, end) } else { grid.bars.clone() }
+    starts.retain({ t => t < end })
+    tabs.auto_score(notes, starts, end, grid.beats)
+}
+
+/// The worst bars, but only those with enough passes to say so.
+priv fn weak_bars(weak: learning.notes_files.Status) -> Vec<WeakBar> {
+    let out: Vec<WeakBar> = []
+    for k in 0..weak.top.len() {
+        for b in weak.bars { if b.bar == weak.top[k] && b.ready { out.push(WeakBar { bar: b.bar, level: learning.weak_spots.level(b.miss), rank: k + 1 }) } }
+    }
+    out
+}
+
+priv fn strip(passes: Vec<learning.pass_marks.Record>, tab: Vec<learning.pass_marks.TabNote>, bars: u64) -> Option<PassStrip> {
+    if passes.is_empty() { return .None }
+    let r = passes[0]
+    .Some(PassStrip {
+        when: learning.notes_screen.pass_time(r.pass), score: r.score, clean: r.clean, speed: r.speed, summary: learning.pass_marks.summary(r)
+        lines: learning.pass_marks.feedback(r, tab), bars: learning.notes_screen.pass_bars(r, bars)
+    })
+}

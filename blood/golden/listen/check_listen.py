@@ -224,7 +224,8 @@ def main():
     (fake / "pgrep").write_text(f"#!/bin/sh\ntest -e {live} && echo '7 rigd run config.json'\n")
     (fake / "uv").write_text("""#!/bin/sh
 printf ' 25%%|##  | 11.7/46.8 [00:10<00:30]' >&2
-for i in 1 2 3 4 5 6; do sleep 0.5; echo $i >> "$COUNT"; done
+echo $$ > "$COUNT.pid"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 0.5; echo $i >> "$COUNT"; done
 [ -n "$BREAK" ] && { echo 'no memory left' >&2; exit 4; }
 while [ "$1" != -o ]; do shift; done
 d="$2/htdemucs_6s/$(basename "$3" .flac)"; mkdir -p "$d"
@@ -233,14 +234,20 @@ for s in drums bass other vocals guitar piano; do echo x > "$d/$s.wav"; done
     (fake / "pgrep").chmod(0o755)
     env["COUNT"] = str(root / "count")
     p = subprocess.Popen([str(binary), "separate", "made-up", str(work)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-    time.sleep(2)
     count = root / "count"
+    frozen = False  # it looks every two seconds: wait until the program really stands still (state T), then see that it stays so
+    for _ in range(50):
+        time.sleep(0.1)
+        pid = Path(f"{count}.pid").read_text().strip() if Path(f"{count}.pid").exists() else ""
+        if pid and Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "T":
+            frozen = True
+            break
     a = count.read_text() if count.exists() else ""
     time.sleep(1.5)
     b = count.read_text() if count.exists() else ""
     live.unlink()
     out, err = p.communicate(timeout=30)
-    check(a == b and len(a) < 12, "demucs: frozen while the rig is live", a, b)
+    check(frozen and a == b and "12" not in a, "demucs: frozen while the rig is live", frozen, a, b)
     check(p.returncode == 0 and out.strip() == str(work / "htdemucs_6s/made-up"), "demucs: its stems", p.returncode, out, err)
     check("25 %, paused: the rig is live" in err and "25 %\n" in err, "demucs: how far", err)
     p = subprocess.run([str(binary), "separate", "made-up", str(work)], capture_output=True, text=True, env={**env, "BREAK": "1"}, timeout=30)

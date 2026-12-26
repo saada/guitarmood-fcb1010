@@ -293,7 +293,7 @@ pub fn draw_today(s: State, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(kit.color(look.c.background)) })
     v.stack("highway", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
         kit.place(mut v, "inside", kit.at(s.edge(), s.edge(), s.wide(), s.high()), false) { mut v =>
-            rows(s, r, look, mut v, here, coming)
+            if !s.bare { rows(s, r, look, mut v, here, coming) }
             bed(s, r, look, mut v)
             light(s, r, look, mut v)
             kit.place(mut v, "ribbon", kit.at(r.names_w, r.road.y, s.wide() - r.names_w, r.ribbon_h), true) { mut v => ribbon(s, r, look, mut v, here, coming) }
@@ -301,6 +301,7 @@ pub fn draw_today(s: State, mut v: ui.View<Msg>) {
             kit.place(mut v, "hits", kit.at(r.names_w, r.lanes.y, s.wide() - r.names_w, r.lanes.h), true) { mut v => if !s.still { rings(s, r, look, mut v) } }
             kit.place(mut v, "tape", kit.at(r.names_w, r.lanes.y, s.wide() - r.names_w, r.lanes.h), true) { mut v => tape(s, r, look, mut v) }
             kit.place(mut v, "bars", kit.at(r.names_w, r.lanes.y + r.lanes.h, s.wide() - r.names_w, r.ribbon_h), true) { mut v => bar_row(s, r, look, mut v) }
+            if s.bare { return }
             let tab = kit.button_width(look, "Tab", true)
             kit.place(mut v, "tab", kit.at(s.wide() - tab, r.chips_y - 1.0, tab, drawing.MIN_TOUCH), false) { mut v => kit.button(mut v, look, "tab", "Tab", kit.Btn { small: true }, .Tab) }
             kit.place(mut v, "tools", kit.at(0.0, r.tools_y, s.wide(), look.ui.touch), false) { mut v =>

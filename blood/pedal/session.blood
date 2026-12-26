@@ -110,7 +110,7 @@ priv fn write_xml(mut out: str, x: Xml, depth: u64) {
 }
 
 /// A linear gain for `x` dB, to six places.
-priv fn gain(x: f64) -> str { float_text(scaled(std.f64.pow(10.0, x / 20.0), 1000000.0) / 1000000.0) }
+priv fn gain(x: f64) -> str { pyjson.repr(scaled(std.f64.pow(10.0, x / 20.0), 1000000.0) / 1000000.0) }
 
 priv fn connections(tag: str, ports: Vec<GraphPort>) -> Xml {
     let c = xml(tag)
@@ -245,7 +245,7 @@ priv fn tail_xml(s: SessionInput, t: Tail, channel: u64, index: u64) -> Xml {
     let dry = if t.mix < 1.0 { scaled(20.0 * std.f64.max(0.000001, 1.0 - t.mix).log10(), 1000.0) / 1000.0 } else { -60.0 }
     let ps = xml("params")
     ps.kids.push(param(2, "Buffered/Latent Convolution", "${s.buffered_tails}"))
-    ps.kids.push(param(3, "Dry Signal Level", float_text(dry)))
+    ps.kids.push(param(3, "Dry Signal Level", pyjson.repr(dry)))
     ps.kids.push(param(4, "Wet Signal Level", "0.0"))
     ps.kids.push(param(5, "Enable", "${one(t.enabled || !s.tails_by_port)}"))
     p.kids.push(move ps)
@@ -321,14 +321,14 @@ priv fn guitar_gate(g: Guitar) -> Plugin {
 /// The input trim and EQ that make this guitar reach the rig like the JP70.
 priv fn guitar_match(g: Guitar) -> Plugin fails { BadBands } {
     let m = clean_match(g.match_)?
-    let ports: Vec<Port> = [port(2, "Enable", "1"), port(3, "Gain", float_text(m.gain_db)), port(6, "Highpass", "0"), port(9, "Lowpass", "0")]
+    let ports: Vec<Port> = [port(2, "Enable", "1"), port(3, "Gain", pyjson.repr(m.gain_db)), port(6, "Highpass", "0"), port(9, "Lowpass", "0")]
     let controls: Vec<Control> = [Control { number: CC_GAIN.to_u64(), port: .Some(3), mode: .Hook }]
     for i in 0..BANDS {
         let on = 12 + 4 * i
         ports.push(port(on, "Section $on on", "1"))
         ports.push(port(on + 1, "Frequency ${on + 1}", MATCH_FREQ[i]))
         ports.push(port(on + 2, "Bandwidth ${on + 2}", MATCH_WIDTH[i]))
-        ports.push(port(on + 3, "Gain ${on + 3}", float_text(m.eq_db[i])))
+        ports.push(port(on + 3, "Gain ${on + 3}", pyjson.repr(m.eq_db[i])))
         controls.push(Control { number: CC_BAND.to_u64() + i, port: .Some(on + 3), mode: .Hook })
     }
     Plugin { label: "Guitar Match", uri: LV2_MATCH.clone(), active: true, ports: move ports, controls: move controls }
@@ -353,7 +353,7 @@ priv fn high_cut(label: str, cc: u8, hz: f64) -> Plugin {
         ports: [
             port(4, "Enabled", "1"), port(5, "Input gain", "1.0"), port(6, "Output gain", "1.0"), port(7, "Filter mode", "0"),
             port(20, "Filter type", "0"), port(21, "Filter mode", "2"), port(22, "Filter slope", "1"),
-            port(23, "Frequency", float_text(hicut_hz(hicut_cc(hz)))), port(26, "Quality factor", "0.0"),
+            port(23, "Frequency", pyjson.repr(hicut_hz(hicut_cc(hz)))), port(26, "Quality factor", "0.0"),
         ]
         controls: [Control { number: cc.to_u64(), port: .Some(23), mode: .Hook }]
     }

@@ -24,7 +24,7 @@ priv fn seen_on(mut s: Seen, move a: Answer) -> Vec<Work> {
         }
         .Ended { id, code, err, error } => s.said.push("$id ended $code ${err.trim()} ${if error.is_empty() { "" } else { "error" }}"),
         .Fired { id } => s.said.push("$id fired"),
-        .Edits { .. } => {},
+        .History { .. } | .Setup { .. } => {},
     }
     s.done += 1
     if s.done < 10 { return [] }
@@ -33,7 +33,7 @@ priv fn seen_on(mut s: Seen, move a: Answer) -> Vec<Work> {
 }
 
 test "every kind of work comes back, files in order, and quitting is quick" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, window.Libc } {
         let dir = std.test.TempDir.new()?
         defer dir.close_quiet()
         let s = Seen { folder: dir.path() }

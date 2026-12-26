@@ -1,1 +1,1 @@
-Package { name: "presets", caps: [] }
+Package { name: "presets", caps: [], deps: [Dep { name: "pyjson" }] }

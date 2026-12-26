@@ -40,7 +40,7 @@ priv fn push_val(mut out: str, v: Val) {
         .Null => out.push("null"),
         .Bool(b) => out.push(if b { "true" } else { "false" }),
         .Int(i) => std.text.push_i64(mut out, i),
-        .Num(x) => out.push(repr(x)),
+        .Num(x) => out.push(if x == std.f64.INFINITY { "Infinity" } else if x == std.f64.NEG_INFINITY { "-Infinity" } else if x != x { "NaN" } else { repr(x) }),
         .Str(s) => push_quoted(mut out, s),
         .List(xs) => {
             out.push("[")
@@ -302,16 +302,52 @@ pub fn quoted(s: str) -> str {
 
 /// The value a JSON text holds. A number with no point or exponent is an int.
 pub fn parse(src: str) -> Option<Val> {
-    let bytes = std.bytes.of_str(src)
+    let bytes = std.bytes.of_str(if src.contains("Infinity") || src.contains("NaN") { marked(src) } else { src.clone() })
     let v = try { read_val(std.json.Cursor.new(bytes))? }
     v.ok()
+}
+
+/// Python writes a silent file's level as a bare -Infinity, which JSON doesn't have: here it's a text no file holds.
+priv fn marked(src: str) -> str {
+    let out = ""
+    let quoted_ = false
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < src.len() {
+        let b = src.byte(i)
+        if quoted_ && b == '\\' {
+            i += 2
+            continue
+        }
+        if b == '"' { quoted_ = !quoted_ }
+        let next = i + 1
+        if !quoted_ && (b == '-' || b == 'I' || b == 'N') {
+            for w in ["-Infinity", "Infinity", "NaN"] {
+                if i + w.len() <= src.len() && src[i..i + w.len()] == w {
+                    out.push("${src[from..i]}\"\\u0000$w\"")
+                    next = i + w.len()
+                    from = next
+                    break
+                }
+            }
+        }
+        i = next
+    }
+    "$out${src[from..src.len()]}"
+}
+
+priv fn odd_number(s: str) -> Option<f64> {
+    match s { "\0-Infinity" => .Some(std.f64.NEG_INFINITY), "\0Infinity" => .Some(std.f64.INFINITY), "\0NaN" => .Some(0.0 / 0.0), _ => .None }
 }
 
 priv fn read_val(c: std.json.Cursor) -> Val fails { std.json.Bad } {
     match c.kind()? {
         .Null => .Null,
         .Bool => .Bool(c.as_bool()?),
-        .Str => .Str(c.as_str()?),
+        .Str => {
+            let s = c.as_str()?
+            match odd_number(s) { .Some(x) => .Num(x), .None => .Str(s) }
+        },
         .Number => {
             let raw = c.raw()?
             let whole = true

@@ -118,7 +118,7 @@ def rigd():
         nonlocal going
         going = going and stuck
     signal.signal(signal.SIGTERM, end)
-    plugin = program("tone3000")
+    plugin = program("tone3000", str(os.getpid()))
     client = SequencerClient(os.environ["LIFE_RIG"])
     port = client.create_port("FCB", PortCaps.WRITE | PortCaps.SUBS_WRITE)
     time.sleep(0.3)
@@ -127,7 +127,7 @@ def rigd():
     while going:
         if plugin.poll() is not None:  # rigd starts a plugin's process again
             note("tone3000 again")
-            plugin = program("tone3000")
+            plugin = program("tone3000", str(os.getpid()))
         e = client.event_input(timeout=0.02)
         if e is not None and e.type == EventType.CONTROLLER:
             note(f"midi {e.param} {e.value}")
@@ -139,8 +139,7 @@ def rigd():
 
 def tone3000():
     (DIR / "tone3000").write_text(str(os.getpid()))
-    parent = os.getppid()
-    while os.getppid() == parent:
+    while os.getppid() == int(sys.argv[2]):  # the host that started it, also when that died before this line
         time.sleep(0.05)
 
 

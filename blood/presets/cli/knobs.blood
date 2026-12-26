@@ -1,7 +1,7 @@
 namespace presets.cli
 
 /// A knob's value on a preset, as it's printed.
-priv fn reading(mut j: presets.Json, rig: u64, knob: str) -> str { presets.general(presets.knob_value(mut j, rig, knob) ?? 0.0) }
+priv fn reading(mut j: pyjson.Json, rig: u64, knob: str) -> str { pyjson.general(presets.knob_value(mut j, rig, knob) ?? 0.0) }
 
 priv fn step_file(files: Vec<presets.RigFile>, stem: str) -> presets.RigFile fails { Quit } {
     for f in files { if presets.stem_of(f.name) == stem { return f.clone() } }
@@ -21,13 +21,13 @@ pub fn knobs(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys
         let words = KNOB_WORDS.split("\n")
         for i in 0..list.len() {
             let c = cols[presets.column_at(cols, list[i].column) ?? 0].clone()
-            say("  ${pad(list[i].name, 15)} ${pad(c.name, 10)} ${presets.general(c.lo.f())}..${presets.general(c.hi.f())}  ${words[i]}")?
+            say("  ${pad(list[i].name, 15)} ${pad(c.name, 10)} ${pyjson.general(c.lo.f())}..${pyjson.general(c.hi.f())}  ${words[i]}")?
         }
         return
     }
     let files = rig_files(p)?
     let old = read_lines(p.csv())?
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let rigs = resolved(mut j, p, files, old)?
     let rig: u64 = 0
     let stem = ""
@@ -35,7 +35,7 @@ pub fn knobs(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys
         rig = r
         stem = presets.rig_stem(j, r) ?? ""
     }
-    if stem.is_empty() { fail Quit { text: "no preset ${presets.quoted(args[0])} with its own rigs/*.json (generated presets follow their source)" } }
+    if stem.is_empty() { fail Quit { text: "no preset ${pyjson.quoted(args[0])} with its own rigs/*.json (generated presets follow their source)" } }
     let title = "${j.text(rig, "name")} ($stem, PC ${presets.pc_of(j, rig)})"
     let name = j.text(rig, "name")
     let has: Vec<str> = []
@@ -59,8 +59,8 @@ pub fn knobs(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys
         for k in which {
             let was = presets.knob_value(mut j, rig, k) ?? 0.0
             let is_now = presets.knob_value(mut j, now, k) ?? 0.0
-            say(if presets.knob_off(k, was, is_now) { "  ${pad(k, 15)} ${presets.general(was)} -> ${presets.general(is_now)}" }
-                else { "  ${pad(k, 15)} ${presets.general(is_now)} (already as shipped)" })?
+            say(if presets.knob_off(k, was, is_now) { "  ${pad(k, 15)} ${pyjson.general(was)} -> ${pyjson.general(is_now)}" }
+                else { "  ${pad(k, 15)} ${pyjson.general(is_now)} (already as shipped)" })?
         }
         return
     }
@@ -68,9 +68,9 @@ pub fn knobs(p: Places, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys
     let to: Vec<f64> = []
     for a in rest {
         let eq = a.find("=") catch { NotFound { .. } => a.len() }
-        if eq == a.len() || !names.contains(a[0..eq]) { fail Quit { text: "${presets.quoted(a)}: want KNOB=VALUE, KNOB one of ${std.text.join(names, ", ")}" } }
+        if eq == a.len() || !names.contains(a[0..eq]) { fail Quit { text: "${pyjson.quoted(a)}: want KNOB=VALUE, KNOB one of ${std.text.join(names, ", ")}" } }
         let read = presets.parse_number(a[eq + 1..])?
-        let .Some(v) = read else { fail Quit { text: "${presets.quoted(a)}: not a number" } }
+        let .Some(v) = read else { fail Quit { text: "${pyjson.quoted(a)}: not a number" } }
         let again: Option<u64> = .None
         for i in 0..knob.len() { if knob[i] == a[0..eq] { again = .Some(i) } }
         if again is .Some(i) { to[i] = v.f() } else {
@@ -109,12 +109,12 @@ priv fn edited(text: str, stem: str, edits: Vec<presets.CellEdit>) -> str fails 
 }
 
 /// The preset as another tone.csv would have it. Every preset has to resolve, or nothing is written.
-priv fn turned_rig(mut j: presets.Json, p: Places, files: Vec<presets.RigFile>, csv: str, stem: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+priv fn turned_rig(mut j: pyjson.Json, p: Places, files: Vec<presets.RigFile>, csv: str, stem: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     let rigs = resolved(mut j, p, files, csv)?
     presets.find_rig(j, rigs, stem) ?? 0
 }
 
-priv fn show(mut j: presets.Json, rig: u64, p: Places, file: presets.RigFile, csv: str, files: Vec<presets.RigFile>, has: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
+priv fn show(mut j: pyjson.Json, rig: u64, p: Places, file: presets.RigFile, csv: str, files: Vec<presets.RigFile>, has: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, Quit } {
     let head = ""
     let shipped = true
     try { head = head_text(p.csv())? } catch {
@@ -133,8 +133,8 @@ priv fn show(mut j: presets.Json, rig: u64, p: Places, file: presets.RigFile, cs
                 presets.ToneError { errors } => fail Quit { text: std.text.join(errors, "\n") },
                 _ => ?
             }
-            if d is .Some(x) && presets.knob_off(k, v, x) { mark = "  * shipped ${presets.general(x)}" }
+            if d is .Some(x) && presets.knob_off(k, v, x) { mark = "  * shipped ${pyjson.general(x)}" }
         }
-        say("  ${pad(k, 15)} ${presets.general(v)}$mark")?
+        say("  ${pad(k, 15)} ${pyjson.general(v)}$mark")?
     }
 }

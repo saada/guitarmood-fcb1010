@@ -52,13 +52,13 @@ struct BoardCases {
     banks: Vec<BankCase>, playing: Vec<PlayingCase>, blocks: Vec<BlockCase>, details: Vec<DetailCase>, keys: Vec<KeyCase>
 }
 
-fn json_of(v: std.json.Value) -> pedal.Json fails { std.json.Bad } { pedal.Json.parse(std.json.encode(v))? }
+fn json_of(v: std.json.Value) -> pyjson.Json fails { std.json.Bad } { pyjson.Json.read(std.json.encode(v))? }
 
 fn row(xs: Vec<rigapp.board.Switch>) -> str { std.text.join(["${s.sw} ${s.kind} ${s.key} ${s.label} (${s.detail})" for s in xs], "; ") }
 
 fn run_board(c: BoardCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong } {
     let songs: Vec<pedal.Song> = [pedal.Song { bank: s.bank, switch: s.sw, pc: s.pc, name: s.name.clone() } for s in c.songs]
-    let rigs: Vec<pedal.Json> = []
+    let rigs: Vec<pyjson.Json> = []
     for r in c.rigs { rigs.push(json_of(r)?) }
     let b = rigapp.board.Board.new(pedal.Board.new(move songs, c.infos, c.scene_banks)?, move rigs, c.titles, json_of(c.names)?)
     check(mut t, b.banks.len() == c.banks.len(), "banks")?
@@ -110,11 +110,12 @@ struct GateCase { result: std.json.Value, guitar: Option<std.json.Value>, says: 
 struct CalibrateCases { runs: Vec<ListenCase>, guitar: std.json.Value, taken: Vec<str>, applies: Vec<ApplyCase>, gates: Vec<GateCase> }
 
 /// The same members whatever their order, numbers by value.
-fn same(a: pedal.Json, b: pedal.Json) -> bool {
-    if a is .Number(_) && b is .Number(_) { return a.as_f64() == b.as_f64() }
-    if a is .Object(xs) && b is .Object(ys) {
-        if xs.len() != ys.len() { return false }
-        for m in xs { if !b.has(m.key) || !same(m.value, b.at(m.key)) { return false } }
+fn same(a: pyjson.Json, b: pyjson.Json) -> bool {
+    if a.kind() is .Int | .Big | .Num && b.kind() is .Int | .Big | .Num { return a.as_f64() == b.as_f64() }
+    if a.kind() is .Obj && b.kind() is .Obj {
+        let xs = a.members()
+        if xs.len() != b.members().len() { return false }
+        for m in xs { if !b.holds(m.key) || !same(m.value, b.at(m.key)) { return false } }
         return true
     }
     a == b
@@ -124,7 +125,7 @@ fn run_calibrate(c: CalibrateCases, mut t: Tally) needs { std.sys.Stdio } fails 
     for k in 0..c.runs.len() {
         let r = c.runs[k].clone()
         let l = rigapp.calibrate.Listening { target: r.target, longest: r.longest }
-        let says: Vec<pedal.Json> = []
+        let says: Vec<pyjson.Json> = []
         let now = 0.0
         let samples = 0u64
         let read = 0u64
@@ -147,24 +148,24 @@ fn run_calibrate(c: CalibrateCases, mut t: Tally) needs { std.sys.Stdio } fails 
         check(mut t, says.len() == r.says.len() && read == r.notes.len(), "listening $k: ${says.len()} reports, not ${r.says.len()}")?
         for i in 0..std.num.min(says.len(), r.says.len()) {
             let want = json_of(r.says[i])?
-            check(mut t, same(says[i], want), "listening $k, report $i: ${says[i].dumps(0)} not ${want.dumps(0)}")?
+            check(mut t, same(says[i], want), "listening $k, report $i: ${says[i].to_text(0)} not ${want.to_text(0)}")?
         }
     }
     let guitar = json_of(c.guitar)?
     for a in c.applies {
         let got = rigapp.calibrate.with_match(guitar, json_of(a.result)?, a.mode, a.name, c.taken)
         let want = json_of(a.guitar)?
-        check(mut t, same(got, want), "calibration: ${got.dumps(0)} not ${want.dumps(0)}")?
+        check(mut t, same(got, want), "calibration: ${got.to_text(0)} not ${want.to_text(0)}")?
     }
     for g in c.gates {
         let says = ""
         let measured = json_of(g.result)?
-        let got: pedal.Json = rigapp.calibrate.with_gate(guitar, measured) catch { rigapp.calibrate.Unusable { why } => {
+        let got: pyjson.Json = rigapp.calibrate.with_gate(guitar, measured) catch { rigapp.calibrate.Unusable { why } => {
             says = why.clone()
-            .Null
+            pyjson.Json.of_null()
         } }
-        let want: pedal.Json = if g.guitar is .Some(w) { json_of(w)? } else { .Null }
-        check(mut t, says == g.says && same(got, want), "gate: ${got.dumps(0)}")?
+        let want: pyjson.Json = if g.guitar is .Some(w) { json_of(w)? } else { pyjson.Json.of_null() }
+        check(mut t, says == g.says && same(got, want), "gate: ${got.to_text(0)}")?
     }
 }
 
@@ -207,10 +208,10 @@ fn guitar_named(guitars: Vec<std.json.Value>, id: str) -> pedal.Guitar fails { s
     for v in guitars {
         let g = json_of(v)?
         if g.at("id").is_text(id) {
-            let plain = pedal.Json.Object([])
+            let plain = pyjson.Json.of_object()
             let keep: Vec<str> = ["id", "name", "voice", "voices", "match", "setting", "gate", "exp_a", "aliases"]
-            for m in g.members() { if keep.contains(m.key) { plain.set(m.key, m.value.clone()) } }
-            return std.json.decode<pedal.Guitar>(plain.dumps(0))?
+            for m in g.members() { if keep.contains(m.key) { plain.put(m.key, m.value) } }
+            return std.json.decode<pedal.Guitar>(plain.to_text(0))?
         }
     }
     pedal.Guitar { id: id.clone(), voice: .None, match_: .None, setting: .None, gate: .None, calibration: .None, exp_a: .None }

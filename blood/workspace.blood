@@ -7,6 +7,7 @@ Workspace {
         "host",
         "host/check",
         "host/plugin",
+        "pyjson",
         "presets",
         "presets/golden",
         "pedal",
@@ -14,6 +15,7 @@ Workspace {
         "learning",
         "learning/golden",
         "learning/play",
+        "learning/bench",
         "applogic",
         "filming",
         "filming/golden",
@@ -58,9 +60,12 @@ Workspace {
         "screens/kit",
         "screens/highway",
         "screens/pages",
+        "screens/songs",
         "screens/drawing/golden",
         "presets/bench",
         "presets/sim",
+        "screens/play",
+        "screens/film",
     ]
     toolchain: "0.0.23"
 }

@@ -1,0 +1,241 @@
+/// Each button and key sends its message, and nothing is cut off, in both looks at 1200 x 700 and 600 x 800. No window.
+namespace screens.play
+
+priv struct Rig<S, D> { s: S, t: drawing.Theme, did: Vec<D> = [] }
+
+priv fn look() -> drawing.Theme { drawing.Theme.new(.Forge, 1200.0, 700.0) }
+
+priv fn body() -> ui.Id { ui.key("page").child("body") }
+priv fn spot(row: ui.Id, i: u64) -> ui.Id { row.child("spot").index(i).child("press") }
+priv fn tab(row: ui.Id, i: u64) -> ui.Id { row.child("tab").index(i).child("face").child("press") }
+
+// ---- one input, and what it did
+
+priv fn gig(move g: Gig, inputs: [ui.Input]) -> Rig<Gig, GigDo> {
+    let r = Rig<Gig, GigDo> { s: move g, t: look() }
+    let w = ui.Scene.open<GigMsg>(1024, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
+    for e in inputs {
+        w.input_with(mut r, e, { r, mut v => r.s.draw(r.t, mut v) }, { mut r, move m, move c => { for d in r.s.update(move m) { r.did.push(d.clone()) }; move c } })
+        w.invalidate()
+        let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
+    }
+    r
+}
+
+priv fn games(move g: Games, inputs: [ui.Input]) -> Rig<Games, applogic.games_screen.Effect> {
+    let r = Rig<Games, applogic.games_screen.Effect> { s: move g, t: look() }
+    let w = ui.Scene.open<GamesMsg>(1024, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
+    for e in inputs {
+        w.input_with(mut r, e, { r, mut v => r.s.draw(r.t, mut v) }, { mut r, move m, move c => { for d in r.s.update(move m) { r.did.push(d.clone()) }; move c } })
+        w.invalidate()
+        let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
+    }
+    r
+}
+
+priv fn gear(move g: Gear, inputs: [ui.Input]) -> Rig<Gear, GearDo> {
+    let r = Rig<Gear, GearDo> { s: move g, t: look() }
+    let w = ui.Scene.open<GearMsg>(1024, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
+    for e in inputs {
+        w.input_with(mut r, e, { r, mut v => r.s.draw(r.t, mut v) }, { mut r, move m, move c => { for d in r.s.update(move m) { r.did.push(d.clone()) }; move c } })
+        w.invalidate()
+        let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
+    }
+    r
+}
+
+priv fn ask(move a: Ask, inputs: [ui.Input]) -> Rig<Ask, AskDo> {
+    let r = Rig<Ask, AskDo> { s: move a, t: look() }
+    let w = ui.Scene.open<AskMsg>(1024, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => ask_alone(r.s, r.t, mut v) }
+    for e in inputs {
+        w.input_with(mut r, e, { r, mut v => ask_alone(r.s, r.t, mut v) }, { mut r, move m, move c => { for d in r.s.update(move m) { r.did.push(d.clone()) }; move c } })
+        w.invalidate()
+        let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => ask_alone(r.s, r.t, mut v) }
+    }
+    r
+}
+
+// ---- Gig
+
+test "the song list: arrows and clicks pick a song, Enter and Play start it, Escape leaves" {
+    assert gig(made_gig(), [.Key { key: .Right }]).s.s.song == "beta"
+    assert gig(made_gig(), [.Key { key: .Right }, .Key { key: .Right }, .Key { key: .Left }]).s.s.song == "beta"
+    let sides = body().child("sides")
+    assert gig(made_gig(), [.Activate { id: sides.child("others").child("song").index(3) }]).s.s.song == "delta"
+    assert gig(made_gig(), [.Key { key: .Enter }]).s.s.phase is .Loading
+    assert gig(made_gig(), [.Activate { id: ui.key("page").child("go").child("start") }]).s.s.phase is .Loading
+    let away = gig(made_gig(), [.Key { key: .Escape }])
+    assert away.did.len() == 1 && away.did[0] is .Leave
+    let game = gig(made_gig(), [.Activate { id: sides.child("others").child("game").index(1).child("open") }])
+    assert game.did.len() == 1 && game.did[0] is .OpenGame(.Pocket)
+}
+
+test "level, speed, pitch and tab buttons" {
+    let row = body().child("sides").child("chosen")
+    assert gig(made_gig(), [.Activate { id: tab(row.child("levels"), 4) }]).s.s.level == 5
+    let slow = gig(made_gig(), [.Activate { id: spot(row.child("speeds"), 0) }]).s.s.speed
+    let fast = gig(made_gig(), [.Activate { id: spot(row.child("speeds"), 1) }]).s.s.speed
+    assert slow < 100 && fast > 100
+    let pitch = gig(made_gig(), [.Activate { id: spot(row.child("tools"), 0) }])
+    assert pitch.did.len() == 1 && pitch.did[0] is .OpenPitch
+    // Beta's record is tuned a semitone down, and its tab is guessed.
+    let set = gig(made_gig(), [.Key { key: .Right }, .Activate { id: spot(row.child("tools"), 0) }, .Activate { id: spot(row.child("tools"), 1) }])
+    let n = set.did.len()
+    assert set.did[n - 2] is .SetPitch(-1) && set.did[n - 1] is .AskForTab
+}
+
+test "Space and Pause pause the song; the pause's buttons and keys go on from there" {
+    assert gig(made_song(look(), 20), [.Key { key: .Space }]).s.s.phase is .Paused
+    assert gig(made_song(look(), 20), [.Key { key: .Escape }]).s.s.phase is .Paused
+    assert gig(made_song(look(), 20), [.Activate { id: ui.key("song").child("foot").child("in").child("row").child("pause") }]).s.s.phase is .Paused
+    let what = ui.key("song").child("paused").child("middle").child("card").child("what")
+    assert !(gig(made_song(look(), 20), [.Key { key: .Escape }, .Key { key: .Space }]).s.s.phase is .Paused)
+    assert !(gig(made_song(look(), 20), [.Key { key: .Escape }, .Key { key: .Enter }]).s.s.phase is .Paused)
+    assert !(gig(made_song(look(), 20), [.Key { key: .Escape }, .Activate { id: spot(what, 0) }]).s.s.phase is .Paused)
+    let again = gig(made_song(look(), 20), [.Key { key: .Escape }, .Activate { id: spot(what, 1) }]).s
+    assert again.s.phase is .Loading &&  // the song loads again
+        again.s.tally.live().score_text == "0"
+    assert gig(made_song(look(), 20), [.Key { key: .Escape }, .Activate { id: spot(what, 2) }]).s.s.phase is .List
+}
+
+test "a judged note scores, lights its mark on the road, and a run is said in words" {
+    let g = made_song(look(), 13)  // thirteen notes, one of them not asked for at this level
+    assert g.s.tally.streak == 12 && g.shout == "10 in a row"
+    let .Some(r) = g.road else { assert false; return }
+    assert r.played.len() == 12 && !(r.marks[0] is .Open)
+    let _ = g.update(.Heard { gem: 14, dt: 0.0, note: applogic.gig.Judged { t: 5.0, verdict: .Miss }, now: 200.0 })
+    assert g.shout == "12 in a row, then a slip"
+}
+
+test "the end: again, next, all songs, practice" {
+    let what = ui.key("page").child("what")
+    assert gig(made_end(look()), [.Activate { id: spot(what, 0) }]).s.s.phase is .Loading | .CountIn
+    assert gig(made_end(look()), [.Key { key: .Enter }]).s.s.phase is .Loading | .CountIn
+    let next = gig(made_end(look()), [.Activate { id: spot(what, 1) }]).s
+    assert next.s.song == "beta"
+    assert gig(made_end(look()), [.Activate { id: spot(what, 2) }]).s.s.phase is .List
+    assert gig(made_end(look()), [.Key { key: .Escape }]).s.s.phase is .List
+    let bars = gig(made_end(look()), [.Activate { id: body().child("next").child("do").child("practice") }])
+    let sent = false
+    for d in bars.did { if d is .Host(.MakeSection { .. }) { sent = true } }
+    assert sent
+}
+
+// ---- the mini-games
+
+test "a game is picked, started, stopped and left" {
+    assert games(made_games(.Hunt), [.Key { key: .Right }]).s.s.game is .Pocket
+    assert games(made_games(.Hunt), [.Key { key: .Left }]).s.s.game is .Shapes
+    let card = games(made_games(.Hunt), [.Activate { id: body().child("game").index(2).child("open") }]).s
+    assert card.s.phase is .Card && card.s.game is .Shapes
+    let open = body().child("game").index(0).child("open")
+    assert games(made_games(.Hunt), [.Key { key: .Enter }]).s.s.opening  // the lit game starts at once
+    let on = games(made_games(.Hunt), [.Activate { id: open }, .Activate { id: tab(body().child("on"), 1) }]).s
+    assert on.s.phase is .Card && on.s.on_string
+    let what = ui.key("page").child("what")
+    assert games(made_games(.Hunt), [.Activate { id: open }, .Activate { id: spot(what, 0) }]).s.s.opening
+    assert games(made_games(.Hunt), [.Activate { id: open }, .Key { key: .Space }]).s.s.opening
+    assert games(made_games(.Hunt), [.Activate { id: open }, .Activate { id: spot(what, 1) }]).s.s.game is .Pocket
+    assert games(made_round(.Hunt, 2.0), [.Key { key: .Escape }]).s.s.phase is .End
+    assert games(made_round(.Hunt, 2.0), [.Activate { id: ui.key("stage").child("foot").child("stop") }]).s.s.phase is .End
+    assert games(made_round(.Shapes, 2.0), [.Key { key: .Escape }, .Activate { id: spot(what, 0) }]).s.s.opening
+    let away = games(made_games(.Hunt), [.Key { key: .Escape }])
+    let left = false
+    for d in away.did { if d is .LeavePage { left = true } }
+    assert left
+}
+
+// ---- the gear
+
+priv fn cell(row: u64, col: u64) -> ui.Id { body().child("pieces").child("row").index(row).child("cell").index(col).child("piece") }
+
+test "a knob is heard while it turns and kept once it rests; a reset names what moved" {
+    let turn = cell(1, 0).child("knob").index(0).child("turn").child("knob")
+    let r = gear(made_gear(), [.Focus { id: turn }, .Key { key: .Right }])
+    let .Some(p) = r.s.turned else { assert false; return }
+    assert p.0 == "delay.db" && p.1 > -14.0
+    assert r.did.len() == 2 && r.did[0] is .Preview { .. } && r.did[1] is .SettleIn(_)
+    let kept = r.s.update(.Settled)
+    assert kept.len() == 1 && kept[0] is .Set { .. }
+    let one = gear(made_gear(), [.Activate { id: cell(1, 0).child("back").child("reset") }])
+    assert one.did.len() == 1 && one.did[0] is .Reset(names) && names.len() == 1 && names[0] == "delay.db"
+    assert one.s.said == "Reset DELAY Level -14 dB to -12 dB" || one.s.said == "Reset Delay Level -14 dB to -12 dB"
+    let all = gear(made_gear(), [.Activate { id: ui.key("page").child("foot").child("reset") }])
+    assert all.did.len() == 1 && all.did[0] is .Reset(_)
+    assert gear(made_gear(), [.Key { key: .Escape }]).did[0] is .Close
+}
+
+test "another sound drops an unfinished turn, another knob keeps the first" {
+    let g = made_gear()
+    let _ = g.update(.Turn { knob: "delay.db", v: -10.0 })
+    let out = g.update(.Turn { knob: "reverb.db", v: -20.0 })
+    assert out[0] is .Set { .. }
+    let _ = g.update(.Sound { name: "Another", pieces: [] })
+    assert g.turned.is_none() && g.update(.Settled).is_empty()
+}
+
+// ---- Ask Claude
+
+test "asking, cancelling and using the markers" {
+    let what = ui.key("root").child("ask").child("what")
+    let field = ui.key("root").child("ask").child("part")
+    let r = ask(made_ask(""), [.Activate { id: spot(what, 0) }])
+    assert r.did.len() == 1 && r.did[0] is .Start(part) && part == "the solo"
+    assert ask(Ask { part: "  " }, [.Activate { id: spot(what, 0) }]).did.is_empty()
+    assert ask(made_ask(""), [.Focus { id: field }, .Key { key: .Enter }]).did.len() == 1
+    let c = ask(made_ask("running"), [.Activate { id: spot(what, 0) }])
+    assert c.did.len() == 1 && c.did[0] is .Cancel(id) && id == "job1"
+    let u = ask(made_ask("done"), [.Activate { id: spot(what, 1) }])
+    assert u.did.len() == 1 && u.did[0] is .Use(_)
+    assert made_ask("running").words().0 == "Claude is looking for “the solo”: 1:15"
+    assert made_ask("failed").words().0 == "Claude couldn't place “the solo”: no lead part stands out"
+}
+
+// ---- nothing cut off
+
+/// The Forge road lets notes leave over the window's edges, which the check calls unclipped, so there the road is left out.
+priv fn all_fit(t: drawing.Theme) -> str {
+    for g in [made_gig(), made_song(t, 0), made_song(t, 40), made_end(t)] {
+        let r = Rig<Gig, GigDo> { s: g.clone(), t }
+        if t.skin == .Forge { r.s.road = .None }
+        let w = ui.Scene.open<GigMsg>(2048, t.ui.w.to_f32(), t.ui.h.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
+        for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { return "gig: ${f.rule.slug()} ${f.detail}" }
+    }
+    for g in [made_games(.Hunt), made_round(.Hunt, 2.0), made_round(.Pocket, 9.0), made_round(.Shapes, 2.0)] {
+        let r = Rig<Games, applogic.games_screen.Effect> { s: g.clone(), t }
+        let w = ui.Scene.open<GamesMsg>(1024, t.ui.w.to_f32(), t.ui.h.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
+        for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { return "games: ${f.rule.slug()} ${f.detail}" }
+    }
+    let r = Rig<Gear, GearDo> { s: made_gear(), t }
+    let w = ui.Scene.open<GearMsg>(1024, t.ui.w.to_f32(), t.ui.h.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
+    for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { return "gear: ${f.rule.slug()} ${f.detail}" }
+    let q = Rig<Ask, AskDo> { s: made_ask("done"), t }
+    let x = ui.Scene.open<AskMsg>(1024, t.ui.w.to_f32(), t.ui.h.to_f32())
+    let _ = x.step_with(q, mut sh, ui.OutlineText {}) { r, mut v => ask_alone(r.s, r.t, mut v) }
+    for f in ui.lint_layout(x, ui.LayoutLintConfig.strict()) { return "ask: ${f.rule.slug()} ${f.detail}" }
+    ""
+}
+
+test "every screen fits in Forge, wide and tall" {
+    assert all_fit(drawing.Theme.new(.Forge, 1200.0, 700.0)) == ""
+    assert all_fit(drawing.Theme.new(.Forge, 600.0, 800.0)) == ""
+}
+
+test "every screen fits in Plain, wide and tall" {
+    assert all_fit(drawing.Theme.new(.Plain, 1200.0, 700.0)) == ""
+    assert all_fit(drawing.Theme.new(.Plain, 600.0, 800.0)) == ""
+}

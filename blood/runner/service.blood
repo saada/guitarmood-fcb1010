@@ -43,7 +43,7 @@ priv fn read(path: str) -> str needs { std.sys.Fs } {
 }
 
 /// `"KEY": 12` in a state file, however it's laid out.
-priv fn number_in(json: str, key: str) -> Option<u64> {
+fn number_in(json: str, key: str) -> Option<u64> {
     let at = std.text.find(json, "\"$key\":") ?? json.len()
     if at == json.len() { return .None }
     let from = at + key.len() + 3
@@ -55,7 +55,7 @@ priv fn number_in(json: str, key: str) -> Option<u64> {
 }
 
 /// The client with this name on ALSA's list, as "128:0".
-priv fn client_port(list: str, name: str) -> str {
+fn client_port(list: str, name: str) -> str {
     for l in list.split("\n") {
         if !l.starts_with("Client ") || !l.contains("\"$name\"") { continue }
         let colon = std.text.find(l, ":") ?? 7
@@ -79,10 +79,10 @@ priv fn unit_of(s: Service, host: str) -> str { if host == "qtractor" { "qtracto
 // ------------------------------------------------------------------ programs and timers
 
 /// Starts one, or says why not as if it had ended at once.
-priv fn Service.keep(mut s: Service, id: str, ours: bool, argv: Vec<str>, whole: bool, limit_ms: u64, news: std.sync.Channel<News>) -> bool
+priv fn Service.keep(mut s: Service, id: str, ours: bool, argv: Vec<str>, whole: bool, limit_ms: u64, news: std.sync.Channel<News>, how: How = How {}) -> bool
     needs { std.sys.Process, System, std.sys.Clock, std.sys.Fs } {
     if argv.is_empty() { return false }
-    let made: Option<Program> = try { .Some(start(id, ours, argv, ours && id == GUARD)?) } catch { std.sys.IoError { .. } => .None }
+    let made: Option<Program> = try { .Some(start(id, ours, argv, ours && id == GUARD, how)?) } catch { std.sys.IoError { .. } => .None }
     let .Some(got) = made else {
         if !ours { let _ = news.send(.Ended { id: id.clone(), code: -1, err: "${argv[0]} didn't start" }) }
         return false
@@ -123,6 +123,17 @@ priv fn Service.look(mut s: Service, news: std.sync.Channel<News>) -> bool needs
     let heard: Vec<(str, bool, str)> = []
     while i < s.programs.len() {
         let (lines, code) = s.programs[i].look(now)
+        let up = s.programs[i].came_up(code)
+        let ours = s.programs[i].ours
+        if up && !ours {
+            any = true
+            let _ = news.send(.Started(s.programs[i].id.clone()))
+        }
+        let bytes = s.programs[i].take_bytes()
+        if !bytes.is_empty() {
+            any = true
+            let _ = news.send(.Bytes { id: s.programs[i].id.clone(), bytes })
+        }
         for l in lines { heard.push((s.programs[i].id.clone(), s.programs[i].ours, l.clone())) }
         let late = s.programs[i].kill_at > 0 && now >= s.programs[i].kill_at
         if code.is_none() && !late {
@@ -142,7 +153,7 @@ priv fn Service.look(mut s: Service, news: std.sync.Channel<News>) -> bool needs
     for o in over {
         any = true
         if !o.ours {
-            let _ = news.send(.Ended { id: o.id.clone(), code: o.code, err: o.err.clone() })
+            let _ = news.send(.Ended { id: o.id.clone(), code: if o.started { o.code } else { -1 }, err: o.err.clone() })
         } else if o.id == STEP {
             s.go_on(Got { code: o.code, out: o.out.clone(), err: o.err.clone() }, news)
         } else if o.id == ROUTER {
@@ -484,6 +495,8 @@ priv fn Service.obey(mut s: Service, a: Ask, news: std.sync.Channel<News>) needs
             if s.router_up { s.say(ROUTER, true, "$l\n") }
         }
         .Keep { id, argv } => { let _ = s.keep(id, false, argv, false, 0, news) }
+        .KeepAs { id, argv, how } => { let _ = s.keep(id, false, argv, false, 0, news, how) }
+        .Pause { id, on } => { for p in s.programs { if p.id == id && !p.ours { p.pause(on) } } }
         .Tell { id, text } => s.say(id, false, text),
         .End { id } => { let _ = s.end(id, false) }
         .After { id, ms } => s.after(id, false, ms),

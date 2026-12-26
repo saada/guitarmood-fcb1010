@@ -11,7 +11,7 @@ priv fn frame(mut w: ui.Scene<Msg>, mut sh: ui.Window, s: Screen) needs { ui.Win
     let _ = sh.present(mut w, kind, false)
 }
 
-fn shot(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, ui.WindowHost } {
+fn shot(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, window.Libc, ui.WindowHost } {
     if args.is_empty() || args[0].contains("=") { return usage() }
     let skin: drawing.Skin = .Plain
     let w: f64 = 1200.0
@@ -50,7 +50,7 @@ fn shot(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock
     let scene = ui.Scene.new<Msg>(w.to_f32(), h.to_f32())
     // each key waits for the work the one before it asked for
     let code = run(mut s) { mut s, move a =>
-        let out: Vec<Work> = if a is .Start { s.screen.start() } else { on(mut s.screen, .Came { answer: a.clone() }) }
+        let out: Vec<Work> = if a is .Start { s.screen.begin() } else { on(mut s.screen, .Came { answer: a.clone() }) }
         while s.screen.waits.is_empty() && !s.keys.is_empty() {
             let k = s.keys[0].clone()
             s.keys = s.keys.slice(1, s.keys.len())

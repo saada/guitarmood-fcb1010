@@ -100,7 +100,7 @@ pub fn words(s: str) -> Vec<str> {
 }
 
 /// A tone.csv cell's number: a whole one stays whole. None when it's empty.
-pub fn parse_number(text: str) -> Option<N> fails { std.Malformed } {
+pub fn parse_number(text: str) -> Option<pyjson.N> fails { std.Malformed } {
     let t = text.trim()
     if t.is_empty() { return .None }
     let b = std.bytes.of_str(t)
@@ -138,15 +138,15 @@ pub fn parse_number(text: str) -> Option<N> fails { std.Malformed } {
     let f = std.num.parse_f64(plain)?
     if !f.is_finite() { fail std.Malformed { at: i } }
     if dot || power || t.contains("_") { return .Some(.F(f)) }
-    .Some(try { N.I(std.num.parse_i64(plain)?) } catch { std.Malformed { .. } | std.Overflow { .. } => N.F(f) })
+    .Some(try { pyjson.N.I(std.num.parse_i64(plain)?) } catch { std.Malformed { .. } | std.Overflow { .. } => pyjson.N.F(f) })
 }
 
 priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
 
 /// A number as tune writes it: at most six decimals, and no ".0".
-pub fn format_number(n: N) -> str {
-    let f = round_to(n.f(), 6)
-    if f == 0.0 { "0" } else if f == f.trunc() { std.text.fmt_f64_fixed(f, 0) } else { repr(f) }
+pub fn format_number(n: pyjson.N) -> str {
+    let f = pyjson.round_to(n.f(), 6)
+    if f == 0.0 { "0" } else if f == f.trunc() { std.text.fmt_f64_fixed(f, 0) } else { pyjson.repr(f) }
 }
 
 /// Seconds since 1970 as 2026-01-31T09:05:07, in whatever zone they were moved to.

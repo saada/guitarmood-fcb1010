@@ -4,8 +4,8 @@ namespace rigapp.guitar_screen
 
 pub struct State {
     /// What the calibration shows: its phase and numbers, or nothing.
-    pub calibration: Option<pedal.Json> = .None
-    pub noise: Option<pedal.Json> = .None
+    pub calibration: Option<pyjson.Json> = .None
+    pub noise: Option<pyjson.Json> = .None
     /// The guitar of the running or last calibration.
     pub measured: str = ""
     /// The window is closing: nothing new starts.
@@ -31,8 +31,8 @@ pub enum Msg {
     CancelNoise
     SaveToneReference
     /// A listener's news. `CalibrationOver` and `NoiseOver` say that it ended.
-    Calibration(pedal.Json)
-    Noise(pedal.Json)
+    Calibration(pyjson.Json)
+    Noise(pyjson.Json)
     CalibrationOver { analyzed: bool }
     NoiseOver
     /// The gate's answer: none when it was saved.
@@ -58,42 +58,42 @@ pub enum Effect {
     Warn(str)
 }
 
-priv fn listening(guitar: str, target: f64, more: Vec<str>) -> pedal.Json {
-    let j = pedal.Json.Object([])
-    j.set("phase", pedal.Json.text("listening"))
-    j.set("guitar", pedal.Json.text(guitar))
-    j.set("target", pedal.Json.float(target))
-    j.set("level_db", pedal.Json.float(-120.0))
-    for key in more { j.set(key, if key == "note" { pedal.Json.text("") } else { pedal.Json.float(if key == "peak_db" { -120.0 } else { 0.0 }) }) }
+priv fn listening(guitar: str, target: f64, more: Vec<str>) -> pyjson.Json {
+    let j = pyjson.Json.of_object()
+    j.put("phase", pyjson.Json.of_text("listening"))
+    j.put("guitar", pyjson.Json.of_text(guitar))
+    j.put("target", pyjson.Json.of_float(target))
+    j.put("level_db", pyjson.Json.of_float(-120.0))
+    for key in more { j.put(key, if key == "note" { pyjson.Json.of_text("") } else { pyjson.Json.of_float(if key == "peak_db" { -120.0 } else { 0.0 }) }) }
     j
 }
 
-priv fn merged(old: pedal.Json, patch: pedal.Json) -> pedal.Json {
+priv fn merged(old: pyjson.Json, patch: pyjson.Json) -> pyjson.Json {
     let j = old.clone()
-    for m in patch.members() { j.set(m.key, m.value.clone()) }
+    for m in patch.members() { j.put(m.key, m.value) }
     j
 }
 
-priv fn failed(j: pedal.Json, why: str) -> pedal.Json {
+priv fn failed(j: pyjson.Json, why: str) -> pyjson.Json {
     let out = j.clone()
-    out.set("phase", pedal.Json.text("error"))
-    out.set("detail", pedal.Json.text(why))
+    out.put("phase", pyjson.Json.of_text("error"))
+    out.put("detail", pyjson.Json.of_text(why))
     out
 }
 
-priv fn summary(m: pedal.Json) -> str fails { pedal.BadBands } {
+priv fn summary(m: pyjson.Json) -> str fails { pedal.BadBands } {
     let gains = pedal.Match { gain_db: m.at("gain_db").as_f64(), eq_db: [x.as_f64() for x in m.at("eq_db").items()] }
     pedal.summary(pedal.Guitar { id: "", voice: .None, match_: .Some(gains), setting: .None, gate: .None, calibration: .None, exp_a: .None })?
 }
 
 /// A finished calibration with the words for its two matches.
-priv fn described(patch: pedal.Json, reference: bool) -> pedal.Json fails { pedal.BadBands } {
+priv fn described(patch: pyjson.Json, reference: bool) -> pyjson.Json fails { pedal.BadBands } {
     let matches = patch.at("result").at("matches")
     let j = patch.clone()
-    j.set("summaryLevel", pedal.Json.text(summary(matches.at("level"))?))
-    j.set("summaryTone", pedal.Json.text(if matches.has("tone") { summary(matches.at("tone"))? } else { "" }))
-    j.set("toneEq", if matches.has("tone") { matches.at("tone").at("eq_db") } else { .List([]) })
-    j.set("isReference", .Bool(reference))
+    j.put("summaryLevel", pyjson.Json.of_text(summary(matches.at("level"))?))
+    j.put("summaryTone", pyjson.Json.of_text(if matches.holds("tone") { summary(matches.at("tone"))? } else { "" }))
+    j.put("toneEq", if matches.holds("tone") { matches.at("tone").at("eq_db") } else { pyjson.Json.of_list([]) })
+    j.put("isReference", pyjson.Json.of_bool(reference))
     j
 }
 
@@ -143,7 +143,7 @@ pub fn State.on(mut s: State, m: Msg) -> Vec<Effect> fails { pedal.BadBands } {
             if !s.analyzed || s.measured != "jp70" { return [] }
             if s.calibration is .Some(c) {
                 let j = c.clone()
-                j.set("toneSaved", .Bool(true))
+                j.put("toneSaved", pyjson.Json.of_bool(true))
                 s.calibration = .Some(j)
             }
             [.SaveToneReference]
@@ -172,7 +172,7 @@ pub fn State.on(mut s: State, m: Msg) -> Vec<Effect> fails { pedal.BadBands } {
         .GateAnswer(why) => {
             let .Some(old) = s.noise.clone() else { return [] }
             if why is .Some(w) { s.noise = .Some(failed(old, "saving the gate: $w")) } else {
-                old.set("phase", pedal.Json.text("saved"))
+                old.put("phase", pyjson.Json.of_text("saved"))
                 s.noise = .Some(old)
             }
             []

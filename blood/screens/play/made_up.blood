@@ -1,0 +1,124 @@
+/// Made-up songs and scores, for the pictures and the tests.
+namespace screens.play
+
+pub fn made_gig() -> Gig {
+    let records = applogic.gig.Records.new()
+    let counts = applogic.gig.Counts { hit: 90, early: 4, late: 5, wrong: 1, miss: 0 }
+    records.records.insert(applogic.gig.record_key("alpha", 3, 100, "file"), applogic.gig.Record { score: 24350, stars: 5, accuracy: 99, best_streak: 54, counts, t: "2026-01-31T18:00:00" })
+    records.records.insert(applogic.gig.record_key("beta", 3, 100, "auto"), applogic.gig.Record { score: 9200, stars: 3, accuracy: 74, best_streak: 21, counts, t: "2026-01-30T18:00:00" })
+    let s = applogic.gig_screen.State.new(move records, 3, 100)
+    let _ = applogic.gig_screen.on(mut s, .Shown(true))
+    let _ = applogic.gig_screen.on(mut s, .Songs([
+        applogic.gig_screen.Song { id: "alpha", title: "Alpha Song", artist: "The Makers", tab: "file" }, applogic.gig_screen.Song { id: "beta", title: "Beta in Seven", artist: "Nobody", tab: "auto" },
+        applogic.gig_screen.Song { id: "gamma", title: "A Longer Made-up Title for a Song", artist: "Nobody and Friends", tab: "none" }, applogic.gig_screen.Song { id: "delta", title: "Delta", artist: "Nobody", tab: "file" },
+    ]))
+    Gig { s: move s, facts: [Facts { id: "alpha", seconds: 245.0 }, Facts { id: "beta", seconds: 187.0, pitch: .Some(-1) }], bests: [applogic.games_screen.Best { key: "hunt", score: 11000 }] }
+}
+
+/// A riff over four strings, with a chord on every fourth note.
+priv fn made_road(t: drawing.Theme) -> screens.highway.State {
+    let gems: Vec<drawing.Gem> = []
+    let ids: Vec<str> = []
+    let techs: Vec<str> = []
+    let brackets: Vec<drawing.Bracket> = []
+    for i in 0..64u64 {
+        let at = 2.0 + i.to_f64() * 0.25
+        let n = if i % 8 == 0 { 3u64 } else { 1 }
+        for k in 0..n {
+            gems.push(drawing.Gem { t: at, d: if n > 1 { 0.4 } else { 0.1 }, s: (6 - (i + 2 * k) % 6).to_i64(), f: (3 + (i * 5) % 9).to_i64(), req: i % 5 != 4, rep: false, room: 0.5, tech: false })
+            ids.push("n${gems.len()}")
+            techs.push("")
+        }
+    }
+    let song = drawing.Song { from: 0.0, strings: 6, bar_s: 2.0, dense: 0.25 }
+    let view = drawing.View {
+        song, to: 20.0, gems: move gems, ids: move ids, techs: move techs, brackets: move brackets, chords: [], hands: [drawing.Hand { t0: 2.0, t1: 9.0, lo: 3, hi: 7 }, drawing.Hand { t0: 10.0, t1: 18.0, lo: 7, hi: 11 }]
+        bars: [drawing.BarLine { t: 2.0 * i.to_f64(), n: i.to_i64() + 1 } for i in 0..10u64], beats: [0.5 * i.to_f64() for i in 0..40u64], names: ["E", "B", "G", "D", "A", "E"], guessed: false, level: 3, required: 60, ghosts: 20
+    }
+    let r = screens.highway.State.new(move view, [], t.ui.w, t.ui.h)
+    r.skin = t.skin
+    r.bare = true
+    r
+}
+
+/// GIG with a song on: loaded, counted in, and `notes` of it heard.
+pub fn made_song(t: drawing.Theme, notes: u64) -> Gig {
+    let g = made_gig()
+    let _ = g.update(.Do(.Start))
+    let _ = g.update(.Do(.Ready(applogic.gig_screen.Loaded { song: "alpha", title: "Alpha Song", artist: "The Makers", source: "file", beats: [0.5 * i.to_f64() for i in 0..40u64], bars: [2.0 * i.to_f64() for i in 0..10u64], first_note: 2.0, end: 20.0, to: .Some(20.0), required: 60 })))
+    let _ = g.update(.Do(.PlayerReady))
+    g.road = .Some(made_road(t))
+    if notes == 0 { return g }
+    for _ in 0..4 { let _ = g.update(.Do(.Count)) }
+    let at = 0.0
+    for i in 0..notes {
+        let .Some(r) = g.road else { return g }
+        let q = r.view.gems[i]
+        at = q.t
+        if !q.req { continue }
+        let bad = i % 23 == 7
+        let _ = g.update(.At { now: 100.0 + q.t, song: q.t })
+        let _ = g.update(.Heard { gem: i, dt: 8.0, note: applogic.gig.Judged { t: q.t, verdict: if bad { .Late } else { .Hit } }, now: 100.0 + q.t })
+    }
+    let _ = g.update(.At { now: 100.0 + at + 3.0, song: at + 0.05 })
+    g
+}
+
+fn made_end(t: drawing.Theme) -> Gig {
+    let g = made_song(t, 70)
+    let _ = g.update(.Do(.Judged { note: applogic.gig.Judged { t: 15.0, verdict: .Wrong }, now: 120.0 }))
+    let _ = g.update(.Do(.SongEnded))
+    let _ = g.update(.Do(.Settled { stamp: "2026-01-31T19:00:00" }))
+    g
+}
+
+priv fn at(mono: f64) -> applogic.games_screen.Now { applogic.games_screen.Now { mono, click: .Some(mono - 100.0), random: 3 } }
+
+pub fn made_games(game: applogic.games_screen.Game) -> Games {
+    let strings: Vec<applogic.arcade.OpenString> = [applogic.arcade.OpenString { n: 1, name: "E", midi: 64 }, applogic.arcade.OpenString { n: 2, name: "B", midi: 59 }, applogic.arcade.OpenString { n: 3, name: "G", midi: 55 }]
+    let s = applogic.games_screen.State.new(game, false, move strings, [applogic.games_screen.Best { key: "hunt", score: 11000 }], [])
+    let _ = applogic.games_screen.on(mut s, .Shown(true))
+    Games { s: move s, now: at(100.0) }
+}
+
+/// A round `secs` in.
+fn made_round(game: applogic.games_screen.Game, secs: f64) -> Games {
+    let g = made_games(game)
+    let _ = g.update(.Do(.Pick(game)))
+    let _ = g.update(.Do(.Go))
+    let _ = g.update(.Do(.Listening))
+    let _ = g.update(.Do(.ClickReady(at(100.0))))
+    for _ in 0..4 { if g.s.phase is .Count { let _ = g.update(.Do(.Count(at(100.0)))) } }
+    let _ = g.update(.At(at(100.0 + secs)))
+    // Every pitch class in turn, so Hunt and Shapes find some and miss some.
+    for i in 0..14i64 { let _ = g.update(.Do(.Heard { note: applogic.arcade.Heard { midi: .Some((52 + i).to_f64()), t: .Some(secs) }, now: at(100.0 + secs + 0.05 * i.to_f64()) })) }
+    g
+}
+
+priv fn turning(name: str, knob: str, v: f64, shipped: f64) -> applogic.gear.Knob {
+    let l = applogic.turns.spec(knob, v, .None)
+    if l is .Some(x) {
+        let y = x.clone()
+        y.shipped = .Some(shipped)
+        return applogic.gear.Knob { name: name.clone(), value: 5.0, text: "", live: .Some(move y) }
+    }
+    applogic.gear.Knob { name: name.clone(), value: 5.0, text: "" }
+}
+
+pub fn made_gear() -> Gear {
+    let drive = applogic.gear.pedal("TS9", "drive")
+    let echo = applogic.gear.plain("delay")
+    echo.knobs = [turning("Level", "delay.db", -14.0, -12.0), turning("Time", "delay.time", 380.0, 380.0), turning("Feedback", "delay.feedback", 0.3, 0.3)]
+    let hall = applogic.gear.plain("reverb")
+    hall.knobs = [turning("Level", "reverb.db", -18.0, -18.0)]
+    let cut = applogic.gear.high_cut(6500.0)
+    cut.knobs = [turning("Freq", "hicut.freq", 6500.0, 6500.0)]
+    Gear { sound: "Made-up lead", pieces: [move drive, applogic.gear.amp("Twin Reverb", applogic.gear.Tone { bass: 6.0, mid: 4.0, treble: 7.0 }), move cut, move echo, move hall] }
+}
+
+fn made_ask(state: str) -> Ask {
+    let p = applogic.suggest.Proposal { name: "Solo", first_note: 83.4, end: 101.2, bpm: 118.0, remove: "", confidence: "high", why: "The backing drops to bass and drums there, and the lead starts on the bar.", sources: [] }
+    let a = Ask { part: "the solo" }
+    if state != "" { a.job = .Some(applogic.suggest.Status { id: "job1", song: "alpha", part: "the solo", state: state.clone(), result: if state == "done" { .Some(move p) } else { .None }, error: if state == "failed" { "no lead part stands out" } else { "" }, elapsed: .Some(75) }) }
+    a
+}

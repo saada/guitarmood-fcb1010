@@ -167,6 +167,85 @@ pub fn xcorr(sig: Vec<f64>, ref_: Vec<f64>, rate: u64, max_lag: f64) -> Lag {
     Lag { s: (i.to_f64() - m.to_f64() + frac) / rate.to_f64(), conf }
 }
 
+/// How many samples later `ref`'s sound sits in `sig`, within `m`: the strongest peak, up or down, with every pitch counting
+/// the same.
+pub fn white_lag(sig: Vec<f64>, ref_: Vec<f64>, m: u64) -> f64 {
+    let n: u64 = 1
+    while n < sig.len() + ref_.len() { n *= 2 }
+    if n <= 2 * m { return 0.0 }
+    let f = fft(n)
+    let ar = Vec.filled<f64>(n, 0.0)
+    let br = Vec.filled<f64>(n, 0.0)
+    for i in 0..sig.len() { ar[i] = sig[i] }
+    for i in 0..ref_.len() { br[i] = ref_[i] }
+    let ai = Vec.filled<f64>(n, 0.0)
+    let bi = Vec.filled<f64>(n, 0.0)
+    f.run(mut ar, mut ai)
+    f.run(mut br, mut bi)
+    for k in 0..n {
+        let re = ar[k] * br[k] + ai[k] * bi[k]
+        let im = ai[k] * br[k] - ar[k] * bi[k]
+        let w = std.f64.hypot(re, im) + 1e-12
+        ar[k] = re / w
+        ai[k] = -im / w
+    }
+    f.run(mut ar, mut ai)
+    let best = 0.0 - m.to_f64()
+    let top = -1.0
+    for j in 0..=2 * m {
+        let v = ar[(n - m + j) % n].abs()
+        if v > top {
+            top = v
+            best = j.to_f64() - m.to_f64()
+        }
+    }
+    best
+}
+
+/// The share of a mono sound's energy under `hz`.
+pub fn low_share(x: Vec<f64>, rate: u64, hz: f64) -> f64 {
+    let n = x.len()
+    if n == 0 { return 0.0 }
+    // Bins of the sound's own length, by the chirp transform: any length, two transforms of a power of two.
+    let size: u64 = 1
+    while size < 2 * n { size *= 2 }
+    let f = fft(size)
+    let (wr, wi) = (Vec.filled<f64>(n, 0.0), Vec.filled<f64>(n, 0.0))
+    for k in 0..n {
+        let a = -std.f64.PI * ((k * k) % (2 * n)).to_f64() / n.to_f64()
+        wr[k] = std.f64.cos(a)
+        wi[k] = std.f64.sin(a)
+    }
+    let (ar, ai) = (Vec.filled<f64>(size, 0.0), Vec.filled<f64>(size, 0.0))
+    let (br, bi) = (Vec.filled<f64>(size, 0.0), Vec.filled<f64>(size, 0.0))
+    for k in 0..n {
+        ar[k] = x[k] * wr[k]
+        ai[k] = x[k] * wi[k]
+        br[k] = wr[k]
+        bi[k] = -wi[k]
+        if k > 0 {
+            br[size - k] = wr[k]
+            bi[size - k] = -wi[k]
+        }
+    }
+    f.run(mut ar, mut ai)
+    f.run(mut br, mut bi)
+    for k in 0..size {
+        let re = ar[k] * br[k] - ai[k] * bi[k]
+        ai[k] = 0.0 - (ar[k] * bi[k] + ai[k] * br[k])
+        ar[k] = re
+    }
+    f.run(mut ar, mut ai)
+    let low = 0.0
+    let all = 0.0
+    for k in 0..=n / 2 {
+        let e = ar[k] * ar[k] + ai[k] * ai[k]
+        all += e
+        if k.to_f64() * rate.to_f64() / n.to_f64() < hz { low += e }
+    }
+    low / std.f64.max(all, 1e-300)
+}
+
 /// A sound an Angle can be placed against.
 pub struct Ref { name: str, x: Vec<f64> }
 
@@ -375,6 +454,15 @@ pub fn probe(path: str) -> Probe needs { filming.child.Machine } fails { filming
     match read_probe(said(probe_args(path))?) { .Some(p) => p, .None => fail Unreadable { why: "ffprobe can't read ${std.path.file_name(path) ?? path}" } }
 }
 
+/// What there is of a sound from `start`, mono, at `rate`.
+pub fn raw_mono(path: str, start: f64, seconds: f64, rate: u64) -> Vec<f64> needs { filming.child.Machine } fails { filming.child.Cancelled, Unreadable, std.sys.IoError } {
+    let r = told(["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-ss", filming.py.repr(start), "-t", filming.py.repr(seconds), "-i", path.clone(), "-ac", "1", "-ar", "$rate", "-f", "f32le", "-"])?
+    if !r.good() { fail Unreadable { why: "can't decode ${std.path.file_name(path) ?? path}: ${filming.py.last_chars(r.err.trim(), 200)}" } }
+    let x: Vec<f64> = []
+    for i in 0..r.out.len() / 4 { x.push(std.f32.from_bits(std.bytes.load_u32_le(r.out, 4 * i)).to_f64()) }
+    x
+}
+
 /// A file's sound, from `start` for `duration`: padded with silence to its whole length.
 pub fn decode(path: str, start: f64, duration: Option<f64>, channels: u64, rate: u64) -> filming.measure.Sound needs { filming.child.Machine } fails { filming.child.Cancelled, Unreadable, std.sys.IoError } {
     let r = told(filming.render.decode_args(path, start, duration, channels, rate))?
@@ -507,7 +595,7 @@ priv fn liking(a: Source, showing: str) -> u64 {
 }
 
 /// The frame for the thumbnail at `at` (Short time): a wide or fretboard picture where one covers it. None without Angles.
-pub fn thumb(shots: Vec<OnScreen>, angles: Vec<Source>, take_start: f64, at: f64, out: str) -> Option<Thumb> {
+pub fn thumb(shots: Vec<OnScreen>, angles: Vec<Source>, take_start: f64, at: f64, out: str, w: u64, h: u64) -> Option<Thumb> {
     if shots.is_empty() { return .None }
     let last = shots[shots.len() - 1].clone()
     let t = std.f64.min(at, last.end - 1.0 / filming.render.FPS)
@@ -529,6 +617,6 @@ pub fn thumb(shots: Vec<OnScreen>, angles: Vec<Source>, take_start: f64, at: f64
     let .Some(a) = pick else { return .None }
     let ft = std.f64.max(0.0, take_start + src - a.offset)
     let args: Vec<str> = ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", filming.py.fx(ft, 4), "-i", a.path.clone(), "-frames:v", "1", "-vf",
-        filming.render.picture(a.spec, 1080, 1920), "-q:v", "3", out.clone()]
+        filming.render.picture(a.spec, w, h), "-q:v", "3", out.clone()]
     .Some(Thumb { time: filming.py.round_to(t, 3), angle: a.name.clone(), args })
 }

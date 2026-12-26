@@ -89,15 +89,47 @@ pub fn dropouts(s: Sound) -> Vec<filming.qc.Stretch> {
     out
 }
 
-/// When the sound first comes within 20 dB of its loud level, or none for silence.
-pub fn first_loud(s: Sound) -> Option<f64> {
+/// When the sound first comes within `rel` dB (-20 for any sound, -18 for the guitar) of its loud level, or none for silence.
+pub fn first_loud(s: Sound, rel: f64) -> Option<f64> {
     let env = envelope(s)
     if env.is_empty() { return .None }
     let loud = filming.py.percentile(env, 95.0)
     if loud <= 1e-7 { return .None }
-    for i in 0..env.len() { if env[i] >= loud * std.f64.pow(10.0, -20.0 / 20.0) { return .Some(filming.py.round_to(i.to_f64() * 0.01, 3)) } }
+    for i in 0..env.len() { if env[i] >= loud * std.f64.pow(10.0, rel / 20.0) { return .Some(filming.py.round_to(i.to_f64() * 0.01, 3)) } }
     .None
 }
+
+/// A count-in's clicks before the guitar: two or more onsets a beat apart, evenly, with near-silence between them. Else none.
+pub fn count_in_clicks(onsets: Vec<f64>, guitar: f64, mono: Sound) -> Vec<f64> {
+    let t = filming.py.sorted(onsets.filter { v => v < guitar - 0.05 })
+    if t.len() < 2 { return [] }
+    let gaps = filming.py.diffs(t)
+    let m = filming.py.mean(gaps)
+    if m < 0.2 || m > 1.5 || (gaps.len() >= 2 && filming.py.std_dev(gaps) / m > 0.15) { return [] }
+    let env = envelope(mono)
+    let k = std.num.max(1, (guitar / 0.01).to_u64())
+    let floor = if !env.is_empty() && k <= env.len() { filming.py.percentile(env.slice(0, k).clone(), 33.0) } else { 0.0 }
+    if floor > (if env.is_empty() { 0.0 } else { filming.py.percentile(env, 95.0) }) * std.f64.pow(10.0, -30.0 / 20.0) { return [] }
+    t.map { v => filming.py.round_to(v, 3) }
+}
+
+/// The DI's level (dB under its loud level) in the Short's last moments, just after it and just before it. `pre` s of `di`
+/// come before the Short.
+pub fn edges(di: Sound, pre: f64, duration: f64, tail: f64) -> (Option<f64>, Option<f64>, Option<f64>) {
+    let r = di.rate.to_f64()
+    let from = std.num.min((pre * r).to_u64(), di.x.len())
+    let to = std.num.min(((pre + duration) * r).to_u64(), di.x.len())
+    let hop = (0.05 * r).to_u64()
+    let env: Vec<f64> = []
+    for b in 0..(to - from) / hop { env.push(rms(di.x.slice(from + b * hop, from + (b + 1) * hop))) }
+    if env.len() < 4 { return (.None, .None, .None) }
+    let loud = filming.py.percentile(env, 95.0) + 1e-12
+    let n = std.num.min((tail * r).to_u64(), to - from)
+    let head: Option<f64> = if pre >= 0.15 { under(di.x.slice(((pre - 0.15) * r).to_u64(), from), loud) } else { .None }
+    (under(di.x.slice(to - n, to), loud), under(di.x.slice(to, std.num.min(((pre + duration + tail) * r).to_u64(), di.x.len())), loud), head)
+}
+
+priv fn under(x: Vec<f64>, loud: f64) -> Option<f64> { if x.is_empty() { .None } else { .Some(20.0 * std.f64.log10(rms(x) / loud + 1e-12)) } }
 
 /// When the guitar first plays: its first onset, or sooner where the DI is already loud.
 pub fn first_sound(s: Sound, onsets: Vec<f64>) -> f64 {

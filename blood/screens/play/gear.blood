@@ -1,0 +1,150 @@
+/// The gear of the sound that's on: each piece in the order the guitar meets it, with its knobs. The knobs of Pedalboard.qml over
+/// applogic.gear and applogic.turns, on a page of their own.
+namespace screens.play
+
+pub enum GearMsg {
+    Turn { knob: str, v: f64 }
+    /// The turn has rested (the runner's answer to SettleIn).
+    Settled
+    /// Knobs back as shipped: those of piece `piece`, or of every piece.
+    Reset { piece: Option<u64> }
+    /// Another sound, or the rig's answer to a turn.
+    Sound { name: str, pieces: Vec<applogic.gear.Face> }
+    Close
+}
+
+pub enum GearDo {
+    /// Let the rig hear it, at most every 30 ms.
+    Preview { knob: str, v: f64 }
+    /// Send Settled after this many ms, in place of a Settled still to come.
+    SettleIn(i64)
+    /// Keep it.
+    Set { knob: str, v: f64 }
+    Reset(Vec<str>)
+    Close
+}
+
+pub struct Gear {
+    sound: str
+    pieces: Vec<applogic.gear.Face> = []
+    /// The knob being turned, and where it is by hand.
+    turned: Option<(str, f64)> = .None
+    said: str = ""
+}
+
+pub fn Gear.update(mut g: Gear, move m: GearMsg) -> Vec<GearDo> {
+    match move m {
+        .Turn { knob, v } => {
+            let .Some(k) = g.live(knob) else { return [] }
+            let out: Vec<GearDo> = []
+            // A second knob: the first one is kept now.
+            if g.turned is .Some(p) && p.0 != knob { out.push(.Set { knob: p.0.clone(), v: p.1 }) }
+            let fine = k.step / 10.0
+            let to = drawing.clamp(drawing.round(v / fine) * fine, k.lo, k.hi)
+            g.turned = .Some((knob.clone(), to))
+            g.said = ""
+            out.push(.Preview { knob: knob.clone(), v: to })
+            out.push(.SettleIn(if k.how == "reload" { 100 } else { 350 }))
+            out
+        },
+        .Settled => {
+            let .Some(p) = g.turned else { return [] }
+            [.Set { knob: p.0.clone(), v: p.1 }]
+        },
+        .Reset { piece } => {
+            let names: Vec<str> = []
+            let words: Vec<str> = []
+            for i in 0..g.pieces.len() {
+                if piece is .Some(p) && p != i { continue }
+                for k in g.pieces[i].knobs {
+                    if k.live is .Some(l) && l.shipped is .Some(was) && g.moved(l) {
+                        names.push(l.knob.clone())
+                        words.push("${g.pieces[i].model} ${k.name} ${applogic.turns.say(l.knob, .Some(g.at(l)))} to ${applogic.turns.say(l.knob, .Some(was))}")
+                    }
+                }
+            }
+            if names.is_empty() { return [] }
+            g.turned = .None
+            g.said = "Reset ${std.text.join(words, ", ")}"
+            [.Reset(move names)]
+        },
+        .Sound { name, pieces } => {
+            // Another sound drops an unfinished turn: it never lands on the next one.
+            if name != g.sound { g.said = "" }
+            g.turned = .None
+            g.sound = move name
+            g.pieces = move pieces
+            []
+        },
+        .Close => {
+            let out: Vec<GearDo> = []
+            if g.turned is .Some(p) { out.push(.Set { knob: p.0.clone(), v: p.1 }) }
+            g.turned = .None
+            out.push(.Close)
+            out
+        },
+    }
+}
+
+priv fn Gear.live(g: Gear, knob: str) -> Option<applogic.turns.Live> {
+    for p in g.pieces { for k in p.knobs { if k.live is .Some(l) && l.knob == knob { return .Some(l.clone()) } } }
+    .None
+}
+
+/// Where a knob is: at the hand while it's turned.
+priv fn Gear.at(g: Gear, l: applogic.turns.Live) -> f64 { if g.turned is .Some(p) && p.0 == l.knob { p.1 } else { l.v } }
+
+/// Off its shipped value.
+priv fn Gear.moved(g: Gear, l: applogic.turns.Live) -> bool { if l.shipped is .Some(was) { std.f64.abs(g.at(l) - was) > l.step / 100.0 } else { false } }
+
+priv fn Gear.any(g: Gear, piece: applogic.gear.Face) -> bool {
+    for k in piece.knobs { if k.live is .Some(l) && g.moved(l) { return true } }
+    false
+}
+
+pub fn Gear.draw(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>) {
+    let u = t.ui
+    let w = kit.inner(t)
+    let cols = drawing.columns(w, 340.0, u.gap_m, 3)
+    let each = (w - (cols - 1).to_f64() * u.gap_m) / cols.to_f64()
+    let off = false
+    for p in g.pieces { if g.any(p) { off = true } }
+    sheet(mut v, t, "Gear", g.sound, .Close, { mut v =>
+        if g.pieces.is_empty() { kit.say(mut v, t, "none", "No sound is loaded yet.", .Large, t.c.light) }
+        kit.grid(mut v, "pieces", g.pieces.len(), cols, u.gap_m) { mut v, i => g.piece(t, mut v, i, each - 2.0 * u.gap_l) }
+    }, { mut v =>
+        kit.say(mut v, t, "said", g.said, .Body, t.c.light)
+        v.row("foot", ui.Box { w: .Fill, h: .Hug }) { mut v => kit.button(mut v, t, "reset", "Reset all knobs on this preset", kit.Btn { off: !off }, .Reset { piece: .None }) }
+    })
+}
+
+priv fn Gear.piece(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>, i: u64, w: f64) {
+    let c = t.c
+    let p = g.pieces[i]
+    let kind = match p.kind { "amp" => "Amp", "cab" => "Cabinet", "wah" => "Wah", "jack" => "Socket", _ => "Pedal" }
+    kit.panel(mut v, t, "piece", "", .None) { mut v =>
+        kit.say(mut v, t, "kind", if p.brand == "" { kind } else { "$kind, ${p.brand}" }, .Label, c.quiet)
+        kit.say(mut v, t, "model", p.model, .Title, c.bright, true)
+        kit.say(mut v, t, "sub", p.sub, .Label, c.light)
+        for k in 0..p.knobs.len() {
+            let x = p.knobs[k]
+            v.col_at("knob", k, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                if x.live is .Some(l) {
+                    let now = g.at(l)
+                    v.row("words", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32() }) { mut v =>
+                        kit.say(mut v, t, "name", x.name, .Body, c.light)
+                        if g.moved(l) && l.shipped is .Some(was) { kit.word(mut v, t, "was", "shipped ${applogic.turns.say(l.knob, .Some(was))}", .Label, c.yellow) }
+                        kit.word(mut v, t, "value", applogic.turns.say(l.knob, .Some(now)), .Body, c.bright, true)
+                    }
+                    kit.slider(mut v, t, "turn", "${p.model} ${x.name}", now, l.lo, l.hi, l.step, w) { to => .Turn { knob: l.knob.clone(), v: to } }
+                } else {
+                    v.row("words", ui.Box { w: .Fill, h: .Hug, gap: t.ui.gap_s.to_f32() }) { mut v =>
+                        kit.say(mut v, t, "name", x.name, .Body, c.quiet)
+                        kit.word(mut v, t, "value", if x.text == "" { "${applogic.num.one_decimal(x.value, false)}" } else { x.text }, .Body, c.light)
+                    }
+                }
+            }
+        }
+        if g.any(p) { v.row("back", ui.Box { w: .Fill, h: .Hug }) { mut v => kit.button(mut v, t, "reset", "Reset this pedal's knobs", kit.Btn {}, .Reset { piece: .Some(i) }) } }
+    }
+}

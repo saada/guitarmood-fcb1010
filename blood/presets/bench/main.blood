@@ -63,12 +63,12 @@ priv fn stamp() -> str needs { std.sys.Clock } fails { std.sys.IoError } {
     presets.civil(t.ns / 1000000000 + std.sys.Clock.zone_offset(t)?)
 }
 
-priv fn shown(j: presets.Json, o: u64, key: str) -> str { if j.get(o, key) is .Some(v) { j.py(v) } else { "None" } }
+priv fn shown(j: pyjson.Json, o: u64, key: str) -> str { if j.get(o, key) is .Some(v) { j.py(v) } else { "None" } }
 
 priv fn run(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad, NoWav } {
     if args.len() < 3 || args[0] != "fingerprint" && args[0] != "compare" { return false }
     let x: Vec<f64> = []
-    let j = presets.Json.new()
+    let j = pyjson.Json.new()
     let names: Vec<u64> = []
     for p in args[2..] {
         for v in read_take(p)? { x.push(v) }
@@ -79,12 +79,12 @@ priv fn run(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.C
     if args[0] == "compare" {
         let reference = j.parse(std.sys.Fs.read_text(args[1])?)?
         let c = compare(mut j, fp, reference, stamp()?)
-        std.sys.Stdio.write_out("${j.dumps(c, presets.Style { indent: 1 })}\n")?
+        std.sys.Stdio.write_out("${j.dumps(c, pyjson.Style { indent: 1 })}\n")?
         return true
     }
     let sources = j.list(names)
     j.set(fp, "sources", sources)
-    std.sys.Fs.write(args[1], std.bytes.of_str("${j.dumps(fp, presets.Style { indent: 1 })}\n"))?
+    std.sys.Fs.write(args[1], std.bytes.of_str("${j.dumps(fp, pyjson.Style { indent: 1 })}\n"))?
     std.sys.Stdio.write_out("${args[1]}: ${shown(j, fp, "live_seconds")} s playing, ${shown(j, fp, "pitched_frames")} pitched frames ${shown(j, fp, "register_frames")}, ${j.keys(j.get(fp, "notes") ?? fp).len()} notes, ${shown(j, fp, "attacks")} attacks at ${shown(j, fp, "attack_db")} dBFS (median)\n")?
     true
 }

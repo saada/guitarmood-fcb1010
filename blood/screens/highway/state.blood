@@ -16,6 +16,8 @@ pub struct State {
     /// The colors stay and the motion goes.
     still: bool = false
     skin: drawing.Skin = .Plain
+    /// Only the road: GIG puts its own words and buttons in the rows above and below it.
+    bare: bool = false
     lights: kit.Lights = kit.Lights {}
     marks: Vec<drawing.Mark>
     /// How many of `played` were judged by now, and the one before.

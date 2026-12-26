@@ -36,7 +36,7 @@ priv fn sw_of(row: Vec<Switch>, key: str) -> u64 {
 }
 
 /// The chain for the preset playing now.
-pub fn Rig.chain(r: Rig, b: Board, mut rigs: presets.Json, roots: Vec<u64>, d: Desk) -> Vec<Stage> fails { pedal.BadBands } {
+pub fn Rig.chain(r: Rig, b: Board, mut rigs: pyjson.Json, roots: Vec<u64>, d: Desk) -> Vec<Stage> fails { pedal.BadBands } {
     let row = r.row(b)
     let clean = r.select > 63
     let pc = r.playing_pc()
@@ -127,7 +127,7 @@ pub fn Rig.chain(r: Rig, b: Board, mut rigs: presets.Json, roots: Vec<u64>, d: D
 }
 
 /// One of the preset's blocks. None for an empty slot, and for the right side's effects, which mirror the left's.
-priv fn Rig.block_stage(r: Rig, b: Board, rigs: presets.Json, root: u64, block: u64, i: u64, right: bool, clean: bool) -> Option<Stage> {
+priv fn Rig.block_stage(r: Rig, b: Board, rigs: pyjson.Json, root: u64, block: u64, i: u64, right: bool, clean: bool) -> Option<Stage> {
     if rigs.text(block, "type") == "insert" { return .None }
     let role = if rigs.has(block, "role") { rigs.text(block, "role") } else { rigs.text(block, "type") }
     if right && role != "amp" && role != "cab" { return .None }

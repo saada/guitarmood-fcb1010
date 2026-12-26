@@ -169,6 +169,73 @@ test "columns fit their room" {
     assert columns(560.0, 170.0, 12.0, 3) == 3 && columns(400.0, 170.0, 12.0, 3) == 2 && columns(100.0, 170.0, 12.0, 3) == 1 && columns(5000.0, 170.0, 12.0, 4) == 4
 }
 
+// ---- the tab
+
+priv fn a_bar() -> TabBar { TabBar { w: 8.0, ts: true, from: 10.0, to: 12.0, x: [0.0, 0.25, 0.5, 0.75], t: [10.0, 10.5, 11.0, 11.5] } }
+
+test "bars fill their lines, in order, and never leave the room" {
+    let weights: Vec<f64> = [8.0, 6.0, 7.0, 12.0, 5.0, 5.0, 40.0, 3.0]
+    for cell in [6.0f64, 14.0, 24.0, 55.0] {
+        let lines = tab_lines(weights, cell, 30.0, 560.0)
+        let next: u64 = 0
+        for k in 0..lines.len() {
+            let l = lines[k]
+            assert l.first == next && l.x[0] == 30.0 && l.end <= 590.001
+            if k + 1 < lines.len() { assert (l.end - 590.0).abs() < 0.001 }
+            for i in 1..l.x.len() { assert (l.x[i] - l.x[i - 1] - l.w[i - 1]).abs() < 0.001 }
+            next += l.x.len()
+        }
+        assert next == weights.len()
+    }
+}
+
+test "zooming out puts more bars on a line, and the numbers stay readable" {
+    let u = Tokens.new(1200.0, 700.0)
+    let weights: Vec<f64> = []
+    for _ in 0..24 { weights.push(9.0) }
+    let was: u64 = 0
+    let z = ZOOM_MAX
+    while z >= ZOOM_MIN {
+        let s = TabSize.new(u, z, 7, Lanes {})
+        let n = tab_lines(weights, s.cell, s.label, 1100.0 - s.label)[0].x.len()
+        assert n >= was && s.fret >= MIN_FONT && s.gap >= s.fret
+        was = n
+        z /= ZOOM_STEP
+    }
+    assert was >= 8 && tab_lines(weights, TabSize.new(u, ZOOM_MAX, 7, Lanes {}).cell, 0.0, 1100.0)[0].x.len() <= 2
+}
+
+test "a place in a bar gives its time back" {
+    let b = a_bar()
+    for i in 0..40 {
+        let t = 10.0 + i.to_f64() * 0.05
+        assert (b.t_of(300.0, b.x_of(300.0, t)) - t).abs() < 1e-9
+    }
+    for i in 0..4 { assert (b.x_of(300.0, b.t[i]) - b.at(300.0, b.x[i])).abs() < 1e-9 }
+    assert b.at(300.0, 0.0) > 300.0 * 1.2 / 8.0 && b.at(300.0, 0.75) < 300.0
+}
+
+test "a click finds the string it's on" {
+    let s = TabSize.new(Tokens.new(1200.0, 700.0), 1.0, 7, Lanes { names: true, bends: true })
+    for i in 0i64..7 { assert s.string_at(s.string(i) + s.gap * 0.4) == .Some(i) && s.string_at(s.string(i) - s.gap * 0.4) == .Some(i) }
+    assert s.string_at(s.top - s.gap).is_none() && s.string_at(s.bottom + s.gap).is_none()
+    assert s.lane_y(0) == s.head && s.lane_y(1) == s.head + s.lane && s.lane_y(2) == s.head + s.lane && s.lane_y(2) + s.lane < s.top
+    assert s.stem_top > s.bottom && s.high > s.stem_top + s.stem
+}
+
+test "beams join, hang on their neighbor, or are flags" {
+    // a dotted eighth and a sixteenth: one beam joins them, the sixteenth's second is a stub back
+    assert beam_at(1, 1, 0, 1) == .Join && beam_at(1, 2, 1, 0) == .None && beam_at(2, 2, 1, 0) == .Left
+    assert beam_at(2, 2, 0, 1) == .Right && beam_at(1, 1, 0, 0) == .Flag && beam_at(2, 1, 0, 0) == .None
+}
+
+test "a waveform's bars are the loudest there" {
+    let p: Vec<i64> = [0, 255, 0, 0, 51, 0, 0, 0]
+    let w = wave_bars(p, 2.0, 0.0, 4.0, 4)
+    assert w[0] == 1.0 && w[1] == 0.0 && w[2] == 0.2 && w[3] == 0.0
+    assert wave_bars(p, 2.0, 0.0, 8.0, 4)[3] == 0.0 && wave_bars([], 2.0, 0.0, 4.0, 3).len() == 3
+}
+
 test "capitals turn calm, and names keep theirs" {
     assert calm("OPEN THE GUITAR INPUT") == "Open the guitar input" && calm("TAKES") == "Takes" && calm("PEDAL SETUP") == "Pedal setup" && calm("Cameras") == "Cameras"
     assert calm("RECONNECT THE FCB1010 ON USB, SW10") == "Reconnect the FCB1010 on USB, SW10" && calm("— A B") == "— A B" && calm("STUDIO: ADD") == "Studio: add" && calm("SIGN IN TO YOUTUBE") == "Sign in to YouTube" && calm("") == ""

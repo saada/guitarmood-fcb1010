@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "pedal" }
         Dep { name: "presets" }
+        Dep { name: "pyjson" }
         Dep { name: "presets.cli" }
         Dep { name: "tabs.cli" }
         Dep { name: "router.app" }
@@ -13,6 +14,17 @@ Package {
         Dep { name: "drawing" }
         Dep { name: "kit" }
         Dep { name: "screens.highway", caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "screens.pages", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
+        Dep { name: "screens.play", caps: [.Fs, .Env, .Stdio, .Clock], allow_ffi: true }
+        Dep { name: "screens.songs", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
+        Dep { name: "screens.film", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
+        Dep { name: "filming", caps: [.Fs] }
+        Dep { name: "applogic" }
+        Dep { name: "rigapp" }
+        Dep { name: "window", caps: [.Fs, .Env], allow_ffi: true }
+        Dep { name: "runner", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
     ]
+    ffi: Ffi { symbols: ["execve"] }
 }

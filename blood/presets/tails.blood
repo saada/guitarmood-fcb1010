@@ -52,7 +52,7 @@ pub fn midi_map() -> Vec<(str, str)> {
 }
 
 /// The TONE3000 targets a footswitch can work while this preset is loaded.
-pub fn footswitch_targets(j: Json, rig: u64, board: Board) -> Vec<str> {
+pub fn footswitch_targets(j: pyjson.Json, rig: u64, board: Board) -> Vec<str> {
     let scene = j.text(rig, "scene")
     let out: Vec<str> = []
     if scene == "clean" || scene == "acoustic" || scene == "harmony" { return out }
@@ -119,7 +119,7 @@ priv fn block_ir(n: Node) -> Option<Vec<f64>> {
 }
 
 /// The long tails at the end of a chain, last first. An amp stops the search: nothing moves past what isn't linear.
-priv fn tails_of(j: Json, specs: Vec<u64>, nodes: Vec<Node>, targets: Vec<str>, power: str, first: u64) -> Vec<Tail> {
+priv fn tails_of(j: pyjson.Json, specs: Vec<u64>, nodes: Vec<Node>, targets: Vec<str>, power: str, first: u64) -> Vec<Tail> {
     let out: Vec<Tail> = []
     let i = specs.len()
     while i > first {
@@ -140,7 +140,7 @@ priv fn tails_of(j: Json, specs: Vec<u64>, nodes: Vec<Node>, targets: Vec<str>, 
     out
 }
 
-pub fn tail_plan(mut j: Json, rig: u64, left: Vec<Node>, right: Vec<Node>, board: Board) -> TailPlan fails { NoBuild } {
+pub fn tail_plan(mut j: pyjson.Json, rig: u64, left: Vec<Node>, right: Vec<Node>, board: Board) -> TailPlan fails { NoBuild } {
     let targets = footswitch_targets(j, rig, board)
     let params = preset_params(mut j, rig)
     let split = if j.truthy(rig, "right") { j.number(rig, "split_after", .I(0)).f().to_u64() } else { 0 }

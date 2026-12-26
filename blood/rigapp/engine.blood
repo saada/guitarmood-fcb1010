@@ -169,7 +169,7 @@ pub fn Turns.is_newest(t: Turns, knob: str, turn: u64) -> bool {
 }
 
 /// Which plugins the running rigd says are on, by the board's names.
-pub fn plugins_on(state: pedal.Json) -> Vec<(str, bool)> {
+pub fn plugins_on(state: pyjson.Json) -> Vec<(str, bool)> {
     let out: Vec<(str, bool)> = []
     for m in state.at("plugins").members() {
         let name = match m.key { "Wah" => "wah", "Octaver" => "octaver", "Harmony In" => "harmony", "Vibe" => "vibe", "Tuner Mute" => "tuner", _ => "" }
