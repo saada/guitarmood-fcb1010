@@ -133,5 +133,6 @@ def test_captions_are_readable_on_every_theme(tmp_path, monkeypatch):
 
 
 def test_an_offline_render_is_not_the_owner_playing():
-    assert quiet.hosting("12 /x/rigd /x/config.json") and quiet.hosting("12 qtractor rig.qtr")
-    assert not quiet.hosting("12 /x/rigd render cfg i in.wav out.wav") and not quiet.hosting("12 /x/rigd metronome a b") and not quiet.hosting("12 /x/rigd fx bench c")
+    assert quiet.hosting("12 /x/rigd run /x/config.json") and quiet.hosting("12 rigd -v run c.json") and quiet.hosting("12 qtractor rig.qtr")
+    assert not quiet.hosting("12 [rigd] <defunct>") and not quiet.hosting("12 rigd fx bench") and not quiet.hosting("")
+    assert not quiet.hosting("12 /x/rigd render cfg i in.wav out.wav") and not quiet.hosting("12 /x/rigd metronome a b")
