@@ -63,6 +63,9 @@ pub struct Rig {
     pub killed: bool = false
     /// The guard watches over a rig that isn't live yet.
     pub armed: bool = false
+    /// The guard stays for as long as the rig is ours, so a crash of this program takes the rig with it. Off: once live, the rig
+    /// plays on after a crash and the next start joins it, as today.
+    pub guard_live: bool = false
 }
 
 @derive(std.Eq, std.Show)
@@ -244,7 +247,12 @@ priv fn Rig.start_host(mut r: Rig) -> Vec<Do> {
 priv fn Rig.live(mut r: Rig, detail: str) -> Vec<Do> {
     r.phase = .Live
     let out: Vec<Do> = [.Tell { engine: "live", detail: detail.clone() }]
-    push_all(mut out, r.disarm())
+    if !r.guard_live {
+        push_all(mut out, r.disarm())
+    } else if !r.armed && r.owner is .Joined { .. } {
+        r.armed = true
+        out.push(.Arm { host: r.host.clone() })
+    }
     out.push(.SetGuitar)
     if r.again { out.push(.Fresh) }
     r.again = false
@@ -278,7 +286,7 @@ pub fn on(mut r: Rig, m: Msg) -> Vec<Do> {
             if r.ending() { return r.down() }
             if rig is .Some(pid) {
                 r.phase = .Joining
-                r.owner = .Guest { pid: pid.clone() }
+                r.owner = .Guest { pid }
                 r.busy = true
                 return [.Tell { engine: "starting", detail: "Joining the running rig…" }, .StopHelper]
             }
@@ -320,7 +328,7 @@ pub fn on(mut r: Rig, m: Msg) -> Vec<Do> {
         .RigUp { pid, port, error } => {
             r.busy = false
             r.port = port.clone()
-            if pid is .Some(p) { r.owner = .Started { pid: p.clone() } }
+            if pid is .Some(p) { r.owner = .Started { pid: p } }
             let out: Vec<Do> = []
             let next = if r.ending() {
                 r.down()

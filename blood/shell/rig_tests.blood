@@ -147,9 +147,9 @@ priv fn World.left_of_ours(w: World) -> u64 {
 }
 
 /// One GuitarMood from its start to its end. `what` happens after `at` answers, and Close when all is quiet.
-priv fn live_through(before: Before, fault: Fault, fault_at: u64, what: Msg, at: u64, last_first: bool) -> World {
+priv fn live_through(before: Before, fault: Fault, fault_at: u64, what: Msg, at: u64, last_first: bool, guard_live: bool) -> World {
     let w = World.new(before, fault, fault_at)
-    let r = Rig {}
+    let r = Rig { guard_live }
     let todo = on(mut r, .Start)
     let step: u64 = 0
     let closed = false
@@ -167,7 +167,7 @@ priv fn live_through(before: Before, fault: Fault, fault_at: u64, what: Msg, at:
             todo = on(mut r, m)
         } else if !closed {
             closed = true
-            if r.phase == .Live && w.armed { w.complain("the guard would take a live rig") }
+            if r.phase == .Live && w.armed && !guard_live { w.complain("the guard would take a live rig") }
             // a start that failed has cleaned up by now, with the window still open
             if r.phase == .Failed && w.left_of_ours() > 0 { w.complain("a failed start leaves its rig") }
             todo = on(mut r, .Close)
@@ -211,7 +211,7 @@ test "every fault and every press, at every step: nothing of ours stays, nothing
                 for p in 0..presses.len() {
                     for at in 0..20u64 {
                         for last_first in [false, true] {
-                            let w = live_through(before, fault, fault_at, presses[p], at, last_first)
+                            let w = live_through(before, fault, fault_at, presses[p], at, last_first, false)
                             runs += 1
                             if bad.is_empty() { bad = check(w, "before $b, fault $f at $fault_at, press $p at $at, $last_first") }
                         }
@@ -223,6 +223,23 @@ test "every fault and every press, at every step: nothing of ours stays, nothing
     }
     assert bad == ""
     assert runs == 45600
+}
+
+test "with the guard kept on, a crash at any step takes our rig along, and nobody else's" {
+    let bad = ""
+    for b in 0..5 {
+        let before = [Before.Nothing, .LeftOn, .SecondLaunch, .OtherHost, .SomebodysTest][b]
+        for fault_at in 1..26u64 {
+            for at in 0..20u64 {
+                let w = live_through(before, .Dies, fault_at, .Close, at, false, true)
+                if w.left_of_ours() > 0 && bad.is_empty() { bad = "before $b, dies at $fault_at, close at $at: a crash leaves the rig" }
+                if bad.is_empty() { bad = check(w, "before $b, dies at $fault_at, close at $at") }
+            }
+        }
+        let quiet_end = live_through(before, .None, 0, .Close, 200, false, true)
+        if bad.is_empty() { bad = check(quiet_end, "before $b") }
+    }
+    assert bad == ""
 }
 
 priv fn quiet(before: Before) -> (Rig, World) {

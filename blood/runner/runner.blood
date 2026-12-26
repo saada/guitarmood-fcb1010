@@ -1,0 +1,133 @@
+/// The rig's life beside a window: `shell.rig`'s decisions carried out, on a thread of its own, behind two channels.
+///
+///     let bye = runner.beside(tools, shell.rig.Rig {}, { asks, news => ... the window's own loop ... })?
+///     runner.finish(bye, args)?                       // after a RESTART: this program again. Otherwise nothing
+///
+/// Inside the braces, on the caller's thread:
+/// - `asks.send(...)` never waits. `news.try_recv()` gives what happened: take all of it each frame.
+/// - The window's close button, and Main.qml's `quit()`, is `asks.send(.Rig(.Close))`. The window stays until `.Bye`.
+///   SIGTERM, SIGINT and SIGHUP do the same by themselves.
+/// - At `.CloseParts` the window closes its parts (`shell.wiring.CLOSING`) and goes on. `.Bye` is the last news: leave the braces.
+/// - Leaving them early closes the rig all the same, and `beside` returns only when it's down.
+///
+/// The window's own long-lived programs (a recorder, the phone's server) are `.Keep`, `.Tell` and `.End`, by a name it picks;
+/// timers are `.After` and `.Forget`. A kept program dies with this one, however this one ends. Files, sockets and short
+/// commands stay with `blood/app`'s own loop: nothing here needs it.
+///
+/// Must be called on the main thread before any other is started, because of the signals. `main` provides `std.tasks.PoolTasks`,
+/// `runner.System` and `std.sys.ProcSys` (see blood/runner/side/main.blood, a whole program around it).
+namespace runner
+
+pub enum Ask {
+    /// Start, Rest, PlayAgain, Close, Restart, Tuning: what the screen asks of the rig. The other messages are this side's own.
+    Rig(shell.rig.Msg)
+    /// A line for the router (blood/router/README.md, "Commands"). A router that starts later gets where things stand first.
+    Router(str)
+    /// Each line it prints comes back as `Line`, then `Ended`.
+    Keep { id: str, argv: Vec<str> }
+    /// To its stdin, as it is.
+    Tell { id: str, text: str }
+    /// Its stdin closes and it gets a SIGTERM; 1.5 s later it's killed. -> Ended
+    End { id: str }
+    After { id: str, ms: u64 }
+    Forget { id: str }
+}
+
+@derive(std.Eq, std.Show)
+pub enum News {
+    /// What the board shows of the rig.
+    Engine { engine: str, detail: str }
+    Warning(str)
+    RouterState { up: bool, why: str }
+    /// A line of the router's (README, "News").
+    Router(str)
+    /// A line of the program that reads the pedal when there is no router.
+    Pedal(str)
+    /// A rig that was joined: its state.json as it is, for the lights on the board.
+    Adopted(str)
+    /// The board starts from a fresh state.
+    Fresh
+    CloseParts
+    Line { id: str, text: str }
+    /// `code` is -1 when it was killed or never started. `err` is the end of what it said on stderr.
+    Ended { id: str, code: i64, err: str }
+    Fired(str)
+    Bye
+}
+
+/// How it ended. `again`: a RESTART was asked for.
+pub struct Bye { pub again: bool = false, pub press: str = "", pub code: u8 = 0 }
+
+/// The programs that do the work, as this laptop has them. A list that is empty is skipped.
+pub struct Tools {
+    /// Writes the presets, and before each start the session and the host's config. With today's Python: `tone3000.py build` and
+    /// `qtractor_rig.py build`.
+    pub presets: Vec<str> = []
+    pub session: Vec<Vec<str>> = []
+    /// What the systemd unit runs.
+    pub host: Vec<str>
+    pub unit: str = "rigd"
+    pub unit_options: Vec<str> = []
+    pub state: str
+    /// Qtractor's session, which it saves on SIGUSR1 before it's closed.
+    pub saved: str = ""
+    pub router: Vec<str>
+    pub guard: str
+    pub listen: Vec<str> = []
+    pub tuner_off: Vec<str> = []
+    pub pull: Vec<str> = []
+    /// ALSA's names for the router and the host.
+    pub own: str = "FCB Router"
+    pub client: str = "rigd"
+    /// As `aseqsend` takes them: one message a list.
+    pub first_song: Vec<Vec<str>> = []
+    pub guitar: Vec<Vec<str>> = []
+    /// LEARN's and FILM's banks, whose switches pick no preset (fcb_router.py, PRACTICE_BANKS).
+    pub practice: Vec<str> = ["8", "9"]
+    pub clients: str = "/proc/asound/seq/clients"
+}
+
+/// rigd in this checkout, run by systemd as `qtractor_rig.py up` does it.
+pub fn Tools.rigd(repo: str, home: str, python: str, guard: str, router: str, quantum: u64) -> Tools {
+    let dir = "$home/Music/fcb-rig/rigd"
+    Tools {
+        presets: [python.clone(), "$repo/tone3000.py", "build"]
+        session: [[python.clone(), "$repo/qtractor_rig.py", "build"]]
+        host: ["$repo/rig-host/target/release/rigd", "run", "$dir/config.json"]
+        unit_options: [
+            "-p", "Restart=on-abnormal", "-p", "RestartSec=1", "-p", "StartLimitIntervalSec=300", "-p", "StartLimitBurst=3"
+            "--setenv=PIPEWIRE_QUANTUM=$quantum/48000"
+        ]
+        state: "$dir/state.json"
+        router: [router.clone(), "--hooks", "--repo", repo.clone(), "--python", python.clone()]
+        guard: guard.clone()
+    }
+}
+
+/// Runs the rig's life while `window` runs, and ends it after.
+pub fn beside(tools: Tools, rig: shell.rig.Rig, window: |std.sync.Channel<Ask>, std.sync.Channel<News>| -> ()) -> Bye
+    needs { std.sys.Fs, std.sys.Process, System, std.sys.Clock, std.sys.Signals, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError } {
+    // held back on this thread and all it starts; the rig's thread reads them
+    let held = std.sys.Signals.open([.Term, .Int, .Hup])?
+    defer held.close() ?? ()
+    let signal_fd = if std.sys.Signals.poll_fd(held) is .Some(fd) { fd.raw_fd() } else { -1 }
+    let asks: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
+    defer asks.release()
+    let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
+    defer news.release()
+    let bye = Bye {}
+    scope {
+        let life = fork { serve(tools, rig, asks, news, signal_fd) }
+        window(asks, news)
+        let _ = asks.send(.Rig(.Close))
+        bye = life.join_ok()
+    }
+    bye
+}
+
+/// After a RESTART, this program again with `args`, and the place to press in GUITARMOOD_GOTO. Returns only when there was none,
+/// or when it couldn't.
+pub fn finish(bye: Bye, args: Vec<str>) needs { std.sys.Env, std.sys.ProcSys } fails { std.os.Errno, std.Malformed } {
+    if !bye.again || args.is_empty() { return }
+    std.sys.exec_replace(args[0], args, std.sys.Env.snapshot().set("GUITARMOOD_GOTO", bye.press)?)?
+}
