@@ -8352,4 +8352,23 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   wrong), the next one plays 0.2 and 0.4 s after the press. It found that Blood kept a learned latency without saying so: fixed.
 - **Conclusion.** Blood's follower is on purpose not the Python's here. `State.as_python` keeps the old rule for the golden cases (43,582 checks, 0
   wrong), and that rule fails this bench.
-- **Not measured.** The player is made up: the click beside real mpv, above all at a loop's seam, a sound card, and any of it by ear.
+- **Later (D142).** d141/clicks.csv is from a truer player: like mpv it stands at a loop's start for the last 0.2 s of a round, and one case has dropouts. The Python's
+  rule then loses 18 and 27 at the loops' starts; Blood's rule was repaired for it.
+- **Not measured.** The player is made up: a sound card and any of it by ear.
+
+## D142 — Beside a real mpv the metronome lost a click each round, as today's app does; now none
+
+- **Question.** D141's player was made up. Does the click stay on the record beside the real mpv, round a loop, for five minutes?
+- **Said before it ran.** Every tick has its click and no click is alone, the accents agree, each click is under 5 ms from its tick, and the last minute's mean
+  is under 1 ms from the first's.
+- **Method.** `check_session.sh ... seam`: `practice serve` plays a record with a tick on each beat (every 0.4137 s, a loop of 41 s), `learning.bench follow` does the
+  window's part, and `rigd metronome` strikes. Both go into two channels of one recording, on an audio server of its own without devices, 512 samples a block.
+- **Result** (d142/seam.csv). D141's rule lost one click a round. For the last 0.2 s of a round mpv says it's back at the start and stands there; the follower took that
+  for a pause. The next long run met dropouts (load to 14.8): after one the clicks were 41 ms off and took seconds to come back, a median over 10 s of polls.
+  With both repaired, two runs of 304 s at a load of 1.3 to 17.7: 733 and 735 ticks, 0 lost, 0 alone, 0 wrong accents, +0.31 and +0.27 ms on average, 95 % within
+  0.69 and 0.56 ms, drift +0.25 and +0.13 ms. **The 5 ms limit was missed by one click in each**: in one the record itself skipped 32 ms there (-9.4 ms); in the other the record was
+  even and the click came 10.4 ms early, about one block of 512, cause not found.
+- **The Python's rule** on the same bench loses 3 clicks in 4 rounds, strikes the fourth 23 ms late, and starts up to 10 ms early (docs/blood-old-bugs.md).
+- **Wait mode.** Against live_bridge.py on made-up playing: right and wrong notes, an octave, a chord, a pitch that isn't heard, 4 s of silence, leaving, a new speed, 41 stops
+  over 3 cases, 0 of 59,042 golden checks wrong. In the window with made-up ears the record goes on 0.04 to 0.09 s after the right note.
+- **Not measured.** A sound card, the rig, a slower speed beside mpv (D116's stretch wobbles by 10 ms and more there), and any of it by ear.

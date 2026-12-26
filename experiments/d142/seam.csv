@@ -1,0 +1,7 @@
+run,rule,loop_beats,ticks,seconds,load,mean_ms,p95_ms,max_ms,drift_ms,lost,alone,clicks_over_5ms
+before,D141,100,729,304,2.9-10.0,0.23,0.63,10.67,0.257,7,0,3
+short loop,python,24,116,49,8.0-10.2,-0.44,6.43,23.21,,3,0,8
+short loop,hold repaired,24,119,49,2.7-7.2,0.10,0.92,2.42,,0,0,0
+dropouts,hold repaired,100,735,304,2.6-14.8,-1.71,10.14,41.06,-4.138,0,0,89
+final 1,both repaired,100,733,303,1.3-12.0,0.31,0.69,10.42,0.247,0,0,1
+final 2,both repaired,100,735,304,1.9-17.7,0.27,0.56,9.40,0.132,0,0,1

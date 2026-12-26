@@ -151,9 +151,11 @@ One cause for the first two: `Follower` doesn't know that a hit is sent earlier 
 | `Follower._forget` | A beat clicks twice, about 13 ms apart, like a flam. Metronome on, and change the speed (SW2, SW3) just as a beat sounds: it counts as not struck yet and is asked for again | 12 of 59 changes of speed | Differs on purpose: the lag is taken off first (`learning.metronome`, `Follower.behind`) |
 | `Follower.poll`, `reach` | One click comes up to 32 ms late just after a change of speed, or after the loop goes round, at 60 % and under. It looks 37 ms ahead there, less than the 36 to 50 ms a click has to be early | Some loops at 60 % | Differs on purpose: it looks ahead by the lag too |
 | `Follower.poll`, a loop | The first click of the count-in is missing each time round, when the loop starts right on a beat, as a loop of whole bars does. mpv stands at the loop's start for the last 0.2 s of a round, which is taken for a pause: the click is taken back. Loop bars with the metronome on and count: "2, 3, 4" | Beside a real mpv 3 of 4 rounds, and 23 ms late in the fourth (D142) | Differs on purpose: the next round's first beats are asked for before the loop ends, and that standing still is no pause |
+| `SongClock`, 10 s of polls | After an audio dropout the clicks stay up to 41 ms off the record for about 5 s, until half the polls are new ones. Heard when the laptop is busy | 183 clicks over 10 ms off after 14 made-up dropouts, 8 in Blood; seen beside mpv under load too (D142) | Differs on purpose for the metronome: six polls running on one side start the line anew. The live judge has the same clock and still does as the Python |
 | `Metronome`, as it starts | The first ten clicks or so are up to 10 ms early: mpv stands at the start there too, and those polls count. Heard against a record with a sharp beat | Once in the one run beside mpv (D142) | Differs on purpose: only polls of a player that moves count |
 
-The third is the one the owner would notice. The repair in Python is the same few lines in `Follower`, with `position_lag` handed to it.
+The missing first click and the slow return after a dropout are the ones to notice. The repair in Python is the same lines in `Follower` and
+`Metronome._tick`, with `position_lag` handed to the follower.
 
 ## `rigsim.py`
 

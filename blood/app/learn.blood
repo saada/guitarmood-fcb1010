@@ -284,7 +284,7 @@ priv fn LearnRoom.judged_at(mut r: LearnRoom, m: learning.live_screen.Msg, at: f
 }
 
 /// The highway says whether the record waits, and for what.
-priv fn LearnRoom.waited(mut r: LearnRoom, waits: bool, stands: bool) {
+priv fn LearnRoom.waited(mut r: LearnRoom, waits: bool, stands: Option<f64>) {
     let held = std.mem.replace(mut r.live, .None)
     if move held is .Some(x) {
         x.waits(waits, stands)
@@ -634,6 +634,9 @@ pub fn LearnRoom.rolls(r: LearnRoom) -> bool { r.on && r.live.is_some() && !r.nu
 
 /// Where the free part of the highway's tools' row begins, while it's up.
 pub fn LearnRoom.spare(r: LearnRoom, t: drawing.Theme) -> Option<f64> { if r.rolls() && r.live is .Some(x) { .Some(x.tools_end(t)) } else { .None } }
+
+/// A pass's result is up.
+pub fn LearnRoom.has_card(r: LearnRoom) -> bool { if r.rolls() && r.live is .Some(x) { x.result.is_some() } else { false } }
 
 pub fn LearnRoom.draw_day(r: LearnRoom, t: drawing.Theme, mut v: ui.View<screens.learn.Ask>) {
     let .Some(s) = r.day.clone() else { return }

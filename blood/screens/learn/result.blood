@@ -34,6 +34,12 @@ pub fn Result.against(s: Result) -> str {
     if d == 0 { "the same as your best" } else if d > 0 { "$d better than your best of $best" } else { "${-d} under your best of $best" }
 }
 
+/// Why the next step is to loop these bars, counted from 0.
+pub fn slip_words(there: u64, all: u64, i: i64, j: i64) -> str {
+    let where_ = if i == j { "bar ${i + 1}" } else { "bars ${i + 1} and ${j + 1}" }
+    if all == 1 { "Your one slip was in $where_" } else if there == all { "All your slips were in $where_" } else { "$there of your $all slips were in $where_" }
+}
+
 pub fn cost_words(b: applogic.highway.BarCost) -> str {
     let w: Vec<str> = []
     if b.miss > 0 { w.push("${b.miss} missed") }

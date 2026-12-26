@@ -61,7 +61,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
 
 fn named_live(t: drawing.Theme, part: str) -> Live fails { std.Malformed, std.Overflow } {
     let s = made_live(t, if part == "result" { 64 } else { 25 }, part == "result")?
-    if part == "wait" { s.waits(true, true) }
+    if part == "wait" { s.waits(true, .Some(s.road.view.gems[4].t)) }
     if part == "deaf" {
         s.problem = learning.live_screen.NEEDS_RIGD
         s.fit(t)
