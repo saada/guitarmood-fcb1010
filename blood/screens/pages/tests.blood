@@ -92,7 +92,7 @@ priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Li
         for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { out.push("$at: ${f.rule.slug()} ${f.detail}") }
         for c in kit.cuts(w, z.0, z.1) { out.push("$at: ${c.words} ${c.why}") }
         let bright = kit.color(one.t.c.bright)
-        for n in 0..12u64 {
+        for n in 0..16u64 {
             w.input_with(mut one, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c })
             let edge = false
             for i in 0..w.slab.shown.id.len() { if w.slab.shown.id[i] == w.eph.focus && w.slab.shown.style[i].border_w >= 1.5 && w.slab.shown.style[i].pressed_border is .Some(e) { if e == bright { edge = true } } }

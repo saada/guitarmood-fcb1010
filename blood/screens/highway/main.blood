@@ -37,7 +37,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
     let at = std.num.parse_f64(args[a + 3])?
     let view = drawing.View.read((demo.get_view("view") ?? std.json.Value.Null).to_owned())
     let played = view.played((demo.get_view("played") ?? std.json.Value.Null).to_owned())
-    let s = State.new(view, played, W, H, if style.starts_with("forge") { .Forge } else { .Plain })
+    let s = State.new(view, played, W, H)
+    s.skin = if style.starts_with("forge") { .Forge } else { .Plain }
     s.still = style.ends_with("-still")
     provide { ui.WindowHost } {
         let sh = ui.Window.open(W.to_f32(), H.to_f32(), "highway", .Dark, .Headless { scale: .Scale1x })

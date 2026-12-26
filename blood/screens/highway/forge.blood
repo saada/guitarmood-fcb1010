@@ -164,7 +164,7 @@ priv fn plates(s: State, g: Stage, mut v: ui.View<Msg>, first: u64, end: u64) {
     }
     for b in s.view.brackets {
         let ahead = b.t - s.now
-        if ahead < 0.0 || ahead > f.ahead { continue }
+        if ahead < 0.0 || ahead > f.ahead || s.touched(b) { continue }
         let p = f.spot(ahead)
         let w = f.lane_h * 0.34 * p.k
         let top = f.y(b.lo.to_f64(), p.k)
@@ -276,8 +276,8 @@ pub fn draw_forge(s: State, mut v: ui.View<Msg>, glow: bool) {
         v.canvas("lines", all) { mut c, _t => lines(s, g, mut c) }
         kit.place(mut v, "hot", whole_, true) { mut v => hot(s, g, mut v, first, end) }
         kit.place(mut v, "anvil", whole_, true) { mut v => anvil(s, g, mut v) }
+        if !s.still { v.canvas("sparks", all) { mut c, _t => sparks(s, g, mut c) } }  // they fly out from behind the plate
         kit.place(mut v, "struck", whole_, true) { mut v => for i in first..end { struck(s, g, mut v, i) } }
-        if !s.still { v.canvas("sparks", all) { mut c, _t => sparks(s, g, mut c) } }
         kit.place(mut v, "plates", whole_, true) { mut v => plates(s, g, mut v, first, end) }
         kit.place(mut v, "hud", whole_, false) { mut v => hud(s, g, mut v) }
         kit.place(mut v, "tools", kit.at(0.0, g.f.tools_y, s.w, look.ui.touch), false) { mut v =>
