@@ -1,11 +1,7 @@
 /// rigd's cut filter (rig-host/src/fx/dsp.rs, `RustFilter`): a stereo low or high cut, 6 or 12 dB/oct, that fades in and
 /// out and glides to a new frequency. Off is the signal itself, bit for bit, and so is every other result.
-/// rigd links it with `--features blood`; the state lives in Rust, and nothing here allocates.
-///
-/// Entering an `@export` costs about 40 cycles: it saves the caller's place (`_setjmp`), so that a trap returns to C
-/// instead of ending the program (experiments D128). So Rust calls once per chunk, never once per sample.
 /// Samples come as frames: left, right, left, right.
-namespace cut
+namespace rigfx
 
 priv const RATE: f32 = 48000.0
 priv const PI: f32 = 3.1415927
@@ -17,9 +13,6 @@ priv const FADE: u32 = 960
 priv const LOW_OFF: f32 = 20.0
 priv const HIGH_OFF: f32 = 20000.0
 
-/// A value that goes to its target in a straight line, and is then exactly its target.
-@repr(C) @derive(Copy)
-pub struct Lin { pub v: f32, pub to: f32, pub step: f32, pub left: u32 }
 
 /// `z` is each pole's memory: pole 1 left and right, then pole 2.
 @repr(C) @derive(Copy)
@@ -28,13 +21,6 @@ pub struct Cut { pub high: u32, pub two: u32, pub f: f32, pub to: f32, pub g: f3
 @inline(always)
 priv fn idle(c: Cut) -> bool { c.amt.left == 0 && c.amt.v == 0.0 }
 
-priv fn glide(mut a: Lin, to: f32) {
-    if to != a.to {
-        a.to = to
-        a.left = FADE
-        a.step = (to - a.v) / FADE.to_f32()
-    }
-}
 
 priv fn off(c: Cut, hz: f32) -> bool {
     if c.high != 0 { hz >= HIGH_OFF } else { hz <= LOW_OFF }
@@ -48,10 +34,9 @@ priv fn tune(mut c: Cut, hz: f32) {
 }
 
 /// Ask for a frequency: it glides there, or fades in or out.
-@export("cut_set")
-pub fn set(mut c: Cut, hz: f32) {
+priv fn set(mut c: Cut, hz: f32) {
     if off(c, hz) {
-        glide(mut c.amt, 0.0)
+        aim(mut c.amt, 0.0)
         return
     }
     if idle(c) {
@@ -59,14 +44,11 @@ pub fn set(mut c: Cut, hz: f32) {
         tune(mut c, hz)
     }
     c.to = hz
-    glide(mut c.amt, 1.0)
+    aim(mut c.amt, 1.0)
 }
 
 /// Set at once, memory cleared: a voice that starts.
-@export("cut_start")
-pub fn start(mut c: Cut, hz: f32, two: u32) { begin(mut c, hz, two) }
-
-priv fn begin(mut c: Cut, hz: f32, two: u32) {
+priv fn start(mut c: Cut, hz: f32, two: u32) {
     c.two = two
     c.z = [0.0; 4]
     let on = !off(c, hz)
@@ -79,9 +61,6 @@ priv fn begin(mut c: Cut, hz: f32, two: u32) {
 }
 
 /// Once per 32 frames: end a decay, and glide towards the frequency asked for.
-@export("cut_tick")
-pub fn tick(mut c: Cut) { settle(mut c) }
-
 @inline
 priv fn settle(mut c: Cut) {
     for i in 0..4 {
@@ -94,8 +73,7 @@ priv fn settle(mut c: Cut) {
 }
 
 /// A block in place, with a tick before every 32 frames.
-@export("cut_one")
-pub fn one(mut c: Cut, mut x: [f32]) {
+priv fn one(mut c: Cut, mut x: [f32]) {
     let i: u64 = 0
     while i < x.len() {
         let end = std.num.min(i + CHUNK, x.len())
@@ -107,8 +85,7 @@ pub fn one(mut c: Cut, mut x: [f32]) {
 
 /// The same through `a` and then `b`, in one pass: their memories don't depend on each other, so the CPU works on both
 /// at once.
-@export("cut_two")
-pub fn two(mut a: Cut, mut b: Cut, mut x: [f32]) {
+priv fn two(mut a: Cut, mut b: Cut, mut x: [f32]) {
     let i: u64 = 0
     while i < x.len() {
         let end = std.num.min(i + CHUNK, x.len())
@@ -201,4 +178,16 @@ priv fn run(mut c: Cut, high: bool, twice: bool, mut x: [f32]) {
     }
     std.simd.f32x2.store_slice(z, mut c.z, 0)
     if twice { std.simd.f32x2.store_slice(y, mut c.z, 2) }
+}
+
+priv fn cut(high: bool, twice: bool) -> Cut {
+    Cut {
+        high: if high { 1 } else { 0 }
+        two: if twice { 1 } else { 0 }
+        f: 1000.0
+        to: 1000.0
+        g: 0.0
+        amt: Lin { v: 0.0, to: 0.0, step: 0.0, left: 0 }
+        z: [0.0; 4]
+    }
 }

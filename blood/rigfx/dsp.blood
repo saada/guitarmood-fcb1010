@@ -1,0 +1,103 @@
+/// The small parts the effects share (rig-host/src/fx/dsp.rs): a click-free value, a delay line, an LFO.
+namespace rigfx
+
+/// The C library's own, so the results are Rust's to the last bit.
+extern service M {
+    fn sin(x: f32) -> f32 = "sinf"
+    fn cos(x: f32) -> f32 = "cosf"
+    fn pow(x: f32, y: f32) -> f32 = "powf"
+}
+
+priv const TAU: f32 = 6.2831855
+
+/// A value that goes to its target in a straight line, and is then exactly its target.
+@repr(C) @derive(Copy)
+pub struct Lin { pub v: f32, pub to: f32, pub step: f32, pub left: u32 }
+
+@inline(always)
+priv fn at_rest(a: Lin, v: f32) -> bool { a.left == 0 && a.v == v }
+
+priv fn aim(mut a: Lin, to: f32) {
+    if to != a.to {
+        a.to = to
+        a.left = FADE
+        a.step = (to - a.v) / FADE.to_f32()
+    }
+}
+
+@inline(always)
+priv fn next(mut a: Lin) -> f32 {
+    if a.left > 0 {
+        a.left -= 1
+        a.v = if a.left == 0 { a.to } else { a.v + a.step }
+    }
+    a.v
+}
+
+/// How one chunk's values run: from here, by this much per sample.
+@repr(C) @derive(Copy)
+pub struct Slide { pub at: f64, pub step: f64 }
+
+@inline(always)
+priv fn slide(mut s: Slide, to: f64, n: u64) { s.step = (to - s.at) / n.to_f64() }
+
+@inline(always)
+priv fn go(mut s: Slide) -> f64 {
+    s.at += s.step
+    s.at
+}
+
+/// Where a delay line writes next, and how much of it counts: clearing it is O(1). The samples are beside it, in an array
+/// of `mask` + 1.
+@repr(C) @derive(Copy)
+pub struct Head { pub w: u64, pub filled: u64 }
+
+@inline(always) @overflow(wrap)
+priv fn push(mut h: Head, mut buf: [f32], mask: u64, x: f32) {
+    buf[h.w & mask] = x
+    h.w = (h.w + 1) & mask
+    h.filled = if h.filled < mask { h.filled + 1 } else { mask }
+}
+
+/// The sample written `d` pushes ago. Wrapping is the point: the mask brings it back into the line.
+@inline(always) @overflow(wrap)
+priv fn ago(h: Head, buf: [f32], mask: u64, d: u64) -> f32 {
+    if d > h.filled { 0.0 } else { buf[(h.w - d) & mask] }
+}
+
+/// Between samples: a 4-point cubic (Hermite), exact at whole samples. `d` >= 2.
+@inline(always) @overflow(wrap)
+priv fn tap(h: Head, buf: [f32], mask: u64, d: f64) -> f32 {
+    let i = d.to_u64()
+    let f = (d - i.to_f64()).to_f32()
+    let y1 = ago(h, buf, mask, i)
+    if f == 0.0 { return y1 }
+    let y0 = ago(h, buf, mask, i - 1)
+    let y2 = ago(h, buf, mask, i + 1)
+    let y3 = ago(h, buf, mask, i + 2)
+    let c1 = 0.5 * (y2 - y0)
+    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3
+    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2)
+    ((c3 * f + c2) * f + c1) * f + y1
+}
+
+priv fn gain(db: f32) -> f32 needs { M } { if db <= -60.0 { 0.0 } else { M.pow(10.0, db / 20.0) } }
+
+priv fn sine(p: f32) -> f32 needs { M } { M.sin(TAU * p) }
+
+/// `p` is never negative.
+priv fn triangle(p: f32) -> f32 {
+    let q = p - p.trunc()
+    if q < 0.25 { 4.0 * q } else if q < 0.75 { 2.0 - 4.0 * q } else { 4.0 * q - 4.0 }
+}
+
+@inline(always)
+priv fn quiet(x: f32) -> f32 { if x.abs() < 1e-12 { 0.0 } else { x } }
+
+/// A soft limit at `r`: linear for small signals, never over about `r`.
+@inline(always)
+priv fn soft(x: f32, r: f32) -> f32 {
+    let v = x / r
+    let u = if v < -3.0 { -3.0f32 } else if v > 3.0 { 3.0f32 } else { v }
+    r * u * (27.0 + u * u) / (27.0 + 9.0 * u * u)
+}

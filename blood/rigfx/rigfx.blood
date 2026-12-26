@@ -1,0 +1,80 @@
+/// rigd's effects as one library that it loads at start (`RIGD_FX_LIB`, rig-host/src/fx/library.rs), so a change here
+/// rebuilds only this. Each entry is one call for a whole block and the whole chain, because entering an `@export` costs
+/// about 40 cycles: it saves the caller's place, so that a trap returns to rigd instead of ending it (experiments D128).
+/// After a trap rigd plays the block, and everything after it, with its own effects.
+namespace rigfx
+
+/// Raise it with every change to an entry's shape or to the parameter order. rigd refuses any other.
+priv const ABI: u32 = 1
+
+/// The scene's parameters, in the order of rig-host/src/fx/params.rs.
+priv const PARAMS: u64 = 45
+priv const LEVEL_DB: u64 = 1
+priv const LEVEL_LC: u64 = 2
+priv const MID_DB: u64 = 3
+priv const MID_HZ: u64 = 4
+priv const MID_Q: u64 = 5
+
+/// The longest block, in samples of both sides.
+priv const MOST: u64 = 16384
+
+/// Everything that lasts from block to block. rigd holds the memory and never looks inside.
+@repr(C)
+pub struct State {
+    level: Level
+    /// A test's request: trap in the middle of the next block.
+    trip: u32
+    x: [f32; 16384]
+}
+
+@export("fx_abi")
+pub fn abi() -> u32 { ABI }
+
+@export("fx_params")
+pub fn params() -> u64 { PARAMS }
+
+@export("fx_size")
+pub fn size() -> u64 { std.mem.size_of<State>() }
+
+/// `st` comes as zeros.
+@export("fx_init")
+pub fn init(mut st: State) -> u32 {
+    st.level.gain = Lin { v: 1.0, to: 1.0, step: 0.0, left: 0 }
+    st.level.low = cut(false, true)
+    1
+}
+
+/// A new scene, or a knob that moved in it.
+@export("fx_apply")
+pub fn apply(mut st: State, s: [f32], _fresh: u32) -> u32 {
+    provide { M } {
+        aim(mut st.level.gain, gain(s[LEVEL_DB]))
+        set(mut st.level.low, s[LEVEL_LC])
+    }
+    1
+}
+
+/// The guitar's own path, in place. -> 1, or 0 after a trap.
+@export("fx_front")
+pub fn front(mut st: State, s: [f32], mut l: [f32], mut r: [f32]) -> u32 {
+    let n = l.len()
+    assert r.len() == n && 2 * n <= MOST && s.len() == PARAMS
+    for i in 0..n {
+        st.x[2 * i] = l[i]
+        st.x[2 * i + 1] = r[i]
+    }
+    provide { M } { level_run(mut st.level, s, mut st.x[0..2 * n]) }
+    for i in 0..n {
+        if st.trip != 0 && i == n / 2 { assert false }
+        l[i] = st.x[2 * i]
+        r[i] = st.x[2 * i + 1]
+    }
+    1
+}
+
+/// For the test of rigd's way out: the next block traps half done.
+@export("fx_trip")
+pub fn trip(mut st: State) -> u32 {
+    st.trip = 1
+    1
+}

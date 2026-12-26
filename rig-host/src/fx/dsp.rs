@@ -114,17 +114,10 @@ pub enum Cut {
     High,
 }
 
-/// The cut the effects use: this file's, or the same one in Blood with `--features blood` (fx/blood.rs, D126).
-#[cfg(not(feature = "blood"))]
-pub type Filter = RustFilter;
-#[cfg(feature = "blood")]
-pub type Filter = super::blood::Filter;
-
 /// A stereo low or high cut, 6 or 12 dB/oct (TPT, so its frequency can move), that fades in and
 /// out: off is the signal itself, bit for bit.
 #[derive(Debug, Clone)]
-#[cfg_attr(all(feature = "blood", not(test)), allow(dead_code))]
-pub struct RustFilter {
+pub struct Filter {
     cut: Cut,
     two: bool,
     f: f32,
@@ -134,10 +127,9 @@ pub struct RustFilter {
     z: [[f32; 2]; 2],
 }
 
-#[cfg_attr(feature = "blood", allow(dead_code))]
-impl RustFilter {
+impl Filter {
     pub fn new(cut: Cut, two: bool) -> Self {
-        RustFilter { cut, two, f: 1000.0, to: 1000.0, g: 0.0, amt: Lin::new(0.0), z: [[0.0; 2]; 2] }
+        Filter { cut, two, f: 1000.0, to: 1000.0, g: 0.0, amt: Lin::new(0.0), z: [[0.0; 2]; 2] }
     }
 
     fn off(&self, hz: f32) -> bool {
@@ -224,8 +216,7 @@ impl RustFilter {
 
 /// A block of frames, with a tick before every CTRL of them. A filter that's off costs nothing: its frequency and its
 /// memory are set again when it comes on.
-#[cfg_attr(feature = "blood", allow(dead_code))]
-impl RustFilter {
+impl Filter {
     pub fn block(&mut self, x: &mut [[f32; 2]]) {
         for x in x.chunks_mut(CTRL) {
             if !self.idle() {

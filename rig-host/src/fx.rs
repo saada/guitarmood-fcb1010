@@ -15,11 +15,10 @@
 //! allocates, locks or calls the system.
 
 pub mod bench;
-#[cfg(feature = "blood")]
-mod blood;
 mod convolver;
 mod delay;
 mod dsp;
+mod library;
 mod modulation;
 pub mod params;
 mod reverb;
@@ -63,6 +62,8 @@ pub struct Mirror {
     preset: AtomicU32,
     lead: AtomicBool,
     values: [AtomicU32; N],
+    /// The Blood library trapped, and rigd plays its own effects since.
+    pub fell_back: AtomicBool,
 }
 
 const NO_PRESET: u32 = u32::MAX;
@@ -89,6 +90,8 @@ pub struct Fx {
     s: Scene,
     dirty: bool,
     pub mirror: Arc<Mirror>,
+    /// The Blood effects, in the place of the ones below while they play.
+    blood: Option<library::Library>,
 
     level: Lin,
     low_cut: Filter,
@@ -192,17 +195,32 @@ impl Fx {
         let ch = |role| cfg.instances.iter().find(|i| i.role == role).map(|i| i.channel);
         ensure!(fx.channel < 16 && !cfg.instances.iter().any(|i| i.channel == fx.channel || i.tail_channel == fx.channel)
                 && fx.channel != cfg.ccs.control_channel, "fx.channel {} is taken", fx.channel);
-        let mirror = Mirror { preset: AtomicU32::new(NO_PRESET), lead: AtomicBool::new(false), values: std::array::from_fn(|_| AtomicU32::new(0)) };
+        let mirror = Mirror { preset: AtomicU32::new(NO_PRESET), lead: AtomicBool::new(false), values: std::array::from_fn(|_| AtomicU32::new(0)), fell_back: AtomicBool::new(false) };
+        let blood = std::env::var_os("RIGD_FX_LIB").filter(|p| !p.is_empty()).and_then(|p| Self::library(std::path::Path::new(&p), max_frames));
         Ok(Fx {
             channel: fx.channel, ccs: cfg.ccs.clone(), amps: [ch(Role::Heavy).unwrap_or(0), ch(Role::Clean).unwrap_or(1)],
             bank, by_pc, cc: cc_table(), irs: irs.len(),
             pcs: [fx.start; 2], selector: false, tuner: false, lead: false, reload: true, fine: None, s: defaults(), dirty: true,
-            mirror: Arc::new(mirror),
+            mirror: Arc::new(mirror), blood,
             level: Lin::new(1.0), low_cut: Filter::new(Cut::Low, true), frames: vec![[0.0; 2]; max_frames], mid: Mid::default(),
             double: modulation::Double::new(), modulation: modulation::Mod::new(), delay: delay::Delay::new(),
             reverb: reverb::Reverb::new(&irs, PARTITION, max_frames)?, from_delay: 0.0, ret: Lin::new(1.0), env: 0.0,
             wet: [vec![0.0; max_frames], vec![0.0; max_frames]], dly: [vec![0.0; max_frames], vec![0.0; max_frames]],
         })
+    }
+
+    /// Any trouble with it costs the library, never the effects.
+    fn library(path: &std::path::Path, max_frames: usize) -> Option<library::Library> {
+        match library::Library::load(path, max_frames) {
+            Ok(l) => {
+                eprintln!("rigd: effects: level from Blood ({})", path.display());
+                Some(l)
+            }
+            Err(e) => {
+                eprintln!("rigd: effects: all in Rust: {e:#}");
+                None
+            }
+        }
     }
 
     fn preset(&self) -> Option<u8> {
@@ -291,6 +309,9 @@ impl Fx {
         self.low_cut.set(self.s[LEVEL_LC]);
         self.delay.set(&self.s, fresh);
         self.reverb.set(&self.s);
+        if let Some(b) = &mut self.blood {
+            b.apply(&self.s, fresh);
+        }
         self.dirty = true;
     }
 
@@ -305,6 +326,20 @@ impl Fx {
                 a.store(v.to_bits(), Ordering::Relaxed);
             }
         }
+        let blood = self.blood.as_mut().is_some_and(|b| b.front(&self.s, l, r));
+        if !blood {
+            if self.blood.as_ref().is_some_and(|b| b.dead()) {
+                self.mirror.fell_back.store(true, Ordering::Relaxed);
+            }
+            self.level(l, r);
+        }
+        for (l, r) in l.chunks_mut(CTRL).zip(r.chunks_mut(CTRL)) {
+            self.double.run(l, r, &self.s);
+            self.modulation.run(l, r, &self.s);
+        }
+    }
+
+    fn level(&mut self, l: &mut [f32], r: &mut [f32]) {
         if !self.low_cut.idle() {
             let x = &mut self.frames[..l.len()];
             x.iter_mut().zip(l.iter().zip(r.iter())).for_each(|(x, (l, r))| *x = [*l, *r]);
@@ -323,8 +358,6 @@ impl Fx {
                     (*l, *r) = (x[0] * g, x[1] * g);
                 }
             }
-            self.double.run(l, r, &self.s);
-            self.modulation.run(l, r, &self.s);
         }
     }
 

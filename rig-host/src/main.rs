@@ -820,6 +820,9 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
             theirs.check(p.pitch_now());
         }
         host.run_workers();
+        if status.fx.as_ref().is_some_and(|f| f.fell_back.swap(false, Ordering::Relaxed)) {
+            println!("rigd: effects: the Blood library trapped; the Rust effects play until the next start");
+        }
         tick += 1;
         if tick % 10 == 0 {
             status.write();

@@ -65,7 +65,7 @@ pub fn prepare(mut ch: Vec<Vec<f32>>, rate: u32, seconds: f32) -> Result<Vec<Vec
         }
     }
     let weigh = |c: &[f32]| -> f32 {
-        let (mut hp, mut lp) = (RustFilter::new(Cut::Low, false), RustFilter::new(Cut::High, true));
+        let (mut hp, mut lp) = (Filter::new(Cut::Low, false), Filter::new(Cut::High, true));
         hp.start(100.0, false);
         lp.start(2000.0, true);
         c.iter().map(|x| lp.run(hp.run([*x; 2]))[0].powi(2)).sum()

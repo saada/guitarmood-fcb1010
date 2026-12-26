@@ -153,7 +153,7 @@ fn tape_and_bbd_repeats_darken_and_digital_ones_do_not() {
         // over 5 kHz against the whole, per repeat
         let bright = |k: usize| {
             let part = &l[9600 * k..9600 * k + 4800];
-            let mut f = RustFilter::new(Cut::Low, true);
+            let mut f = Filter::new(Cut::Low, true);
             f.start(5000.0, true);
             let hi: Vec<f32> = part.iter().map(|v| f.run([*v; 2])[0]).collect();
             db(rms(&hi)) - db(rms(part))
@@ -278,8 +278,8 @@ fn the_phaser_and_the_flanger_sweep_notches() {
 #[test]
 fn the_reverb_is_as_loud_as_it_says_stereo_and_late_by_its_pre_delay() {
     // a guitar-shaped noise: 100 Hz - 2 kHz
-    let mut lp = RustFilter::new(Cut::High, true);
-    let mut hp = RustFilter::new(Cut::Low, false);
+    let mut lp = Filter::new(Cut::High, true);
+    let mut hp = Filter::new(Cut::Low, false);
     lp.start(2000.0, true);
     hp.start(100.0, false);
     let mut seed = 3u32;
@@ -454,5 +454,34 @@ fn the_cycle_length_does_not_change_the_sound() {
         let null = db(rms(&minus(&a, &b))) - db(rms(&a));
         println!("512 against {block}: {null:.1} dB");
         assert!(null < -90.0);
+    }
+}
+
+/// With `RIGD_FX_LIB` set, every test here plays the Blood effects. This one makes them trap half way through a block.
+#[test]
+fn a_trap_in_the_blood_effects_leaves_the_rust_ones_playing() {
+    let preset = json!([{"pc": 0, "level": {"db": 3, "low_cut_hz": 90, "mid_db": 4}, "double": {"mode": "wide"}, "mod": {"mode": "ce1"},
+                         "delay": {"type": "tape", "time": 220, "feedback": 0.4}}]);
+    let (mut fx, mut rust) = (section(preset.clone(), &[]), section(preset, &[]));
+    rust.blood = None;
+    if fx.blood.is_none() {
+        eprintln!("no RIGD_FX_LIB: skipped");
+        return;
+    }
+    let x = guitar(48000 * 3);
+    let k = 100; // the block that traps
+    let got = play_with(&mut fx, &x, B, |fx, i| if i == k { fx.blood.as_mut().unwrap().trip() });
+    let want = play(&mut rust, &x);
+    assert!(fx.blood.as_ref().unwrap().dead() && fx.mirror.fell_back.load(Ordering::Relaxed));
+    let step = |x: &[f32]| x.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+    for side in 0..2 {
+        let (got, want) = (&got[side], &want[side]);
+        assert!(got.iter().all(|v| v.is_finite()));
+        assert_eq!(got[..k * B], want[..k * B], "before the trap it's the Rust effects bit for bit");
+        assert!(step(&got[k * B - 1..]) <= 1.5 * step(want), "a click: {} against {}", step(&got[k * B - 1..]), step(want));
+        let late = got.len() - 24000;
+        let off = got[late..].iter().zip(&want[late..]).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        println!("side {side}: worst step {:.4} (Rust alone {:.4}), and 1.4 s later {:.1} dB from it", step(&got[k * B - 1..]), step(want), db(off));
+        assert!(rms(&got[late..]) > 0.5 * rms(&want[late..]), "the effects are gone");
     }
 }
