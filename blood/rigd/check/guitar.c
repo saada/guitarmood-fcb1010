@@ -1,6 +1,9 @@
 /* A guitarist for `rigd run` on a server of its own (live.sh): plays a file of raw floats into port `out`, records what comes to
  * `listener:in_l` and `in_r`, and plays MIDI, all counted in cycles, so two rigds hear exactly the same.
- * guitar GUITAR.f32 OUT.f32 CYCLES SEQ_CLIENT [CYCLE:HEXBYTES...]; it starts at a line on stdin. */
+ * guitar GUITAR.f32 OUT.f32 CYCLES SEQ_CLIENT [CYCLE:HEXBYTES...]; it starts at a line on stdin, says "done"
+ * after the last cycle, and stays, silent, until stdin ends: a clock that waits for its players would wait for one who left.
+ * With GUITAR_HOLDS=FILE it makes FILE in its first cycle and holds that cycle until FILE is gone, so whoever wants to hear
+ * everything can come in at the same sample each time. */
 #include <alsa/asoundlib.h>
 #include <jack/jack.h>
 #include <semaphore.h>
@@ -15,13 +18,20 @@ static long have, cycles, cycle = -1;
 static jack_nframes_t block;
 static volatile int go;
 static sem_t tick, turn;
-static int wait_for_hands; /* GUITAR_WAITS: each cycle lasts until its MIDI has been sent and had time to arrive */
+static int wait_for_hands; /* GUITAR_WAITS=MS: each cycle lasts this long, and until its MIDI has been sent and had time to arrive */
 
 static int process(jack_nframes_t n, void *x) {
     float *o = jack_port_get_buffer(out, n);
     memset(o, 0, n * sizeof *o);
-    if (!go || cycle >= cycles) return 0;
-    cycle++;
+    if (!go || cycle >= cycles) {
+        if (wait_for_hands) usleep(5000);
+        return 0;
+    }
+    if (++cycle == 0 && getenv("GUITAR_HOLDS")) {
+        const char *hold = getenv("GUITAR_HOLDS");
+        fclose(fopen(hold, "w"));
+        while (!access(hold, F_OK)) usleep(1000);
+    }
     for (jack_nframes_t i = 0; have && cycle < cycles && i < n; i++) o[i] = play[(cycle * (long)n + i) % have];
     sem_post(&tick);
     if (wait_for_hands) sem_wait(&turn);
@@ -49,7 +59,7 @@ int main(int argc, char **argv) {
     block = jack_get_buffer_size(c);
     rec = calloc(cycles * block, 8);
     sem_init(&tick, 0, 0), sem_init(&turn, 0, 0);
-    wait_for_hands = getenv("GUITAR_WAITS") != NULL;
+    wait_for_hands = getenv("GUITAR_WAITS") ? atoi(getenv("GUITAR_WAITS")) : 0;
     out = jack_port_register(c, "out", JACK_DEFAULT_AUDIO_TYPE, JackPortIsOutput, 0);
     jack_client_t *l = jack_client_open("listener", JackNoStartServer, NULL);
     if (!l) return 1;
@@ -71,7 +81,7 @@ int main(int argc, char **argv) {
         if (snd_seq_parse_address(seq, &to, argv[4]) < 0 || snd_seq_connect_to(seq, port, to.client, to.port) < 0) return 3;
         snd_midi_event_new(256, &enc);
     }
-    int next = 5;
+    int next = 5, slow = 0;
     go = 1;
     for (long k = 0; k <= cycles; k++) {
         sem_wait(&tick);
@@ -87,12 +97,14 @@ int main(int argc, char **argv) {
             snd_midi_event_encode(enc, b, n, &ev);
             snd_seq_ev_set_source(&ev, 0), snd_seq_ev_set_subs(&ev), snd_seq_ev_set_direct(&ev);
             if (snd_seq_event_output_direct(seq, &ev) < 0) fprintf(stderr, "MIDI at %ld not sent\n", k);
-            if ((b[0] & 0xF0) == 0xC0) sent |= 2; /* TONE3000 loads a preset in its own time */
+            if ((b[0] & 0xF0) == 0xC0) sent |= 2, slow = 16; /* TONE3000 loads a preset beside the sound, in several steps */
         }
-        if (wait_for_hands) usleep(sent & 2 ? 2000000 : sent ? 200000 : 5000), sem_post(&turn);
+        if (wait_for_hands) usleep(sent & 2 ? 2000000 : sent || slow-- > 0 ? 200000 : wait_for_hands * 1000), sem_post(&turn);
     }
     f = fopen(argv[2], "wb");
     fwrite(rec, 8, cycles * block, f), fclose(f);
+    printf("done\n"), fflush(stdout);
+    while (getchar() != EOF);
     jack_deactivate(l), jack_client_close(l), jack_deactivate(c), jack_client_close(c);
     return 0;
 }

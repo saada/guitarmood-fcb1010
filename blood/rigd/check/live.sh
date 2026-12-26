@@ -8,7 +8,7 @@ rm -rf "${out:?}"; mkdir -p "$out/rigd"; dir=$(mktemp -d /tmp/live.XXXXXX) serve
 trap 'kill $pids $server 2>/dev/null || true' EXIT
 . /repo/blood/audio/private.sh
 export HOME=/t/home PIPEWIRE_LATENCY=${FRAMES:-1024}/48000 PIPEWIRE_QUANTUM=${FRAMES:-1024}/48000
-[ -z "${FREEWHEEL-}" ] || export GUITAR_WAITS=1 PIPEWIRE_PROPS='{ node.group = pipewire.freewheel }'
+[ -z "${FREEWHEEL-}" ] || export GUITAR_WAITS=${PACE:-5} PIPEWIRE_PROPS='{ node.group = pipewire.freewheel }'
 seq=rigd-test-${out##*/}
 python3 - "$cfg" "$out/rigd/config.json" "$seq" <<'PY'
 import json, sys
@@ -18,6 +18,7 @@ c |= {"guitar_port": "guitar:out", "out_ports": ["listener:in_l", "listener:in_r
 json.dump(c, open(sys.argv[2], "w"))
 PY
 mkfifo "$dir/go"
+[ -z "${EARS-}" ] || export GUITAR_HOLDS=$dir/hold
 /guitar "$guitar" "$out/out.f32" "$cycles" "$seq" "$@" <"$dir/go" >"$out/guitar" 2>&1 & hands=$!; pids=$hands
 exec 3>"$dir/go"
 until grep -q ready "$out/guitar"; do sleep 0.05; done
@@ -26,11 +27,16 @@ for _ in $(seq 300); do grep -q 'Ctrl+C stops' "$out/run" && break; kill -0 $rig
 sleep "${SETTLE:-3}" # TONE3000 loads its preset
 ( last=; while sleep 0.02; do now=$(cat "$out/rigd/state.json" 2>/dev/null) || continue
     [ "$now" = "$last" ] || { echo "$now"; last=$now; }; done ) >"$out/states" & pids="$pids $!"
+[ -z "${EARS-}" ] || { python3 /repo/blood/rigd/check/live_ears.py "$out/rigd/ears.sock" "$out" "$dir/hold" & pids="$pids $!"; }
 date +%T.%N >"$out/when"; echo go >&3
-[ -z "${PROFILE-}" ] || { pw-profiler -J -n "$PROFILE" -o "$out/profile" >/dev/null 2>&1 & }
-wait $hands || echo "the guitarist: $?"
-date +%T.%N >>"$out/when"; sleep 0.3
+if [ -n "${PROFILE-}" ]; then # after a warm-up: every client's times in PROFILE cycles, and the CPU rigd used meanwhile
+    sleep "${WARM:-5}"; cat /proc/$rig/stat >"$out/stat-from"; date +%s.%N >"$out/span"
+    timeout 60 pw-profiler -J -n "$PROFILE" >"$out/profile" 2>"$out/profiler" || true
+    cat /proc/$rig/stat >"$out/stat-to"; date +%s.%N >>"$out/span"
+fi
+until grep -q done "$out/guitar"; do kill -0 $hands; sleep 0.05; done
+date +%T.%N >>"$out/when"; sleep 0.5
 cp "$out/rigd/state.json" "$out/state.json" || true
 cat /proc/$rig/stat >"$out/stat" || true
 kill -INT $rig; code=0; wait $rig || code=$?
-echo $code >"$out/code"; cp "$dir/server.log" "$out/server"; ls "$out/rigd" >"$out/left"
+exec 3>&-; echo $code >"$out/code"; cp "$dir/server.log" "$out/server"; ls "$out/rigd" >"$out/left"
