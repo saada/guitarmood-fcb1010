@@ -121,6 +121,8 @@ pub fn spark(n: u64, i: u64, age: f64) -> Spark {
     Spark { x: vx * age, y: vy * age + fall * age * age / 2.0, dx: vx * 0.022, dy: (vy + fall * age) * 0.022, alpha: 1.0 - age / long }
 }
 
+/// At most this many, so a dense passage draws under 10 % more shapes with them (24 were up to 7 %).
+pub const EMBERS: u64 = 16
 /// Ember `i` rising off the anvil at `now`: from its foot (0) to its top (1), and how bright. Only heat makes them.
 pub fn ember(i: u64, now: f64, hot: f64) -> Spark {
     let long = 1.4 + 1.6 * chance(i * 5)
