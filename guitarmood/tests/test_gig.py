@@ -514,6 +514,7 @@ def test_a_real_tab_keeps_the_records_shapes_at_any_tuning(monkeypatch):
     monkeypatch.setattr(tabs, "song_tuning", lambda song, tab=None: {"strings": [60, 55, 51, 46, 41, 36], "name": "C standard"})
     monkeypatch.setattr(notes, "section_notes", lambda section, **k: asked.append(section.get("tab_mode")))
     monkeypatch.setattr(gig, "song_sound", lambda song: {})
+    monkeypatch.setattr(studio, "record_path", lambda song: Path("/nowhere/no-such-song.mp3"))
     for real, want in ((None, ["mine", "recorded"]), ({"bars": []}, [None, None])):
         asked.clear()
         monkeypatch.setattr(tabs, "load", lambda song, t=real: t)
