@@ -50,7 +50,7 @@ def main():
             shipped = sheet.read_bytes()
             changed = lambda s=5: next((True for _ in range(int(s * 50)) if sheet.read_bytes() != shipped or time.sleep(0.02)), False)
             back = lambda s=5: next((True for _ in range(int(s * 50)) if sheet.read_bytes() == shipped or time.sleep(0.02)), False)
-            m = Mood(desk, "tone-live", "made-up=0", f"repo={repo}", "look=forge", case=c)
+            m = Mood(desk, "tone-live", "made-up=0", f"repo={repo}", "board=", "look=forge", case=c)
             ok("the rig is live", m.until("rig live", 15), m.at())
             desk.click(window.BAR["Tone"], 18)
             ok("Tone opens", m.until("at tone |"), m.at())

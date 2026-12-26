@@ -1,5 +1,5 @@
-"""The pedal's side of a rig without GuitarMood (`guitarmood rig helper`): SW10's tuner window beside qtractor_rig.tuner_on and tuner_off,
-call for call, and LEARN's Practice. On window.py's private display; every program it could reach is a stand-in, and the ALSA ports are
+"""The pedal's side of a rig without GuitarMood (`guitarmood rig helper`): SW10's tuner window with the very commands the old Python ran
+for it (WANT, taken from both side by side in the tag old-python), and LEARN's Practice. On window.py's private display; every program it could reach is a stand-in, and the ALSA ports are
 made here.
 
     python golden/app/helper.py APP GUARD SCRATCH      (as window.py; under a minute)
@@ -104,12 +104,15 @@ class Laptop(life.Case):
         super().close()
 
 
-def python(c, what):
-    """Today's code for the same, in the same laptop."""
-    code = ("import sys, qtractor_rig as q\n"
-            "try:\n    p = q.tuner_on()\n    print('on', flush=True)\n    input()\n    q.tuner_off(p)\nexcept SystemExit as e:\n    print(e, flush=True)\n")
-    return subprocess.Popen([sys.executable, "-c", code], env=c.env | {"PYTHONPATH": f"{REPO}:{os.environ.get('PYTHONPATH', '')}", "PYTHONDONTWRITEBYTECODE": "1"}, cwd=c.dir,
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+KILL = "flatpak kill io.github.nate_xyz.Chromatic"
+WANT = {
+    "Fretwise": [["omarchy-bar set io.github.waynekruger.fretwise captureSource made_guitar", "omarchy-shell -q shell summon io.github.waynekruger.fretwise {}"],
+                 ["omarchy-shell -q shell hide io.github.waynekruger.fretwise", KILL]],
+    "Chromatic": [["flatpak info io.github.nate_xyz.Chromatic", KILL, "flatpak run io.github.nate_xyz.Chromatic", "pw-link -l", f"pw-link -d made_mic:capture_MONO {PORT}",
+                   f"pw-link made_guitar:capture_MONO {PORT}"], [KILL]],
+    "no tuner at all": [["flatpak info io.github.nate_xyz.Chromatic",
+                         "notify-send FCB tuner install one: omarchy plugin add https://github.com/WayneKruger/omarchy-fretwise.git --enable"], [KILL]],
+}
 
 
 def tuner(desk):
@@ -118,13 +121,6 @@ def tuner(desk):
         c = Laptop("tuner", *have)
         real = name == "Chromatic"
         try:
-            p = python(c, name)
-            said = p.stdout.readline().strip()
-            ok(f"{name}: Python {'shows it' if real else 'has no window here'}", soon(shown) if real else not shown(), said)
-            want = [c.calls()]
-            p.communicate("\n", timeout=10)
-            ok(f"{name}: and takes it away", soon(lambda: not shown()))
-            want.append(c.calls())
             c.helper()
             c.heard()
             got = []
@@ -137,11 +133,10 @@ def tuner(desk):
                         desk.picture("chromatic")
                 ok(f"{name}: and {'mutes' if on else 'plays'} the rig", ("cc", 29, 127 * on) in (x := c.heard()) or ("cc", 28, 127) in x, x)
                 got.append(c.calls())
-            if "no-guitar" in have:  # Python ends there, with its tuner open: the helper dies. Blood opens none, and lives
-                print(f"      without the guitar's input, Python says “{said}” after {want[0]}, Blood after {got[0]}")
+            if "no-guitar" in have:
                 ok(f"{name}: the helper plays on", c.p.poll() is None and not shown())
             else:
-                ok(f"{name}: the same calls as Python's", got == want, f"\n   {want}\n   {got}")
+                ok(f"{name}: the commands", got == WANT[name], f"\n   {WANT[name]}\n   {got}")
             c.p.send_signal(signal.SIGTERM)
             c.p.wait(5)
             c.empty()

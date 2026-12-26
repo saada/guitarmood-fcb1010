@@ -139,8 +139,8 @@ ok("rigd is built last, where `rig up` looks for it", log[-1] == "blood build ri
 ok("nothing is switched or started for them", not any(s.startswith("systemd") for s in steps) and not (HOME / ".local/share/applications/guitarmood.desktop").exists()
    and not any((HOME / "Music/fcb-rig" / f).exists() for f in ("host", "router")), log)
 names = [json.loads(f.read_text())["name"] for f in (REPO / "rigs").glob("*.json")]
-made = {p.name for p in (HOME / ".config/TONE3000/Presets").glob("*.t3kpreset")}
-ok("every preset", {made.uuid(n) + ".t3kpreset" for n in names} <= made, (len(names), len(made)))
+built = {p.name for p in (HOME / ".config/TONE3000/Presets").glob("*.t3kpreset")}
+ok("every preset", {made.uuid(n) + ".t3kpreset" for n in names} <= built, (len(names), len(built)))
 ok("TONE3000 is set for this rig", "Scarlett" in (HOME / ".config/TONE3000/TONE3000.settings").read_text())
 ok("the session", "<session" in (HOME / "Music/fcb-rig/rig.qtr").read_text())  # `rig up` writes rigd's config
 ok("nothing left behind", not list(SCRATCH.glob("tmp.*")))

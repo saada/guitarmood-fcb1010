@@ -1,7 +1,7 @@
 """Studio and Notes in the real window, by clicks and keys on a private display (golden/app/window.py's, and its rules), on a made-up
 song in a scratch HOME. The programs beside it are stand-ins, and what plays goes to a null output.
 
-    PYTHONPATH=<repo>:<repo>/guitarmood/src python golden/songwork/see.py APP SCRATCH songs|jobs     (from blood/)
+    python golden/songwork/see.py APP SCRATCH songs|jobs     (from blood/)
 
 Pictures stay in SCRATCH.
 """
@@ -109,7 +109,7 @@ def type_in(desk, text):
 
 def songs(desk, m):
     """A song added and played, a note corrected and put back, a tab imported."""
-    desk.click(103, 498)
+    desk.click(103, 632)
     time.sleep(0.4)
     desk.click(400, 127)
     type_in(desk, str(HOME / "in.flac"))
@@ -151,7 +151,7 @@ def songs(desk, m):
     window.ok("and Ctrl+Z takes it back", until(lambda: not fixes.exists(), 3))
     desk.key("Escape")
     time.sleep(0.5)
-    desk.click(110, 498)
+    desk.click(110, 632)
     time.sleep(0.4)
     desk.click(400, 127)
     type_in(desk, str(HOME / "tab.gp5"))
@@ -214,6 +214,8 @@ def jobs(desk, m):
     window.ok("and opens the practice stage", m.until("at learn stage |", 3), m.at())
     time.sleep(0.5)
     desk.picture("b3-practice")
+    if not (SHORTS / "section.json").exists():  # with the rig closed the window only says "start it first" (app/learn.blood): the rest needs the Section
+        ask("practice", section=next((SHORTS / "sections").glob("*.json")).stem)
     # its beats and the song's notes, as the analysis would have found them
     sec = json.loads((SHORTS / "section.json").read_text())
     beats = [round(12.5 + 0.5 * i, 3) for i in range(16)]

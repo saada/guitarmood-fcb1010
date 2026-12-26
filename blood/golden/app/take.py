@@ -308,7 +308,7 @@ def files():
     whole("what it had is a Take", takes()[-1], 1.0)
     i = json.loads((takes()[-1] / "take.json").read_text())["audio"]
     x = {plain(n): wav(takes()[-1] / n)[1] for n in i}
-    ok("and its samples are right to the last one", *follows(x[di][:, 0], guitar))
+    ok("and its samples are right to the last one", *follows(x["rig-DI-N.wav"][:, 0], guitar))
     ok("no player is left", not running("mpv"))
     one.say("stop")
     one.p.wait(5)
@@ -347,7 +347,7 @@ def files():
     ok("with room again it's kept", one.state() == "kept", str(one.lines[-1:]))
     whole("and what fitted is a Take", d, 0.5)
     x = {plain(n): wav(d / n)[1] for n in json.loads((d / "take.json").read_text())["audio"]}
-    ok("with the right samples", *(follows(x[di][:, 0], guitar) if x else (False, "")))
+    ok("with the right samples", *(follows(x["rig-DI-N.wav"][:, 0], guitar) if x else (False, "")))
     nothing_left("a full disk")
 
     print("== started where an interrupt is ignored, as from a script")
