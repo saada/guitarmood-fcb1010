@@ -24,7 +24,7 @@ SHEETS = "guitarsOpen searchOpen pitchOpen setlistOpen historyOpen planOpen phon
 
 BASE = {"pedal": "play", "practicing": False, "pinned": False, "highway": True, "tone_view": True, "gig_view": True, "gig_busy": False,
         "listening": False, "recap": "idle", "short": False, "game_back": False, "roomy": False, "typing": False, "typing_notes": False,
-        "up": -1, "down": -1, "pitch": 0, "pitch_busy": False, "lowest": -4, "highest": 4, "instant": True}
+        "up": -1, "down": -1, "pitch": 0, "pitch_busy": False, "lowest": -12, "highest": 12, "instant": True}
 
 
 def block(start):
@@ -180,7 +180,7 @@ def walks(rnd, keys):
                 for k in rnd.sample(["pedal", "practicing", "pinned", "gig_busy", "listening", "recap", "short", "game_back", "roomy", "typing",
                                      "typing_notes", "up", "down", "pitch", "pitch_busy", "instant"], rnd.choice([1, 1, 2, 3])):
                     f[k] = {"pedal": lambda: rnd.choice(["play", "learn", "film", "gig"]), "recap": lambda: rnd.choice(["idle", "idle", "arming", "finishing"]),
-                            "up": lambda: rnd.choice([-1, 2, 9]), "down": lambda: rnd.choice([-1, 0, 4]), "pitch": lambda: rnd.randrange(-5, 6),
+                            "up": lambda: rnd.choice([-1, 2, 9]), "down": lambda: rnd.choice([-1, 0, 4]), "pitch": lambda: rnd.choice([-12, -11, -1, 0, 0, 3, 12]),
                             }.get(k, lambda: rnd.random() < (.2 if k.startswith("typing") else .5))()
                 if f["pedal"] == "gig" and not f["gig_view"]:
                     f["pedal"] = "learn"
@@ -207,7 +207,7 @@ def walks(rnd, keys):
                 s["a"] = rnd.choice(["plan", "phone", ""])
             elif op == "filming":
                 s.update(a=rnd.choice(["open", "shut"]), b=rnd.choice(["", "recording", "between", "done"]))
-                if s["a"] == "shut" and s["b"] in ("recording", "between"):  # docs/blood-old-bugs.md: the port differs there
+                if s["a"] == "shut" and s["b"] in ("recording", "between"):  # filming_bridge.close() never leaves this
                     s["b"] = ""
             steps.append(s)
         yield steps

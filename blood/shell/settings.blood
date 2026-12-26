@@ -1,0 +1,133 @@
+/// GuitarMood's switches from the environment, and what they do at the start, in order (`app.py`'s run()).
+namespace shell.settings
+
+pub struct Settings {
+    pub no_rig: bool
+    pub no_build: bool
+    pub no_covers: bool
+    /// GUITARMOOD_MIDI_SOURCE: a program to read instead of the pedal.
+    pub source: str
+    pub panel: str
+    /// "bank,switch" to press once live, after a restart.
+    pub press: str
+    pub vibe_install: str
+    pub remote: bool
+    pub first_run: Option<str>
+    pub short: str
+    pub short_confirm: bool
+    pub done_ms: u64
+    pub studio_song: str
+    pub search: Option<str>
+    pub tuner: bool
+    pub noise: bool
+    pub calibrate: bool
+    pub audit: str
+    pub snapshot: str
+    pub snapshot_ms: u64
+    pub highway: bool
+    /// No motion: the picture is judged in its final place.
+    pub still: bool
+}
+
+priv fn text(v: Option<str>) -> str { if v is .Some(s) { s.clone() } else { "" } }
+
+priv fn set(v: Option<str>) -> bool { !text(v).is_empty() }
+
+priv fn count(v: Option<str>, otherwise: u64) -> u64 { std.text.parse_u64(text(v)) ?? otherwise }
+
+/// `get` answers what a variable holds, None when it isn't set.
+pub fn read(get: |str| -> Option<str>) -> Settings {
+    Settings {
+        no_rig: set(get("GUITARMOOD_NO_RIG"))
+        no_build: set(get("GUITARMOOD_NO_BUILD"))
+        no_covers: set(get("GUITARMOOD_NO_COVERS"))
+        source: text(get("GUITARMOOD_MIDI_SOURCE"))
+        panel: text(get("GUITARMOOD_PANEL"))
+        press: text(get("GUITARMOOD_GOTO"))
+        vibe_install: text(get("GUITARMOOD_VIBE_INSTALL"))
+        remote: set(get("GUITARMOOD_REMOTE"))
+        first_run: get("GUITARMOOD_FIRST_RUN")
+        short: text(get("GUITARMOOD_SHORT"))
+        short_confirm: set(get("GUITARMOOD_SHORT_CONFIRM"))
+        done_ms: count(get("GUITARMOOD_DONE_MS"), 200)
+        studio_song: text(get("GUITARMOOD_STUDIO_SONG"))
+        search: get("GUITARMOOD_SEARCH")
+        tuner: set(get("GUITARMOOD_TUNER"))
+        noise: set(get("GUITARMOOD_NOISE"))
+        calibrate: set(get("GUITARMOOD_CALIBRATE"))
+        audit: text(get("GUITARMOOD_AUDIT"))
+        snapshot: text(get("GUITARMOOD_SNAPSHOT"))
+        snapshot_ms: count(get("GUITARMOOD_SNAPSHOT_MS"), 1500)
+        highway: text(get("GUITARMOOD_HIGHWAY")) == "1"
+        still: (set(get("GUITARMOOD_SNAPSHOT")) || set(get("GUITARMOOD_AUDIT"))) && text(get("GUITARMOOD_FX")) != "1"
+    }
+}
+
+/// These two are read once: a restart of this program must not do them again.
+pub const ONCE: [str; 2] = ["GUITARMOOD_GOTO", "GUITARMOOD_VIBE_INSTALL"]
+
+@derive(std.Eq, std.Show)
+pub enum Act {
+    /// Asks each second whether the rig is live, then installs.
+    InstallVibe { job: str }
+    RemoteOn
+    FilmSection
+    Doctor
+    /// `shell.nav`'s Open.
+    Open { name: str }
+    /// `ask`: also show "upload anyway?". It never uploads.
+    Short { dir: str, ask: bool }
+    DoneForToday
+    StudioSong { song: str }
+    Search { text: str }
+    Tuner
+    Noise
+    Calibrate
+    Audit { folder: str }
+    /// A width of 0 keeps the window's size. The program ends after it.
+    Picture { path: str, width: u64, height: u64 }
+    StartRig
+    FetchCovers
+}
+
+@derive(std.Eq, std.Show)
+pub struct Task { pub after_ms: u64, pub act: Act }
+
+priv fn picture(spec: str) -> Act {
+    let comma = std.text.find(spec, ",") ?? spec.len()
+    let path = spec[0..comma].clone()
+    if comma + 1 >= spec.len() { return .Picture { path, width: 0, height: 0 } }
+    let size = std.text.ascii_lower_str(spec[comma + 1..spec.len()].clone())
+    let x = std.text.find(size, "x") ?? size.len()
+    if x == size.len() { return .Picture { path, width: 0, height: 0 } }
+    .Picture { path, width: std.text.parse_u64(size[0..x].clone()) ?? 0, height: std.text.parse_u64(size[x + 1..size.len()].clone()) ?? 0 }
+}
+
+/// What happens once the window is there, in this order. `new_here`: SETUP was never seen. `covers`: some are missing.
+pub fn opening(s: Settings, new_here: bool, covers: bool) -> Vec<Task> {
+    let out: Vec<Task> = []
+    let panel = s.panel.clone()
+    if !s.vibe_install.is_empty() { out.push(Task { after_ms: 1000, act: .InstallVibe { job: s.vibe_install.clone() } }) }
+    if s.remote { out.push(Task { after_ms: 0, act: .RemoteOn }) }
+    match panel {
+        "" | "done" | "recap" => {}
+        "film" => out.push(Task { after_ms: 0, act: .FilmSection }),
+        "doctor" => out.push(Task { after_ms: 0, act: .Doctor }),
+        _ => out.push(Task { after_ms: 0, act: .Open { name: panel.clone() } }),
+    }
+    let lands = match s.first_run { .Some(v) => v == "1", .None => s.snapshot.is_empty() && s.audit.is_empty() }
+    if new_here && panel.is_empty() && lands { out.push(Task { after_ms: 0, act: .Open { name: "setup" } }) }
+    if !s.short.is_empty() { out.push(Task { after_ms: 0, act: .Short { dir: s.short.clone(), ask: s.short_confirm } }) }
+    if panel == "done" || panel == "recap" { out.push(Task { after_ms: s.done_ms, act: .DoneForToday }) }
+    if panel == "studio" && !s.studio_song.is_empty() { out.push(Task { after_ms: 100, act: .StudioSong { song: s.studio_song.clone() } }) }
+    if s.search is .Some(q) { out.push(Task { after_ms: 400, act: .Search { text: q.clone() } }) }
+    if s.tuner { out.push(Task { after_ms: 300, act: .Tuner }) }
+    if s.noise { out.push(Task { after_ms: 0, act: .Noise }) }
+    if s.calibrate { out.push(Task { after_ms: 0, act: .Calibrate }) }
+    if !s.audit.is_empty() {
+        out.push(Task { after_ms: 0, act: .Audit { folder: s.audit.clone() } })
+    } else if !s.snapshot.is_empty() { out.push(Task { after_ms: s.snapshot_ms, act: picture(s.snapshot) }) }
+    out.push(Task { after_ms: 0, act: .StartRig })
+    if !s.no_covers && covers { out.push(Task { after_ms: 0, act: .FetchCovers }) }
+    out
+}

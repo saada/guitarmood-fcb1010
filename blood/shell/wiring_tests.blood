@@ -1,0 +1,16 @@
+namespace shell.wiring
+
+test "every part asks only parts that exist, and every part that closes exists" {
+    let names: Vec<str> = []
+    for p in parts() { names.push(p.name.clone()) }
+    for p in parts() {
+        for g in p.given {
+            let dot = std.text.find(g, ".") ?? g.len()
+            assert names.contains(g[0..dot].clone())
+        }
+    }
+    for c in CLOSING {
+        let dot = std.text.find(c, ".") ?? c.len()
+        assert names.contains(c[0..dot].clone())
+    }
+}

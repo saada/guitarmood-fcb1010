@@ -108,6 +108,75 @@ priv fn nav(folder: str, mut score: Score) needs { std.sys.Fs, std.sys.Stdio } f
     }
 }
 
+@derive(std.Json)
+struct ThemeCase { file: str, want: Map<str, str> }
+
+@derive(std.Json)
+struct HyprCase { text: str, on: str, off: str }
+
+@derive(std.Json)
+struct OpeningCase { env: Vec<Vec<str>>, first: bool, covers: bool, want: Vec<str> }
+
+@derive(std.Json)
+struct Order { names: Vec<str>, closes: Vec<str> }
+
+@derive(std.Json)
+struct Cases { themes: Vec<ThemeCase>, hypr: Vec<HyprCase>, openings: Vec<OpeningCase>, order: Order, entry: str }
+
+priv fn done(t: shell.settings.Task) -> Vec<str> {
+    let ms = t.after_ms
+    match t.act {
+        .InstallVibe { job } => ["$ms vibe $job"],
+        .RemoteOn => ["$ms remote"],
+        .FilmSection => ["$ms film"],
+        .Doctor => ["$ms doctor"],
+        .Open { name } => ["$ms open $name"],
+        .Short { dir, ask } => if ask { ["$ms short $dir", "$ms ask $dir False"] } else { ["$ms short $dir"] },
+        .DoneForToday => ["$ms done"],
+        .StudioSong { song } => ["$ms song $song"],
+        .Search { text } => ["$ms search $text"],
+        .Tuner => ["$ms tuner"],
+        .Noise => ["$ms noise"],
+        .Calibrate => ["$ms calibrate"],
+        .Audit { folder } => ["$ms audit $folder"],
+        .Picture { path, width, height } => ["$ms picture $path $width $height"],
+        .StartRig => ["$ms rig"],
+        .FetchCovers => ["$ms covers"],
+    }
+}
+
+priv fn rest(folder: str, mut score: Score) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let c = std.json.decode<Cases>(std.sys.Fs.read_text("$folder/shell.json")?)?
+    for t in c.themes {
+        let got = shell.theme.palette(t.file)
+        for g in got { score.check("theme ${g.name} of ${t.file}", g.value, t.want.lookup_str(g.name) ?? "(none)") }
+        score.check("theme names of ${t.file}", "${got.len()}", "${t.want.len()}")
+    }
+    for h in c.hypr {
+        score.check("hyprland with, of ${h.text}", shell.install.with_rules(h.text), h.on)
+        score.check("hyprland without, of ${h.text}", shell.install.without_rules(h.text), h.off)
+    }
+    score.check("launcher entry", shell.install.entry(shell.install.python_launch("/u/uv", "/p/guitarmood")), c.entry)
+    for o in c.openings {
+        let env = o.env
+        let s = shell.settings.read({ k => find(env, k) })
+        let got: Vec<str> = []
+        for t in shell.settings.opening(s, o.first, o.covers) { for d in done(t) { got.push(d.clone()) } }
+        score.check("start with ${std.json.encode(o.env)}, ${o.first}", std.text.join(got, "; "), std.text.join(o.want, "; "))
+    }
+    let names: Vec<str> = []
+    for p in shell.wiring.parts() { names.push(p.name.clone()) }
+    score.check("parts", std.text.join(names, " "), std.text.join(c.order.names, " "))
+    let closing: Vec<str> = []
+    for c in shell.wiring.CLOSING { closing.push(c.clone()) }
+    score.check("closing", std.text.join(closing, " "), std.text.join(c.order.closes, " "))
+}
+
+priv fn find(env: Vec<Vec<str>>, k: str) -> Option<str> {
+    for e in env { if e[0] == k { return .Some(e[1].clone()) } }
+    .None
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
     if args.len() != 1 {
@@ -115,7 +184,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         return 2
     }
     let score = Score {}
-    try { nav(args[0], mut score)? } catch {
+    try {
+        nav(args[0], mut score)?
+        rest(args[0], mut score)?
+    } catch {
         std.sys.IoError { path, kind } => {
             std.sys.Stdio.eprintln("$path: $kind")
             return 1

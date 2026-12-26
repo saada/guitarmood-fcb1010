@@ -23,6 +23,8 @@ router|router.golden.main|golden/router/layout.json golden/router/alt.json golde
 tabs|tabs.golden.main|golden/tabs/model.json golden/tabs/align.json golden/tabs/files.json golden/tabs/view.json
 filming|filming.golden.main|golden/filming/cases.jsonl golden/filming/more.jsonl golden/filming/media.jsonl
 window|sh:golden/window/replay.sh|@
+shell|shell.golden.main|golden/shell
+shell|sh:shell/side/check.sh|@
 "
 # Compared elsewhere, and why. A package with no tests, no golden line and no line here fails.
 ELSEWHERE="
@@ -30,6 +32,7 @@ rigfx|its samples against rigd's Rust: experiments/d126/parity.py and d130/rever
 dsp|its samples against rigd's Rust: dsp/parity, with a cargo build
 audio|a graph of its own: audio/check.sh
 screens|pictures: tools/compare in its own folder
+remote|its answers against remote.py: remote/side/compare.py and limits.py, with Python
 vendor|the ui package of Blood 0.0.23, unchanged: vendor-ui.sh
 "
 
