@@ -38,7 +38,7 @@ def camera(args):
     return 0
 
 
-def rig(folder, _seconds):
+def rig(folder, _seconds, *_count_in):
     long = float((CLIPS / "seconds").read_text())
     time.sleep(long)
     for f in sorted(CLIPS.glob("*.wav")):

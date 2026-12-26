@@ -68,11 +68,13 @@ test "a phone gets remote.py's answers, and does what remote.py does" {
     for l in text.lines() {
         let x = std.json.decode<PyAsk>(l)?
         seen += 1
+        // the one that isn't remote.py's: an upload asks first (the tests below)
+        if x.action.starts_with("take_upload") { continue }
         h.rig = x.world != "off"
         h.engine = if h.rig { "live" } else { "off" }
         let all = window_of(x.world)
         let r = phone_on(mut all, h)
-        let ask = "ask 7 {\"action\": ${std.json.encode(x.action)}, \"arg\": ${std.json.encode(x.arg)}}"
+        let ask = "ask 7 one {\"action\": ${std.json.encode(x.action)}, \"arg\": ${std.json.encode(x.arg)}}"
         let did: Vec<str> = []
         let answer = ""
         let todo = r.hear(spoke("phone1", ask), mut all, h)
@@ -83,7 +85,6 @@ test "a phone gets remote.py's answers, and does what remote.py does" {
                 let w = word_of(a)
                 if w != "" { did.push(w) }
                 if a is .Tell { text, .. } && text.starts_with("answer 7 ") { answer = text[9..text.len()].trim().clone() }
-                if a is .As(.Takes { m: .Do(.Upload { anyway, .. }) }) { all.takes.upload_said = .Some(match x.world { "asks" => if anyway { "" } else { "confirm" }, "short" => "No Short yet: it's still rendering", _ => "" }) }
                 if a is .Then { key } { for n in r.hear(.Fired { key: key.clone() }, mut all, h) { next.push(n.clone()) } }
             }
             todo = next
@@ -105,7 +106,7 @@ test "the phone page: one code on the screen, nothing listens before Turn on, an
     let r = PhoneRoom {}
     assert r.hear(.Shown(true), mut all, h).is_empty()
     let go = r.on(.Phone { on: true }, h)
-    assert go.len() == 1 && go[0] is .Keep { argv, .. } && std.text.join(argv, " ") == "guitarmood phone 127.0.0.1 0 /r/guitarmood/src/guitarmood/remote.html"
+    assert go.len() == 1 && go[0] is .Keep { argv, .. } && std.text.join(argv, " ") == "guitarmood phone 127.0.0.1 0 /r/blood/remote/page.html"
     let _ = r.hear(.Started { key: "phone1" }, mut all, h)
     let _ = r.hear(spoke("phone1", "listening 4100"), mut all, h)
     let _ = r.hear(spoke("phone1", "code 0123456789abcdef0123456789abcdef"), mut all, h)
@@ -120,7 +121,7 @@ test "the phone page: one code on the screen, nothing listens before Turn on, an
     let _ = r.hear(.Ended { key: "phone1", code: 0, err: "" }, mut all, h)
     assert r.page is .Some(p) && p.error == ""
     // an ask that comes after OFF does nothing
-    assert r.hear(spoke("phone1", "ask 3 {\"action\": \"practice\"}"), mut all, h).is_empty()
+    assert r.hear(spoke("phone1", "ask 3 one {\"action\": \"practice\"}"), mut all, h).is_empty()
 }
 
 test "the network address is looked up only at Turn on, and without one the page stays on this laptop" {
@@ -186,7 +187,7 @@ test "Record and Discard on the phone: one Take in Film's own program, kept or t
     assert by_phone(mut s, 1, "record", "").contains("stop it there first")
     s.rooms.filming.running = false
     s.rooms.filming.rig = false
-    assert by_phone(mut s, 1, "record", "").contains("by itself yet")
+    assert by_phone(mut s, 1, "record", "").contains("its own program is missing")
 }
 
 test "Record starts, ends and throws away with the words Film's program reads" {
@@ -257,7 +258,7 @@ priv fn window_with_phone() -> Screen needs { std.sys.Fs } fails { std.sys.IoErr
     s
 }
 
-priv fn by_phone(mut s: Screen, id: u64, action: str, arg: str) -> str { works_said(s.tell(.Phone, spoke("phone1", "ask $id {\"action\": \"$action\", \"arg\": \"$arg\"}"))) }
+priv fn by_phone(mut s: Screen, id: u64, action: str, arg: str, who: str = "one") -> str { works_said(s.tell(.Phone, spoke("phone1", "ask $id $who {\"action\": \"$action\", \"arg\": \"$arg\"}"))) }
 
 test "Practice's words reach the phone without the file they name" {
     assert without_file("Practice: no Section yet (/made/up/section.json)") == "Practice: no Section yet"
@@ -289,17 +290,108 @@ test "a phone's press goes the way of the screen's button, with Takes, Film and 
     assert by_phone(mut s, 1, "press", "3:2").contains("The rig isn't running") && !by_phone(mut s, 1, "press", "3:2").contains("router")
 }
 
-test "an upload from the phone keeps its question: the check's no is the phone's to answer" {
+// ---- an upload leaves the laptop: it takes the phone's own yes
+
+const YES_ONE: str = "0123456789abcdef0123456789abcdef"
+
+priv fn read_as(mark: str, yes: str = YES_ONE, anyway: bool = false) -> str { "{\"mark\": \"$mark\", \"yes\": \"$yes\", \"name\": \"One\", \"take\": 3, \"title\": \"One, the solo\", \"anyway\": $anyway, \"why\": \"${if anyway { "it wasn't checked" } else { "" }}\"}" }
+
+priv fn uploader() -> Screen needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let s = window_with_phone()?
+    let _ = s.tell(.Takes, spoke("youtube status", "Signed in: Made Up"))
+    s.here.now = 1000.0
+    s
+}
+
+/// The phone presses UPLOAD and has the question. -> all that was asked of anybody.
+priv fn asked_for(mut s: Screen, id: u64, who: str, anyway: bool = false, yes: str = YES_ONE) -> str {
+    let a = by_phone(mut s, id, "take_upload", "a", who)
+    let b = works_said(s.tell(.Phone, spoke("phone-upload|$id", read_as("m1", yes, anyway))))
+    "$a; $b"
+}
+
+/// Everything after a yes whose file still has `mark`: Takes reads the Short, and uploads it.
+priv fn went_on(mut s: Screen, id: u64, mark: str, passed: bool = true) -> str {
+    let out = works_said(s.tell(.Phone, spoke("phone-upload-yes|$id", read_as(mark, "ffff456789abcdef0123456789abcdef"))))
+    for verb in ["upload", "upload-anyway"] {
+        if !out.contains("$verb $TAKE_ONE") { continue }
+        out.push("; ${works_said(s.tell(.Takes, spoke("$verb|$TAKE_ONE", "{\"view\": {\"dir\": \"$TAKE_ONE\", \"short\": \"/s.mp4\", \"qc\": {\"ok\": $passed, \"problems\": []}}}")))}")
+    }
+    "$out; ${works_said(s.tell(.Phone, .Fired { key: "again" }))}"
+}
+
+test "one request uploads nothing: it only gets the question, which names the Short, the channel and Private" {
     let s = provide { std.sys.Host } { window_with_phone()? }
+    assert by_phone(mut s, 2, "take_upload", "a").contains("Still looking up")
+    let _ = s.tell(.Takes, spoke("youtube status", "Not signed in: made up"))
     assert by_phone(mut s, 2, "take_upload", "a").contains("Sign in to YouTube")
-    let _ = s.tell(.Takes, spoke("youtube status", "Signed in: Example"))
-    let view = "{\"view\": {\"dir\": \"$TAKE_ONE\", \"short\": \"/s.mp4\", \"qc\": {\"ok\": false, \"problems\": [\"no hook\"]}}}"
-    // the file is read first, and the phone waits for it
-    assert by_phone(mut s, 2, "take_upload", "a") == "upload $TAKE_ONE"
-    assert !works_said(s.tell(.Takes, spoke("upload|$TAKE_ONE", view))).contains("publish")
-    let no = works_said(s.tell(.Phone, .Fired { key: "again" }))
-    assert no.contains("answer 2 {\"ok\":false,\"error\":\"The check found problems: confirm to upload it anyway\"") && s.rooms.takes.page is .Some(p) && p.desk.upload_confirm == ""
-    assert by_phone(mut s, 2, "take_upload_anyway", "a") == "upload-anyway $TAKE_ONE"
-    assert works_said(s.tell(.Takes, spoke("upload-anyway|$TAKE_ONE", view))).contains("publish $TAKE_ONE")
-    assert works_said(s.tell(.Phone, .Fired { key: "again" })).contains("answer 2 {\"ok\":true")
+    s = provide { std.sys.Host } { uploader()? }
+    let said = asked_for(mut s, 2, "one")
+    assert said.starts_with("phone-upload $TAKE_ONE; phone/phone1 answer 2 {\"ok\":false,") && !said.contains(" publish ") && !said.contains("; upload ")
+    assert said.contains("\"yes\":\"$YES_ONE\"") && said.contains("\"title\":\"One, the solo\"") && said.contains("\"channel\":\"Made Up\"") && said.contains("\"privacy\":\"Private\"") && said.contains("\"seconds\":60")
+    // however often it's pressed, and the old way past the check is gone
+    for i in 3..9u64 { assert !asked_for(mut s, i, "one").contains(" publish ") }
+    assert by_phone(mut s, 9, "take_upload_anyway", "a").contains("unknown action")
+    // the window's page has no question open because of it
+    assert s.rooms.takes.page is .Some(p) && p.desk.upload_confirm == "" && p.desk.busy.is_empty()
+}
+
+test "the phone's yes uploads that file once: pressed again, or sent again, it uploads nothing" {
+    let s = provide { std.sys.Host } { uploader()? }
+    let _ = asked_for(mut s, 2, "one")
+    assert by_phone(mut s, 3, "take_upload_yes", YES_ONE) == "phone-upload-yes $TAKE_ONE"
+    // the second press comes while the first is still being looked at
+    let again = by_phone(mut s, 4, "take_upload_yes", YES_ONE)
+    assert again.contains("answer 4 {\"ok\":false") && again.contains("nothing was sent") && !again.contains("phone-upload")
+    let sent = went_on(mut s, 3, "m1")
+    assert sent.split(" youtube publish $TAKE_ONE --send --only=m1").len() == 2 && sent.contains("answer 3 {\"ok\":true")
+    assert by_phone(mut s, 5, "take_upload_yes", YES_ONE).contains("nothing was sent")
+    // an answer nobody waits for, and one to a question that's over, start nothing
+    assert works_said(s.tell(.Phone, spoke("phone-upload-yes|3", read_as("m1")))) == ""
+    // while it goes up, a new question's yes doesn't send it a second time
+    let _ = asked_for(mut s, 6, "one", false, "aaaa456789abcdef0123456789abcdef")
+    let _ = by_phone(mut s, 7, "take_upload_yes", "aaaa456789abcdef0123456789abcdef")
+    assert !went_on(mut s, 7, "m1").contains("publish")
+}
+
+test "a yes from another phone, for a changed file, after a minute or for nothing uploads nothing" {
+    for how in ["other", "changed", "late", "in time", "none", "wrong", "replaced", "no cookie", "off", "signed out", "gone"] {
+        let s = provide { std.sys.Host } { uploader()? }
+        let _ = asked_for(mut s, 2, "one")
+        let who = match how { "other" => "two", "no cookie" => "-", _ => "one" }
+        match how {
+            "late" => { s.here.now = 1060.0 }
+            "in time" => { s.here.now = 1059.9 }
+            "replaced" => { let _ = asked_for(mut s, 8, "one", false, "bbbb456789abcdef0123456789abcdef") }
+            "signed out" => { let _ = s.tell(.Takes, .Ended { key: "youtube status", code: 1, err: "" })
+                if s.rooms.takes.page is .Some(_) { s.rooms.takes.page = .Some(screens.film.Takes { desk: filming.takes.State {} }) } }
+            "off" => {
+                let _ = s.act(.Phone, s.rooms.phone.on(.Phone { on: false }, s.here))
+                let _ = s.act(.Phone, s.rooms.phone.on(.Phone { on: true }, s.here))
+            }
+            _ => {}
+        }
+        let said = by_phone(mut s, 3, "take_upload_yes", match how { "none" => "", "wrong" => "0123456789abcdef0123456789abcdee", _ => YES_ONE }, who)
+        let after = if how == "gone" { works_said(s.tell(.Phone, spoke("phone-upload-yes|3", "{\"error\": \"No Short yet: it's still rendering\"}"))) } else { went_on(mut s, 3, if how == "changed" { "m2" } else { "m1" }) }
+        assert "$how ${"$said $after".contains(" publish ")}" == "$how ${how == "in time"}"
+        // and that word is spent
+        if how == "other" || how == "changed" || how == "late" {
+            s.here.now = 1001.0
+            assert by_phone(mut s, 4, "take_upload_yes", YES_ONE).contains("That question is over")
+        }
+    }
+}
+
+test "a Short whose check found something says so in the question, and one yes is enough; a check that changes since is a no" {
+    let s = provide { std.sys.Host } { uploader()? }
+    assert asked_for(mut s, 2, "one", true).contains("\"doubt\":\"it wasn't checked\"")
+    let _ = by_phone(mut s, 3, "take_upload_yes", YES_ONE)
+    assert went_on(mut s, 3, "m1", false).contains("publish $TAKE_ONE --send --only=m1")
+    s = provide { std.sys.Host } { uploader()? }
+    let _ = asked_for(mut s, 2, "one")
+    let _ = by_phone(mut s, 3, "take_upload_yes", YES_ONE)
+    let no = went_on(mut s, 3, "m1", false)
+    assert !no.contains(" publish ") && no.contains("nothing was sent") && s.rooms.takes.page is .Some(p) && p.desk.upload_confirm == ""
+    // what the phone said yes to doesn't stay behind for the window's own UPLOAD
+    assert s.rooms.takes.only.is_none()
 }

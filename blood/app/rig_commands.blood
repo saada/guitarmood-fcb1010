@@ -89,7 +89,7 @@ priv fn process(name: str) -> Option<u64> needs { std.sys.Process, std.sys.Env }
     (try std.num.parse_u64(first)).ok()
 }
 
-priv fn Place.pid(r: Place) -> Option<u64> needs { std.sys.Process, std.sys.Env } { process(r.host.process()) }
+fn Place.pid(r: Place) -> Option<u64> needs { std.sys.Process, std.sys.Env } { process(r.host.process()) }
 
 /// The host's port on the ALSA sequencer, as aseqsend takes it.
 priv fn Place.port(r: Place) -> Option<str> needs { std.sys.Process, std.sys.Env } { port_named(r.host.name()) }
@@ -465,7 +465,10 @@ fn Place.greet(r: Place, what: str, port: str) needs { std.sys.Env, std.sys.Fs, 
 
 /// MIDI Machine Control into the host's port: Qtractor's control bus, or rigd's.
 priv fn Place.mmc(r: Place, commands: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Broken } {
-    let port = r.port() ?? fail Broken { what: "${r.host.name()} is not running — `guitarmood rig up`" }
+    send_mmc(r.port() ?? fail Broken { what: "${r.host.name()} is not running — `guitarmood rig up`" }, commands)?
+}
+
+fn send_mmc(port: str, commands: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Broken } {
     for c in commands {
         let (code, _, err) = ran(["aseqsend", "-p", port.clone(), "F0", "7F", "7F", "06", c.clone(), "F7"])
         if code != 0 { fail Broken { what: "aseqsend: ${last_of(err)}" } }

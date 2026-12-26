@@ -18,6 +18,8 @@ pub struct FilmingRoom {
     session: filming.py.Val = .Null
     turn: u64 = 0
     running: bool = false
+    /// What records is GuitarMood's own, which needs the rig on.
+    needs_rig: bool = false
     /// Practice's own Take (`practice.py`'s SW4): recording, stopping, pending (it waits to be kept or thrown away), or "".
     one: OneTake = OneTake {}
     /// How many of those have ended.
@@ -33,9 +35,13 @@ pub struct FilmingRoom {
     /// The tuner was tapped three times: the day ends in five seconds. `over`: it ends once the session has.
     arming: bool = false
     over: bool = false
+    /// FILM's SW2 on Practice's own Take: another starts, of this Section, when that one has gone.
+    again: str = ""
+    /// FILM's SW3: the last Take plays.
+    hearing: bool = false
 }
 
-pub struct OneTake { n: i64 = 0, state: str = "", name: str = "" }
+pub struct OneTake { n: i64 = 0, state: str = "", name: str = "", section: str = "" }
 
 const STRINGS: str = "B E A D G B E"
 
@@ -131,7 +137,8 @@ priv fn FilmingRoom.tapped(mut r: FilmingRoom, now: f64) -> bool {
     third
 }
 
-/// The pedal: SW1 starts and stops the filming, SW2 takes this Take again and SW4 keeps it. Any switch keeps the day going.
+/// The pedal: SW1 starts and stops the filming, SW2 takes this Take again, SW3 plays the last one, SW4 keeps it and SW5 is the next Section.
+/// Any switch keeps the day going.
 priv fn FilmingRoom.pedal(mut r: FilmingRoom, line: str, here: Here) -> Vec<Act> {
     if !line.starts_with("event ") { return [] }
     let cut = line[6..].split_once("|") ?? return []
@@ -152,6 +159,21 @@ priv fn FilmingRoom.pedal(mut r: FilmingRoom, line: str, here: Here) -> Vec<Act>
                 ""
             }
             "retake" if r.running => "redo",
+            "retake" => {
+                let what = r.one.section.clone()
+                let acts = r.one_drop()
+                if r.one.state == "stopping" { r.again = what }
+                for a in acts { out.push(match a { .Say(_) => Act.Say("No Take to record again: SW1 starts filming"), _ => a.clone() }) }
+                ""
+            }
+            "hear-last" => {
+                for a in r.hear_last(here) { out.push(a.clone()) }
+                ""
+            }
+            "film-next" => {
+                for a in r.next_section(here) { out.push(a.clone()) }
+                ""
+            }
             "film-go" if r.shown => {
                 let ready = if r.page is .Some(p) { p.desk.view == "session" || (p.desk.verdict().truth_at("can_start") && !p.desk.checks.is_empty()) } else { false }
                 for a in if ready { r.turned(.Do(.Start), here) } else { let no: Vec<Act> = [.Say("Something needs fixing before you can film")]; no } { out.push(a.clone()) }
@@ -168,34 +190,66 @@ priv fn FilmingRoom.pedal(mut r: FilmingRoom, line: str, here: Here) -> Vec<Act>
     out
 }
 
+const LAST: str = "last take"
+
+/// SW3 again stops it.
+priv fn FilmingRoom.hear_last(mut r: FilmingRoom, here: Here) -> Vec<Act> {
+    if r.running || r.one.state != "" && r.one.state != "pending" { return [.Say("A Take is recording")] }
+    if r.hearing {
+        r.hearing = false
+        return [.End { key: LAST.clone() }, .Say("Stopped hearing the Take")]
+    }
+    r.hearing = true
+    // the song Practice plays would be over it
+    [.Shorts { action: "stop", arg: "" }, hands_on(here, LAST, "hear-last", player_of(here, ""))]
+}
+
+/// The next Section, here and in Practice.
+priv fn FilmingRoom.next_section(mut r: FilmingRoom, here: Here) -> Vec<Act> {
+    if r.running { return [.Say("Film is recording its own Takes: SW1 stops it")] }
+    if r.one.state != "" { return [.Say("Take ${r.one.n} waits: SW4 keeps it, SW2 records it again")] }
+    let chosen = if r.shown && r.page is .Some(p) { p.desk.section.clone() } else { "" }
+    for i in 0..r.library.len() {
+        if chosen == "" || r.library[i].id != chosen { continue }
+        let id = r.library[(i + 1) % r.library.len()].id.clone()
+        let out = r.turned(.Do(.FilmSection { section: id.clone(), current: "", library: r.library.clone() }), here)
+        out.push(.Shorts { action: "select", arg: id })
+        return out
+    }
+    [.Shorts { action: "next", arg: "" }]
+}
+
 fn FilmingRoom.world(r: FilmingRoom, here: Here) -> filming.filmdesk.World {
     let tuning: Vec<str> = STRINGS.split(" ")
-    filming.filmdesk.World { clock: here.now, wall: here.wall_ns.to_f64() / 1.0e9, rig: r.rig, session: r.session.clone(), tuning }
+    filming.filmdesk.World { clock: here.now, wall: here.wall_ns.to_f64() / 1.0e9, rig: r.can_record(here), session: r.session.clone(), tuning }
 }
 
 priv fn FilmingRoom.ears(r: FilmingRoom) -> str { "ears${r.listen}" }
 
 priv fn FilmingRoom.one_key(r: FilmingRoom) -> str { "one${r.turn}" }
 
+priv fn FilmingRoom.can_record(r: FilmingRoom, here: Here) -> bool { r.rig && (!r.needs_rig || here.rig && here.engine == "live") }
+
 /// Why Practice can't record a Take now, or "".
-fn FilmingRoom.no_take(r: FilmingRoom, section: str) -> str {
+fn FilmingRoom.no_take(r: FilmingRoom, section: str, here: Here) -> str {
     if r.one.state == "recording" || r.one.state == "pending" { return "" }
     if r.one.state != "" { return "Take ${r.one.n} is still closing" }
     if r.running { return "Film is recording its own Takes: stop it there first" }
-    if !r.rig { return "GuitarMood can't play a Section and record the rig by itself yet" }
+    if !r.rig { return "GuitarMood can't record here: its own program is missing" }
+    if !r.can_record(here) { return "The rig is off: start it, then record" }
     if section == "" { "Choose a Section first" } else { "" }
 }
 
 /// Record: a Take starts, or the one there is ends, or was waiting, and is kept.
 priv fn FilmingRoom.one_press(mut r: FilmingRoom, section: str, here: Here) -> Vec<Act> {
-    let why = r.no_take(section)
+    let why = r.no_take(section, here)
     if why != "" { return [.Say(why)] }
     if r.one.state != "" {
         r.one.state = "stopping"
         return [.Write { key: "word", path: r.word.clone(), text: "stop" }]
     }
     r.turn += 1
-    r.one = OneTake { state: "starting" }
+    r.one = OneTake { state: "starting", section: section.clone() }
     [hands_on(here, r.one_key(), "one", [section.clone()])]
 }
 
@@ -253,7 +307,7 @@ priv fn FilmingRoom.act(mut r: FilmingRoom, d: screens.film.FilmingDo, here: Her
                     out.push(hands_on(here, r.key(), "session", [film[6..film.len()].clone()]))
                     return out
                 }
-                // the pedal isn't connected here, so arming it for SW1 has no one to tell
+                // "arm" and "disarm" told Practice in Python. Here the pedal's SW1 comes to `pedal`, which looks for itself
                 if film == "stop" || film == "next" { [.Write { key: "word", path: r.word.clone(), text: film.clone() }] } else { [] }
             },
             .ReadLast => [hands(here, "last", [])],
@@ -353,20 +407,30 @@ pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
             if v.text_at("error") != "" { return [.Say(v.text_at("error"))] }
             if v.at("session") is .Some(s) && r.one.state == "starting" {
                 if vals(s, "takes").is_empty() { return [] }
-                r.one = OneTake { n: vals(s, "takes")[0].int_at("take") ?? 0, state: "recording", name: s.text_at("name") }
+                r.one = OneTake { n: vals(s, "takes")[0].int_at("take") ?? 0, state: "recording", name: s.text_at("name"), section: r.one.section.clone() }
                 return [.Say("Take ${r.one.n} is recording: ${r.one.name}")]
             }
             let .Some(x) = v.at("one") else { return [] }
             r.one.n = x.int_at("n") ?? r.one.n
             if x.text_at("state") == "pending" {
                 r.one.state = "pending"
-                return [.Say("Take ${r.one.n} ended: keep it or discard it")]
+                let why = x.text_at("why")
+                return [.Say(if why == "" { "Take ${r.one.n} ended: keep it or discard it" } else { "$why. Keep Take ${r.one.n} or discard it" })]
             }
             return [.Say("Take ${r.one.n} ${if x.text_at("state") == "kept" { "is kept" } else { "is in the trash" }}")]
         }
         .Ended { key, .. } if key == r.one_key() && r.one.state != "" => {
             r.one = OneTake {}
             r.ones += 1
+            let again = std.mem.take(mut r.again)
+            return if again == "" { [] } else { r.one_press(again, here) }
+        }
+        .Line { key, text } if key == LAST => {
+            let v = filming.py.parse(text) ?? .Null
+            return [.Say(if v.text_at("error") != "" { v.text_at("error") } else { "Hearing the last Take · ${v.text_at("hearing")} · SW3 stops it" })]
+        }
+        .Ended { key, .. } if key == LAST => {
+            r.hearing = false
             return []
         }
         .Line { key, text } if key == r.key() => {
@@ -395,6 +459,7 @@ pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
         "sections" => {
             if a.error != "" { return [.Say(a.error)] }
             r.rig = a.v.truth_at("rig")
+            r.needs_rig = a.v.truth_at("needs_rig")
             r.word = a.v.text_at("word")
             r.library = vals(a.v, "sections").map { x => filming.filmdesk.Section { id: x.text_at("id"), name: x.text_at("name"), record: x.text_at("record"), seconds: x.num_at("seconds") ?? 0.0, keeper: x.truth_at("keeper") } }
             if r.shown { r.opened(here) } else { [] }

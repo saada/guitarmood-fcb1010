@@ -148,6 +148,18 @@ pub fn needs_confirm(view: filming.py.Val) -> bool {
     match view.at("qc") { .Some(q) => q.truth_at("stale") || !q.truth_at("ok"), .None => true }
 }
 
+/// Why it does, or "".
+pub fn doubt(view: filming.py.Val) -> str {
+    if !needs_confirm(view) { return "" }
+    match view.at("qc") {
+        .None => "it wasn't checked",
+        .Some(q) => if q.truth_at("stale") { "it was checked before the last render" } else {
+            let found = names(q, "problems")
+            "The check found ${found.len()} problem${filming.py.plural(found.len())}: ${std.text.join(found, "; ")}"
+        },
+    }
+}
+
 /// A Take's own list of names, as take.json keeps it.
 priv fn names(info: filming.py.Val, key: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -454,15 +466,8 @@ priv fn State.upload(mut s: State, view: filming.py.Val, anyway: bool, error: st
         return []
     }
     if needs_confirm(view) && !anyway {
-        let why = match view.at("qc") {
-            .None => "it wasn't checked",
-            .Some(q) => if q.truth_at("stale") { "it was checked before the last render" } else {
-                let found = names(q, "problems")
-                "The check found ${found.len()} problem${filming.py.plural(found.len())}: ${std.text.join(found, "; ")}"
-            },
-        }
         s.upload_confirm = dir
-        s.say("Upload anyway? $why. It goes up private either way.")
+        s.say("Upload anyway? ${doubt(view)}. It goes up private either way.")
         return []
     }
     s.upload_confirm = ""

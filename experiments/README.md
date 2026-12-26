@@ -8426,3 +8426,48 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Conclusion.** The window checks now wait for the picture; neither the log nor sway's tree says when it's there. Window by window in one run: 3 lost of 18 before, 0 of 17 after, and 0 of 42 in
   a run of its own. The rate moves with the laptop's other work (0 of 31 in one run with the old wait), so only the runs side by side compare.
 - **Not measured.** The owner's own display, Hyprland, and a real mouse.
+
+## D146 — A Take recorded by Blood is the Python's, sample for sample, and stays whole whatever dies, and makes no cycle late
+
+- **Question.** Can Blood record a Take as `practice.py` does, so each app opens the other's? What is left when something dies? Does recording make the audio late?
+- **Said before it ran.** The same names, format and folders; the DI bit for bit, the song's samples the same. No player or recorder left, and no Take lost or without its sound. With three
+  amps at 512: 0 late cycles, no client over 7 ms, and under 0.5 ms more in the slowest hundredth of the cycles than without a Take.
+- **Method.** `blood/golden/app/take.sh`: a box without network, devices or the owner's home, PipeWire on its own, the Blood rigd, a made-up guitar and song, and the real `practice.Practice`
+  beside `guitarmood take` (`blood/app/take.blood`). `take.sh ... late CONFIG_FOLDER` counts cycles with `pw-profiler`.
+- **Result: files.** 61 checks, 0 wrong. The song is 143,999 samples in both, 0 apart; it begins 107 to 128 ms after the recording in both. A press after 0 to 0.5 s, two presses, kill -9 of the
+  app's program, of the recorder and of both, the rig killed, a disk almost full and full: the Take is whole up to there, or there is none and it's said. Builds without the lock, the
+  player's death signal, the mending or the disk watch each fail.
+- **Result: late cycles** (d146/late.csv), at a load of 2.1 to 2.8: 0 of 3,746 cycles with a Take and 0 of 3,746 without, no client over 5.2 ms, and 3.73 ms against 3.79 for the slowest hundredth.
+  **The first run missed the limit**: one cycle was late as the player was wired in, before the host recorded. The made-up interface had a clock of its own, so the wiring joined two; the
+  owner's player and rig share one interface, and now the bench's do. That run also had another program's busy loops beside it, at a load of 4 to 6.
+- **Not measured.** A real interface, the cameras beside it, Qtractor as the host.
+
+## D147 — The doctor's two taps make no cycle late, alone or beside a Take
+
+- **Question.** GuitarMood in Blood listens to the guitar and to the rig all the while (`app/silence.blood`). Does that cost the rig a cycle, also while a Take is recorded?
+- **Said before it ran.** With three amps at 512: 0 late cycles, no client over 7 ms, under 0.5 ms more in the slowest hundredth than the rig alone, the cycle stays at 512, and both taps
+  take under 2 % of a core.
+- **Method.** `blood/golden/app/take.sh ... taps CONFIG_FOLDER`: D146's box, an audio server of its own without devices, the Blood rigd, and the real `guitarmood doctor tap in|out`, each
+  with its `pw-record`. 20 s a run, 1,873 cycles.
+- **Result** (d147/taps.csv). **The first bench missed the limit**: one cycle was late in one of its two runs with a Take. It was 32 ms into the look, as the Take's player joined, and the
+  taps only began 2 s in. The order was also the wrong way round: on the owner's rig the taps run first. In the owner's order, with both beginnings counted: 0 late in all seven runs, no
+  client over 3.3 ms, at most 1.2 % of a core for the taps, and no more time in the slowest hundredth than alone (2.87 to 3.45 ms against 3.46).
+- **Conclusion.** The taps stay on. A Take's beginning can cost a cycle now and then: 1 of 6 beginnings here, and one in D146, where the made-up interface's second clock was held to be the
+  reason. This one had one clock, so that isn't all of it. It comes before the host records.
+- **Not measured.** A real interface, the desktop's session manager, a load over 3, the Rust rigd.
+
+## D148 — The recorder that outlived GuitarMood: one that nothing is linked to never notices that its reader is gone
+
+- **Question.** The window check failed now and then on "never: nothing is left", also on a quiet laptop. What was left, and would it be left on the owner's laptop too?
+- **Hypotheses.** A program of ours that outlives the window; one that ends late; the check's own stand-in.
+- **Method.** The check now names the scene and each program left, with its parent and age (`life.Case.gone`). That scene alone was looped on the build before and after the fix, 20 times each
+  (d148/loop.csv). Then the same with the real `pw-record` on an audio server of its own (`blood/audio/private.sh`), nothing linked: `guitarmood doctor tap in` ended by TERM and by KILL.
+- **Result.** The scene is `taken-back`, where the rig starts again and the window closes about a second later. 5 of 20 runs failed before (and 5 of 14 in the look for it), 0 of 20 after. One to
+  four programs were left each time, all of them the taps' `pw-record`, up to 7 s old.
+- **Cause.** Ours. When the window closes, each of the doctor's two taps gets a SIGTERM and dies. Its `pw-record` had a process group of its own and only ended when it wrote to the closed pipe, and it
+  writes only once it's linked. A window closed in the moment before that, just after the rig's start, left both running, and so did a restart of the rig. The stand-in did as the real one
+  does: the real `pw-record` still ran 5 s after its tap's end, by TERM and by KILL. Nothing was linked to it, so it heard and kept nothing.
+- **Fix.** `ear.record`: a recorder is killed when the program that started it ends, however that ends (`setpriv --pdeathsig`), and stays in its group, so the runner's last kill reaches it too.
+  The mini-games' ear and the guitar's calibration start theirs the same way, and Practice its recorder and its beat finder. All had the same fault. The 5 s stayed as they were.
+- **Checks.** `blood/golden/app/recorders.py`: the tap, the ear and the calibration, by TERM and by KILL: 6 of 6 wrong before, 0 after. `golden/app/learn.py` closes Practice while it plays, its recorder silent.
+- **Not measured.** The owner's own sound server; `practice.py` and the Python GuitarMood, which weren't looked at.

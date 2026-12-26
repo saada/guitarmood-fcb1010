@@ -60,6 +60,14 @@ priv fn pedal_ways(args: Vec<str>) -> Option<PedalWays> {
     .Some(w)
 }
 
+/// The ports, in or out. A test sees only its own: GUITARMOOD_PORTS is a part of their names.
+priv fn ports_of(s: router.alsa.Seq, out: bool) -> Vec<router.alsa.Named> needs { std.sys.Env, router.alsa.Alsa } fails { router.alsa.AlsaError } {
+    let only = std.sys.Env.var("GUITARMOOD_PORTS") ?? ""
+    let all: Vec<router.alsa.Named> = []
+    for p in s.midi_ports(out)? { if p.port.contains(only) { all.push(copy_of(p)) } }
+    all
+}
+
 /// One port, by a part of its name.
 priv fn chosen_port(ports: Vec<router.alsa.Named>, wanted: Option<str>) -> router.alsa.Named fails { Broken } {
     let names: Vec<str> = []
@@ -154,8 +162,8 @@ fn difference(f: pedal.Fcb) -> str {
 }
 
 /// Starts to listen to a port. -> nothing: its messages come to `s`.
-priv fn listen_to(s: router.alsa.Seq, wanted: Option<str>) -> str needs { router.alsa.Alsa } fails { router.alsa.AlsaError, Broken } {
-    let ports = s.midi_ports(false)?
+priv fn listen_to(s: router.alsa.Seq, wanted: Option<str>) -> str needs { std.sys.Env, router.alsa.Alsa } fails { router.alsa.AlsaError, Broken } {
+    let ports = ports_of(s, false)?
     if ports.is_empty() { fail Broken { what: "No MIDI input ports. Connect FCB1010 MIDI OUT -> interface MIDI IN." } }
     let from = chosen_port(ports, wanted)?
     let own = s.input("in")?
@@ -163,14 +171,14 @@ priv fn listen_to(s: router.alsa.Seq, wanted: Option<str>) -> str needs { router
     from.port.clone()
 }
 
-priv fn listed(s: router.alsa.Seq, write: bool) -> str needs { router.alsa.Alsa } fails { router.alsa.AlsaError } {
+priv fn listed(s: router.alsa.Seq, write: bool) -> str needs { std.sys.Env, router.alsa.Alsa } fails { router.alsa.AlsaError } {
     let out: Vec<str> = []
-    for p in s.midi_ports(write)? { out.push(pyjson.Json.of_text(p.port).to_text(0)) }
+    for p in ports_of(s, write)? { out.push(pyjson.Json.of_text(p.port).to_text(0)) }
     "[${std.text.join(out, ", ")}]"
 }
 
 priv fn watch_port(s: router.alsa.Seq, w: PedalWays, signals: std.sys.SignalWatcher)
-    needs { std.sys.Stdio, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
+    needs { std.sys.Env, std.sys.Stdio, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
     let name = listen_to(s, w.port)?
     if !w.json { say("Monitoring $name — press pedals, Ctrl-C to stop.\n") }
     while std.sys.Signals.try_recv(signals)?.is_none() {
@@ -187,7 +195,7 @@ priv fn watch_port(s: router.alsa.Seq, w: PedalWays, signals: std.sys.SignalWatc
 }
 
 priv fn pull_dump(s: router.alsa.Seq, w: PedalWays, signals: std.sys.SignalWatcher, to: str)
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
     say("Listening on ${listen_to(s, w.port)?}.")
     say(DUMP_STEPS.trim_end())
     let d = Dump {}
@@ -209,8 +217,8 @@ priv fn pull_dump(s: router.alsa.Seq, w: PedalWays, signals: std.sys.SignalWatch
 
 /// The map to the port that was named, and to nothing else.
 priv fn send_map(s: router.alsa.Seq, w: PedalWays, data: Vec<u8>)
-    needs { std.sys.Stdio, std.sys.Clock, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
-    let ports = s.midi_ports(true)?
+    needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
+    let ports = ports_of(s, true)?
     if w.port.is_none() {
         say("Dry run: ${data.len()} bytes, the universal address map, verified. Nothing was sent.")
         say("To send it, name the pedal's port with --port <name>:")
@@ -236,7 +244,7 @@ priv fn send_map(s: router.alsa.Seq, w: PedalWays, data: Vec<u8>)
 }
 
 priv fn on_midi(command: str, w: PedalWays, data: Vec<u8>, backup: str)
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
     let s = router.alsa.Seq.open(OWN_CLIENT)?

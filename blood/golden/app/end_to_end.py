@@ -16,6 +16,11 @@ import subprocess
 import sys
 import zlib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runner/side"))
+import leave  # noqa: E402
+
+leave.nothing()
 from types import SimpleNamespace
 
 app, scratch = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()

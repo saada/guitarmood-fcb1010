@@ -24,6 +24,11 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runner/side"))
+import leave  # noqa: E402
+
+leave.nothing()
+
 HERE = Path(__file__).resolve().parent
 BLOOD = HERE.parents[1]
 APP, GUARD, SCRATCH = (Path(p).resolve() for p in sys.argv[1:4])
@@ -62,7 +67,7 @@ def session():
 
 
 def clean(**more):
-    env = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": str(SCRATCH / "home"), "XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_REMOTE_HOST": "127.0.0.1"}
+    env = {"PATH": life.TRAPS + "/usr/bin", "LANG": "C.UTF-8", "HOME": str(SCRATCH / "home"), "XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_REMOTE_HOST": "127.0.0.1"}
     return env | {f"XDG_{x.upper()}_HOME": str(SCRATCH / f"xdg-{x}") for x in ("config", "data", "state", "cache")} | more
 
 
@@ -397,7 +402,7 @@ def own(desk):
         time.sleep(0.5)
         ok("nothing is left after close", not left(c), left(c))
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -472,7 +477,7 @@ def installed(desk):
         good, line, said = install("--python")
         ok("back to the Python launcher with one command", good and line.endswith(f'/uv run --project {repo}/guitarmood guitarmood"'), (line, said))
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -528,7 +533,7 @@ def rig(desk, result):
         time.sleep(0.5)
         ok("and nothing is left", not left(c), left(c))
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -640,9 +645,9 @@ def doctor(desk):
         ok("and the taps end with it", c.wait("no tap is left", lambda: not any("pw-record" in x or " tap " in x for x in left(c)), 5) is not False, left(c))
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -713,7 +718,7 @@ def phone(desk):
     library(c)
     # Film's own program, with a stand-in for what plays a Section and records the rig: it ends when the case says so
     home, sh = Path(c.env["HOME"]), c.dir / "made-up-rig"
-    sh.write_text(f'#!/bin/sh\ncp "{takes[0]}/Rig Print-1.wav" "$1/" 2>/dev/null || cp "{takes[1]}/Rig Print-1.wav" "$1/"\necho "$1" >"{c.dir}/rolling"\nwhile [ ! -e "{c.dir}/section-over" ]; do sleep 0.05; done\n')
+    sh.write_text(f'#!/usr/bin/env -S --default-signal=INT bash\ntrap "exit 130" INT\ncp "{takes[0]}/Rig Print-1.wav" "$1/" 2>/dev/null || cp "{takes[1]}/Rig Print-1.wav" "$1/"\necho "$1" >"{c.dir}/rolling"\nwhile [ ! -e "{c.dir}/section-over" ]; do sleep 0.05; done\n')
     sh.chmod(0o755)
     (home / ".config/guitarmood").mkdir(parents=True, exist_ok=True)
     (home / ".config/guitarmood/film-place.json").write_text(json.dumps({"shorts": f"{home}/Music/fcb-rig/shorts", "records": f"{home}/Projects/shorts/records", "cache": f"{home}/.cache/guitarmood",
@@ -833,9 +838,9 @@ def phone(desk):
         ok("neither the code nor the address is in a log", code[3:] not in words and f":{port}" not in words)
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -919,7 +924,7 @@ def vibe(desk):
         m.p.terminate()
         m.ends(15)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -961,11 +966,156 @@ def taken_back(desk):
         ok("one PR each time, one merge", said().count("gh pr merge") == 1, said())
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
+
+
+def made_up_youtube(c):
+    """A Take with a Short in the case's home, and a made-up YouTube it's signed in to. -> the Take, the server, what it's asked, what it was asked to do"""
+    import urllib.request
+    shorts = c.dir / "Music/fcb-rig/shorts"
+    take = shorts / "takes/night-song/20260101-100000"
+    take.mkdir(parents=True)
+    (shorts / "sections").mkdir()
+    riff = {"id": "night-song", "name": "Night Song solo", "artist": "Nobody", "song": "Night Song", "record": "/nowhere.flac", "cue": 1.0, "first_note": 2.0, "end": 8.0}
+    (shorts / "sections/night-song.json").write_text(json.dumps(riff))
+    (take / "take.json").write_text(json.dumps({"take": 1, "section": riff, "keeper": True, "recorded": "2026-01-01 10:00:00"}))
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=c=red:s=90x160:r=5:d=2", str(take / "short.mp4")], check=True)
+    (take / "thumb.jpg").write_bytes(b"made-up picture")
+    (c.dir / ".cache/guitarmood").mkdir(parents=True)
+    note = c.dir / ".cache/guitarmood/open-next.json"
+    note.write_text(json.dumps({"short": str(take)}))
+    account = c.dir / "account"
+    account.mkdir()
+    (account / "token.json").write_text(json.dumps({"token": "made-up-token", "refresh_token": "r", "token_uri": "https://oauth2.googleapis.com/token", "client_id": "x", "client_secret": "y", "expiry": "2099-01-01T00:00:00Z"}))
+    (c.dir / "t").write_text("made-up-token")
+    server = subprocess.Popen([sys.executable, str(BLOOD / "golden/filming/youtube_fake.py"), str(c.dir / "port"), str(c.dir / "t"), "https://youtube.googleapis.com"])
+    c.wait("the made-up YouTube", lambda: (c.dir / "port").exists(), 5)
+    base = f"http://127.0.0.1:{(c.dir / 'port').read_text()}"
+    ask = lambda path, body=None: json.loads(urllib.request.urlopen(base + path, json.dumps(body).encode() if body is not None else None).read())  # noqa: E731
+    busy = [503, {"error": {"errors": [{"reason": "backendError"}]}}]
+    slow = [[200, {"items": [{"processingDetails": {"processingStatus": "processing"}}]}]] * 150
+    ask("/script", {"upload": [busy], "videos.list": [*slow, [200, {"items": [{"processingDetails": {"processingStatus": "succeeded"}}]}]], "channels.list": [[200, {"items": [{"snippet": {"title": "Made Up"}}]}]]})
+    calls = lambda: [x[0] for x in ask("/log")["log"] if x[0] != "channels.list"]  # noqa: E731
+    c.env |= {"GUITARMOOD_YOUTUBE": str(account), "GUITARMOOD_YOUTUBE_STAND_IN": base}
+    return take, server, ask, calls
+
+
+def published(desk):
+    """A Short from Takes to a made-up YouTube: only after UPLOAD and a yes, private, and it goes on when the window closes."""
+    c = life.Case("published")
+    plug(c)
+    server = None
+    try:
+        take, server, ask, calls = made_up_youtube(c)
+        m = Mood(desk, "published", "open=takes", case=c, made_up=False)
+        ok("the Short opens beside a live rig", m.until("rig live", 15) and m.until("/takes |", 3), m.at())
+        time.sleep(3)
+        desk.picture("publish-1")
+        ok("nothing goes up by itself", calls() == [])
+        desk.click(*UPLOAD)
+        time.sleep(0.8)
+        desk.picture("publish-2")
+        ok("UPLOAD asks first", calls() == [])
+        desk.click(*YES_UPLOAD)
+        time.sleep(0.8)
+        desk.picture("publish-3")
+        c.wait("the yes sends it", lambda: "videos.insert" in calls(), 8)
+        m.p.terminate()
+        ok("SIGTERM ends the window", m.ends(15) != "killed")
+        ok("while YouTube is still busy with it", "thumbnails.set" not in calls(), calls()[-3:])
+        c.wait("and it's finished without it", lambda: (take / "youtube.json").exists() and json.loads((take / "youtube.json").read_text()).get("thumbnail") == "set", 20)
+        ok("it's private, and went up once", json.loads((take / "youtube.json").read_text())["privacy"] == "private" and calls().count("piece") == 1, calls())
+        ok("the sign-in stayed in its header", ask("/log")["wrong"] == [], ask("/log"))
+        c.gone(8, "youtube_fake")
+        for w in c.wrong:
+            ok(f"{c.name}: {w}", False)
+    finally:
+        if server:
+            server.terminate()
+            server.wait()
+        c.close()
+
+
+def phone_upload(desk):
+    """UPLOAD from a phone: one request sends nothing, the phone's own yes sends that file once, and nobody else's does."""
+    c = life.Case("phone-upload")
+    plug(c)
+    server = None
+    try:
+        take, server, ask, calls = made_up_youtube(c)
+        (c.dir / ".cache/guitarmood/open-next.json").unlink()
+        m = Mood(desk, "phone-upload", "open=phone", case=c, made_up=False)
+        ok("the phone page opens beside a live rig", m.until("rig live", 15) and m.until("at phone |", 3), m.at())
+        time.sleep(0.4)
+        desk.click(*PHONE_ON)
+
+        def new_phone(last=""):
+            url = c.wait("a code on the screen", lambda: (lambda u: u if u not in ("", last) else "")(scan(desk)), 8) and scan(desk)
+            port, code = int(url.split(":")[2].split("/")[0]), "/" + url.split("127.0.0.1")[1].split("/", 1)[1]
+            return port, ask_phone(port, code)[0].getheader("Set-Cookie", "").split(";")[0], url
+        port, me, url = new_phone()
+        time.sleep(0.6)
+        _, other, _ = new_phone(url)
+        ok("two phones are in", me and other and me != other)
+
+        def act(action, arg="", who=None):
+            return json.loads(ask_phone(port, "/api/action?t=paired", who or me, json.dumps({"action": action, "arg": arg}))[1])
+        c.wait("the phone lists the Take", lambda: json.loads(ask_phone(port, "/api/state?t=paired", me)[1])["takes"], 8)
+        one = json.loads(ask_phone(port, "/api/state?t=paired", me)[1])["takes"][0]["id"]
+        c.wait("the sign-in is known", lambda: act("take_upload", one).get("confirm"), 8)
+        q = act("take_upload", one)
+        ok("the question names the Short, the channel and Private", "confirm" in q and not q["ok"] and q["confirm"]["title"] and "Night Song solo" in q["confirm"]["name"] and q["confirm"]["channel"] == "Made Up" and q["confirm"]["privacy"] == "Private", q)
+        q.setdefault("confirm", {"yes": "0"})
+        ok("and no folder", str(c.dir) not in json.dumps(q), q)
+        for what, said in (("another phone's yes", lambda: act("take_upload_yes", q["confirm"]["yes"], other)), ("the word again, now spent", lambda: act("take_upload_yes", q["confirm"]["yes"])),
+                           ("no word", lambda: act("take_upload_yes")), ("a made-up word", lambda: act("take_upload_yes", "0" * 32)), ("the old way past the check", lambda: act("take_upload_anyway", one))):
+            got = said()
+            ok(f"{what} is refused", not got["ok"] and got["error"] and "confirm" not in got, got)
+        q = act("take_upload", one)
+        short = take / "short.mp4"
+        was, at = short.read_bytes(), short.stat()
+        short.write_bytes(was[:-1] + bytes([was[-1] ^ 1]))
+        os.utime(short, ns=(at.st_atime_ns, at.st_mtime_ns))  # as long and as old as before: only what's in it changed
+        got = act("take_upload_yes", q["confirm"]["yes"])
+        ok("a yes for a file that changed since is refused", not got["ok"] and "changed" in got["error"], got)
+        r = subprocess.run([str(APP), "youtube", "publish", str(take), "--send", "--only=" + "0" * 64], env=c.env, capture_output=True, text=True)
+        ok("and the program that sends looks for itself", r.returncode == 1 and "changed since you said yes" in r.stderr, r)
+        short.write_bytes(was)
+        q = act("take_upload", one)
+        time.sleep(1)
+        ok("so far nothing was sent", calls() == [], calls())
+        got = []
+        twice = [threading.Thread(target=lambda: got.append(act("take_upload_yes", q["confirm"]["yes"]))) for _ in range(2)]
+        for t in twice:
+            t.start()
+        for t in twice:
+            t.join(10)
+        ok("two presses at once: one yes", sorted(x["ok"] for x in got) == [False, True], got)
+        c.wait("it's sent", lambda: "videos.insert" in calls(), 8)
+        q = act("take_upload", one)
+        if "confirm" in q:  # still going up: even a new yes adds nothing
+            act("take_upload_yes", q["confirm"]["yes"])
+        c.wait("and finished", lambda: (take / "youtube.json").exists() and json.loads((take / "youtube.json").read_text()).get("thumbnail") == "set", 20)
+        ok("private, and up once", json.loads((take / "youtube.json").read_text())["privacy"] == "private" and calls().count("piece") == 1 and calls().count("videos.insert") == 2, calls()[:9])  # the first was told to come back: the server is busy once
+        got = act("take_upload", one)
+        ok("one that's up isn't asked about again", "confirm" not in got and "Already uploaded" in got["error"], got)
+        m.p.terminate()
+        ok("SIGTERM ends the window", m.ends(15) != "killed")
+        c.gone(8, "youtube_fake")
+        for w in c.wrong:
+            ok(f"{c.name}: {w}", False)
+    finally:
+        if server:
+            server.terminate()
+            server.wait()
+        c.close()
+
+
+UPLOAD, YES_UPLOAD = (135, 632), (463, 537)
 
 
 class Tone3000(http.server.BaseHTTPRequestHandler):
@@ -1042,9 +1192,9 @@ def connect(desk):
         ok("nor has a log", not any(x in words for x in (Tone3000.KEY, Tone3000.DEVICE, Tone3000.TOKEN)))
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         server.shutdown()
         c.close()
@@ -1157,9 +1307,9 @@ def section(desk):
         ok("no pitch moved", " pitch " not in c.log())
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1247,7 +1397,7 @@ def clicks(desk):
         m.p.send_signal(signal.SIGTERM)
         ok("SIGTERM ends it", m.ends(12) == 0)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1298,9 +1448,109 @@ def covers(desk):
         m.p.send_signal(signal.SIGTERM)
         ok("SIGTERM ends it", m.ends(12) == 0)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
+
+
+def cover_comes(desk):
+    """A cover that isn't here comes from a made-up site while the window is open; the ones that don't come change nothing."""
+    from covers_fake import Sites
+    c = life.Case("cover-comes")
+    sites = None
+    try:
+        albums = json.loads((BLOOD.parent / "rigs/albums/index.json").read_text())
+        name = "Van Halen I Brown"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0xff00ff:s=500x480,noise=alls=9", "-frames:v", "1", str(c.dir / "pink.png")], check=True)
+        sites = Sites({albums[name]["album"]: (c.dir / "pink.png").read_bytes(), "": "no art"})
+        sites.year = lambda album: next(str(r["year"]) for r in albums.values() if isinstance(r, dict) and r["album"] == album)
+        c.env |= {"GUITARMOOD_COVERS_STAND_IN": sites.base}
+        pink = lambda: (lambda px: sum(px[i] > 200 and px[i + 1] < 60 and px[i + 2] > 200 for i in range(0, len(px) - 2, 3)))(desk.pixels("0,0 1200x700"))
+        m = Mood(desk, "cover-comes", case=c)
+        ok("the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
+        layout = json.loads((BLOOD / "golden/router/layout.json").read_text())["layout"]
+        pcs = {x["pc"]: x.get("cover") for x in json.loads((BLOOD / "golden/applogic/view.json").read_text())["board"]["presets"]}
+        b, s = next((b, s) for b, s, ev in layout if s <= 5 and any(e[:2] == ["pc", 0] and pcs.get(e[2]) == f"cover:{name}" for e in ev))
+        c.client.event_output(ProgramChangeEvent(channel=15, value=b * 10 + s - 1), port=c.port)
+        c.client.drain_output()
+        folder = c.dir / ".config/guitarmood/covers"
+        c.wait("the cover comes", lambda: folder.exists() and len(list(folder.glob("*.png"))) == 1, 20)
+        c.wait("and is on the board", lambda: pink() > 5000, 25)
+        desk.picture("cover-comes")
+        ok("no part of one is left", [p.suffix for p in folder.iterdir() if p.is_file()] == [".png"])
+        ok("each search went out once", len({a[0] for a in sites.asked}) == len(sites.asked), len(sites.asked))
+        m.p.send_signal(signal.SIGTERM)
+        ok("SIGTERM ends it", m.ends(12) == 0)
+        for w in c.wrong:
+            ok(f"{c.name}: {w}", False)
+    finally:
+        if sites:
+            sites.close()
+        c.close()
+
+
+def pedal_guide(desk):
+    """The FCB1010's setup, to a stand-in pedal on a port made here: nothing goes out before the yes, then the whole map to that port alone."""
+    from alsa_midi import PortCaps as Caps
+    from alsa_midi import SysExEvent
+    c = life.Case("pedal-guide")
+    plug(c)
+    try:
+        ear = c.client.create_port("in", Caps.WRITE | Caps.SUBS_WRITE)
+        got = bytearray()
+
+        def came():
+            while c.client.event_input_pending(True):
+                e = c.client.event_input()
+                if isinstance(e, SysExEvent):
+                    got.extend(e.data)
+            return len(got)
+        m = Mood(desk, "pedal-guide", "open=fcb", case=c, made_up=False)
+        ok("the setup opens beside a live rig", m.until("rig live", 15) and m.until("/fcb |", 3), m.at())
+        time.sleep(1.2)
+        desk.picture("pedal-1")
+        for i, at in enumerate(PEDAL_CLICKS):
+            desk.click(*at)
+            time.sleep(0.7)
+            desk.picture(f"pedal-{i + 2}")
+            if i < len(PEDAL_CLICKS) - 1:
+                ok(f"click {i + 1} sends nothing", came() == 0, came())
+        c.wait("the yes sends the map", lambda: came() >= 2352, 6)
+        want = subprocess.run([str(APP), "rig", "syx", str(c.dir / "map.syx")], env=c.env, capture_output=True, text=True)
+        ok("it's the universal address map, once", want.returncode == 0 and bytes(got) == (c.dir / "map.syx").read_bytes(), (len(got), want.stderr))
+        time.sleep(1.5)
+        desk.picture("pedal-sent")
+        for at in PEDAL_TO_TEST:
+            desk.click(*at)
+            time.sleep(0.8)
+        desk.picture("pedal-test")
+        c.wait("the test listens", lambda: any("monitor" in x for x in life.ours(c.dir).values()), 5)
+        for sw in range(5):
+            c.client.event_output(ProgramChangeEvent(channel=15, value=sw), port=c.port)
+            c.client.event_output(ControlChangeEvent(channel=15, param=102 + sw, value=0), port=c.port)
+        c.client.event_output(ProgramChangeEvent(channel=15, value=10), port=c.port)
+        for cc in (7, 27):
+            for v in (0, 127):
+                c.client.event_output(ControlChangeEvent(channel=0, param=cc, value=v), port=c.port)
+        c.client.drain_output()
+        time.sleep(1)
+        desk.picture("pedal-tested")
+        desk.click(*PEDAL_FINISH)
+        done = c.dir / ".config/guitarmood/fcb-setup.json"
+        c.wait("the test passes and it's kept", lambda: done.exists() and json.loads(done.read_text())["how"] == "guide" and "Life pedal" in done.read_text(), 5)
+        c.wait("and it listens no more", lambda: not any("monitor" in x for x in life.ours(c.dir).values()), 5)
+        ok("nothing more was sent", came() == 2352, came())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.gone(5)
+        for w in c.wrong:
+            ok(f"{c.name}: {w}", False)
+    finally:
+        c.close()
+
+
+# the pedal's port, Next, Send the layout…, Send it to …; then It's saved, Done; then Finish
+PEDAL_CLICKS, PEDAL_TO_TEST, PEDAL_FINISH = [(200, 500), (90, 632), (120, 632), (300, 632)], [(100, 632), (80, 632)], (90, 632)
 
 
 WATCH_IT = (667, 468)
@@ -1360,9 +1610,9 @@ def paying(desk):
         c.wait("the video's address goes to the browser", lambda: opened.exists() and opened.read_text() == "https://youtube.com/shorts/made-up\n", 3)
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1421,10 +1671,10 @@ def pitch(desk):
         desk.picture("pitch-deaf")
         m.p.terminate()
         ok("SIGTERM ends that too", m.ends(12) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         ok("the repo's own rigs/ are untouched", whole == {f: f.read_bytes() for f in (BLOOD.parent / "rigs").rglob("*") if f.is_file()})
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1467,9 +1717,9 @@ def guitar(desk):
         ok("the gate is kept", "threshold_db" in json.loads((home / "jp70.json").read_text()).get("gate", {}))
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(12) != "killed")
-        c.wait("nothing is left", lambda: not left(c), 5)
+        c.gone(5)
         for w in c.wrong:
-            ok(w, False)
+            ok(f"{c.name}: {w}", False)
     finally:
         c.close()
 
@@ -1552,6 +1802,10 @@ def main():
             pitch(desk)
             clicks(desk)
             covers(desk)
+            cover_comes(desk)
+            pedal_guide(desk)
+            published(desk)
+            phone_upload(desk)
             paying(desk)
             guitar(desk)
             own(desk)

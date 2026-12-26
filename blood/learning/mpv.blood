@@ -30,11 +30,19 @@ pub fn environment(more: Vec<str>) -> Vec<str> needs { std.sys.Env } {
     out
 }
 
+/// A program that ends with this one, however that ends: nothing else would stop it.
+pub fn bound(argv: Vec<str>) -> std.sys.Command {
+    let all: Vec<str> = ["setpriv", "--pdeathsig", "KILL", "--"]
+    for a in argv { all.push(a.clone()) }
+    std.sys.argv_command(all)
+}
+
 /// Starts `p`, and waits until mpv answers.
 pub fn start(p: learning.player.Playback, out: learning.player.Output, socket: str, stretch: str) -> Mpv needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Clock } fails { NoPlayer } {
     let _ = try std.sys.Fs.remove(socket)
-    let cmd = std.sys.command("mpv")
-    cmd.args = p.args(out, socket, stretch)
+    let words: Vec<str> = ["mpv"]
+    for a in p.args(out, socket, stretch) { words.push(a.clone()) }
+    let cmd = bound(words)
     cmd.env = .Some(environment(out.env))
     let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Capture, own_group: false, reset_sigpipe: false }
     let child = std.sys.spawn_io(cmd, how) catch { e => fail NoPlayer { why: "mpv didn't start: ${e.path}" } }

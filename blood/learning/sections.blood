@@ -53,7 +53,11 @@ priv fn read(path: str) -> learning.json.Value needs { std.sys.Fs } fails { Sect
 /// Reads and checks a Section's file.
 pub fn load(path: str) -> Section needs { std.sys.Fs } fails { SectionError } {
     if !(std.sys.Fs.exists(path) ?? false) { fail SectionError { message: "no Section yet ($path)" } }
-    let s = read(path)?
+    of(read(path)?, path)?
+}
+
+/// Checks a Section, as a file at `path` or a Take has it.
+pub fn of(s: learning.json.Value, path: str) -> Section needs { std.sys.Fs } fails { SectionError } {
     let record = needed(s, "record", path)?.to_text()
     let name = if s.truthy_at("name") { needed(s, "name", path)?.to_text() } else { learning.files.stem(record) }
     let cue = time_of(needed(s, "cue", path)?)?

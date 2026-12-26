@@ -9,8 +9,11 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
-from blood_server import BINARY, remote_mod  # noqa: E402
+sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).resolve().parents[2] / "runner/side")]
+import leave  # noqa: E402
+
+leave.nothing()
+from blood_server import BINARY, PAGE  # noqa: E402
 
 wrong = 0
 
@@ -22,7 +25,7 @@ def check(name, ok, detail=""):
 
 
 def start():
-    p = subprocess.Popen([str(BINARY), "127.0.0.1", "0", str(remote_mod.PAGE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    p = subprocess.Popen([str(BINARY), "127.0.0.1", "0", str(PAGE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     port = int(p.stdout.readline().split()[1])
     p.stdin.write(b'token right\nstate {"v": 1}\n')
     p.stdin.flush()

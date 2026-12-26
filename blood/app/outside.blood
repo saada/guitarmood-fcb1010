@@ -1,0 +1,118 @@
+/// The way out of this laptop, for the sites the app may ask: Google's for a Short, and those that have the records' covers. Only the
+/// installed app of whoever is signed in here reaches them. Anything else, a test, a build tried out or an agent's, has a stand-in
+/// on this machine or nothing at all. Requests go through `curl`, which reads each one on its standard input.
+namespace app
+
+/// Nothing was asked, or no answer came. `code` is curl's own, 0 when it never ran.
+struct Unreached { why: str, code: u64 = 0 }
+
+struct Web {
+    /// As the site is really called.
+    url: str
+    headers: Vec<str> = []
+    /// "" for GET, or POST with `text`.
+    verb: str = ""
+    text: Option<str> = .None
+    /// Bytes to send, which are no secret: they wait in a file meanwhile.
+    bytes: Option<Vec<u8>> = .None
+    /// The answer goes to this file.
+    into: str = ""
+    /// The answer starts with its headers.
+    head: bool = false
+    /// Follows a page that has moved.
+    moves: bool = false
+    /// Seconds for all of it; 0 for as long as something still comes.
+    limit: u64 = 60
+}
+
+struct Web_answer { status: u64, kind: str, body: str }
+
+/// What says that a run is only being tried.
+const TRYING: [str; 6] = ["TONE3000_NO_LIVE", "GUITARMOOD_NO_RIG", "GUITARMOOD_VIBE_DIR", "GUITARMOOD_YOUTUBE", "GUITARMOOD_YOUTUBE_STAND_IN", "GUITARMOOD_COVERS_STAND_IN"]
+
+/// Why this program doesn't leave the laptop, or "" for the one that may: what the launcher starts (`entry`, the text of its file), in the
+/// home that belongs to this user (`owns`, from the system's own list), with nothing set that a trial sets.
+fn why_inside(me: str, entry: str, home: str, owns: str, trying: Vec<str>) -> str {
+    if !trying.is_empty() { return "${trying[0]} is set, so this is only a trial" }
+    if home == "" || home != owns { return "this isn't the home of whoever is signed in" }
+    let starts = false
+    for line in entry.lines() { starts = starts || (line.starts_with("Exec=") && line.contains("\"$me window ")) }
+    if !starts { return "this isn't the installed GuitarMood (`guitarmood install`)" }
+    ""
+}
+
+/// This user's home in /etc/passwd, whatever HOME says.
+priv fn owned_home() -> str needs { std.sys.Fs } {
+    let uid = ""
+    for line in (std.sys.Fs.read_text("/proc/self/status") ?? "").lines() { if line.starts_with("Uid:") { uid = line[4..].trim().split("\t")[0].clone() } }
+    for line in (std.sys.Fs.read_text("/etc/passwd") ?? "").lines() {
+        let w = line.split(":")
+        if w.len() >= 6 && uid != "" && w[2] == uid { return w[5].clone() }
+    }
+    ""
+}
+
+/// The address to ask in place of `url`: itself, for the installed app and a site of `sites`, or the stand-in that `name` gives. That can only
+/// be this machine, so nothing can be sent elsewhere by it.
+fn address(url: str, sites: Vec<str>, name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Unreached } {
+    let site = ""
+    for s in sites { if url.starts_with("$s/") && s.starts_with("https://") { site = s.clone() } }
+    if site == "" { fail Unreached { why: "an address that isn't one of its sites" } }
+    let fake = std.sys.Env.var(name) ?? ""
+    if fake != "" {
+        let port = if fake.starts_with("http://127.0.0.1:") { std.text.parse_u64(fake[17..]) ?? 0 } else { 0 }
+        if port == 0 || port > 65535 { fail Unreached { why: "$name: only http://127.0.0.1:PORT" } }
+        return "http://127.0.0.1:$port${url[site.len()..]}"
+    }
+    let trying: Vec<str> = []
+    for t in TRYING { if (std.sys.Env.var(t) ?? "") != "" { trying.push(t.clone()) } }
+    let why = why_inside(own_program(), std.sys.Fs.read_text(home_file(shell.install.ENTRY)) ?? "", presets.cli.env("HOME"), owned_home(), trying)
+    if why != "" { fail Unreached { why } }
+    url.clone()
+}
+
+fn web(w: Web, sites: Vec<str>, stand_in: str) -> Web_answer needs { std.sys.Host } fails { Unreached } {
+    let to = address(w.url, sites, stand_in)?
+    let folder = ""
+    defer { if folder != "" { std.sys.Fs.remove_tree(folder) ?? () } }
+    let out = try {
+        let only = if to.starts_with("http:") { "=http" } else { "=https" }
+        let ask = "silent\nshow-error\ngloboff\nsuppress-connect-headers\nproto = \"$only\"\nproto-redir = \"$only\"\nconnect-timeout = 30\n"
+        ask.push(if w.limit > 0 { "max-time = ${w.limit}\n" } else { "speed-limit = 1\nspeed-time = 60\n" })
+        if w.moves { ask.push("location\nmax-redirs = 10\n") }
+        if w.head { ask.push("include\n") }
+        ask.push("url = ${presets.cli.curl_quoted(to)?}\n")
+        for h in w.headers { ask.push("header = ${presets.cli.curl_quoted(h)?}\n") }
+        if w.text is .Some(t) { ask.push("data-raw = ${presets.cli.curl_quoted(t)?}\n") }
+        if w.bytes is .Some(b) {
+            let at = "${std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? "/tmp"}/guitarmood-send-${std.sys.Clock.wall().ns}"
+            std.sys.Fs.create_dir_mode(at, 448)?
+            folder = at.clone()
+            std.sys.Fs.write("$at/body", b)?
+            // no waiting for a word before the body
+            ask.push("data-binary = ${presets.cli.curl_quoted("@$at/body")?}\nheader = \"Expect:\"\n")
+        }
+        if w.verb != "" { ask.push("request = ${presets.cli.curl_quoted(w.verb)?}\n") }
+        if w.into != "" { ask.push("output = ${presets.cli.curl_quoted(w.into)?}\n") }
+        ask.push("write-out = \"\\n%{http_code} %{content_type}\"\n")
+        let c = std.sys.command("curl")
+        c.args = ["-q", "--config", "-"]
+        let child = std.sys.spawn_stdin(c)?
+        // a curl that ends early closes its input; what it says is in its exit
+        std.sys.PipeChild.write_all(mut child, std.bytes.of_str(ask)) catch { std.sys.IoError { .. } => {} }
+        std.sys.PipeChild.close_stdin(mut child)
+        std.sys.PipeChild.close(move child)?
+    } catch {
+        std.sys.IoError { path, .. } => fail Unreached { why: "curl can't be used ($path)" }
+        presets.cli.Quit { .. } => fail Unreached { why: "a control character in a request" }
+    }
+    if out.status is .Code { code: 0 } {} else {
+        let code: u64 = match out.status { .Code { code } => code.to_u64(), _ => 1 }
+        fail Unreached { why: "curl $code: ${presets.cli.curl_reason("$code")}", code }
+    }
+    let i = std.text.rskip_bytes(out.stdout, out.stdout.len(), |b| b != '\n')
+    let told = out.stdout[i..].clone()
+    let words = told.split(" ")
+    let kind = if words.len() > 1 { words[1].split(";")[0].clone() } else { "" }
+    Web_answer { status: std.text.parse_u64(words[0]) ?? 0, kind, body: out.stdout[..if i > 0 { i - 1 } else { 0 }].clone() }
+}

@@ -16,6 +16,13 @@ enum Waits { Done, Filming, Upload }
 struct Pending { id: str, waits: Waits, dir: str = "" }
 struct PhoneTake { id: str, dir: str }
 
+/// How long the phone's question before an upload may be answered.
+const YES_S: f64 = 60.0
+/// Which file is being read for which phone's ask: for the question, or after its yes.
+struct Reading { id: str, who: str, dir: str, asked: Option<Question> = .None }
+/// The question a phone has open. `yes` is good once, from that phone, for the file as it was, until `until`.
+struct Question { yes: str, who: str, dir: str, mark: str, anyway: bool, until: f64 }
+
 pub struct PhoneRoom {
     pub page: Option<screens.rig.Phone> = .None
     /// It's the real one, not a made-up page.
@@ -33,6 +40,8 @@ pub struct PhoneRoom {
     /// The Takes as the phones have them, and which folder each is. The folders stay here.
     takes: str = "[]"
     dirs: Vec<PhoneTake> = []
+    readings: Vec<Reading> = []
+    questions: Vec<Question> = []
     songs: str = "[]"
     songs_at: f64 = 0.0
     /// What was last read: Practice's words, and how many Takes were changed.
@@ -238,7 +247,7 @@ fn phone_act(action: str, arg: str, r: Rooms, dirs: Vec<PhoneTake>, here: Here) 
         // Film's program records it, so a phone and a session can't both. The song that plays stops first, as today
         "record" => {
             let current = if r.learn.look is .Some(l) { l.current.clone() } else { "" }
-            let why = r.filming.no_take(current)
+            let why = r.filming.no_take(current, here)
             if why != "" { return no(why) }
             let out: Vec<Act> = if r.learn.on && r.filming.one.state == "" { [.Shorts { action: "stop", arg: "" }] } else { [] }
             out.push(.As(.Filming { m: .Record { section: current } }))
@@ -287,21 +296,17 @@ fn phone_act(action: str, arg: str, r: Rooms, dirs: Vec<PhoneTake>, here: Here) 
     }
 }
 
-/// The phone has asked "sure?" itself before `take_delete` and `take_upload_anyway`; Takes asks once more, and hears yes.
+/// The phone's page has asked "sure?" itself before `take_delete`; Takes asks once more, and hears yes. An upload isn't here: `PhoneRoom.upload`.
 priv fn take_act(action: str, id: str, r: Rooms, dirs: Vec<PhoneTake>) -> Asked {
-    if action != "take_keep" && action != "take_delete" && action != "take_upload" && action != "take_upload_anyway" { return no("unknown action ${filming.py.quoted(action)}") }
+    if action != "take_keep" && action != "take_delete" { return no("unknown action ${filming.py.quoted(action)}") }
     for x in dirs {
         if x.id != id { continue }
         let .Some(p) = r.takes.page else { return no("Takes isn't ready yet: try again in a moment") }
         let dir = x.dir.clone()
         if action == "take_keep" { return done([takes_press(.Keep { dir })]) }
-        if action == "take_delete" {
-            let out: Vec<Act> = [takes_press(.Remove { dir: dir.clone() })]
-            if p.desk.confirm != dir { out.push(takes_press(.Remove { dir })) }
-            return done(move out)
-        }
-        if !(p.desk.youtube is .Some(a) && a.signed_in) { return no("Sign in to YouTube in GuitarMood first (TAKES)") }
-        return .Do { acts: [takes_press(.Upload { dir: dir.clone(), anyway: action == "take_upload_anyway" })], waits: .Upload, dir }
+        let out: Vec<Act> = [takes_press(.Remove { dir: dir.clone() })]
+        if p.desk.confirm != dir { out.push(takes_press(.Remove { dir })) }
+        return done(move out)
     }
     no("no such Take")
 }
@@ -349,8 +354,11 @@ priv fn PhoneRoom.publish(mut r: PhoneRoom, all: Rooms, here: Here) -> Vec<Act> 
 
 @derive(std.Json)
 priv struct PhoneAsk { action: str, arg: Option<str> = .None }
+/// What the phone asks its owner before an upload, and the word that says yes.
 @derive(std.Json)
-priv struct PhoneAnswer { ok: bool, error: str, v: u64 }
+priv struct PhoneConfirm { yes: str, name: str, title: str, channel: str, privacy: str = "Private", doubt: str, seconds: u64 = 60 }
+@derive(std.Json)
+priv struct PhoneAnswer { ok: bool, error: str, v: u64, @std.Json(omit_empty) confirm: Option<PhoneConfirm> = .None }
 
 /// What `on` and `Ended` leave behind for the next start.
 priv fn PhoneRoom.off(mut r: PhoneRoom, error: str) -> Vec<Act> {
@@ -358,19 +366,21 @@ priv fn PhoneRoom.off(mut r: PhoneRoom, error: str) -> Vec<Act> {
     r.port = ""
     r.pending = []
     r.dirs = []
+    r.readings = []
+    r.questions = []
     r.takes = "[]"
     r.tone_until = 0.0
     r.show({ mut p => p = screens.rig.Phone { error: error.clone() } })
     [.Forget { key: "again" }, .Watch { room: .Takes, on: false }, .Watch { room: .Filming, on: false }, .Watch { room: .Tone, on: false }]
 }
 
-/// Listens on `host`. The page is Python's own.
+/// Listens on `host`. The page began as Python's remote.html, and asks before an upload.
 priv fn PhoneRoom.start(mut r: PhoneRoom, host: str, here: Here) -> Vec<Act> {
     r.host = host.clone()
     r.turn += 1
     r.port = ""
     r.version = 0
-    [.Keep { key: r.key(), argv: [here.me.clone(), "phone", host.clone(), "0", "${here.repo}/guitarmood/src/guitarmood/remote.html"], how: runner.How { quiet: true } }]
+    [.Keep { key: r.key(), argv: [here.me.clone(), "phone", host.clone(), "0", "${here.repo}/blood/remote/page.html"], how: runner.How { quiet: true } }]
 }
 
 /// What the phones see that no screen reads for them: Takes after a change, and the songs now and then.
@@ -407,9 +417,9 @@ priv fn PhoneRoom.settle(mut r: PhoneRoom, mut all: Rooms, here: Here) -> Vec<Ac
             .Upload => match all.takes.upload_said.clone() {
                 .None => left.push(x.clone()),
                 .Some(said) => {
-                    // the question is the phone's to ask: the laptop's own page doesn't keep it open
+                    // its check changed after the phone's yes: the laptop's own page doesn't keep that question open
                     if said == "confirm" { out.push(takes_press(.CancelUpload)) }
-                    out.push(r.answer(x.id, if said == "confirm" { "The check found problems: confirm to upload it anyway" } else { said.clone() }))
+                    out.push(r.answer(x.id, if said == "confirm" { "Its check has changed: nothing was sent. Press Upload again" } else { said.clone() }))
                 },
             },
         }
@@ -460,14 +470,15 @@ pub fn PhoneRoom.hear(mut r: PhoneRoom, h: Heard, mut all: Rooms, here: Here) ->
             let asked = !r.up && r.port == "off"
             r.off(if asked { "" } else { "The phone page stopped${if err.trim() == "" { "" } else { ": ${err.trim()}" }}" })
         }
-        _ => if r.up { r.filmed(h) } else { [] },
+        _ => if r.up { r.filmed(h, mut all, here) } else { [] },
     }
 }
 
 /// An answer from the filming program: the Takes, the songs, or a Take's file for a phone that waits for it.
-priv fn PhoneRoom.filmed(mut r: PhoneRoom, h: Heard) -> Vec<Act> {
+priv fn PhoneRoom.filmed(mut r: PhoneRoom, h: Heard, mut all: Rooms, here: Here) -> Vec<Act> {
     let a = told(h) ?? return []
     match a.verb {
+        "phone-upload" | "phone-upload-yes" => return r.read_for(a.about, a.error, a.v, mut all, here),
         "phone" => {
             if a.error != "" { return [] }
             let rows: Vec<filming.py.Val> = []
@@ -487,6 +498,67 @@ priv fn PhoneRoom.filmed(mut r: PhoneRoom, h: Heard) -> Vec<Act> {
         _ => {}
     }
     []
+}
+
+/// Why nothing can be uploaded, or "".
+priv fn no_account(all: Rooms) -> str {
+    let .Some(p) = all.takes.page else { return "Open TAKES in GuitarMood first" }
+    match p.desk.youtube {
+        .Some(a) => if a.signed_in { "" } else { "Sign in to YouTube in GuitarMood first (TAKES)" },
+        .None => "Still looking up the YouTube sign-in: press Upload again in a moment",
+    }
+}
+
+/// An upload leaves the laptop, so it takes two requests. `take_upload TAKE` sends nothing: the answer is a question, with a word for one use.
+/// `take_upload_yes WORD` uploads, when the word comes from the phone that was asked, within a minute, and the file is the same.
+priv fn PhoneRoom.upload(mut r: PhoneRoom, id: str, who: str, ask: PhoneAsk, all: Rooms, here: Here) -> Vec<Act> {
+    let arg = ask.arg ?? ""
+    if who == "-" { return [r.answer(id, "Only a phone that scanned the code can upload")] }
+    if ask.action == "take_upload_yes" {
+        let found: Option<Question> = .None
+        for q in r.questions { if arg.len() == 32 && remote.allowed(q.yes, arg) { found = .Some(q.clone()) } }
+        // it's spent now, whatever comes of it
+        r.questions.retain { q => !(arg.len() == 32 && remote.allowed(q.yes, arg)) }
+        let .Some(q) = found else { return [r.answer(id, "That question is over: nothing was sent. Press Upload again")] }
+        if q.who != who { return [r.answer(id, "Another phone was asked: nothing was sent")] }
+        if here.now >= q.until { return [r.answer(id, "That was more than a minute ago: nothing was sent. Press Upload again")] }
+        if no_account(all) != "" { return [r.answer(id, no_account(all))] }
+        r.readings.push(Reading { id: id.clone(), who: who.clone(), dir: q.dir.clone(), asked: .Some(q.clone()) })
+        return [hands(here, "phone-upload-yes", [q.dir.clone()], id)]
+    }
+    for x in r.dirs {
+        if x.id != arg { continue }
+        if no_account(all) != "" { return [r.answer(id, no_account(all))] }
+        r.readings.push(Reading { id: id.clone(), who: who.clone(), dir: x.dir.clone() })
+        return [hands(here, "phone-upload", [x.dir.clone()], id)]
+    }
+    [r.answer(id, "no such Take")]
+}
+
+/// The Short as it is now, for the phone that asked: its question, or after its yes the upload itself.
+priv fn PhoneRoom.read_for(mut r: PhoneRoom, id: str, error: str, v: filming.py.Val, mut all: Rooms, here: Here) -> Vec<Act> {
+    let found: Option<Reading> = .None
+    for x in r.readings { if x.id == id { found = .Some(x.clone()) } }
+    r.readings.retain { x => x.id != id }
+    let .Some(x) = found else { return [] }
+    let mark = v.text_at("mark")
+    if error != "" || mark == "" {
+        // a program's own words can name files here
+        return [r.answer(id, if error == "" || error.contains("/") && !error.starts_with("Already uploaded: ") { "The Short can't be read: look in TAKES on the laptop" } else { error.clone() })]
+    }
+    if x.asked is .Some(q) {
+        if q.mark != mark { return [r.answer(id, "The Short has changed since: nothing was sent. Press Upload again")] }
+        all.takes.upload_said = .None
+        all.takes.only = .Some((x.dir.clone(), mark.clone()))
+        r.pending.push(Pending { id: id.clone(), waits: .Upload, dir: x.dir.clone() })
+        return [takes_press(.Upload { dir: x.dir.clone(), anyway: q.anyway }), .Then { key: "asked" }]
+    }
+    let channel = if all.takes.page is .Some(p) && p.desk.youtube is .Some(a) { a.channel.clone() } else { "" }
+    // one question a phone at a time: the newest
+    r.questions.retain { q => q.who != x.who && here.now < q.until }
+    r.questions.push(Question { yes: v.text_at("yes"), who: x.who.clone(), dir: x.dir.clone(), mark, anyway: v.truth_at("anyway"), until: here.now + YES_S })
+    let ask = PhoneConfirm { yes: v.text_at("yes"), name: "${v.text_at("name")} · Take ${v.int_at("take") ?? 0}", title: v.text_at("title"), channel, doubt: v.text_at("why") }
+    [.Tell { key: r.key(), text: "answer $id ${std.json.encode(PhoneAnswer { ok: false, error: "Not sent yet: say yes on the phone", v: r.version, confirm: .Some(ask) })}\n" }]
 }
 
 /// One line from the server.
@@ -516,8 +588,10 @@ priv fn PhoneRoom.told(mut r: PhoneRoom, text: str, mut all: Rooms, here: Here) 
             for x in r.dirs { if x.id == w[2] { return [hands(here, "phone-copy", [x.dir.clone()], w[1])] } }
             return [.Tell { key: r.key(), text: "media ${w[1]} none\n" }]
         }
-        "ask" if w.len() > 2 => {
-            let ask = std.json.decode<PhoneAsk>(std.text.join(w.slice(2, w.len()), " ")) catch { _ => PhoneAsk { action: "?" } }
+        // `ask ID WHO JSON`: WHO is the same word for as long as that phone is in
+        "ask" if w.len() > 3 => {
+            let ask = std.json.decode<PhoneAsk>(std.text.join(w.slice(3, w.len()), " ")) catch { _ => PhoneAsk { action: "?" } }
+            if ask.action == "take_upload" || ask.action == "take_upload_yes" { return r.upload(w[1], w[2], ask, all, here) }
             match phone_act(ask.action, ask.arg ?? "", all, r.dirs, here) {
                 .No(why) => return [r.answer(w[1], why)],
                 .Do { acts, waits, dir } => {
@@ -527,7 +601,6 @@ priv fn PhoneRoom.told(mut r: PhoneRoom, text: str, mut all: Rooms, here: Here) 
                         if r.tone_until == 0.0 { out.push(.Watch { room: .Tone, on: true }) }
                         r.tone_until = here.now + TONE_FOLLOWS_S
                     }
-                    if waits == .Upload { all.takes.upload_said = .None }
                     r.pending.push(Pending { id: w[1].clone(), waits, dir: dir.clone() })
                     for a in acts { out.push(a.clone()) }
                     out.push(.Then { key: "asked" })

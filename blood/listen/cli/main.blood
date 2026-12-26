@@ -204,6 +204,16 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Host } fails { tabs.Error, std
 
 pub fn main() -> u8 needs { std.sys.Host } { command(std.os.args()) }
 
+/// studio_analysis.py's words: four of these commands, and nothing else.
+pub fn analysis(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let least: u64 = match if args.is_empty() { "" } else { args[0] } { "overview" | "song-grid" => 2, "bars" | "grid" => 4, _ => 0 }
+    if least > 0 && args.len() >= least { return command(args) }
+    let words = ""
+    for line in USAGE.lines() { for w in ["overview", "bars", "grid", "song-grid"] { if line.trim().starts_with("listen $w ") { words.push("${line.replace("listen $w", "studio_analysis $w")}\n") } } }
+    std.sys.Stdio.write_out("What's where in a song, for finding a Section.\n\n${words}\nID is a studio song (guitarmood studio songs).\n") ?? ()
+    2
+}
+
 pub fn command(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let why = ""
     let code: u8 = 1
