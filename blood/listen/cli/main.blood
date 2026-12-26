@@ -9,6 +9,7 @@ const USAGE: str = "  listen score DI SECTION.json SPEED [--notes] [--stem FILE]
   listen song-grid ID                JSON: the whole song's beats and likely bar lines
   listen metronome OUT.wav [BPM]     two bars of each of the metronome's sounds
   listen transcribe ID [--again]     the guitar stem's notes (basic-pitch)
+  listen separate ID WORK_FOLDER     the song's six stems (Demucs), paused while the rig is live
 "
 
 @derive(std.Json)
@@ -187,6 +188,14 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Host } fails { tabs.Error, std
     if verb == "transcribe" && n >= 2 {
         let count = listen.transcribe(args[1], n > 2 && args[2] == "--again")?
         std.sys.Stdio.write_out("$count notes -> ${tabs.stems_dir(args[1])}/notes.json\n")?
+        return 0
+    }
+    if verb == "separate" && n >= 3 {
+        let folder = listen.separate(tabs.record_path(args[1])?, args[2], { done, paused =>
+            std.sys.Stdio.eprintln("${fixed(100.0 * done, 0, 0)} %${if paused { ", paused: the rig is live" } else { "" }}")
+            true
+        })?
+        std.sys.Stdio.write_out("$folder\n")?
         return 0
     }
     std.sys.Stdio.write_out(USAGE)?

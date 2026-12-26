@@ -1,0 +1,105 @@
+/// Takes a song apart into its six stems. Demucs stays an outside program: this starts it, freezes it while the rig is
+/// live, follows how far it is and says where its stems are, like `studio.py demucs`.
+namespace listen
+
+pub const STEMS: [str; 6] = ["drums", "bass", "other", "vocals", "guitar", "piano"]
+const POLL_NS: u64 = 2_000_000_000
+
+priv fn demucs(record: str, work: str) -> Vec<str> {
+    ["nice", "-n", "19", "ionice", "-c3", "uv", "run", "--quiet", "--python", "3.12", "--with", "torch==2.5.1", "--with", "torchaudio==2.5.1",
+        "--with", "demucs", "--with", "numpy<2", "--extra-index-url", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match",
+        "-m", "demucs", "-n", "htdemucs_6s", "--float32", "--clip-mode", "none", "-o", work.clone(), record.clone()]
+}
+
+/// Whether the rig is running, and so may be being played.
+pub fn rig_live() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("pgrep")
+    std.sys.arg(mut cmd, "-x")
+    std.sys.arg(mut cmd, "qtractor|rigd")
+    if (try std.sys.run_bytes(cmd, 1_000_000)).ok() is .Some(r) { r.status is .Code(0) } else { false }
+}
+
+/// How far Demucs is, 0 to 0.99, from the last "12.3/45.6 [" it printed.
+pub fn demucs_fraction(log: str) -> f64 {
+    let out: f64 = 0.0
+    for at in 1..log.len() {
+        if log.byte(at) != '[' || log.byte(at - 1) != ' ' { continue }
+        let end = at - 1
+        let slash = end
+        while slash > 0 && is_numeral(log.byte(slash - 1)) { slash -= 1 }
+        if slash == 0 || slash == end || log.byte(slash - 1) != '/' { continue }
+        let from = slash - 1
+        while from > 0 && is_numeral(log.byte(from - 1)) { from -= 1 }
+        let done = (try std.num.parse_f64(log[from..slash - 1])).ok() ?? -1.0
+        let total = (try std.num.parse_f64(log[slash..end])).ok() ?? 0.0
+        if done >= 0.0 { out = if total > 0.0 { std.f64.min(0.99, done / total) } else { 0.0 } }
+    }
+    out
+}
+
+priv fn is_numeral(b: u8) -> bool { b >= '0' && b <= '9' || b == '.' }
+
+priv fn signal(group: u32, sig: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("kill")
+    for a in ["-$sig", "--", "-$group"] { std.sys.arg(mut cmd, a.clone()) }
+    let _ = try std.sys.run_bytes(cmd, 1_000_000)
+}
+
+/// Runs Demucs on a record into `work`; each stem is then `work/htdemucs_6s/<record's name>/<stem>.wav`, in that folder.
+/// `tick` hears how far it is and whether it is paused, and stops the job by answering false.
+pub fn separate(record: str, work: str, tick: (f64, bool) -> bool) -> str needs { std.sys.Host } fails { tabs.Error, std.sys.IoError } {
+    let argv = demucs(record, work)
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i].clone()) }
+    let how = std.sys.SpawnOptions.piped()
+    how.own_group = true // so that everything it starts is frozen with it
+    let child = std.sys.spawn_io(cmd, how)?
+    child.close_stdin()
+    let group = child.pid()
+    let paused = false
+    let stopped = false
+    let log = std.bytes.Bytes.new()
+    let exit: Option<std.sys.Exit> = .None
+    while exit is .None {
+        // its progress is on stderr; both pipes are emptied so it never waits for us
+        let _ = try child.read_stderr_within(mut log, POLL_NS / 4)
+        let quiet = std.bytes.Bytes.new()
+        let _ = try child.read_stdout_within(mut quiet, 1_000_000)
+        exit = (try child.wait_within(1_000_000)).ok() ?? .None
+        if !(exit is .None) { break }
+        let live = rig_live()
+        if live != paused {
+            signal(group, if live { "STOP" } else { "CONT" })
+            paused = live
+        }
+        if !tick(demucs_fraction(tail(log)), paused) {
+            stopped = true
+            signal(group, "CONT")
+            signal(group, "TERM")
+            break
+        }
+    }
+    if stopped {
+        child.abort()
+        fail tabs.Error.NotATab("stopped")
+    }
+    let _ = try child.read_stderr_within(mut log, 1_000_000)
+    let _ = child.wait()?
+    let words = tail(log)
+    let folder = "$work/htdemucs_6s/${stem_name(record)}"
+    if !(exit is .Some(.Code(0))) {
+        let last = ""
+        for l in words.split("\n") { if !tabs.trimmed(l).is_empty() { last = tabs.trimmed(l) } }
+        fail tabs.Error.NotATab("Demucs failed: $last")
+    }
+    let missing = ""
+    for s in STEMS { if !std.sys.Fs.exists("$folder/$s.wav")? { missing.push("${if missing.is_empty() { "" } else { ", " }}$s") } }
+    if !missing.is_empty() { fail tabs.Error.NotATab("Demucs left no $missing stem") }
+    folder
+}
+
+/// The last of what was printed.
+priv fn tail(log: std.bytes.Bytes) -> str {
+    let n = log.len()
+    std.sys.decode_utf8_lossy(log.view_range(if n > 2000 { n - 2000 } else { 0 }, n).to_vec())
+}

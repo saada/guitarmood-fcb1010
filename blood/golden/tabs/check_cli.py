@@ -79,8 +79,13 @@ def main():
     beat_grid(old, "short", 9)
     for name in ("v510-0.gp5", "gp7-0.gp", "gp6.gpx", "score-0.musicxml", "score.mxl", "ties.gp4", "cut.gp5", "empty.gp"):
         shutil.copy(HERE / "files" / name, old / name)
+    fixes = {"v": 1, "edits": {"1.250:52": {"string": 3, "fret": 5, "tech": "h"}, "2.000:45": {"del": True}, "3.125:60": {"tech": "", "string": 2, "fret": 9, "midi": 61}},
+             "added": [{"id": "a4.500:2", "t": 4.5, "d": 0.25, "string": 2, "fret": 7, "tech": "b"}, {"id": "a5.000:7", "t": 5.0, "d": 1.0, "string": 7, "fret": 0, "tech": "", "midi": 34}], "verified": [2.1, 8.35]}
+    (old / "records/stems/click").mkdir(parents=True, exist_ok=True)
+    (old / "records/stems/click/notes.corrections.json").write_text(json.dumps(fixes, indent=1))
     shutil.copytree(old, new, copy_function=shutil.copy2)
-    runs = [["tracks", f] for f in ("click.gp", "v510-0.gp5", "gp7-0.gp", "gp6.gpx", "score-0.musicxml", "score.mxl", "empty.gp")]
+    runs = [["song", "checked", "click", "4.187"], ["song", "checked", "click", "2.1"], ["song", "checked", "fresh", "0.5"]]
+    runs += [["tracks", f] for f in ("click.gp", "v510-0.gp5", "gp7-0.gp", "gp6.gpx", "score-0.musicxml", "score.mxl", "empty.gp")]
     runs += [["import", "click", "click.gp"], ["show", "click"], ["show", "click", "3", "2"], ["align", "click"], ["import", "b", "v510-0.gp5", "--track", "1"], ["show", "b", "1", "40"],
              ["import", "b", "gp6.gpx"], ["align", "b"], ["import", "b", "v510-0.gp5", "--track", "99"], ["import", "c", "ties.gp4"], ["show", "c"], ["show", "none"], ["align", "none"], ["import", "c", "click.txt"], [], ["what"],
              ["import", "short", "short.gp"], ["show", "short"]]
@@ -92,7 +97,7 @@ def main():
         got = []
         for root, cmd in ((old, [sys.executable, str(REPO / "tabs.py")]), (new, [str(binary)])):
             if args[:1] == ["song"]:
-                old_way = "import sys, tabs; a = sys.argv[2:]; tabs.nudge(a[0], float(a[1])) if sys.argv[1] == 'nudge' else tabs.remove(a[0])"
+                old_way = "import sys, notes, tabs; a = sys.argv[2:]; notes.save_corrections(a[0], notes.set_verified(notes.load_corrections(a[0]), float(a[1]))) if sys.argv[1] == 'checked' else tabs.nudge(a[0], float(a[1])) if sys.argv[1] == 'nudge' else tabs.remove(a[0])"
                 cmd = [sys.executable, "-c", old_way] if root == old else [str(golden_binary), "song"]
             env = {**{k: v for k, v in os.environ.items() if k != "XDG_CACHE_HOME"}, "SHORTS_RECORDS": str(root / "records"), "HOME": str(root)}
             p = subprocess.run([*cmd, *args[args[:1] == ["song"]:]], capture_output=True, text=True, cwd=root, env=env)
