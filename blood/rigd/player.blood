@@ -329,8 +329,13 @@ priv fn cycles(s: Seat, made: std.sync.Channel<Part>, done: std.sync.Channel<Par
             }
         }
         Turn.signal(s.client, 0)
-        // libjack's deactivate waits for ever for a thread that's inside jack_cycle_wait: it has to leave first
-        if order == .Some(LEAVE) { break }
+        // libjack's deactivate waits for ever for a thread that's inside jack_cycle_wait: it has to leave first. From then on its loop
+        // wakes for every cycle without hearing it, so it runs without a pause until the client goes: never in the realtime
+        // class, where it takes a whole core from the threads that deactivate waits for (experiments D151)
+        if order == .Some(LEAVE) {
+            ordinary_class()
+            break
+        }
     }
 }
 
