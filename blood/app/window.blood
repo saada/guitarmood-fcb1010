@@ -71,8 +71,8 @@ priv fn read_desk(o: Options) -> Desk needs { std.sys.Fs } fails { std.sys.IoErr
 }
 
 /// The program's own tools: the router is this program again, and with `stand-ins` everything around it is made up.
-priv fn tools(o: Options, home: str, me: str) -> runner.Tools {
-    let t = runner.Tools.rigd(o.repo, home, o.python, o.guard, me, 128)
+priv fn tools(o: Options, home: str, me: str, quantum: u64) -> runner.Tools {
+    let t = runner.Tools.rigd(o.repo, home, o.python, o.guard, me, quantum)
     if o.stand_ins != "" {
         t.presets = [o.python.clone(), o.stand_ins.clone(), "presets"]
         t.session = [[o.python.clone(), o.stand_ins.clone(), "session"]]
@@ -219,19 +219,23 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     }
     if o.made_up { s.made_up() }
     let home = std.sys.Env.var("HOME") ?? ""
+    // qtractor_rig.QUANTUM
+    let quantum = std.text.parse_u64(std.sys.Env.var("RIG_QUANTUM") ?? "") ?? 512
+    s.here.quantum = quantum
     s.here.home = home.clone()
     s.here.config = "$home/.config/guitarmood"
     s.here.repo = o.repo.clone()
     s.here.python = o.python.clone()
     s.here.me = me.clone()
-    s.here.state = tools(o, home, me).state.clone()
+    s.here.state = tools(o, home, me, quantum).state.clone()
     s.here.rig = o.rig
-    if o.open != "" { let _ = on(mut s, .Nav { msg: .Open { name: o.open.clone() } }) }
-    let a = App { s: move s }
+    s.here.film = std.sys.Fs.exists("$me-film") ?? false
+    let first: Vec<Work> = if o.open != "" { s.open_at(o.open) } else { [] }
+    let a = App { s: move s, asks: move first }
     let code: u8 = 0
     // without `rig=1` the runner keeps programs for the screens, and never looks at the rig
     let rig = shell.rig.Rig { no_rig: !o.rig }
-    let bye = runner.beside(tools(o, home, me), rig, { asks, news =>
+    let bye = runner.beside(tools(o, home, me, quantum), rig, { asks, news =>
         if o.rig { let _ = asks.send(.Rig(.Start)) }
         beside_lanes { mut l, answers, to_files, to_lanes => code = show(o, mut a, mut l, answers, to_files, to_lanes, asks, news) }
     }) catch { std.sys.IoError { path, kind } => {

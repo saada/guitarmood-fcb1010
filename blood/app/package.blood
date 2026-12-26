@@ -19,6 +19,7 @@ Package {
         Dep { name: "screens.songs", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
         Dep { name: "screens.rig", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
         Dep { name: "screens.film", caps: [.Fs, .Env, .Stdio], allow_ffi: true }
+        Dep { name: "songwork" }
         Dep { name: "filming", caps: [.Fs] }
         Dep { name: "applogic" }
         Dep { name: "learning" }

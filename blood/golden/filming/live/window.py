@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 APP, CLIPS, SCRATCH = (Path(p).resolve() for p in sys.argv[1:4])
 OPEN = [f"open={sys.argv[5]}"] if len(sys.argv) > 5 else []
-FILMED = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
+FILMED = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 and sys.argv[4] else None
 GUARD = os.environ.get("GUARD", "")
 sys.argv = [sys.argv[0], str(APP), GUARD or "/usr/bin/false", str(SCRATCH)]
 sys.path[:0] = [str(HERE.parents[1] / "app"), str(HERE)]
