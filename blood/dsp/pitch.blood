@@ -31,9 +31,14 @@ priv fn yin(p: Plan, mut y: Yin, x: [f64], sr: f64, threshold: f64, judge: bool)
         let v = x[i]
         acc += v * v
         y.sq[i + 1] = acc
-        if i & 1 == 0 { y.a.re[i / 2] = v } else { y.a.im[i / 2] = v }
-        if i < w {
-            if i & 1 == 0 { y.b.re[i / 2] = v } else { y.b.im[i / 2] = v }
+        let to = place(p, m, i / 2)
+        let half = if i < w { v } else { 0.0 }
+        if i & 1 == 0 {
+            y.a.re[to] = v
+            y.b.re[to] = half
+        } else {
+            y.a.im[to] = v
+            y.b.im[to] = half
         }
     }
     forward(p, mut y.a, m)
@@ -44,12 +49,12 @@ priv fn yin(p: Plan, mut y: Yin, x: [f64], sr: f64, threshold: f64, judge: bool)
         y.a.re[k] = ar * y.b.re[k] + ai * y.b.im[k]
         y.a.im[k] = ai * y.b.re[k] - ar * y.b.im[k]
     }
-    backward(p, mut y.a, m)
+    backward(p, y.a, mut y.b, m)
     let scale = 1.0 / m.to_f64()
     y.dn[0] = 1.0
     let cum: f64 = 0.0
     for t in 1..tmax {
-        let r = (if t & 1 == 0 { y.a.re[t / 2] } else { y.a.im[t / 2] }) * scale
+        let r = (if t & 1 == 0 { y.b.re[t / 2] } else { y.b.im[t / 2] }) * scale
         let d = if judge { y.sq[w] + y.sq[t + w] - y.sq[t] - 2.0 * r } else { y.sq[w] + (y.sq[t + w] - y.sq[t]) - 2.0 * r }
         d = most(d, 0.0)
         cum += d
@@ -94,8 +99,9 @@ priv fn spectra_step(p: Plan, mut s: Spectra, buf: [f64]) {
     let from = buf.len() - s.n
     let at = s.now
     for j in 0..s.n / 2 {
-        s.slot[at].re[j] = buf[from + 2 * j] * s.win[2 * j]
-        s.slot[at].im[j] = buf[from + 2 * j + 1] * s.win[2 * j + 1]
+        let to = place(p, s.n / 2, j)
+        s.slot[at].re[to] = buf[from + 2 * j] * s.win[2 * j]
+        s.slot[at].im[to] = buf[from + 2 * j + 1] * s.win[2 * j + 1]
     }
     forward(p, mut s.slot[at], s.n / 2)
 }

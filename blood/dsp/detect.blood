@@ -194,8 +194,9 @@ priv fn frame(mut d: Detector, kk: i64, j: u64) needs { M } {
     let off = d.origin + kk * STEP - CENTER
     for t in 0..N_FFT { d.frame[t] = d.tape[((off + t.to_i64()) & TAPE_MASK).to_u64()].to_f64() }
     for t in 0..N_FFT / 2 {
-        d.work.re[t] = d.frame[2 * t] * d.win[2 * t]
-        d.work.im[t] = d.frame[2 * t + 1] * d.win[2 * t + 1]
+        let to = place(d.plan, N_FFT / 2, t)
+        d.work.re[to] = d.frame[2 * t] * d.win[2 * t]
+        d.work.im[to] = d.frame[2 * t + 1] * d.win[2 * t + 1]
     }
     for t in 0..N_FFT { d.frame[t] = d.frame[t] * d.frame[t] }
     d.batch_rms[j] = 10.0 * M.log10(mean(d.frame) + 1e-18)

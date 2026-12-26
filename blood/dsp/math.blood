@@ -62,9 +62,10 @@ priv fn round_to(x: f64, p: f64) -> f64 { std.f64.round_ties_even(x * p) / p }
 priv const LONGEST: u64 = 16384
 priv const HALF: u64 = 8192
 
-/// The FFT's twiddles. Those of the stage that joins halves of `h` are cis(-pi j / h), at h + j.
+/// The FFT's twiddles. Those of the stage that joins halves of `h` are cis(-pi j / h), at h + j. `back` is the 13 bits of an
+/// index the other way round.
 @repr(C)
-pub struct Plan { cos: [f64; 16384], sin: [f64; 16384] }
+pub struct Plan { cos: [f64; 16384], sin: [f64; 16384], back: [u32; 8192] }
 
 /// A real signal's spectrum, or on the way there its even samples and its odd ones.
 @repr(C)
@@ -80,37 +81,26 @@ priv fn plan_init(mut p: Plan) needs { M } {
         }
         h *= 2
     }
-}
-
-/// Bit-reversed order, in place.
-@overflow(wrap)
-priv fn shuffle(mut re: [f64], mut im: [f64]) {
-    let n = re.len()
-    let j: u64 = 0
-    for i in 1..n {
-        let bit = n >> 1
-        while j & bit != 0 {
-            j = j ^ bit
-            bit = bit >> 1
-        }
-        j = j | bit
-        if i < j {
-            let a = re[i]
-            re[i] = re[j]
-            re[j] = a
-            let b = im[i]
-            im[i] = im[j]
-            im[j] = b
-        }
+    p.back[0] = 0
+    let half: u64 = HALF / 2
+    let n: u64 = 1
+    while n < HALF { // what the next bit up adds is half as much each time
+        for i in 0..n { p.back[n + i] = p.back[i] + half.to_u32() }
+        n *= 2
+        half /= 2
     }
 }
 
-/// A complex FFT in place, forward and unnormalised. The length is a power of two from 4 to HALF.
+/// Where sample `j` of a complex transform of `m` goes before `fft`: its bits the other way round. Placed as they are
+/// loaded, because swapping them afterwards took longer than the transform.
+@inline(always) @overflow(wrap)
+priv fn place(p: Plan, m: u64, j: u64) -> u64 { p.back[j].to_u64() / (HALF / m) }
+
+/// A complex FFT in place, forward and unnormalised, of samples in `place` order. The length is a power of two from 4 to HALF.
 @overflow(wrap)
 priv fn fft(p: Plan, mut re: [f64], mut im: [f64]) {
     let n = re.len()
     assert im.len() == n && n >= 4 && n <= HALF && n & (n - 1) == 0
-    shuffle(mut re, mut im)
     // the first two stages at once: their twiddles are 1 and -i
     let i: u64 = 0
     while i < n {
@@ -133,34 +123,88 @@ priv fn fft(p: Plan, mut re: [f64], mut im: [f64]) {
         i += 4
     }
     let h: u64 = 4
-    while h < n {
-        let at: u64 = 0
-        while at < n {
-            let j: u64 = 0
-            while j < h {
-                let c = std.simd.f64x4.load_slice(p.cos, h + j)
-                let s = std.simd.f64x4.load_slice(p.sin, h + j)
-                let a = at + j
-                let b = a + h
-                let xr = std.simd.f64x4.load_slice(re, b)
-                let xi = std.simd.f64x4.load_slice(im, b)
-                let tr = xr * c - xi * s
-                let ti = xr * s + xi * c
-                let ur = std.simd.f64x4.load_slice(re, a)
-                let ui = std.simd.f64x4.load_slice(im, a)
-                std.simd.f64x4.store_slice(ur + tr, mut re, a)
-                std.simd.f64x4.store_slice(ui + ti, mut im, a)
-                std.simd.f64x4.store_slice(ur - tr, mut re, b)
-                std.simd.f64x4.store_slice(ui - ti, mut im, b)
-                j += 4
-            }
-            at += 2 * h
+    while 2 * h < n {
+        two_stages(p, mut re, mut im, h)
+        h *= 4
+    }
+    if h < n { last_stage(p, mut re, mut im, h) }
+}
+
+/// Quarters of `h` joined into runs of 4 h: two stages in one pass over the memory.
+@overflow(wrap)
+priv fn two_stages(p: Plan, mut re: [f64], mut im: [f64], h: u64) {
+    let n = re.len()
+    let at: u64 = 0
+    while at < n {
+        let j: u64 = 0
+        while j < h {
+            let a = at + j
+            let c1 = std.simd.f64x4.load_slice(p.cos, h + j)
+            let s1 = std.simd.f64x4.load_slice(p.sin, h + j)
+            let c2 = std.simd.f64x4.load_slice(p.cos, 2 * h + j)
+            let s2 = std.simd.f64x4.load_slice(p.sin, 2 * h + j)
+            let ar = std.simd.f64x4.load_slice(re, a)
+            let ai = std.simd.f64x4.load_slice(im, a)
+            let xr = std.simd.f64x4.load_slice(re, a + h)
+            let xi = std.simd.f64x4.load_slice(im, a + h)
+            let br = xr * c1 - xi * s1
+            let bi = xr * s1 + xi * c1
+            let cr = std.simd.f64x4.load_slice(re, a + 2 * h)
+            let ci = std.simd.f64x4.load_slice(im, a + 2 * h)
+            let yr = std.simd.f64x4.load_slice(re, a + 3 * h)
+            let yi = std.simd.f64x4.load_slice(im, a + 3 * h)
+            let dr = yr * c1 - yi * s1
+            let di = yr * s1 + yi * c1
+            // the first stage's four sums, the last two turned
+            let pr = ar + br
+            let pi = ai + bi
+            let qr = ar - br
+            let qi = ai - bi
+            let ur = cr + dr
+            let ui = ci + di
+            let vr = cr - dr
+            let vi = ci - di
+            let er = ur * c2 - ui * s2
+            let ei = ur * s2 + ui * c2
+            let fr = vr * c2 - vi * s2
+            let fi = vr * s2 + vi * c2
+            std.simd.f64x4.store_slice(pr + er, mut re, a)
+            std.simd.f64x4.store_slice(pi + ei, mut im, a)
+            std.simd.f64x4.store_slice(qr + fi, mut re, a + h)
+            std.simd.f64x4.store_slice(qi - fr, mut im, a + h)
+            std.simd.f64x4.store_slice(pr - er, mut re, a + 2 * h)
+            std.simd.f64x4.store_slice(pi - ei, mut im, a + 2 * h)
+            std.simd.f64x4.store_slice(qr - fi, mut re, a + 3 * h)
+            std.simd.f64x4.store_slice(qi + fr, mut im, a + 3 * h)
+            j += 4
         }
-        h *= 2
+        at += 4 * h
     }
 }
 
-/// The spectrum (0..=m) of the 2 m real samples whose even ones are in w.re and odd ones in w.im.
+/// The two halves joined, when the number of stages is odd.
+@overflow(wrap)
+priv fn last_stage(p: Plan, mut re: [f64], mut im: [f64], h: u64) {
+    let j: u64 = 0
+    while j < h {
+        let c = std.simd.f64x4.load_slice(p.cos, h + j)
+        let s = std.simd.f64x4.load_slice(p.sin, h + j)
+        let xr = std.simd.f64x4.load_slice(re, h + j)
+        let xi = std.simd.f64x4.load_slice(im, h + j)
+        let tr = xr * c - xi * s
+        let ti = xr * s + xi * c
+        let ur = std.simd.f64x4.load_slice(re, j)
+        let ui = std.simd.f64x4.load_slice(im, j)
+        std.simd.f64x4.store_slice(ur + tr, mut re, j)
+        std.simd.f64x4.store_slice(ui + ti, mut im, j)
+        std.simd.f64x4.store_slice(ur - tr, mut re, h + j)
+        std.simd.f64x4.store_slice(ui - ti, mut im, h + j)
+        j += 4
+    }
+}
+
+/// The spectrum (0..=m) of the 2 m real samples whose even ones are in w.re and odd ones in w.im,
+/// in `place` order.
 @overflow(wrap)
 priv fn forward(p: Plan, mut w: Work, m: u64) {
     fft(p, mut w.re[0..m], mut w.im[0..m])
@@ -184,25 +228,26 @@ priv fn forward(p: Plan, mut w: Work, m: u64) {
     }
 }
 
-/// `forward` undone, times m: a spectrum (0..=m) to its 2 m real samples, even ones in w.re and odd ones in w.im.
+/// `forward` undone, times m: a spectrum (0..=m) to its 2 m real samples, even ones in w.re and odd ones in w.im, in
+/// their own order.
 @overflow(wrap)
-priv fn backward(p: Plan, mut w: Work, m: u64) {
-    let a = w.re[0]
-    let b = w.re[m]
-    w.re[0] = 0.5 * (a + b)
-    w.im[0] = 0.5 * (a - b)
+priv fn backward(p: Plan, x: Work, mut w: Work, m: u64) {
+    w.re[0] = 0.5 * (x.re[0] + x.re[m])
+    w.im[0] = 0.5 * (x.re[0] - x.re[m])
     for k in 1..=m / 2 {
         let o = m - k
-        let er = 0.5 * (w.re[k] + w.re[o])
-        let ei = 0.5 * (w.im[k] - w.im[o])
-        let tr = 0.5 * (w.re[k] - w.re[o])
-        let ti = 0.5 * (w.im[k] + w.im[o])
+        let er = 0.5 * (x.re[k] + x.re[o])
+        let ei = 0.5 * (x.im[k] - x.im[o])
+        let tr = 0.5 * (x.re[k] - x.re[o])
+        let ti = 0.5 * (x.im[k] + x.im[o])
         let or = tr * p.cos[m + k] + ti * p.sin[m + k]
         let oi = ti * p.cos[m + k] - tr * p.sin[m + k]
-        w.re[o] = er + oi
-        w.im[o] = or - ei
-        w.re[k] = er - oi
-        w.im[k] = ei + or
+        let to = place(p, m, o)
+        let tk = place(p, m, k)
+        w.re[to] = er + oi
+        w.im[to] = or - ei
+        w.re[tk] = er - oi
+        w.im[tk] = ei + or
     }
     fft(p, mut w.im[0..m], mut w.re[0..m]) // the two swapped: the inverse
 }
