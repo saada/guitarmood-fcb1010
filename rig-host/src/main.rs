@@ -84,6 +84,10 @@ fn main() -> Result<()> {
             eprintln!("{{\"cpu_s\": {cpu:.4}, \"audio_s\": {:.3}}}", x.len() as f64 / RATE as f64);
             Ok(())
         }
+        ["shift", di, out, st, rest @ ..] => {
+            let block = rest.first().map(|s| s.parse()).transpose()?.unwrap_or(RENDER_BLOCK);
+            shift_wav(di, out, st.parse()?, block)
+        }
         ["ears", "tuner", wav] => {
             let x = mono_48k(wav)?;
             let mut est = pitch::Tuner::new(RATE as f64);
@@ -99,10 +103,6 @@ fn main() -> Result<()> {
             eprintln!("{{\"cpu_s\": {cpu:.4}, \"audio_s\": {:.3}}}", x.len() as f64 / RATE as f64);
             Ok(())
         }
-        ["shift", di, out, st, rest @ ..] => {
-            let block = rest.first().map(|s| s.parse()).transpose()?.unwrap_or(RENDER_BLOCK);
-            shift_wav(di, out, st.parse()?, block)
-        }
         ["metronome", l, r] => metronome::run([l, r]),
         ["ears", "stdin", socket] => ears::from_stdin(Path::new(socket), RATE as f64),
         ["params", cfg, inst] => {
@@ -116,7 +116,7 @@ fn main() -> Result<()> {
         }
         _ => {
             eprintln!("usage: rigd run CONFIG [-v] [--silent] | rigd render CONFIG INSTANCE DI.wav OUT.wav [MIDI...] | rigd params CONFIG INSTANCE \
-                       | rigd shift DI.wav OUT.wav SEMITONES [BLOCK] | rigd ears onsets DI.wav [SPEED] [BLOCK] | rigd ears tuner DI.wav | rigd ears stdin SOCKET | rigd metronome OUT_L OUT_R");
+                       | rigd ears onsets DI.wav [SPEED] [BLOCK] | rigd ears tuner DI.wav | rigd ears stdin SOCKET | rigd metronome OUT_L OUT_R");
             std::process::exit(2)
         }
     }
@@ -127,6 +127,30 @@ fn mono_48k(path: &str) -> Result<Vec<f32>> {
     let (chans, rate) = rig::read_wav(Path::new(path))?;
     anyhow::ensure!(rate == RATE, "{path}: {rate} Hz, the ears run at 48 kHz");
     Ok(chans.into_iter().next().unwrap_or_default())
+}
+
+/// The downshift alone on a mono WAV: what `experiments/d122/bench.py` measures.
+fn shift_wav(di: &str, out: &str, st: i32, block: usize) -> Result<()> {
+    anyhow::ensure!((shift::LOWEST..=0).contains(&st), "{st}: rigd's own shifter plays {}..0 semitones", shift::LOWEST);
+    anyhow::ensure!((1..=MAX_FRAMES).contains(&block), "block {block}: 1..{MAX_FRAMES} frames");
+    let mut x = mono_48k(di)?;
+    let (mut s, mut us) = (shift::Shift::new(), vec![]);
+    s.set(st);
+    no_denormals();
+    for l in x.chunks_mut(block) {
+        let mut r = l.to_vec();
+        let t0 = Instant::now();
+        s.process(l, &mut r);
+        us.push(t0.elapsed().as_secs_f64() * 1e6);
+    }
+    us.sort_by(f64::total_cmp);
+    let spec = hound::WavSpec { channels: 1, sample_rate: RATE, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+    let mut w = hound::WavWriter::create(out, spec)?;
+    x.iter().try_for_each(|v| w.write_sample(*v))?;
+    w.finalize()?;
+    let at = |q: usize| us.get((us.len() * q / 100).min(us.len().saturating_sub(1))).copied().unwrap_or(0.0);
+    println!("{:.1} {:.1} {:.1} us per block: median, p99, worst", at(50), at(99), at(100));
+    Ok(())
 }
 
 fn cpu_s() -> f64 {
@@ -658,30 +682,6 @@ fn run(cfg_path: &Path, cfg: &Config, verbose: bool, silent: bool) -> Result<()>
 
 // ---------------------------------------------------------------- offline
 
-/// The downshift alone on a mono WAV: what `experiments/d122/bench.py` measures.
-fn shift_wav(di: &str, out: &str, st: i32, block: usize) -> Result<()> {
-    anyhow::ensure!((shift::LOWEST..=0).contains(&st), "{st}: rigd's own shifter plays {}..0 semitones", shift::LOWEST);
-    anyhow::ensure!((1..=MAX_FRAMES).contains(&block), "block {block}: 1..{MAX_FRAMES} frames");
-    let mut x = mono_48k(di)?;
-    let (mut s, mut us) = (shift::Shift::new(), vec![]);
-    s.set(st);
-    no_denormals();
-    for l in x.chunks_mut(block) {
-        let mut r = l.to_vec();
-        let t0 = Instant::now();
-        s.process(l, &mut r);
-        us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
-    us.sort_by(f64::total_cmp);
-    let spec = hound::WavSpec { channels: 1, sample_rate: RATE, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
-    let mut w = hound::WavWriter::create(out, spec)?;
-    x.iter().try_for_each(|v| w.write_sample(*v))?;
-    w.finalize()?;
-    let at = |q: usize| us.get((us.len() * q / 100).min(us.len().saturating_sub(1))).copied().unwrap_or(0.0);
-    println!("{:.1} {:.1} {:.1} us per block: median, p99, worst", at(50), at(99), at(100));
-    Ok(())
-}
-
 fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Vec<u8>], verbose: bool) -> Result<()> {
     let inst = cfg.instances.iter().find(|i| i.name == name).with_context(|| format!("no instance {name}"))?;
     let host = lv2::Host::new(RENDER_BLOCK)?;
@@ -689,10 +689,10 @@ fn render(cfg: &Config, name: &str, di: &str, out: &str, midi: &[Vec<u8>], verbo
     plugin.activate(RATE as f64, RENDER_BLOCK as u32)?; // the live rig's cycle, as `run` does
     let mut front = Stage::new(&host, &cfg.front, verbose)?;
     let mut chain = Chain::new(inst, &cfg.ccs, &plugin, &host, verbose)?;
-    let mut bus = Stage::new(&host, &cfg.bus, verbose)?;
     if cfg.downshift == rig::Downshift::Rigd {
         chain.own_downshift(plugin.pitch_st().unwrap_or(0));
     }
+    let mut bus = Stage::new(&host, &cfg.bus, verbose)?;
     let (chans, rate) = rig::read_wav(Path::new(di))?;
     anyhow::ensure!(rate == RATE, "{di}: {rate} Hz, the rig runs at 48 kHz");
     let mut input = vec![0.0f32; 36000]; // 0.75 s of silence first, as rigsim

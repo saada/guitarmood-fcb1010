@@ -82,3 +82,16 @@ def test_rigd_config_lists_raw_then_split(tmp_path, monkeypatch):
     cfg = export.config(tmp_path, guitar=[raw, qr.GUITAR])
     assert cfg["guitar_ports"] == ["Scarlett 2i2 3rd Gen 0:capture_AUX1", ":".join(qr.GUITAR)]
     assert cfg["guitar_port"] == cfg["guitar_ports"][0]
+
+
+def test_who_plays_a_downshift_is_tone3000_unless_the_owner_says_rigd(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("rigd_export", qr.RIG_HOST_DIR / "export.py")
+    export = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(export)
+    monkeypatch.setattr(export.qr, "SESSION_DIR", tmp_path)
+    monkeypatch.delenv("RIG_DOWNSHIFT", raising=False)
+    assert export.downshift() == "tone3000"
+    (tmp_path / "downshift").write_text("rigd\n")
+    assert export.downshift() == "rigd"
+    monkeypatch.setenv("RIG_DOWNSHIFT", "something else")  # rigd's config parser would refuse an unknown word
+    assert export.downshift() == "tone3000"

@@ -37,6 +37,14 @@ KINDS = {"CONTROLLER": "cc", "CONTROL14": "cc14", "PITCHBEND": "pitchbend"}
 TAIL_URI = "http://gareus.org/oss/lv2/zeroconvolv#CfgStereo"  # rigd convolves the tails itself
 
 
+def downshift():
+    """Who plays a retune below 0 (D122): "rigd", its own shifter with the attacks on time, when RIG_DOWNSHIFT or
+    ~/Music/fcb-rig/downshift says so, else "tone3000", as always."""
+    f = qr.SESSION_DIR / "downshift"
+    word = os.environ.get("RIG_DOWNSHIFT") or (f.read_text().strip() if f.is_file() else "")
+    return "rigd" if word == "rigd" else "tone3000"
+
+
 def binding(c):
     """One Qtractor MIDI controller: CC (7 or 14 bit) or pitch bend → a port, or "activate" (bypass)."""
     kind = KINDS.get(c.get("type"))
@@ -77,14 +85,6 @@ def chains(xml):
     rig = next(b for b in root.iter("audio-bus") if b.get("name") == "Rig")
     out["bus"] = [slot(p) for p in rig.find("output-plugins")]
     return out
-
-
-def downshift():
-    """Who plays a retune below 0 (D122): "rigd", its own shifter with the attacks on time, when RIG_DOWNSHIFT or
-    ~/Music/fcb-rig/downshift says so, else "tone3000", as always."""
-    f = qr.SESSION_DIR / "downshift"
-    word = os.environ.get("RIG_DOWNSHIFT") or (f.read_text().strip() if f.is_file() else "")
-    return "rigd" if word == "rigd" else "tone3000"
 
 
 def config(out, guitar=None):
