@@ -1,0 +1,16 @@
+namespace filming.devices
+
+const LISTED: str = "ioctl: VIDIOC_ENUM_FMT\n\tType: Video Capture\n\n\t[0]: 'YUYV' (YUYV 4:2:2)\n\t\tSize: Discrete 640x480\n\t\t\tInterval: Discrete 0.033s (30.000 fps)\n\t[1]: 'MJPG' (Motion-JPEG, compressed)\n\t\tSize: Discrete 1280x720\n\t\t\tInterval: Discrete 0.033s (30.000 fps)\n\t\t\tInterval: Discrete 0.017s (60.000 fps)\n\t\tSize: Discrete 1920x1080\n\t\t\tInterval: Discrete 0.033s (30.000 fps)\n\t\t\tInterval: Discrete 0.042s (24.000 fps)\n"
+
+test "a camera's sizes, its name and its microphone, from what the system says of them" {
+    assert std.text.join(modes(LISTED), " ") == "1920x1080@30 1280x720@60"
+    assert label("usb-046d_Made_Up_Cam_0A1B2C3D-video-index0") == "Made Up Cam"
+    assert label("usb-Maker_Inc_Webcam_01.00.00-video-index0") == "Maker Webcam"
+    let all = cards(" 0 [Interface      ]: USB-Audio - Some Interface\n                      Some Interface at usb-1\n 1 [Cam            ]: USB-Audio - Made Up Cam\n")
+    assert all.len() == 2 && all[1].id == "Cam" && all[1].long == "Made Up Cam"
+    assert camera("/x/usb-046d_Made_Up_Cam_0A1B2C3D-video-index0", LISTED, all) is .Some(v) && v.text_at("audio") == "hw:CARD=Cam" && v.text_at("label") == "Made Up Cam"
+    // one that gives no MJPEG isn't listed, and one without a microphone says so
+    assert camera("/x/y-video-index0", "", all).is_none()
+    assert camera("/x/usb-Other-video-index0", LISTED, all) is .Some(o) && o.text_at("audio") == ""
+    assert std.text.join(addresses("2: w0    inet 192.0.2.7/24 brd 192.0.2.255 scope global w0\n"), " ") == "192.0.2.7"
+}

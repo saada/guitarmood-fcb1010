@@ -39,15 +39,17 @@ pub struct FilmingRoom {
     again: str = ""
     /// FILM's SW3: the last Take plays.
     hearing: bool = false
+    /// The phones' relays run for it.
+    phones: bool = false
 }
 
 pub struct OneTake { n: i64 = 0, state: str = "", name: str = "", section: str = "" }
 
 const STRINGS: str = "B E A D G B E"
 
-/// A camera's made-up clip, a few pictures a second: one ffmpeg beside the window gives them all side by side, and each is cut out here.
-/// Real cameras stay off: `filming.hands` names a clip or nothing.
-struct Show { turn: u64 = 0, names: Vec<str> = [], wide: u64 = 0, high: u64 = 0, held: Vec<u8> = [], pictures: Vec<screens.film.Picture> = [] }
+/// The cameras, a few pictures a second: one ffmpeg beside the window gives them all side by side, and each is cut out here. It reads the
+/// newest picture taken of each, or a made-up clip, and never a camera (`filming.hands`' `preview`).
+struct Show { turn: u64 = 0, asked: str = "", names: Vec<str> = [], wide: u64 = 0, high: u64 = 0, held: Vec<u8> = [], pictures: Vec<screens.film.Picture> = [] }
 
 fn Show.key(s: Show) -> str { "clips${s.turn}" }
 
@@ -55,12 +57,15 @@ fn Show.stop(mut s: Show) -> Vec<Act> {
     let had = !s.names.is_empty()
     s.names = []
     s.held = []
+    s.asked = ""
     if had { [.End { key: s.key() }] } else { [] }
 }
 
 /// The answer to `preview`: the program to run, if there's a clip.
 fn Show.start(mut s: Show, v: filming.py.Val) -> Vec<Act> {
+    let asked = s.asked.clone()
     let out = s.stop()
+    s.asked = asked
     let argv = film_words(v, "argv")
     if argv.is_empty() { return out }
     s.turn += 1
@@ -69,6 +74,16 @@ fn Show.start(mut s: Show, v: filming.py.Val) -> Vec<Act> {
     s.high = (v.int_at("high") ?? 0).to_u64()
     out.push(.Keep { key: s.key(), argv, how: runner.How { raw: true, quiet: true } })
     out
+}
+
+/// Pictures were taken of the cameras: those that gave one are shown, if they aren't yet.
+fn Show.of(mut s: Show, shots: Vec<filming.py.Val>, specs: Vec<filming.py.Val>, folder: str, here: Here) -> Vec<Act> {
+    let names: Vec<str> = []
+    for x in shots { if x.truth_at("ok") { names.push(x.text_at("name")) } }
+    let now = std.text.join(names, " ")
+    if now == "" || now == s.asked { return [] }
+    s.asked = now
+    [hands(here, "preview", [filming.py.dumps(.List(specs.filter { v => names.contains(v.text_at("name")) })), folder.clone()])]
 }
 
 /// Bytes of the row of pictures: the newest whole row is cut up, and older ones are dropped.
@@ -304,6 +319,7 @@ priv fn FilmingRoom.act(mut r: FilmingRoom, d: screens.film.FilmingDo, here: Her
                     r.running = true
                     r.session = .Null
                     let out: Vec<Act> = if waits { [.End { key: was }] } else { [] }
+                    out.push(.Shorts { action: "make-way", arg: film[6..film.len()].clone() })
                     out.push(hands_on(here, r.key(), "session", [film[6..film.len()].clone()]))
                     return out
                 }
@@ -328,7 +344,26 @@ priv fn FilmingRoom.opened(mut r: FilmingRoom, here: Here) -> Vec<Act> {
     r.turned(.Do(if song != "" { .FilmSong { song, record: "", library: r.library.clone() } } else { .FilmSection { section: "", current: "", library: r.library.clone() } }), here)
 }
 
+/// When the app opens: whether a Take was recording when it last ended.
+pub fn FilmingRoom.start(r: FilmingRoom, here: Here) -> Vec<Act> {
+    if r.page.is_some() || here.home == "" { [] } else { [.Read { key: "left", path: "${here.home}/Music/fcb-rig/shorts/film/.recording" }] }
+}
+
+/// The phones' relays stay up for as long as this screen or its filming needs them.
 pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
+    let out = r.hears(h, here)
+    let wants = r.live && (r.shown || r.watched || r.running)
+    if wants != r.phones {
+        r.phones = wants
+        out.push(if wants { phones(here, "film") } else { .End { key: "phones film" } })
+    }
+    out
+}
+
+/// A program that keeps every phone's relay up until it's ended (`filming.hands`' `relays`). `who` needs them.
+fn phones(here: Here, who: str) -> Act { hands_on(here, "phones $who", "relays", []) }
+
+priv fn FilmingRoom.hears(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
     if h is .Router(line) { return r.pedal(line, here) }
     if h is .TunerSwitch {
         if r.arming || !r.tapped(here.now) { return [] }
@@ -362,6 +397,7 @@ pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
             if !r.running { out.push(.Forget { key: "tick" }) }
             return out
         }
+        .Text { key: "left", text, error } => return if error == "" && text.trim() != "" { [hands(here, "left", [])] } else { [] },
         .Text { key: "note", text, error } => {
             r.note = if error == "" && text.contains("film") { text.clone() } else { "" }
             let out: Vec<Act> = [hands(here, "sections", []), hands(here, "angles", [])]
@@ -417,7 +453,8 @@ pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
                 let why = x.text_at("why")
                 return [.Say(if why == "" { "Take ${r.one.n} ended: keep it or discard it" } else { "$why. Keep Take ${r.one.n} or discard it" })]
             }
-            return [.Say("Take ${r.one.n} ${if x.text_at("state") == "kept" { "is kept" } else { "is in the trash" }}")]
+            let but = if x.text_at("why") == "" { "" } else { ". ${x.text_at("why")}" }
+            return [.Say("Take ${r.one.n} ${if x.text_at("state") == "kept" { "is kept" } else { "is in the trash" }}$but")]
         }
         .Ended { key, .. } if key == r.one_key() && r.one.state != "" => {
             r.one = OneTake {}
@@ -437,6 +474,13 @@ pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
             let v = filming.py.parse(text) ?? .Null
             if v.text_at("error") != "" { return [.Say(v.text_at("error"))] }
             if v.at("session") is .Some(s) { r.session = s.clone() }
+            if v.text_at("beep") != "" { return if here.rig { [one_sound(v.text_at("beep"))] } else { [] } }
+            // the Section's preset, and the headphones' cues
+            if v.at("sound").is_some() && here.rig { 
+                let raw = learning.json.parse(text) catch { _ => return [] }
+                return [.Router("sound ${preset_only(playing.sound_line(raw))}")]
+            }
+            if v.at("cues").is_some() { return if here.rig { film_words(v, "cues").map { n => one_sound("${here.repo}/sounds/cues/$n.flac") } } else { [] } }
             return r.turned(.Do(.Tick), here)
         }
         .Ended { key, code, .. } if key == r.key() => {
@@ -462,11 +506,18 @@ pub fn FilmingRoom.hear(mut r: FilmingRoom, h: Heard, here: Here) -> Vec<Act> {
             r.needs_rig = a.v.truth_at("needs_rig")
             r.word = a.v.text_at("word")
             r.library = vals(a.v, "sections").map { x => filming.filmdesk.Section { id: x.text_at("id"), name: x.text_at("name"), record: x.text_at("record"), seconds: x.num_at("seconds") ?? 0.0, keeper: x.truth_at("keeper") } }
-            if r.shown { r.opened(here) } else { [] }
+            let out: Vec<Act> = if a.v.text_at("left") == "" { [] } else { [.Say(a.v.text_at("left"))] }
+            if r.shown { for x in r.opened(here) { out.push(x.clone()) } }
+            out
         }
+        "left" => if a.error != "" { [.Say(a.error)] } else if a.v.text_at("left") != "" { [.Say(a.v.text_at("left"))] } else { [] },
         "angles" => [hands(here, "preview", [filming.py.dumps(.List(vals(a.v, "specs")))])],
         "preview" => if r.shown { r.shows.start(a.v) } else { [] },
-        "preflight" => r.turned(.Do(.Checked { readings: read_checks(a) }), here),
+        "preflight" => {
+            let out = r.turned(.Do(.Checked { readings: read_checks(a) }), here)
+            if r.shown { for b in r.shows.of(vals(a.v, "shots"), vals(a.v, "specs"), "film", here) { out.push(b.clone()) } }
+            out
+        }
         "last" => r.turned(.Do(.LastRead { status: a.v.at("status") ?? .Null }), here),
         "job" => {
             let ps = filming.py.fields(r.session)

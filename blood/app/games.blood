@@ -44,8 +44,7 @@ priv fn GamesRoom.time(r: GamesRoom, here: Here) -> applogic.games_screen.Now {
 // ---------------------------------------------------------------- what's kept
 
 priv fn GamesRoom.state(r: GamesRoom) -> applogic.games_screen.State {
-    let bests: Vec<applogic.games_screen.Best> = []
-    if r.kept.get("best") is .Some(x) && x is .Dict(all) { for m in all { bests.push(applogic.games_screen.Best { key: m.key.clone(), score: m.value.int_at("score") ?? 0 }) } }
+    let bests = bests_in(r.kept)
     let sync: Vec<f64> = []
     if r.kept.get("sync") is .Some(x) && x is .List(all) { for v in all { if v.as_number() is .Some(n) { sync.push(n) } } }
     let game: applogic.games_screen.Game = .Hunt
@@ -58,6 +57,13 @@ priv fn GamesRoom.state(r: GamesRoom) -> applogic.games_screen.State {
     let open: [(str, i64); 7] = [("E", 64), ("B", 59), ("G", 55), ("D", 50), ("A", 45), ("E", 40), ("B", 35)]
     for i in 0..7u64 { strings.push(applogic.arcade.OpenString { n: i + 1, name: open[i].0.clone(), midi: open[i].1 }) }
     applogic.games_screen.State.new(game, on_string, move strings, move bests, move sync)
+}
+
+/// The best round of each game, out of minigames.json.
+fn bests_in(kept: learning.json.Value) -> Vec<applogic.games_screen.Best> {
+    let out: Vec<applogic.games_screen.Best> = []
+    if kept.get("best") is .Some(x) && x is .Dict(all) { for m in all { out.push(applogic.games_screen.Best { key: m.key.clone(), score: m.value.int_at("score") ?? 0 }) } }
+    out
 }
 
 /// Only what was read is written back: a made-up page must never replace the owner's scores.

@@ -84,7 +84,7 @@ priv fn put(at: u64, v: u64) needs { std.Unsafe } { if at != 0 { std.ffi.MutPtr.
 
 @c_fn("rigd_play")
 pub fn play(at: std.ffi.MutPtr<Seat>) {
-    provide { std.Unsafe } { provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, std.tasks.PoolTasks, audio.Rings, audio.Buffers, Turn, Sys,
+    provide { std.Unsafe } { provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, std.tasks.PoolTasks, audio.Rings, audio.Buffers, Turn, Time, Sys,
         host.plugin.C, host.plugin.At, host.plugin.Call, host.plugin.Lilv, host.plugin.Run, host.plugin.AtLv2, host.plugin.Down, host.plugin.Fx, host.plugin.Pow } {
         let s = at.read()
         thread(s)
@@ -92,7 +92,7 @@ pub fn play(at: std.ffi.MutPtr<Seat>) {
     } }
 }
 
-priv fn thread(s: Seat) needs { std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, audio.Rings, audio.Buffers, Turn, Sys, Plugins } {
+priv fn thread(s: Seat) needs { std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, audio.Rings, audio.Buffers, Turn, Time, Sys, Plugins } {
     let made: std.sync.Channel<Part> = std.sync.Channel.new(1)
     let done: std.sync.Channel<Part> = std.sync.Channel.new(1)
     scope {
@@ -198,17 +198,52 @@ priv fn tell(x: host.plugin.Stage) needs { std.sys.Stdio } {
 }
 
 /// The audio thread's share of a take: a cycle's five channels, frame by frame, or nothing of it when it doesn't fit whole.
-priv struct Recording { on: bool = false, lost: u64 = 0, mix: Vec<f32> }
+/// `lost`: what the ring had no room for. `skipped`: what the sound server left out, by its own clock.
+priv struct Recording { on: bool = false, lost: u64 = 0, skipped: i64 = 0, last_us: u64 = 0, last_n: u64 = 0, mix: Vec<f32> }
 
-priv fn Recording.cycle(mut t: Recording, s: Seat, x: [Vec<f32>], out_l: Vec<f32>, out_r: Vec<f32>, n: u64) needs { std.Unsafe, audio.Rings } {
+/// The frames missing between a cycle of `n` that began at `last` us and the one at `now`. A cycle that only came late gives them back with
+/// the next one, so it can be below 0. Under half a cycle is the clock's own unrest.
+priv fn missing(last: u64, now: u64, n: u64) -> i64 {
+    if last == 0 || now == 0 { return 0 }
+    let gone = ((now.to_f64() - last.to_f64()) * 0.048).round().to_i64() - n.to_i64()
+    if gone * 2 > n.to_i64() || gone * -2 > n.to_i64() { gone } else { 0 }
+}
+
+priv fn Recording.short(t: Recording) -> u64 { t.lost + std.num.max(t.skipped, 0).to_u64() }
+
+test "sound that the server left out is counted, a late cycle isn't" {
+    assert missing(1_000_000, 1_010_667, 512) == 0 && missing(1_000_000, 1_012_000, 512) == 0
+    assert missing(1_000_000, 1_021_333, 512) == 512                 // one cycle never came
+    assert missing(1_000_000, 2_010_667, 512) == 48000
+    let late = missing(1_000_000, 1_018_667, 512)                   // 8 ms late, and the next one on time
+    assert late == 384 && late + missing(1_018_667, 1_021_334, 512) == 0
+    assert missing(0, 5_000_000, 512) == 0 && missing(5_000_000, 0, 512) == 0
+    let r = Recording { lost: 512, skipped: -384, mix: [] }
+    assert r.short() == 512
+}
+
+priv fn Recording.cycle(mut t: Recording, s: Seat, x: [Vec<f32>], out_l: Vec<f32>, out_r: Vec<f32>, n: u64) needs { std.Unsafe, audio.Rings, Time } {
+    if t.on {
+        let now = cycle_us(s.client)
+        let gone = missing(t.last_us, now, t.last_n)
+        if gone != 0 {
+            t.skipped += gone
+            put(s.lost, t.short())
+        }
+        t.last_us = now
+        t.last_n = n
+    }
     while audio.hear(audio.ring_at(s.rolls)) is .Some(order) {
         if order == audio.ROLL {
             t.lost = 0
+            t.skipped = 0
+            t.last_us = cycle_us(s.client)
+            t.last_n = n
             t.on = true
             put(s.lost, 0)
         } else if t.on {
             t.on = false
-            audio.say(audio.ring_at(s.answers), t.lost)
+            audio.say(audio.ring_at(s.answers), t.short())
         }
     }
     if !t.on { return }
@@ -216,7 +251,7 @@ priv fn Recording.cycle(mut t: Recording, s: Seat, x: [Vec<f32>], out_l: Vec<f32
     let bytes = n * audio.CHANNELS * 4
     if audio.Rings.space(samples) < bytes {
         t.lost += n
-        put(s.lost, t.lost)
+        put(s.lost, t.short())
         return
     }
     for i in 0..n {
@@ -229,9 +264,15 @@ priv fn Recording.cycle(mut t: Recording, s: Seat, x: [Vec<f32>], out_l: Vec<f32
     let _ = audio.Rings.put_samples(samples, t.mix[0..n * audio.CHANNELS], bytes)
 }
 
+/// When this cycle began by the sound server's clock, in us, or 0.
+priv fn cycle_us(client: u64) -> u64 needs { Time } {
+    let (count, now, next, period) = (0u32, 0u64, 0u64, 0.0f32)
+    if Time.cycle(client, mut count, mut now, mut next, mut period) == 0 { now } else { 0 }
+}
+
 /// The realtime part. Once it plays it allocates nothing, waits for nothing but its turn, and touches no file.
 priv fn cycles(s: Seat, made: std.sync.Channel<Part>, done: std.sync.Channel<Part>)
-    needs { std.Unsafe, audio.Rings, audio.Buffers, Turn, Sys, Plugins } {
+    needs { std.Unsafe, audio.Rings, audio.Buffers, Turn, Time, Sys, Plugins } {
     let part: Vec<Part> = Vec.with_capacity(1)
     let wired: u64 = if s.kind == FRONT { 1 } else if s.kind == AMP { 2 } else { 5 }
     let x: Vec<Vec<f32>> = []

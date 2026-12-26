@@ -118,6 +118,13 @@ pub fn Gear.draw(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>) {
     })
 }
 
+/// `applogic.gear` cuts a label at 26 letters. What's left of a word or a list then goes too.
+fn whole(sub: str) -> str {
+    if kit.chars(sub) < 26 { return sub.clone() }
+    let cut = sub.rfind(",") ?? sub.rfind(" ") ?? return sub.clone()
+    sub[..cut].clone()
+}
+
 priv fn Gear.piece(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>, i: u64, w: f64) {
     let c = t.c
     let p = g.pieces[i]
@@ -125,7 +132,7 @@ priv fn Gear.piece(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>, i: u64, w
     kit.panel(mut v, t, "piece", "", .None) { mut v =>
         kit.say(mut v, t, "kind", if p.brand == "" { kind } else { "$kind, ${p.brand}" }, .Label, c.quiet)
         kit.say(mut v, t, "model", p.model, .Title, c.bright, true)
-        kit.say(mut v, t, "sub", p.sub, .Label, c.light)
+        kit.say(mut v, t, "sub", whole(p.sub), .Label, c.light)
         for k in 0..p.knobs.len() {
             let x = p.knobs[k]
             v.col_at("knob", k, ui.Box { w: .Fill, h: .Hug }) { mut v =>
@@ -147,4 +154,9 @@ priv fn Gear.piece(g: Gear, t: drawing.Theme, mut v: ui.View<GearMsg>, i: u64, w
         }
         if g.any(p) { v.row("back", ui.Box { w: .Fill, h: .Hug }) { mut v => kit.button(mut v, t, "reset", "Reset this pedal's knobs", kit.Btn {}, .Reset { piece: .Some(i) }) } }
     }
+}
+
+test "a label that was cut in a word loses the rest of it" {
+    assert whole("Big Clean, normal channel, ") == "Big Clean, normal channel" || whole("Big Clean, normal channel,") == "Big Clean, normal channel"
+    assert whole("Short, whole") == "Short, whole" && whole("abcdefghijklmnopqrstuvwxyz") == "abcdefghijklmnopqrstuvwxyz"
 }

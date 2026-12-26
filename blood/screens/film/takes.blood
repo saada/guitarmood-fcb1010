@@ -153,6 +153,7 @@ pub fn step(row: filming.py.Val) -> (str, TakesMsg) {
 pub fn Takes.note(s: Takes, row: filming.py.Val) -> (str, drawing.Tone) {
     let doing = s.busy(row.text_at("dir"))
     if doing != "" { return (opened(doing), .Info) }
+    if (row.num_at("lost_s") ?? 0.0) > 0.0 { return ("${filming.shortview.lost_says(row.num_at("lost_s") ?? 0.0)}. Record it again", .Bad) }
     if part(row, "job") is .Some(j) {
         match j.text_at("state") {
             "paused" => return ("The render waits while the rig plays", .Info),
@@ -176,7 +177,8 @@ pub fn Takes.note(s: Takes, row: filming.py.Val) -> (str, drawing.Tone) {
 /// The one card whose button is filled: the keeper's, or the newest Take's while nothing is kept.
 fn leading(rows: Vec<filming.py.Val>) -> str {
     for r in rows { if r.truth_at("keeper") { return r.text_at("dir") } }
-    if rows.is_empty() { "" } else { rows[0].text_at("dir") }
+    for r in rows { if (r.num_at("lost_s") ?? 0.0) <= 0.0 { return r.text_at("dir") } }
+    ""
 }
 
 pub fn Takes.rows(s: Takes) -> Vec<filming.py.Val> { if s.desk.takes is .List(xs) { xs.clone() } else { [] } }

@@ -131,6 +131,7 @@ pub fn Screen.begin(mut s: Screen) -> Vec<Work> {
     let pitch = s.rooms.pitch.start(s.here)
     for w in s.act(.Pitch, pitch) { out.push(w.clone()) }
     for w in s.act(.Setlist, s.rooms.setlist.start(s.here)) { out.push(w.clone()) }
+    for w in s.act(.Filming, s.rooms.filming.start(s.here)) { out.push(w.clone()) }
     if s.rooms.guitars.page.is_none() && s.here.repo != "" { for w in s.act(.Guitars, [rig_work(s.here, "guitars", [])]) { out.push(w.clone()) } }
     if s.doctor.is_none() && s.here.repo != "" {
         let look = s.rooms.banner.start(s.here)
@@ -155,12 +156,12 @@ priv fn Screen.undo(mut s: Screen, ask: history.Ask) -> Vec<Work> {
     [move w]
 }
 
-/// Says it, for four seconds.
+/// Says it for four seconds, or as long as it takes to read.
 fn Screen.say(mut s: Screen, words: str) -> Work {
     s.toast = words.clone()
     s.toast_id = s.next
     s.next += 1
-    .After { id: s.toast_id, ms: 4000 }
+    .After { id: s.toast_id, ms: std.num.max(4000, words.len() * 70) }
 }
 
 /// Something that only GuitarMood in Python does so far.

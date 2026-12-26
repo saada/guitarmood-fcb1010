@@ -91,7 +91,11 @@ priv fn LearnRoom.shown(mut r: LearnRoom, here: Here) -> Vec<Act> {
     let out = r.fresh(here)
     if r.pretends(here) { return out }
     out.push(.Read { key: "live", path: shorts(here, "live-state.json") })
-    if here.rig { out.push(.Read { key: "state", path: here.state.clone() }) }
+    if here.rig {
+        out.push(.Read { key: "state", path: here.state.clone() })
+        // Record films with them too, and a phone takes a while to connect
+        out.push(phones(here, "practice"))
+    }
     out
 }
 
@@ -109,6 +113,13 @@ pub fn LearnRoom.stop(mut r: LearnRoom, here: Here) -> Vec<Act> { if r.on { r.se
 pub fn LearnRoom.shorts(mut r: LearnRoom, action: str, arg: str, here: Here) -> Vec<Act> {
     // the phone's: read what the screens show, without a page
     if action == "look" { return r.fresh(here) }
+    // Film begins: what plays here ends, and it has the same Section
+    if action == "make-way" {
+        let out = if r.planning { r.send("plan stop", here) } else { [] }
+        if r.on { for a in r.send("stop", here) { out.push(a.clone()) } }
+        if arg != "" { for a in r.send("select $arg", here) { out.push(a.clone()) } }
+        return out
+    }
     r.send(if arg == "" { action.clone() } else { "$action $arg" }, here)
 }
 
@@ -594,6 +605,7 @@ pub fn LearnRoom.hear(mut r: LearnRoom, h: Heard, here: Here) -> Vec<Act> {
     r.wall = here.wall_ns.to_f64() / 1.0e9
     match h {
         .Shown(true) => r.shown(here),
+        .Shown(false) => if here.rig { [.End { key: "phones practice" }] } else { [] },
         .Tick(_) => {
             r.roll(here)
             []

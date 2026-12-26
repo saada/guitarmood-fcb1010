@@ -559,14 +559,14 @@ test "an undone install starts the rig again on the checkout as it is now, and o
 test "only the installed app, in its user's own home and with no trial about it, may leave the laptop" {
     let entry = shell.install.entry("/opt/x/guitarmood window rig=1 repo=/r guard=/opt/x/guitarmood-guard")
     let me = "/opt/x/guitarmood"
-    assert why_inside(me, entry, "/home/made", "/home/made", []) == ""
-    assert why_inside(me, entry, "/tmp/scratch", "/home/made", []) != ""
-    assert why_inside(me, entry, "", "", []) != ""
-    assert why_inside("/tmp/build/guitarmood", entry, "/home/made", "/home/made", []) != ""
-    assert why_inside("x/guitarmood", entry, "/home/made", "/home/made", []) != ""
-    assert why_inside(me, "", "/home/made", "/home/made", []) != ""
-    assert why_inside(me, shell.install.entry(shell.install.python_launch("/u/uv", "/r/guitarmood")), "/home/made", "/home/made", []) != ""
-    assert why_inside(me, entry, "/home/made", "/home/made", ["TONE3000_NO_LIVE"]).starts_with("TONE3000_NO_LIVE is set")
+    assert filming.installed.why_inside(me, entry, "/home/made", "/home/made", []) == ""
+    assert filming.installed.why_inside(me, entry, "/tmp/scratch", "/home/made", []) != ""
+    assert filming.installed.why_inside(me, entry, "", "", []) != ""
+    assert filming.installed.why_inside("/tmp/build/guitarmood", entry, "/home/made", "/home/made", []) != ""
+    assert filming.installed.why_inside("x/guitarmood", entry, "/home/made", "/home/made", []) != ""
+    assert filming.installed.why_inside(me, "", "/home/made", "/home/made", []) != ""
+    assert filming.installed.why_inside(me, shell.install.entry(shell.install.python_launch("/u/uv", "/r/guitarmood")), "/home/made", "/home/made", []) != ""
+    assert filming.installed.why_inside(me, entry, "/home/made", "/home/made", ["TONE3000_NO_LIVE"]).starts_with("TONE3000_NO_LIVE is set")
 }
 
 test "an empty switch opens Vibe on that switch, and what's typed already stays" {

@@ -54,7 +54,13 @@ pub fn Guitars.draw(s: Guitars, t: drawing.Theme, mut v: ui.View<GuitarsMsg>) {
             v.col("mine", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.hands(t, mut v, w) }
             v.col("match", ui.Box { w: .Fill, h: .Hug, gap: u.gap_m.to_f32() }) { mut v => s.steps(t, mut v, w) }
         }
-    }, { mut v => kit.buttons(mut v, t, "acts", s.acts(), w) }, s.locked())
+    }, { mut v => if !(beside && s.rests()) { kit.buttons(mut v, t, "acts", s.acts(), w) } }, s.locked())
+}
+
+/// Nothing is being matched. Side by side, the button is then under its own instructions.
+priv fn Guitars.rests(s: Guitars) -> bool {
+    let now = phase(s.s.calibration)
+    now == "idle" || now == "error"
 }
 
 fn Guitars.acts(s: Guitars) -> Vec<kit.Choice<GuitarsMsg>> {
@@ -148,6 +154,7 @@ priv fn Guitars.steps(s: Guitars, t: drawing.Theme, mut v: ui.View<GuitarsMsg>, 
             if now == "error" { kit.say(mut v, t, "error", j.at("detail").as_text(), .Large, c.yellow) }
             kit.say(mut v, t, "how", PLAY, .Large, c.light)
             if !s.view.at("toneReference").is_set() { kit.say(mut v, t, "first", "To match tone as well as level, do this with the JP70 first and save it as the tone reference.", .Body, c.light) }
+            if !kit.narrow(t) && w < kit.inner(t) { kit.buttons(mut v, t, "acts", s.acts(), w) }
             s.gate(t, mut v, w)
         },
     }

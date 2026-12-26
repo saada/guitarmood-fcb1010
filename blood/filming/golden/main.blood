@@ -157,6 +157,10 @@ priv fn of_render(f: str, x: In) -> filming.py.Val {
             for h in filming.render.rate_hooks(spans_in(x.windows), x.onsets, x.expected, x.clips, x.levels, x.a) { out.push(hook(h)) }
             .List(out)
         },
+        "render.openings" => {
+            for h in filming.render.rate_hooks(filming.render.hook_windows(x.grid, x.a, x.b), x.onsets, x.expected, x.clips, x.levels, x.a) { if out.len() < 12 { out.push(hook(h)) } }
+            .List(out)
+        },
         "render.levels" => {
             for h in filming.render.rate_hooks(spans_in(x.windows), x.onsets, x.expected, x.clips, x.levels, x.a) { out.push(nums([h.start, h.level_db, h.score])) }
             .List(out)

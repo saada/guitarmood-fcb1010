@@ -172,18 +172,23 @@ priv fn Gig.list(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
             else { kit.nothing(mut v, t, if g.s.status == "" { "No songs yet" } else { "Your songs aren't here" }, if g.s.status == "" { "Add a song in the Studio, and it's here to play with a score." } else { g.s.status }, "Add a song", .Studio) }
         } else if wide {
             v.row("sides", ui.Box { w: .Fill, h: .Hug, gap: u.gap_xl.to_f32() }) { mut v =>
-                v.col("chosen", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_m.to_f32() }) { mut v => g.chosen(t, mut v, half) }
+                v.col("chosen", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_m.to_f32() }) { mut v =>
+                    g.chosen(t, mut v, half)
+                    g.start(t, mut v, ready)
+                }
                 v.col("others", ui.Box { w: kit.pt(half), h: .Hug, gap: u.gap_s.to_f32() }) { mut v => g.others(t, mut v) }
             }
         } else {
             g.chosen(t, mut v, half)
             g.others(t, mut v)
         }
-    }, { mut v =>
-        v.row("go", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
-            kit.button(mut v, t, "start", if g.s.phase is .Loading { "Loading" } else { "Play the song" }, kit.Btn { primary: true, off: !ready }, .Do(.Start))
-        }
-    })
+    }, { mut v => if !wide && !g.s.songs.is_empty() { g.start(t, mut v, ready) } })
+}
+
+priv fn Gig.start(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, ready: bool) {
+    v.row("go", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        kit.button(mut v, t, "start", if g.s.phase is .Loading { "Loading" } else { "Play the song" }, kit.Btn { primary: true, off: !ready }, .Do(.Start))
+    }
 }
 
 /// The song chosen: its name, its best, how hard and how fast.

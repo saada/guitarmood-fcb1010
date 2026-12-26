@@ -225,8 +225,20 @@ def make_render():
     studio.pausable, subprocess.run = old_p, old
 
 
+def make_openings():
+    """The openings of a Section with no beats, from the windows to what short.json gets: numpy's own numbers can't be written there."""
+    r = random.Random(11)
+    for end, stem in ((30.0, True), (30.0, False), (8.3, True), (2.0, True), (1.4, True), (59.5, True)):
+        on = sorted(round(r.uniform(0, end), 3) for _ in range(int(end * 3)))
+        exp = [round(t - 0.01, 3) for t in on if r.random() < 0.8] if stem else None
+        got = render.rate_hooks(render.hook_windows([], 0.0, end), on, exp, [end / 2])
+        case("render.openings", {"grid": [], "a": 0.0, "b": end, "onsets": on, "expected": exp, "clips": [end / 2]},
+             json.loads(json.dumps([{k: h[k] for k in ("start", "end", "density", "expected", "hits", "missed", "share", "clipped", "score", "early")} for h in got[:12]])))
+
+
 def make_reach():
     """Inputs the first round's cases didn't reach."""
+    make_openings()
     for k in range(12):
         n = R.randint(3, 9)
         wins = [(2.0 + 2 * i, 3.5 + 2 * i) for i in range(n)]

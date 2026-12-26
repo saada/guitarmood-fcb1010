@@ -27,31 +27,6 @@ struct Web {
 
 struct Web_answer { status: u64, kind: str, body: str }
 
-/// What says that a run is only being tried.
-const TRYING: [str; 6] = ["TONE3000_NO_LIVE", "GUITARMOOD_NO_RIG", "GUITARMOOD_VIBE_DIR", "GUITARMOOD_YOUTUBE", "GUITARMOOD_YOUTUBE_STAND_IN", "GUITARMOOD_COVERS_STAND_IN"]
-
-/// Why this program doesn't leave the laptop, or "" for the one that may: what the launcher starts (`entry`, the text of its file), in the
-/// home that belongs to this user (`owns`, from the system's own list), with nothing set that a trial sets.
-fn why_inside(me: str, entry: str, home: str, owns: str, trying: Vec<str>) -> str {
-    if !trying.is_empty() { return "${trying[0]} is set, so this is only a trial" }
-    if home == "" || home != owns { return "this isn't the home of whoever is signed in" }
-    let starts = false
-    for line in entry.lines() { starts = starts || (line.starts_with("Exec=") && line.contains("\"$me window ")) }
-    if !starts { return "this isn't the installed GuitarMood (`guitarmood install`)" }
-    ""
-}
-
-/// This user's home in /etc/passwd, whatever HOME says.
-priv fn owned_home() -> str needs { std.sys.Fs } {
-    let uid = ""
-    for line in (std.sys.Fs.read_text("/proc/self/status") ?? "").lines() { if line.starts_with("Uid:") { uid = line[4..].trim().split("\t")[0].clone() } }
-    for line in (std.sys.Fs.read_text("/etc/passwd") ?? "").lines() {
-        let w = line.split(":")
-        if w.len() >= 6 && uid != "" && w[2] == uid { return w[5].clone() }
-    }
-    ""
-}
-
 /// The address to ask in place of `url`: itself, for the installed app and a site of `sites`, or the stand-in that `name` gives. That can only
 /// be this machine, so nothing can be sent elsewhere by it.
 fn address(url: str, sites: Vec<str>, name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Unreached } {
@@ -64,9 +39,7 @@ fn address(url: str, sites: Vec<str>, name: str) -> str needs { std.sys.Env, std
         if port == 0 || port > 65535 { fail Unreached { why: "$name: only http://127.0.0.1:PORT" } }
         return "http://127.0.0.1:$port${url[site.len()..]}"
     }
-    let trying: Vec<str> = []
-    for t in TRYING { if (std.sys.Env.var(t) ?? "") != "" { trying.push(t.clone()) } }
-    let why = why_inside(own_program(), std.sys.Fs.read_text(home_file(shell.install.ENTRY)) ?? "", presets.cli.env("HOME"), owned_home(), trying)
+    let why = filming.installed.why_not(own_program(), presets.cli.env("HOME"))
     if why != "" { fail Unreached { why } }
     url.clone()
 }

@@ -33,7 +33,7 @@ const CHECKED: str = "{\"id\": \"lanterns-solo\", \"name\": \"Paper Lanterns: So
 test "filming: opened, checked, filmed, a program that dies, and a hand-over to Takes" {
     let h = Here { home: "/h", me: "/bin/guitarmood", now: 10.0, wall_ns: 1000000000000 }
     let r = FilmingRoom {}
-    assert wants(r.hear(.Shown(true), h)) == "forget tick; read /h/.cache/guitarmood/open-next.json; after tick 500"
+    assert wants(r.hear(.Shown(true), h)) == "forget tick; read /h/.cache/guitarmood/open-next.json; after tick 500; keep phones film relays"
     assert wants(r.hear(.Text { key: "note", text: "", error: "none" }, h)) == "sections; angles"
     assert wants(r.hear(.Line { key: "sections|", text: LIBRARY.clone() }, h)).contains("preflight lanterns-solo")
     let _ = r.hear(.Line { key: "preflight|lanterns-solo", text: CHECKED.clone() }, h)
@@ -46,11 +46,21 @@ test "filming: opened, checked, filmed, a program that dies, and a hand-over to 
     // it dies in the middle: the big sign must not go on saying "Recording"
     let _ = r.hear(.Ended { key: "session1", code: 137, err: "" }, h)
     assert r.page is .Some(p) && !p.sign().recording && p.sign().big == "Stopped"
+    // the phones' relays stay for the screen, and go with it
+    assert wants(r.hear(.Shown(false), h)).contains("end phones film")
+    assert wants(r.hear(.Shown(true), h)).contains("keep phones film relays")
     // an old session's end isn't the new one's
     assert wants(r.on(.Do(.Start), h)).contains("keep session2")
     let _ = r.hear(.Line { key: "session2", text: "{\"session\": {\"state\": \"recording\", \"section\": \"lanterns-solo\", \"name\": \"S\", \"of\": 3, \"n\": 1, \"takes\": []}}" }, h)
     let _ = r.hear(.Ended { key: "session1", code: 0, err: "" }, h)
     assert r.page is .Some(p) && p.sign().recording
+    // what it says for the rig: nothing without one, and never a pitch with it
+    let sound = "{\"sound\": {\"bank\": 3, \"switch\": 2, \"pc\": 32, \"name\": \"Lead\"}}"
+    assert wants(r.hear(.Line { key: "session2", text: sound.clone() }, h)) == ""
+    assert wants(r.hear(.Line { key: "session2", text: "{\"cues\": [\"take-1\"]}" }, h)) == ""
+    let on = Here { rig: true, repo: "/r", ..h.clone() }
+    assert r.hear(.Line { key: "session2", text: sound }, on)[0] is .Router(line) && line == "sound 32 3 2 - Lead"
+    assert r.hear(.Line { key: "session2", text: "{\"cues\": [\"take-1\"]}" }, on)[0] is .Run { argv, .. } && argv[argv.len() - 1] == "/r/sounds/cues/take-1.flac"
 }
 
 test "takes: heard, kept, thrown away and put back" {
@@ -304,4 +314,51 @@ test "nothing records while the rig is off, and Film doesn't call it live" {
     // a stand-in for the rig needs none
     r.needs_rig = false
     assert r.no_take("one", h) == "" && r.world(h).rig
+}
+
+test "cameras: found, and shown by the newest picture taken of each" {
+    let h = Here { home: "/h", me: "/bin/guitarmood" }
+    let r = CamerasRoom {}
+    assert wants(r.hear(.Shown(true), h)).contains("keep phones cameras relays")
+    let _ = r.hear(.Line { key: "angles|", text: "{\"specs\": [{\"name\": \"neck\", \"kind\": \"srt\", \"port\": 9001}, {\"name\": \"wide\", \"kind\": \"v4l2\", \"device\": \"/made/up\"}]}" }, h)
+    let _ = r.hear(.Line { key: "found|", text: "{\"devices\": [], \"lan\": [\"192.0.2.7\"]}" }, h)
+    assert r.page is .Some(p) && p.lan.len() == 1 && p.lan[0] == "192.0.2.7"
+    let shots = "{\"shots\": [{\"name\": \"neck\", \"ok\": true, \"why\": \"\", \"thumb\": \"/c/neck.jpg\"}, {\"name\": \"wide\", \"ok\": false, \"why\": \"not plugged in\", \"thumb\": \"\"}]}"
+    let first = wants(r.hear(.Line { key: "pictures|", text: shots.clone() }, h))
+    assert first.contains("preview [{") && first.contains("neck") && !first.contains("wide") && first.contains(" cameras")
+    // the same ones again: what shows them reads the new pictures by itself
+    assert !wants(r.hear(.Line { key: "pictures|", text: shots }, h)).contains("preview")
+    assert wants(r.hear(.Shown(false), h)).contains("end phones cameras")
+}
+
+test "a Take that both programs left behind is told of once, when the app opens" {
+    let h = Here { home: "/h", me: "/bin/guitarmood" }
+    let r = FilmingRoom {}
+    assert wants(r.start(h)) == "read /h/Music/fcb-rig/shorts/film/.recording"
+    assert wants(r.hear(.Text { key: "left", text: "", error: "none" }, h)) == ""
+    assert wants(r.hear(.Text { key: "left", text: "", error: "" }, h)) == ""
+    assert wants(r.hear(.Text { key: "left", text: "{\"dir\": \"/t\"}", error: "" }, h)) == "left"
+    assert wants(r.hear(.Line { key: "left|", text: "{\"left\": \"It stopped\"}" }, h)) == "say It stopped"
+    assert wants(r.hear(.Line { key: "left|", text: "{\"left\": \"\"}" }, h)) == ""
+    assert left_says(3, "Paper Lanterns: Solo", 31.4, false) == "GuitarMood stopped while Take 3 of Paper Lanterns: Solo was recording. Its first 31 seconds are in Takes"
+    assert left_says(3, "S", 900.0, false).ends_with("Its first 15 minutes are in Takes. A Take ends after 15 minutes")
+    assert left_says(3, "S", 1.9, false).ends_with("Its first second is in Takes")
+    assert left_says(3, "S", 0.2, true).ends_with("No sound was recorded. The disk is almost full: make room before the next one")
+}
+
+test "a Take that lost sound: by rigd's count, or by this program's clock" {
+    assert lost_s(0, 25.1, 25.0) == 0.0 && lost_s(0, 0.0, 3.0) == 0.0 && lost_s(0, 25.0, 25.3) == 0.0
+    assert lost_s(512, 25.0, 25.0) > 0.01 && lost_s(48000, 0.0, 24.0) == 1.0
+    assert lost_s(0, 25.0, 22.6) > 2.39 && lost_s(48000, 25.0, 22.6) > 2.39
+}
+
+test "a Take that lost sound: said when it's kept, and red among the Takes" {
+    let h = Here { home: "/h", me: "/bin/guitarmood", now: 10.0, wall_ns: 1000000000000 }
+    let r = FilmingRoom {}
+    r.one = OneTake { n: 4, state: "pending", name: "Lanterns", section: "lanterns" }
+    let said = r.hear(.Line { key: "one${r.turn}", text: "{\"one\": {\"n\": 4, \"state\": \"kept\", \"name\": \"Lanterns\", \"why\": \"Lost 2.4 s of sound: the laptop was too busy\"}}" }, h)
+    assert said[0] is .Say("Take 4 is kept. Lost 2.4 s of sound: the laptop was too busy")
+    let row = filming.py.parse("{\"dir\": \"/t/1\", \"short\": \"/t/1/short.mp4\", \"lost_s\": 2.4, \"job\": {\"state\": \"running\"}, \"angles\": [\"main\"]}") ?? .Null
+    let (words, tone) = (screens.film.Takes { desk: filming.takes.State {} }).note(row)
+    assert words.contains("Lost 2.4 s of sound") && tone == .Bad
 }

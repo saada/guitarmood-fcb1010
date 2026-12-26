@@ -158,6 +158,7 @@ class Ears:
             try:
                 c.sendall((json.dumps(line) + "\n").encode())
             except OSError:
+                self.said.append("gone")  # it closed just before this line
                 break
             time.sleep(0.008)
         c.close()
