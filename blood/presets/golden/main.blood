@@ -1,0 +1,138 @@
+/// Runs the golden cases (blood/golden/presets/FORMAT.md) through the port and prints every mismatch.
+///
+///     cd blood && blood run presets.golden.main -- golden/presets/t3kb.json ...
+namespace presets.golden
+
+struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+pub fn check(mut t: Tally, got: str, want: str, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if got != want {
+        t.wrong += 1
+        if t.wrong <= 40 { std.sys.Stdio.write_out("MISMATCH $what\n  got  ${clip(got, want)}\n  want ${clip(want, got)}\n")? }
+    }
+}
+
+/// `a` around the first place it differs from `b`.
+priv fn clip(a: str, b: str) -> str {
+    let i: u64 = 0
+    while i < a.len() && i < b.len() && a.byte(i) == b.byte(i) { i += 1 }
+    let from = a.floor_char_boundary(if i > 60 { i - 60 } else { 0 })
+    let to = a.floor_char_boundary(std.num.min(a.len(), i + 120))
+    "at $i: ${a[from..to]}"
+}
+
+priv fn t3kb(j: presets.Json, root: u64, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for c in j.kids(j.get(root, "trees") ?? 0) {
+        let want = j.dumps(j.get(c, "tree") ?? 0, presets.Style {})
+        for name in ["t3kb", "preset"] {
+            let hex = j.text(c, name)
+            let got = try { tree_text(presets.load_t3kb(unhex(hex))?) } catch { presets.BadPreset { at, why } => "refused at $at: $why" }
+            check(mut t, got, want, "$name read")?
+        }
+        let node = node_of(j, j.get(c, "tree") ?? 0)
+        check(mut t, hex_of(presets.dump_t3kb(node)), j.text(c, "t3kb"), "t3kb written")?
+        check(mut t, hex_of(presets.dump_preset(node)), j.text(c, "preset"), "preset written")?
+    }
+    for b in j.kids(j.get(root, "broken") ?? 0) {
+        let got = try { tree_text(presets.load_t3kb(unhex(j.cells[b].s))?) } catch { presets.BadPreset { .. } => "refused" }
+        check(mut t, got, "refused", "broken ${j.cells[b].s}")?
+    }
+    for row in j.kids(j.get(root, "floats") ?? 0) {
+        let r = j.kids(row)
+        let x = std.f64.from_bits(bits(unhex(j.cells[r[1]].s)))
+        let name = j.cells[r[2]].s
+        check(mut t, presets.repr(x), name, "repr")?
+        check(mut t, presets.general(x), j.cells[r[3]].s, "general $name")?
+        let places: Vec<u64> = [0, 1, 2, 3, 4, 6]
+        for k in 0..places.len() {
+            check(mut t, presets.repr(presets.round_to(x, places[k])), j.cells[r[4 + k]].s, "round $name to ${places[k]}")?
+        }
+    }
+}
+
+priv fn bits(b: Vec<u8>) -> u64 {
+    let v: u64 = 0
+    for x in b { v = (v << 8) | x.to_u64() }
+    v
+}
+
+priv fn nibble(c: u8) -> u8 { if c >= 'a' { c - 'a' + 10 } else { c - '0' } }
+
+pub fn unhex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() / 2 { out.push(nibble(s.byte(2 * i)) * 16 + nibble(s.byte(2 * i + 1))) }
+    out
+}
+
+pub fn hex_of(b: Vec<u8>) -> str {
+    let digits: [u8; 16] = b"0123456789abcdef"
+    let out: Vec<u8> = Vec.with_capacity<u8>(b.len() * 2)
+    for x in b {
+        out.push(digits[(x >> 4).to_u64()])
+        out.push(digits[(x & 15).to_u64()])
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// A tree as the golden file writes it: [type, [[name, value type, value]], [children]].
+pub fn tree_text(n: presets.Node) -> str {
+    let j = presets.Json.new()
+    let v = tree_json(mut j, n)
+    j.dumps(v, presets.Style {})
+}
+
+priv fn tree_json(mut j: presets.Json, n: presets.Node) -> u64 {
+    let props: Vec<u64> = []
+    for p in n.props {
+        let name = j.str(p.name)
+        let pair = match p.value {
+            .Void => ("void", j.null()),
+            .Undef => ("undef", j.null()),
+            .Int(x) => ("int", j.num(.I(x.to_i64()))),
+            .Int64(x) => ("int64", j.num(.I(x))),
+            .Bool(x) => ("bool", j.bool(x)),
+            .Double(x) => ("double", j.float(x)),
+            .Str(s) => ("str", j.str(s)),
+            .Bin(b) => ("bin", j.str(hex_of(b))),
+        }
+        let kind = j.str(pair.0)
+        props.push(j.list([name, kind, pair.1]))
+    }
+    let kids: Vec<u64> = []
+    for c in n.children { kids.push(tree_json(mut j, c)) }
+    let kind = j.str(n.kind)
+    let p = j.list(props)
+    let k = j.list(kids)
+    j.list([kind, p, k])
+}
+
+priv fn node_of(j: presets.Json, v: u64) -> presets.Node {
+    let at = j.kids(v)
+    let n = presets.Node.new(j.cells[at[0]].s)
+    for p in j.kids(at[1]) {
+        let f = j.kids(p)
+        let x = j.cells[f[2]].clone()
+        let kind = j.cells[f[1]].s
+        n.set(j.cells[f[0]].s, if kind == "void" { .Void } else if kind == "undef" { .Undef }
+            else if kind == "int" { .Int(x.i.to_i32()) } else if kind == "int64" { .Int64(x.i) }
+            else if kind == "bool" { .Bool(x.i != 0) } else if kind == "double" { .Double(x.f) }
+            else if kind == "str" { .Str(x.s.clone()) } else { .Bin(unhex(x.s)) })
+    }
+    for c in j.kids(at[2]) { n.children.push(node_of(j, c)) }
+    n
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let total = Tally {}
+    for path in std.os.args() {
+        let j = presets.Json.new()
+        let root = j.parse(std.sys.Fs.read_text(path)?)?
+        let t = Tally {}
+        if j.has(root, "trees") { t3kb(j, root, mut t)? }
+        std.sys.Stdio.write_out("$path: ${t.checked} checks, ${t.wrong} wrong\n")?
+        total.checked += t.checked
+        total.wrong += t.wrong
+    }
+    if total.wrong == 0 && total.checked > 0 { 0 } else { 1 }
+}
