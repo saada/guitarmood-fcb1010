@@ -508,6 +508,11 @@ pub fn Config.parse(json: str) -> Config fails { Bad } {
     c
 }
 
+pub fn SlotCfg.parse(json: str) -> SlotCfg fails { Bad } {
+    let s = scan(json)
+    slot(mut s)?
+}
+
 /// Why the config can't be used, as rigd prints it.
 pub struct Unusable { why: str }
 

@@ -68,13 +68,43 @@ priv fn clap_script(path: str) -> str needs { std.Unsafe, C, At, Call } fails { 
     o
 }
 
+/// One plugin and its bindings, from a slot of rigd's config.
+priv fn lv2_script(json: str) -> str needs { std.Unsafe, C, Call, Lilv, Run, AtLv2 } fails { NoPlugin, host.Bad } {
+    let w = World.new(256)
+    let s = w.slot(host.SlotCfg.parse(json)?, 48000.0)?
+    let quoted: Vec<str> = []
+    for b in s.bindings() { quoted.push("\"$b\"") }
+    let o = "[${std.text.join(quoted, ", ")}]\n"
+    let at: u64 = 0
+    for k in 0..40u64 {
+        s.midi([0xB0, 20, (k * 13 % 128).to_u8()])
+        if k % 9 == 8 { s.midi([0xB0, 21, 127]) }
+        s.midi([0xE0, (k * 31 % 128).to_u8(), (k * 7 % 128).to_u8()])
+        let n = [256u64, 64, 1, 100][k % 4]
+        let l = tones(at, n, 0)
+        let r = tones(at, n, 1)
+        s.process(mut l, mut r)
+        o.push("block $k active ${s.active}\n")
+        show(mut o, l, r)
+        at += n
+    }
+    o.push("errors ${s.errors}\n")
+    s.close()
+    w.close()
+    o
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
     let args = std.os.args()
-    let out = provide { std.Unsafe } { provide { C, At, Call } {
-        try clap_script(args[1])
+    if args.len() != 2 { std.sys.Stdio.eprintln("clap FILE.clap | lv2 SLOT_JSON"); return 2 }
+    provide { std.Unsafe } { provide { C, At, Call, Lilv, Run, AtLv2 } {
+        try {
+            std.sys.Stdio.write_out(if args[0] == "lv2" { lv2_script(args[1])? } else { clap_script(args[1])? })?
+            0
+        } catch {
+            NoPlugin { why } => { std.sys.Stdio.eprintln(why); 1 },
+            host.Bad { code, .. } => { std.sys.Stdio.eprintln(code); 1 },
+            _ => ?
+        }
     } }
-    match out {
-        .Ok(text) => { std.sys.Stdio.write_out(text)?; 0 },
-        .Err(e) => { std.sys.Stdio.eprintln(e.why); 1 },
-    }
 }
