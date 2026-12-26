@@ -55,6 +55,18 @@ state, hands `draw` the theme, and does what comes back:
 | Progress | `Progress { data: learning.progress_screen.State, current }` | `p.draw(t, mut v)` | `ProgressMsg`; `p.on(msg)` gives the `Ask`s |
 | Highway (`screens.highway`) | `State.new(view, played, w, h)`, then `skin`, `still`, `lights` | `draw_today` or `draw_forge` | `Msg`; `s.update(msg)` |
 
+LEARN's screens (`screens.learn`; pictures `learn-…`, drawn by `blood build screens.learn.main`) have an `Ask` of their own:
+
+| Screen | State | Messages |
+|---|---|---|
+| Practice, stopped and playing | `Practice.new(learning.coach.read(section), plan, now, said)`, then `playing`, `sections` | `PracticeMsg`; `p.on(msg)` gives the `Ask`s |
+| Live scoring and the pass's result | `Live { road, view, level }`: `fit(t)` first, `song_at(t)` each frame, `on(effect, bars, best)` for `learning.live_screen`'s effects | `LiveMsg`; `l.update(msg)` |
+| Today's plan | `Plan { st: learning.today.status(..), now }` | `PlanMsg`; `p.on(msg)` |
+| Done for today | `Day { s: learning.session_screen.State, tomorrow }` | `Ask`; `day_msg(ask)` for the session |
+| Doctor, Progress | `doctor_page(state, ..)`, `progress_page(state, current)` make the pages above | `doctor_msg(ask)` |
+
+While a pass plays, `-` and `=` are slower and faster, `l` loops the weak bars or goes back to the whole Section, `p` stops.
+
 `Ask` (`pages/ask.blood`) is everything a page can want:
 
 | Ask | The app |

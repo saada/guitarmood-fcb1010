@@ -1,0 +1,79 @@
+/// What LEARN's screens want from the app, and the words and the big numbers they share.
+namespace screens.learn
+
+@derive(Eq)
+pub enum Ask {
+    Close
+    /// Another panel: "studio", "notes", "progress", "doctor", "film".
+    Open { panel: str }
+    /// The loop: start it, or stop it.
+    Play
+    Stop
+    /// The speed in whole percent, already within what Practice plays.
+    Speed { pct: i64 }
+    /// Loop these bars, from 0, or the whole Section again.
+    Loop { first: i64, last: i64 }
+    Whole
+    /// Loop the weakest bars.
+    Drill
+    /// "song" or "backing"; "off", "count-in" or "on".
+    Hear { what: str }
+    Click { mode: str }
+    Trainer { on: bool }
+    HearFirst { on: bool }
+    FindBars
+    /// The next Section, or this one.
+    Next
+    Pick { id: str }
+    /// Today's plan: "start", "next", "resume" or "stop".
+    Plan { what: str }
+    /// How many of the notes are asked for.
+    Level { n: i64 }
+    /// "Done for today", from here or from the pedal.
+    Done
+    StopNow
+    KeepPlaying
+    PlayAgain
+    CloseApp
+}
+
+pub const SLOWEST: i64 = 50
+pub const FASTEST: i64 = 100
+
+/// The speed one press away.
+pub fn stepped(pct: i64, by: i64) -> i64 { std.num.clamp(pct + by, SLOWEST, FASTEST) }
+
+/// `words.js`: what's in capitals for the pedal, as a screen says it, and a " · " list as its parts.
+pub fn say(words: str) -> str {
+    let out = drawing.calm(words)
+    let low: [(str, str); 3] = [(" section", " Section"), (" backing", " Backing"), (" short ", " Short ")]
+    if out == words { return out }
+    for w in low { out = out.replace(w.0, w.1) }
+    out
+}
+pub fn parts(words: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in words.split(" · ") { if p != "" && p != "whole" && p != "whole Section" { out.push(p.clone()) } }
+    out
+}
+pub fn clock(s: f64) -> str {
+    let n = std.num.max(0, drawing.round(s).to_i64())
+    "${n / 60}:${if n % 60 < 10 { "0" } else { "" }}${n % 60}"
+}
+pub fn whole(x: f64) -> i64 { drawing.round(x).to_i64() }
+
+/// One line as big as its box lets it be, at most `most`: what's read from two metres.
+pub fn big<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, words: str, w: f64, h: f64, most: f64, color: drawing.Rgba, middle: bool = false) {
+    let px = drawing.fit_px(kit.chars(words), w - 4.0, h, most, t.ui.body, kit.ADVANCE, kit.LINE)
+    let st = v.style(ui.Style { color: .Some(kit.color(color)), font: kit.Ink { px: px, color: color, bold: true, align: if middle { .Center } else { .Left } }.font() })
+    v.text_box(key, words, kit.pt(w), kit.pt(drawing.round(px * kit.LINE)), st)
+}
+
+/// `-` slower, `=` or `+` faster, `l` the loop on or off, `p` play or stop.
+pub fn keys<Msg>(mut v: ui.View<Msg>, pct: i64, looping: bool, playing: bool, wrap: (Ask) -> Msg) {
+    v.key(.Char { ch: 45 }, ui.Mods {}, wrap(.Speed { pct: stepped(pct, -5) }))
+    v.key(.Char { ch: 61 }, ui.Mods {}, wrap(.Speed { pct: stepped(pct, 5) }))
+    v.key(.Char { ch: 43 }, ui.Mods { shift: true }, wrap(.Speed { pct: stepped(pct, 5) }))
+    v.key(.Char { ch: 108 }, ui.Mods {}, wrap(if looping { .Whole } else { .Drill }))
+    v.key(.Char { ch: 112 }, ui.Mods {}, wrap(if playing { .Stop } else { .Play }))
+}

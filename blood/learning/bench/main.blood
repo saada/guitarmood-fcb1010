@@ -6,6 +6,7 @@
 ///     cd blood && blood run learning.bench.main -- practice CASE.json      Practice, with the steps to take
 ///     cd blood && blood run learning.bench.main -- replay CASE.json        scores passes that are on disk
 ///     cd blood && blood run learning.bench.main -- progress LOG.jsonl TODAY
+///     cd blood && blood run learning.bench.main -- coach SECTION.json      what Practice shows, for check_coach.py
 ///
 /// golden/learning/check_session.sh runs the last three. golden/learning/check_clip.py and check_fixes.py run it. `fix` changes the audio graph: only with stand-in programs.
 namespace learning.bench
@@ -74,6 +75,8 @@ fn progress() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std
     std.sys.Stdio.write_out("${std.json.encode(s)}\n")?
 }
 
+fn coach() needs { std.sys.Host } fails { std.sys.IoError } { std.sys.Stdio.write_out("${std.json.encode(learning.coach.read(std.os.args()[1]))}\n")? }
+
 pub fn main() -> u8 needs { std.sys.Host } {
     try {
         match std.os.args()[0] {
@@ -81,6 +84,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "practice" => practice()?,
             "replay" => replay()?,
             "progress" => progress()?,
+            "coach" => coach()?,
             _ => std.sys.Stdio.write_out("${fix()?}\n")?,
         }
         0
