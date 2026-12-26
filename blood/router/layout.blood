@@ -1,0 +1,104 @@
+namespace router
+
+@derive(Copy)
+pub struct Scene { delay: bool = false, mod: bool = false }
+
+/// The CCs of a preset from before the effects (experiments D121): toggles inside TONE3000.
+@derive(Copy)
+pub struct Legacy { lead: u64, delay: u64, mod: u64 }
+
+@derive(Copy)
+pub struct Preset { rhythm: Scene = Scene {}, lead: Scene = Scene {}, boost: bool = false, legacy: Option<Legacy> = .None }
+
+priv struct Row { at: Address, events: Vec<Event> }
+
+/// What `rig.py layout` prints: every address's messages, a song's own toggles by (heavy PC, switch), each preset's
+/// effects and whammy dive, and EXP A's job.
+pub struct Layout {
+    priv rows: Vec<Row> = []
+    priv songs: Vec<Row> = []
+    presets: Map<u64, Preset> = Map.new()
+    dives: Map<u64, f64> = Map.new()
+    whammy: bool = false
+}
+
+priv fn find(rows: Vec<Row>, at: Address) -> Vec<Event> {
+    for r in rows { if r.at == at { return r.events.clone() } }
+    []
+}
+
+/// The messages of an address: none when it isn't mapped.
+pub fn Layout.events(l: Layout, at: Address) -> Vec<Event> { find(l.rows, at) }
+
+pub fn Layout.song_events(l: Layout, pc: u64, sw: u64) -> Vec<Event> { find(l.songs, Address { bank: pc, sw }) }
+
+pub fn Layout.len(l: Layout) -> u64 { l.rows.len() }
+
+/// The preset switches that load a heavy PC, in the layout's order, without the practice banks'.
+pub fn Layout.switches_of(l: Layout, pc: u64) -> Vec<Address> {
+    let out: Vec<Address> = []
+    for r in l.rows {
+        if r.at.sw <= 5 && !is_practice(r.at.bank) && r.events.contains(Event.Pc { ch: 0, program: pc }) { out.push(r.at) }
+    }
+    out
+}
+
+priv fn job_of(name: str) -> Job fails { std.Malformed } {
+    match name {
+        "lead" => .Lead,
+        "delay" => .Delay,
+        "mod" => .Mod,
+        _ => fail std.Malformed { at: 0 },
+    }
+}
+
+priv fn read_event(c: std.json.Cursor) -> Event fails { std.json.Bad, std.Malformed } {
+    match c.index(0)?.as_str()? {
+        "pc" => .Pc { ch: c.index(1)?.as_u64()?, program: c.index(2)?.as_u64()? },
+        "cc" => .Cc { ch: c.index(1)?.as_u64()?, cc: c.index(2)?.as_u64()?, value: c.index(3)?.as_u64()? },
+        "fx" => .Fx(job_of(c.index(1)?.as_str()?)?),
+        _ => fail std.Malformed { at: c.offset() },
+    }
+}
+
+priv fn read_rows(c: std.json.Cursor) -> Vec<Row> fails { std.json.Bad, std.Malformed } {
+    let out: Vec<Row> = []
+    let rows = c
+    while rows.next_elem()? is .Some(r) {
+        let events: Vec<Event> = []
+        let list = r.index(2)?
+        while list.next_elem()? is .Some(e) { events.push(read_event(e)?) }
+        out.push(Row { at: Address { bank: r.index(0)?.as_u64()?, sw: r.index(1)?.as_u64()? }, events })
+    }
+    out
+}
+
+priv fn read_scene(c: std.json.Cursor) -> Scene fails { std.json.Bad } {
+    Scene { delay: c.bool_or("delay", false)?, mod: c.bool_or("mod", false)? }
+}
+
+priv fn read_preset(c: std.json.Cursor) -> Preset fails { std.json.Bad } {
+    let scenes = c.field("scenes")?
+    let legacy: Option<Legacy> = .None
+    if c.get_field("legacy")? is .Some(l) {
+        legacy = .Some(Legacy { lead: l.field("lead")?.as_u64()?, delay: l.field("delay")?.as_u64()?, mod: l.field("mod")?.as_u64()? })
+    }
+    Preset { rhythm: read_scene(scenes.index(0)?)?, lead: read_scene(scenes.index(1)?)?, boost: c.bool_or("boost", false)?, legacy }
+}
+
+priv fn key_number(raw: [u8]) -> u64 fails { std.Malformed, std.Overflow } { std.num.parse_u64(std.text.from_utf8_slice(raw)?)? }
+
+pub fn Layout.parse(json: str) -> Layout fails { std.json.Bad, std.Malformed, std.Overflow } {
+    let c = std.json.Cursor.new(json)
+    let l = Layout { rows: read_rows(c.field("layout")?)?, whammy: c.str_or("exp_a", "wah")? == "whammy" }
+    if c.get_field("song_toggles")? is .Some(s) { l.songs = read_rows(s)? }
+    if c.get_field("fx")? is .Some(found) {
+        let presets = found
+        while presets.next_field()? is .Some(f) { l.presets.insert(key_number(f.key_raw)?, read_preset(f.value)?) }
+    }
+    if c.get_field("whammy")? is .Some(found) {
+        let dives = found
+        while dives.next_field()? is .Some(f) { l.dives.insert(key_number(f.key_raw)?, f.value.as_f64()?) }
+    }
+    l
+}

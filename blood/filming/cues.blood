@@ -1,0 +1,67 @@
+/// Headphone cues (`cues.py`): their names and words, and the ffmpeg commands that make them.
+namespace filming.cues
+
+pub const LEVEL_DBFS: f64 = -20.0
+
+pub struct Chime { name: str, expr: str, seconds: f64 }
+
+/// Every spoken cue and what it says.
+pub fn words() -> Vec<(str, str)> {
+    [
+        ("speed-50", "fifty"), ("speed-55", "fifty five"), ("speed-60", "sixty"), ("speed-65", "sixty five"),
+        ("speed-70", "seventy"), ("speed-75", "seventy five"), ("speed-80", "eighty"), ("speed-85", "eighty five"),
+        ("speed-90", "ninety"), ("speed-95", "ninety five"), ("speed-100", "full speed"),
+        ("take-1", "take one of three"), ("take-2", "take two of three"), ("take-3", "take three of three"),
+        ("drill", "weak spots"), ("chain", "chain, from the last bar"), ("whole", "whole section"),
+        ("chain-done", "chain done"), ("new-best", "new best"), ("next-step", "next step"), ("kept", "kept"),
+        ("again", "again"), ("film", "film, press again to roll"), ("stopped", "stopped"),
+    ]
+}
+
+/// Short sine blips with a fast decay, in ffmpeg's aevalsrc.
+pub fn chimes() -> Vec<Chime> {
+    [
+        Chime { name: "clean", expr: "0.8*sin(2*PI*1568*t)*exp(-9*t)", seconds: 0.35 },
+        Chime { name: "step-up", expr: "0.8*(sin(2*PI*1047*t)*lt(t,0.12)+sin(2*PI*1568*t)*gte(t,0.12))*exp(-6*mod(t,0.12))", seconds: 0.45 },
+        Chime { name: "game-count", expr: "0.8*sin(2*PI*880*t)*exp(-30*t)", seconds: 0.25 },
+        Chime { name: "game-go", expr: "0.7*(sin(2*PI*1319*t)+0.5*sin(2*PI*1976*t))*exp(-7*t)", seconds: 0.4 },
+        Chime { name: "game-over", expr: "0.8*(sin(2*PI*784*t)*lt(t,0.16)+sin(2*PI*523*t)*gte(t,0.16))*exp(-5*mod(t,0.16))", seconds: 0.5 },
+    ]
+}
+
+pub fn names() -> Vec<str> {
+    let out: Vec<str> = []
+    for w in words() { out.push(w.0.clone()) }
+    for c in chimes() { out.push(c.name.clone()) }
+    out.sort()
+    out
+}
+
+/// 0.85 is "speed-85", the nearest 5 %.
+pub fn speed_cue(speed: f64) -> str { "speed-${filming.py.whole(speed * 20.0) * 5}" }
+
+pub fn chime_args(c: Chime, out: str) -> Vec<str> {
+    let source = "aevalsrc='${c.expr}':d=${filming.py.repr(c.seconds)}:s=22050"
+    ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", source, out.clone()]
+}
+
+/// The silence around a spoken word trimmed.
+pub fn trim_args(said: str, out: str) -> Vec<str> {
+    let cut = "silenceremove=start_periods=1:start_threshold=-50dB,areverse"
+    ["ffmpeg", "-loglevel", "error", "-y", "-i", said.clone(), "-af", "$cut,$cut", out.clone()]
+}
+
+/// The FLAC of a cue whose raw file peaks at `peak_db`, brought to `LEVEL_DBFS`.
+pub fn flac_args(src: str, dst: str, peak_db: f64) -> Vec<str> {
+    [
+        "ffmpeg", "-loglevel", "error", "-y", "-i", src.clone(), "-af", "volume=${filming.py.fx(LEVEL_DBFS - peak_db, 2)}dB",
+        "-ar", "22050", "-ac", "1", "-sample_fmt", "s16", "-c:a", "flac", dst.clone(),
+    ]
+}
+
+pub fn play_args(target: Option<str>, file: str) -> Vec<str> {
+    match target {
+        .Some(t) => ["pw-play", "--target", t.clone(), file.clone()],
+        .None => ["pw-play", file.clone()],
+    }
+}

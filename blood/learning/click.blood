@@ -1,0 +1,40 @@
+/// The click on the song's own beats, as samples to mix with it. A port of `practice.py`'s `click_track`; writing the
+/// samples as a file is the caller's.
+namespace learning.click
+
+const PEAK: f64 = 0.35
+const FULL_COUNT: u64 = 4
+
+@derive(Copy, Eq)
+pub enum Mode { CountIn, On }
+
+/// 16-bit samples from the Record's start to a second past `end`: a 25 ms blip on each beat, higher on bar 1. `rate`
+/// must be the played file's, and `shift` moves the clicks onto a file that starts later.
+pub fn track(g: learning.grid.Grid, cue: f64, end: f64, mode: Mode, rate: u64, shift: f64) -> Vec<i16> {
+    let first = g.first_note ?? cue
+    let sr = rate.to_f64()
+    let high: Vec<f64> = []
+    for d in g.downbeats { high.push(learning.num.round_to(d, 3)) }
+    let beats: Vec<f64> = []
+    let from = first - 0.05
+    if learning.practice.count_in(g.beats, cue, first) is .Some(c) {
+        beats = c.0.clone()
+        from = c.1 - 0.05
+        if beats.len() == FULL_COUNT { high.push(learning.num.round_to(beats[0], 3)) }
+    }
+    if mode == .On { for b in g.beats { if from <= b && b <= end { beats.push(b) } } }
+    let out = Vec.filled<i16>(((end + 1.0) * sr).to_u64(), 0)
+    for b in beats {
+        let tone = if high.contains(learning.num.round_to(b, 3)) { 1760.0 } else { 1320.0 }
+        let at = learning.num.round_int((b + shift) * sr)
+        for k in 0..(0.025 * sr).to_u64() {
+            let i = at + k.to_i64()
+            if 0 <= i && i < out.len().to_i64() { out[i.to_u64()] = blip(tone, k.to_f64() / sr) }
+        }
+    }
+    out
+}
+
+priv fn blip(tone: f64, t: f64) -> i16 {
+    (PEAK * 32767.0 * std.f64.sin(2.0 * std.f64.PI * tone * t) * std.f64.exp(-t / 0.006)).to_i16()
+}

@@ -1,0 +1,106 @@
+/// The live judge's worker as a protocol: audio frames in, JSON lines out. A port of `serve` in `live_judge.py` but
+/// for the detector, which rigd has. The caller reads the bytes, runs the detector and writes the lines.
+namespace learning.worker
+
+const BEAT_EVERY: u64 = 1024
+
+/// What came down the pipe. Audio is the index of its first sample, then its samples.
+pub enum Message { Audio { start: i64, samples: Vec<f32> }, Speed(f64), Quit, Unknown }
+
+/// Bytes waiting to be a whole message.
+pub struct Inbox { priv bytes: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+@derive(Copy)
+pub struct Heard { i: i64, midi: Option<f64>, db: f64, env: f64 }
+
+/// The samples since the last heartbeat.
+@derive(Copy)
+pub struct Beat { since: u64 = 0 }
+
+priv fn word(b: std.bytes.Bytes, at: u64, n: u64) -> u64 {
+    let out: u64 = 0
+    let v = b.view_of()
+    for i in 0..n { out = out | v[at + i].to_u64() << (8 * i) }
+    out
+}
+
+/// Eight bytes as a signed number (two's complement).
+priv fn signed(w: u64) -> i64 {
+    if w > std.i64.MAX.to_u64() { -(std.u64.MAX - w).to_i64() - 1 } else { w.to_i64() }
+}
+
+pub fn Inbox.new() -> Inbox { Inbox {} }
+
+pub fn Inbox.add(mut b: Inbox, more: [u8]) { b.bytes.push_bytes(more) }
+
+/// The next whole message, or none until more bytes come.
+pub fn Inbox.next(mut b: Inbox) -> Option<Message> {
+    let n = b.bytes.len()
+    if n == 0 { return .None }
+    let kind = b.bytes.view_of()[0]
+    let used: u64 = 1
+    let out: Message = .Unknown
+    if kind == 'A' {
+        if n < 13 { return .None }
+        let count = word(b.bytes, 9, 4)
+        used = 13 + 4 * count
+        if n < used { return .None }
+        let samples: Vec<f32> = []
+        for i in 0..count { samples.push(std.f32.from_bits(word(b.bytes, 13 + 4 * i, 4).to_u32())) }
+        out = .Audio { start: signed(word(b.bytes, 1, 8)), samples }
+    } else if kind == 'S' {
+        if n < 9 { return .None }
+        used = 9
+        out = .Speed(std.f64.from_bits(word(b.bytes, 1, 8)))
+    } else if kind == 'Q' { out = .Quit }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(b.bytes.view_of()[used..n])
+    b.bytes = move rest
+    .Some(out)
+}
+
+pub fn audio_frame(start: i64, samples: Vec<f32>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('A')
+    out.push_u64_le(if start < 0 { std.u64.MAX - (-(start + 1)).to_u64() } else { start.to_u64() })
+    out.push_u32_le(samples.len().to_u32())
+    for x in samples { out.push_u32_le(x.to_bits()) }
+    out
+}
+
+pub fn speed_frame(speed: f64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('S')
+    out.push_u64_le(speed.to_bits())
+    out
+}
+
+/// The lines for a block of `count` samples: its onsets, then a heartbeat with any onset or every 21 ms of audio.
+/// `processed`, `cpu` and `time` are the detector's place, the process's CPU seconds and the monotonic clock.
+pub fn Beat.lines(mut b: Beat, count: u64, onsets: Vec<Heard>, processed: i64, cpu: f64, time: f64) -> str {
+    b.since += count
+    let out = ""
+    if !onsets.is_empty() {
+        let list: Vec<learning.json.Value> = []
+        for o in onsets {
+            let d = learning.json.dict()
+            d.set("i", learning.json.int_of(o.i))
+            d.set("midi", learning.json.float_or_null(o.midi))
+            d.set("db", .Float(o.db))
+            d.set("env", .Float(o.env))
+            list.push(move d)
+        }
+        let line = learning.json.dict()
+        line.set("o", .List(list))
+        out.push("${line.dumps()}\n")
+    }
+    if !onsets.is_empty() || b.since >= BEAT_EVERY {
+        b.since = 0
+        let line = learning.json.dict()
+        line.set("p", learning.json.int_of(processed))
+        line.set("cpu", .Float(learning.num.round_to(cpu, 4)))
+        line.set("t", .Float(learning.num.round_to(time, 4)))
+        out.push("${line.dumps()}\n")
+    }
+    out
+}

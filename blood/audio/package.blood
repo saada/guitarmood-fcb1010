@@ -1,0 +1,5 @@
+Package {
+    name: "audio"
+    entry: "audio.main"
+    ffi: Ffi { symbols: ["jack_*", "audio_*", "calloc", "usleep", "gettid"], linux: Link { libs: ["jack"] } }
+}

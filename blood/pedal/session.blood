@@ -67,12 +67,12 @@ struct Attr { name: str, value: str }
 /// An element with either text or children.
 struct Xml { tag: str, attrs: Vec<Attr> = [], text: str = "", kids: Vec<Xml> = [] }
 
-priv fn xml(tag: str) -> Xml { Xml { tag: tag.clone() } }
+fn xml(tag: str) -> Xml { Xml { tag: tag.clone() } }
 
-priv fn leaf(tag: str, text: str) -> Xml { Xml { tag: tag.clone(), text: text.clone() } }
+fn leaf(tag: str, text: str) -> Xml { Xml { tag: tag.clone(), text: text.clone() } }
 
 /// `x` with one more attribute.
-priv fn with(move x: Xml, name: str, value: str) -> Xml {
+fn with(move x: Xml, name: str, value: str) -> Xml {
     x.attrs.push(Attr { name: name.clone(), value: value.clone() })
     x
 }
@@ -338,7 +338,7 @@ priv fn whammy_stage(g: Guitar) -> Plugin {
     Plugin {
         label: "Whammy", uri: LV2_WHAMMY.clone(), active: plays_whammy(g)
         ports: [port(2, "Pitch", "0.0"), port(3, "Step", "0"), port(4, "Buffer", "0"), port(5, "Tonality", "20000.0"), port(6, "Mix", "100.0"), port(8, "Splice search", "1")]
-        controls: [Control { kind: "PITCHBEND", number: 0, port: .Some(2), mode: .Hook }, Control { number: CC_ACTIVE.to_u64(), port: .None, mode: .Latch }]
+        controls: [Control { kind: "PITCHBEND", number: 0, port: .Some(2), mode: .Hook }, Control { number: router.CC_ACTIVE, port: .None, mode: .Latch }]
     }
 }
 
@@ -460,6 +460,13 @@ priv fn tape(name: str, input: str, mute: bool, armed: bool) -> Xml {
 
 /// The whole session file.
 pub fn session_xml(s: SessionInput) -> str fails { BadBands } {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE qtractorSession>\n"
+    write_xml(mut out, session_tree(s)?, 0)
+    out.push("\n")
+    out
+}
+
+priv fn session_tree(s: SessionInput) -> Xml fails { BadBands } {
     let root = with(with(xml("session"), "name", "rig"), "version", "Qtractor 1.6.4")
     let props = xml("properties")
     text_field(mut props, "directory", s.dir)
@@ -471,10 +478,7 @@ pub fn session_xml(s: SessionInput) -> str fails { BadBands } {
     root.kids.push(move props)
     root.kids.push(devices(s))
     root.kids.push(tracks(s)?)
-    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE qtractorSession>\n"
-    write_xml(mut out, root, 0)
-    out.push("\n")
-    out
+    root
 }
 
 // The CCs a song sends

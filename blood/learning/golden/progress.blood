@@ -1,0 +1,132 @@
+/// The golden cases of progress and practice (blood/golden/learning/make_progress.py).
+namespace learning.golden
+
+@derive(std.Json)
+struct EntryIn { section: str, loop_bars: Option<learning.progress.LoopBars>, speed: f64, score: Option<f64>, rule: Option<i64>, clean: bool }
+
+@derive(std.Json)
+struct News { entry: EntryIn, news: str }
+
+@derive(std.Json)
+struct ProgressCase {
+    passes: Vec<learning.progress.Pass>
+    today: str
+    summary: learning.progress.Summary
+    news: Vec<News>
+    best: Vec<str>
+}
+
+@derive(std.Json)
+struct LoopCase { first: i64, last: i64, range: Option<Vec<f64>> }
+
+@derive(std.Json)
+struct GridCase {
+    beats: Vec<f64>
+    downbeats: Vec<f64>
+    cue: f64
+    end: f64
+    first_note: Option<f64>
+    bars: Vec<f64>
+    loops: Vec<LoopCase>
+    count_in: Vec<f64>
+    anchor: Option<f64>
+}
+
+@derive(std.Json)
+struct MixCase {
+    guitar: i64
+    drums: i64
+    bass: i64
+    vocals: i64
+    has_vocals: bool
+    backing: f64
+    stems: Vec<f64>
+    click: bool
+    gain: f64
+    guide: Option<f64>
+    graph: str
+    plain: str
+}
+
+@derive(std.Json)
+struct TimeCase { text: str, seconds: Option<f64> }
+
+@derive(std.Json)
+struct SlugCase { name: str, slug: str }
+
+@derive(std.Json)
+struct SpeedCase { x: f64, clamped: f64, cue: str, pct: str }
+
+@derive(std.Json)
+struct GainCase { lufs: f64, peak: f64, gain: f64 }
+
+@derive(std.Json)
+struct ProgressGolden {
+    progress: Vec<ProgressCase>
+    grids: Vec<GridCase>
+    mixes: Vec<MixCase>
+    times: Vec<TimeCase>
+    slugs: Vec<SlugCase>
+    speeds: Vec<SpeedCase>
+    gains: Vec<GainCase>
+}
+
+priv fn run_progress(c: ProgressCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let got = learning.progress.summary(c.passes, learning.days.of_iso(c.today)?)?
+    let want = c.summary
+    check(mut t, got.sections.len() == want.sections.len(), "$name: number of Sections")?
+    for i in 0..std.num.min(got.sections.len(), want.sections.len()) {
+        check(mut t, got.sections[i] == want.sections[i], "$name: Section ${want.sections[i].id}")?
+    }
+    check(mut t, got.days == want.days, "$name: days")?
+    check(mut t, got.streak == want.streak && got.longest == want.longest && got.today == want.today, "$name: streak")?
+    check(mut t, got.totals == want.totals, "$name: totals")?
+    for n in c.news {
+        let e = learning.progress.Entry {
+            section: n.entry.section.clone(), loop_bars: n.entry.loop_bars, speed: n.entry.speed, score: n.entry.score
+            rule: n.entry.rule, clean: n.entry.clean
+        }
+        let said = learning.progress.best_news(c.passes, e)
+        check(mut t, said == n.news, "$name: '$said', not '${n.news}'")?
+    }
+    for k in 0..c.best.len() { check(mut t, learning.progress.section_best(c.passes, "s$k")? == c.best[k], "$name: best of s$k")? }
+}
+
+priv fn run_grid(c: GridCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let s = learning.practice.Span { cue: c.cue, end: c.end, first_note: c.first_note }
+    check(mut t, learning.practice.bars(c.downbeats, s) == c.bars, "$name: bars")?
+    for l in c.loops {
+        let got: Vec<f64> = []
+        if (try learning.practice.loop_range(c.downbeats, s, l.first, l.last)).ok() is .Some(r) { got = [r.0, r.1, r.2] }
+        check(mut t, got == (l.range.clone() ?? []), "$name: loop ${l.first} to ${l.last}")?
+    }
+    if learning.practice.count_in(c.beats, c.cue, c.first_note ?? c.cue) is .Some(got) {
+        check(mut t, got.0 == c.count_in && c.anchor == .Some(got.1), "$name: count-in")?
+    } else {
+        check(mut t, c.anchor.is_none(), "$name: no count-in")?
+    }
+}
+
+priv fn run_mix(c: MixCase, name: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let levels = learning.practice.Levels { guitar: c.guitar, drums: c.drums, bass: c.bass, vocals: c.vocals }
+    let m = learning.practice.mix_of(levels, c.has_vocals)
+    let stems: Vec<f64> = [m.guitar, m.drums, m.vocals]
+    check(mut t, m.backing == c.backing && m.guitar == c.stems[0] && m.drums == c.stems[1] && m.vocals == c.stems[2], "$name: levels")?
+    let graph = learning.practice.mix_graph(c.click, c.gain, c.guide, m.backing, stems)
+    check(mut t, graph == c.graph, "$name: $graph, not ${c.graph}")?
+    check(mut t, learning.practice.mix_graph(c.click, c.gain, .None, 1.0, []) == c.plain, "$name: plain graph")?
+}
+
+fn run_progress_file(text: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    let golden = std.json.decode<ProgressGolden>(text)?
+    for i in 0..golden.progress.len() { run_progress(golden.progress[i], "progress $i", mut t)? }
+    for i in 0..golden.grids.len() { run_grid(golden.grids[i], "grid $i", mut t)? }
+    for i in 0..golden.mixes.len() { run_mix(golden.mixes[i], "mix $i", mut t)? }
+    for c in golden.times { check(mut t, (try learning.practice.seconds(c.text)).ok() == c.seconds, "time '${c.text}'")? }
+    for c in golden.slugs { check(mut t, learning.practice.slug(c.name) == c.slug, "slug of '${c.name}'")? }
+    for c in golden.speeds {
+        check(mut t, learning.practice.clamp_speed(c.x) == c.clamped, "clamp ${c.x}")?
+        check(mut t, learning.practice.speed_cue(c.x) == c.cue && learning.progress.percent(c.x) == c.pct, "speed ${c.x}")?
+    }
+    for c in golden.gains { check(mut t, learning.practice.gain_for(c.lufs, c.peak) == c.gain, "gain ${c.lufs} ${c.peak}")? }
+}

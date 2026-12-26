@@ -292,12 +292,13 @@ priv fn run_addresses(cases: Vec<AddressCase>, mut t: Tally) needs { std.sys.Std
 
 priv fn run_whammy(c: WhammyCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
     for i in 0..c.runs.len() {
-        let w = pedal.Whammy.new(c.runs[i].mode, c.runs[i].dive)
+        let w = router.Whammy.new(c.runs[i].mode)
+        w.dive = c.runs[i].dive
         for k in 0..c.runs[i].ops.len() {
             let o = c.runs[i].ops[k]
             let got = match o.op {
                 "tick" => w.tick(o.now),
-                "pedal" => w.pedal(o.x.to_i64(), o.now),
+                "pedal" => w.pedal(o.x.to_u64(), o.now),
                 "arm" => w.toggle_arm(o.now),
                 "mode" => w.set_mode(o.x != 0.0),
                 "dive" => w.set_dive(o.x, o.now),
@@ -306,17 +307,18 @@ priv fn run_whammy(c: WhammyCases, mut t: Tally) needs { std.sys.Stdio } fails {
             let events: Vec<Vec<u64>> = []
             for e in got {
                 events.push(match e {
-                    .Cc { cc, value } => [cc.to_u64(), value.to_u64()],
-                    .Bend(st) => [st],
+                    .Cc { cc, value, .. } => [cc, value],
+                    .PitchBend { value, .. } => [value],
+                    _ => [],
                 })
             }
             check(mut t, events == o.events, "whammy run $i, op $k (${o.op}): events")?
-            check(mut t, close(w.cur, o.cur) && close(w.target(), o.target) && w.gliding() == o.gliding, "whammy run $i, op $k (${o.op}): state")?
+            check(mut t, close(w.shift(), o.cur) && close(w.target(), o.target) && w.gliding() == o.gliding, "whammy run $i, op $k (${o.op}): state")?
         }
     }
-    for s in c.shift { for raw in 0..s.st.len() { check(mut t, close(pedal.shift_for(raw.to_i64(), s.dive), s.st[raw]), "shift for $raw")? } }
+    for s in c.shift { for raw in 0..s.st.len() { check(mut t, close(router.shift_for(raw, s.dive), s.st[raw]), "shift for $raw")? } }
     for b in c.bend {
-        check(mut t, pedal.pitchbend(b.st) == b.bend, "pitch bend of ${b.st}")?
+        check(mut t, router.pitchbend(b.st) == b.bend, "pitch bend of ${b.st}")?
         check(mut t, close(pedal.st_from_pitchbend(b.bend), b.back), "semitones of ${b.bend}")?
     }
 }

@@ -17,6 +17,8 @@ from pathlib import Path
 
 HOST_FILE = Path.home() / "Music/fcb-rig/host"
 DOWNSHIFT_FILE = HOST_FILE.with_name("downshift")
+ROUTER_FILE = HOST_FILE.with_name("router")
+ROUTERS = ("python", "blood")
 HOSTS = ("rigd", "qtractor")
 DEFAULT = "rigd"
 
@@ -38,6 +40,13 @@ GUITAR_IN = "rigd-front:in" if RIGD else "Qtractor:Guitar/in_1"  # the guitar's 
 RIG_OUT = ("rigd-bus:out_l", "rigd-bus:out_r") if RIGD else ("Qtractor:Rig/out_1", "Qtractor:Rig/out_2")
 RECORD_PRINT_IN = ("rigd-bus:print_l", "rigd-bus:print_r") if RIGD else \
     ("Qtractor:Record Print/in_1", "Qtractor:Record Print/in_2")  # practice.py's player, recorded
+
+
+def router():
+    """Which FCB router runs: "blood" (blood_router.py) when FCB_ROUTER or ~/Music/fcb-rig/router says so, else "python".
+    A file, because the launcher starts GuitarMood without a shell's environment. Read each time a router starts."""
+    word = os.environ.get("FCB_ROUTER") or (ROUTER_FILE.read_text().strip() if ROUTER_FILE.is_file() else "")
+    return word if word in ROUTERS else "python"
 
 
 def ears(state, env=None):

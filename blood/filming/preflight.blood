@@ -1,0 +1,305 @@
+/// The check before filming (`filming.py`): what each reading means for a session of three Takes, and which Take is kept.
+namespace filming.preflight
+
+const TAKES: f64 = 3.0
+const DROPS_WINDOW_S: f64 = 600.0
+
+pub struct Check { id: str, label: str, level: str, detail: str, fix: str = "", extra: Vec<filming.py.Pair> = [] }
+
+pub fn Check.to_val(c: Check) -> filming.py.Val {
+    let out: Vec<filming.py.Pair> = [
+        filming.py.pair("id", filming.py.text(c.id)), filming.py.pair("label", filming.py.text(c.label)), filming.py.pair("level", filming.py.text(c.level)),
+        filming.py.pair("detail", filming.py.text(c.detail)), filming.py.pair("fix", filming.py.text(c.fix)),
+    ]
+    for p in c.extra { out.push(p.clone()) }
+    .Obj(out)
+}
+
+priv fn check(id: str, label: str, level: str, detail: str, fix: str) -> Check {
+    Check { id: id.clone(), label: label.clone(), level: level.clone(), detail: detail.clone(), fix: fix.clone() }
+}
+
+pub fn check_section(name: str, seconds: f64) -> Check {
+    if seconds > 59.5 {
+        return check("section", "Section", "fail", "$name: the Short would be ${filming.py.fx(seconds, 1)} s, over 59.5 s (a claimed Short over 60 s is blocked)", "Move the Section's end in STUDIO")
+    }
+    let long = "$name: a ${filming.py.fx(seconds, 0)} s Short"
+    if !(25.0 <= seconds && seconds <= 55.0) { return check("section", "Section", "warn", "$long (aim for 25-55 s)", "It still renders; STUDIO moves the first note or the end") }
+    check("section", "Section", "ok", "$long, from the first note", "")
+}
+
+/// `state` is the Take being recorded's, or "" for none; `n` its number.
+pub fn check_rig(live: bool, state: str, n: i64, plan_running: bool) -> Check {
+    if !live { return check("rig", "Rig", "fail", "The rig isn't running", "GuitarMood starts it: wait a moment, or reopen GuitarMood") }
+    if state == "recording" || state == "stopping" { return check("rig", "Rig", "fail", "Take $n is recording", "Let it end, or SW4 stops it") }
+    if state == "pending" { return check("rig", "Rig", "fail", "Take $n is waiting to be kept or discarded", "In FILM (bank 8) SW4 keeps it, SW2 records it again") }
+    if plan_running { return check("rig", "Rig", "warn", "Live · TODAY'S PLAN is running: FILM IT stops it", "") }
+    check("rig", "Rig", "ok", "Live", "")
+}
+
+/// An entry of the drop log.
+@derive(std.Json)
+pub struct Drop { t: f64 = 0.0, kind: str = "", count: u64 = 1 }
+
+priv fn ago(s: f64) -> str { if s < 90.0 { "${filming.py.fx(s, 0)} s" } else { "${filming.py.fx(s / 60.0, 0)} min" } }
+
+pub fn check_drops(events: Vec<Drop>, now: f64, load: Option<i64>) -> Check {
+    let n: u64 = 0
+    let last = -1.0
+    let seen: Vec<str> = []
+    for e in events {
+        let known = e.kind == "drop" || e.kind == "silence" || e.kind == "cut"
+        if known && now - e.t <= DROPS_WINDOW_S {
+            n += std.num.max(1, e.count)
+            last = std.f64.max(last, e.t)
+            if !seen.contains(e.kind) { seen.push(e.kind.clone()) }
+        }
+    }
+    let busy = (load ?? 0) >= 70
+    if seen.is_empty() && !busy { return check("drops", "Dropouts", "ok", "None in the last 10 minutes", "") }
+    let parts: Vec<str> = []
+    if !seen.is_empty() {
+        seen.sort()
+        let what: Vec<str> = []
+        for k in seen { what.push(if k == "drop" { "dropout" } else if k == "cut" { "USB cut" } else { "silence" }) }
+        parts.push("$n ${std.text.join(what, " / ")}${filming.py.plural(n)} in the last 10 min (the last ${ago(now - last)} ago)")
+    }
+    if busy { parts.push("the rig at ${load ?? 0} % of its cycle") }
+    check("drops", "Dropouts", "warn", std.text.join(parts, " · "), "Close what's busy (browser tabs, renders, OBS); DROPS & CUTS (D) says what was running")
+}
+
+/// What the Takes and the keeper's render need on disk, in GB. `kinds` are the Angles'.
+pub fn disk_needed_gb(seconds: f64, kinds: Vec<str>) -> f64 {
+    let secs = seconds + 3.0
+    let video = 0.0
+    for k in kinds { video += if k == "srt" { 1.6f64 } else { 4.0f64 } }
+    (TAKES * (secs * (0.96 + video)) + secs * video + 300.0) / 1000.0 + 2.0
+}
+
+pub fn check_disk(free_bytes: f64, seconds: f64, kinds: Vec<str>) -> Check {
+    let free = free_bytes / 1e9
+    let need = disk_needed_gb(seconds, kinds)
+    let detail = "${filming.py.fx(free, 1)} GB free · 3 Takes and the render need ~${filming.py.fx(need, 1)} GB"
+    if free < need { return check("disk", "Disk", "fail", detail, "Free some space: old Takes in TAKES, or ~/Music/fcb-rig recordings") }
+    if free < need + 5.0 { return check("disk", "Disk", "warn", "$detail (little to spare)", "Free some space soon") }
+    check("disk", "Disk", "ok", detail, "")
+}
+
+/// A fresh snapshot of an Angle, its brightness and its grey thumbnail.
+@derive(std.Json)
+pub struct Picture { ok: bool = false, why: str = "", thumb: str = "", luma: Option<f64> = .None, gray: Vec<f64> = [] }
+
+/// How far two grey thumbnails differ, 0 to 1, each levelled to its own mean, so a light turned on isn't a move.
+pub fn framing_change(a: Vec<f64>, b: Vec<f64>) -> Option<f64> {
+    if a.is_empty() || a.len() != b.len() { return .None }
+    let n = a.len().to_f64()
+    let ma = 0.0
+    let mb = 0.0
+    for i in 0..a.len() {
+        ma += a[i]
+        mb += b[i]
+    }
+    ma /= n
+    mb /= n
+    let apart: Vec<f64> = []
+    for i in 0..a.len() { apart.push(((a[i] - ma) - (b[i] - mb)).abs()) }
+    .Some(filming.py.sum(apart) / (255.0 * n))
+}
+
+priv fn camera_fix(spec: filming.angles.Spec, why: str) -> str {
+    if spec.kind == .Some("srt") {
+        return "On the ${spec.name.clone() ?? "phone"} phone: open Moblin and start streaming (port ${spec.port ?? 0}), then check again"
+    }
+    if why.contains("busy") { "Close what's using it (the Cameras page, OBS), then check again" } else { "Plug it in (and its USB hub), then check again; set it up in Cameras" }
+}
+
+/// `before` is the last keeper's thumbnail of this Angle, empty for none.
+pub fn check_camera(spec: filming.angles.Spec, shot: Picture, before: Vec<f64>) -> Check {
+    let name = spec.name.clone() ?? "camera"
+    let id = "camera:$name"
+    let label = "${filming.py.capitalize(name)} camera"
+    let extra: Vec<filming.py.Pair> = [
+        filming.py.pair("thumb", filming.py.text(shot.thumb)), filming.py.pair("angle", filming.py.text(name)), filming.py.pair("kind", filming.py.text(spec.kind.clone() ?? "")),
+    ]
+    if !shot.ok {
+        let why = if shot.why.is_empty() { "not reachable" } else { shot.why.clone() }
+        return Check { id, label, level: "fail", detail: "No picture: $why", fix: camera_fix(spec, shot.why), extra }
+    }
+    let warns: Vec<str> = []
+    let fixes: Vec<str> = []
+    if shot.luma is .Some(l) && l < 55.0 {
+        warns.push("dim (brightness ${filming.py.fx(l, 0)} of 255)")
+        fixes.push("more light on the guitar (a lamp behind the camera)")
+    }
+    let moved = framing_change(shot.gray, before)
+    if moved is .Some(m) && m > 0.18 {
+        warns.push("framing changed since the last keeper (${filming.py.fx(m * 100.0, 0)} %)")
+        fixes.push("compare the thumbnail: put the camera back if it wasn't meant to move")
+    }
+    extra.push(filming.py.pair("luma", match shot.luma { .Some(l) => filming.py.Val.Num(filming.py.round_to(l, 1)), .None => filming.py.Val.Null }))
+    extra.push(filming.py.pair("moved", match moved { .Some(m) => filming.py.Val.Num(filming.py.round_to(m, 3)), .None => filming.py.Val.Null }))
+    if !warns.is_empty() {
+        return Check { id, label, level: "warn", detail: "Picture · ${std.text.join(warns, " · ")}", fix: filming.py.capitalize(std.text.join(fixes, "; ")), extra }
+    }
+    let bright = match shot.luma { .Some(l) => " · brightness ${filming.py.fx(l, 0)}", .None => "" }
+    let same = if moved is .Some(_) { " · framed as the last keeper" } else { "" }
+    Check { id, label, level: "ok", detail: "Picture$bright$same", extra }
+}
+
+pub fn check_no_cameras() -> Check {
+    check("cameras", "Cameras", "fail", "No cameras set up: a Short needs a picture", "In Cameras, add the phones and the BRIO")
+}
+
+/// A string (0 is the lowest) and how many cents off it was heard.
+@derive(Copy, std.Json)
+pub struct Heard { i: u64, cents: f64 }
+
+priv fn string_name(names: Vec<str>, i: u64) -> str {
+    if i == 0 { "low ${names[0]}" } else if i < names.len() { "${names[i]} (${i + 1})" } else { "string ${i + 1}" }
+}
+
+priv fn cents_of(readings: Vec<Heard>, i: u64) -> Option<f64> {
+    for r in readings { if r.i == i { return .Some(r.cents) } }
+    .None
+}
+
+/// `names` are the strings from low to high.
+pub fn check_tuning(readings: Vec<Heard>, names: Vec<str>, listening: bool) -> Check {
+    let strings: Vec<filming.py.Val> = []
+    let left: Vec<str> = []
+    for i in 0..names.len() {
+        let cents = cents_of(readings, i)
+        if cents is .None { left.push(string_name(names, i)) }
+        let shown: filming.py.Val = match cents { .Some(c) => .Num(filming.py.round_to(c, 1)), .None => .Null }
+        strings.push(.Obj([filming.py.pair("name", filming.py.text(names[i])), filming.py.pair("cents", shown)]))
+    }
+    let c = if readings.is_empty() {
+        check("tuning", "Tuning", "warn", if listening { "Listening: strum each open string once, low to high" } else { "Not checked" }, "Strum each open string once (or tune with SW10)")
+    } else {
+        let worst = readings[0]
+        for r in readings { if r.cents.abs() > worst.cents.abs() { worst = r } }
+        let off = worst.cents.abs()
+        let where_ = "${string_name(names, worst.i)} ${filming.py.signed(worst.cents, 0)} cents"
+        if off > 10.0 {
+            check("tuning", "Tuning", "fail", "The $where_ off (over ±10)", "Tune it (SW10 is the tuner), then strum it again")
+        } else if off > 5.0 {
+            check("tuning", "Tuning", "warn", "The $where_ off", "A touch on the tuning peg (SW10 is the tuner)")
+        } else if readings.len() < names.len() {
+            check("tuning", "Tuning", "warn", "${readings.len()} of ${names.len()} strings in tune (worst $where_); not heard: ${std.text.join(left, ", ")}", "Strum the others once")
+        } else { check("tuning", "Tuning", "ok", "All ${names.len()} strings within ±5 cents (worst: $where_)", "") }
+    }
+    c.extra.push(filming.py.pair("strings", .List(strings)))
+    c
+}
+
+/// How hot the DI of a recent pass was.
+@derive(Copy, std.Json)
+pub struct Input { clipped: u64, peak_db: f64, p95_db: f64, age_s: f64 = 0.0 }
+
+/// `strum` is the tuner's loudest strum in dBFS.
+pub fn check_di(stats: Option<Input>, strum: Option<f64>) -> Check {
+    let up = "Turn the interface's input gain up (and the guitar's volume)"
+    if stats is .Some(s) {
+        let when = "a pass ${ago(s.age_s)} ago"
+        let peak = filming.py.signed(s.peak_db, 1)
+        let playing = filming.py.fx(s.p95_db, 0)
+        if s.clipped >= 3 { return check("di", "Guitar input", "warn", "Clipping: ${s.clipped} samples at full scale in $when (peak $peak dBFS)", "Turn the interface's input gain down a notch") }
+        if s.p95_db < -35.0 { return check("di", "Guitar input", "warn", "Quiet: $playing dBFS while playing in $when", up) }
+        return check("di", "Guitar input", "ok", "Peak $peak dBFS, playing at $playing dBFS ($when)", "")
+    }
+    if strum is .Some(x) {
+        let loud = filming.py.fx(x, 0)
+        if x < -40.0 { return check("di", "Guitar input", "warn", "Quiet: the strums peaked at $loud dBFS", up) }
+        return check("di", "Guitar input", "ok", "Strums at $loud dBFS (no recent pass to read the peak from)", "")
+    }
+    check("di", "Guitar input", "ok", "Not measured: no pass in the last hours (a strum for the tuner measures it)", "")
+}
+
+pub fn check_remote(on: bool, phones: u64) -> Check {
+    let now = if !on { "Off: SHORTS → PHONE to start and stop from the pedalboard" } else if phones > 0 { "On · $phones phone${filming.py.plural(phones)} connected" } else { "On · no phone connected yet" }
+    check("remote", "Phone remote", "ok", now, "")
+}
+
+/// Whether filming can start, from every check's level.
+pub fn verdict(levels: Vec<str>) -> filming.py.Val {
+    let fails: u64 = 0
+    let warns: u64 = 0
+    for l in levels {
+        if l == "fail" { fails += 1 }
+        if l == "warn" { warns += 1 }
+    }
+    let line = if fails > 0 { "$fails to fix before filming" } else if warns > 0 { "Ready · $warns warning${filming.py.plural(warns)}" } else { "Ready to film" }
+    .Obj([
+        filming.py.pair("can_start", .Bool(fails == 0)), filming.py.pair("fails", .Int(fails.to_i64())), filming.py.pair("warns", .Int(warns.to_i64())),
+        filming.py.pair("worst", filming.py.text(if fails > 0 { "fail" } else if warns > 0 { "warn" } else { "ok" })), filming.py.pair("line", filming.py.text(line)),
+    ])
+}
+
+@derive(Copy, std.Json)
+pub struct Timing { within_25ms: Option<f64> = .None, abs_ms: Option<f64> = .None }
+
+/// A session's Take: how it ended and how it was scored.
+@derive(std.Json)
+pub struct Take { n: u64 = 0, state: str = "", dropped: Vec<str> = [], clean: bool = false, score: Option<f64> = .None, timing: Option<Timing> = .None }
+
+/// What puts one Take over another, the weightiest first.
+priv fn merits(t: Take) -> Vec<f64> {
+    let tm = t.timing ?? Timing {}
+    [if t.dropped.is_empty() { 1.0 } else { 0.0 }, if t.clean { 1.0 } else { 0.0 }, t.score ?? -1.0, tm.within_25ms ?? 0.0, -(tm.abs_ms ?? 1e9), t.n.to_f64()]
+}
+
+/// Which Take is kept: the best that played to the Section's end.
+pub fn best_take(takes: Vec<Take>) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..takes.len() {
+        if takes[i].state != "done" { continue }
+        let .Some(b) = best else {
+            best = .Some(i)
+            continue
+        }
+        let x = merits(takes[i])
+        let y = merits(takes[b])
+        for k in 0..x.len() {
+            if x[k] != y[k] {
+                if x[k] > y[k] { best = .Some(i) }
+                break
+            }
+        }
+    }
+    best
+}
+
+pub fn take_words(t: Take) -> str {
+    let score = match t.score { .Some(s) => "score ${filming.py.fx(s, 0)}", .None => "unscored" }
+    "take ${t.n} ($score${if t.clean { ", clean" } else { "" }})"
+}
+
+/// One reading of the tuner: the string it's nearest and how far off.
+@derive(Copy, std.Json)
+pub struct Reading { live: bool = false, pitched: bool = false, string: Option<i64> = .None, cents: Option<f64> = .None }
+
+/// The last readings of a string.
+@derive(std.Json)
+pub struct Strum { i: u64, cents: Vec<f64> }
+
+/// Adds a live, pitched note near a string to what was heard, eight readings a string at most.
+pub fn fold_tuning(mut heard: Vec<Strum>, r: Reading) {
+    let i = r.string ?? -1
+    let .Some(cents) = r.cents else { return }
+    if !r.live || !r.pitched || i < 0 { return }
+    for s in mut heard {
+        if s.i == i.to_u64() {
+            s.cents.push(cents)
+            if s.cents.len() > 8 { s.cents = s.cents.slice(s.cents.len() - 8, s.cents.len()) }
+            return
+        }
+    }
+    heard.push(Strum { i: i.to_u64(), cents: [cents] })
+}
+
+/// Each string's middle reading, once it has three.
+pub fn tuning_readings(heard: Vec<Strum>) -> Vec<Heard> {
+    let out: Vec<Heard> = []
+    for s in heard { if s.cents.len() >= 3 { out.push(Heard { i: s.i, cents: filming.py.sorted(s.cents)[s.cents.len() / 2] }) } }
+    out
+}

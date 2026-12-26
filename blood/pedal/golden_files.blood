@@ -73,6 +73,8 @@ priv fn tree(root: str, dir: str, mut out: Map<str, Option<str>>) needs { std.sy
     for e in std.sys.Fs.list(dir)? {
         let path = "$dir/${e.name}"
         let key = path[root.len() + 1..path.len()].clone()
+        // the port's own lock, which the Python doesn't have
+        if key == "history.lock" { continue }
         if e.kind is .Dir {
             out.insert(move key, .None)
             tree(root, path, mut out)?

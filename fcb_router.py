@@ -697,6 +697,14 @@ class Router:
         self.on_status({"router": False, "routerDetail": "stopped"})
 
 
+def router_class():
+    """The router to run: this file's, or the Blood one when rig_host.router() says so, under blood_router.py's care."""
+    if rig_host.router() == "blood":
+        import blood_router
+        return blood_router.BloodRouter
+    return Router
+
+
 def router_running():
     """Is a router client on the ALSA sequencer (whoever owns it)?"""
     out = subprocess.run(["aconnect", "-l"], capture_output=True, text=True).stdout
