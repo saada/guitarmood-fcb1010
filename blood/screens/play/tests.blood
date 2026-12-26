@@ -101,7 +101,8 @@ test "Space and Pause pause the song; the pause's buttons and keys go on from th
     assert !(gig(made_song(look(), 20), [.Key { key: .Escape }, .Key { key: .Enter }]).s.s.phase is .Paused)
     assert !(gig(made_song(look(), 20), [.Key { key: .Escape }, .Activate { id: spot(what, 0) }]).s.s.phase is .Paused)
     let again = gig(made_song(look(), 20), [.Key { key: .Escape }, .Activate { id: spot(what, 1) }]).s
-    assert again.s.phase is .CountIn && again.s.tally.live().score_text == "0"
+    assert again.s.phase is .Loading &&  // the song loads again
+        again.s.tally.live().score_text == "0"
     assert gig(made_song(look(), 20), [.Key { key: .Escape }, .Activate { id: spot(what, 2) }]).s.s.phase is .List
 }
 
@@ -135,12 +136,14 @@ test "a game is picked, started, stopped and left" {
     assert games(made_games(.Hunt), [.Key { key: .Left }]).s.s.game is .Shapes
     let card = games(made_games(.Hunt), [.Activate { id: body().child("game").index(2).child("open") }]).s
     assert card.s.phase is .Card && card.s.game is .Shapes
-    let on = games(made_games(.Hunt), [.Key { key: .Enter }, .Activate { id: tab(body().child("on"), 1) }]).s
+    let open = body().child("game").index(0).child("open")
+    assert games(made_games(.Hunt), [.Key { key: .Enter }]).s.s.opening  // the lit game starts at once
+    let on = games(made_games(.Hunt), [.Activate { id: open }, .Activate { id: tab(body().child("on"), 1) }]).s
     assert on.s.phase is .Card && on.s.on_string
     let what = ui.key("page").child("what")
-    assert games(made_games(.Hunt), [.Key { key: .Enter }, .Activate { id: spot(what, 0) }]).s.s.opening
-    assert games(made_games(.Hunt), [.Key { key: .Enter }, .Key { key: .Space }]).s.s.opening
-    assert games(made_games(.Hunt), [.Key { key: .Enter }, .Activate { id: spot(what, 1) }]).s.s.game is .Pocket
+    assert games(made_games(.Hunt), [.Activate { id: open }, .Activate { id: spot(what, 0) }]).s.s.opening
+    assert games(made_games(.Hunt), [.Activate { id: open }, .Key { key: .Space }]).s.s.opening
+    assert games(made_games(.Hunt), [.Activate { id: open }, .Activate { id: spot(what, 1) }]).s.s.game is .Pocket
     assert games(made_round(.Hunt, 2.0), [.Key { key: .Escape }]).s.s.phase is .End
     assert games(made_round(.Hunt, 2.0), [.Activate { id: ui.key("stage").child("foot").child("stop") }]).s.s.phase is .End
     assert games(made_round(.Shapes, 2.0), [.Key { key: .Escape }, .Activate { id: spot(what, 0) }]).s.s.opening

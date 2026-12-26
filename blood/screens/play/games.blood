@@ -63,9 +63,10 @@ priv fn Games.pick(g: Games, t: drawing.Theme, mut v: ui.View<GamesMsg>) {
                     kit.say(mut v, t, "rule", first_up(all[i].short()), .Body, t.c.light)
                     kit.say(mut v, t, "best", g.best(all[i]), .Body, t.c.quiet)
                 }
-                kit.button(mut v, t, "open", "Open", kit.Btn { primary: g.s.game == all[i] }, .Do(.Pick(all[i])))
+                kit.button(mut v, t, "open", if g.s.opening && g.s.game == all[i] { "Listening" } else { "Open" }, kit.Btn { primary: g.s.game == all[i], off: g.s.opening }, .Do(.Pick(all[i])))
             }
         }
+        if g.s.error != "" { kit.say(mut v, t, "error", g.s.error, .Body, t.c.red, true) }
     }, { mut _v => })
 }
 
