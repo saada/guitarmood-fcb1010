@@ -1,0 +1,5 @@
+Package {
+    name: "dsp"
+    caps: []
+    ffi: Ffi { symbols: ["dsp_*", "sin", "cos", "exp2", "log", "log2", "log10", "exp", "atan2"] }
+}
