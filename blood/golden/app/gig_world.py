@@ -134,7 +134,8 @@ class Ears:
                 self.said.append(got.strip())
             except TimeoutError:
                 pass
-            except OSError:
+            except ConnectionResetError:
+                self.said.append("gone")  # it closed with a line of ours unread
                 break
             line = {"c": [int(now * SR), now], "p": int(now * SR)}
             try:
