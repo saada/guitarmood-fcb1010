@@ -121,6 +121,19 @@ def words(r):
     return [r.get("how", ""), [x["text"] for x in r.get("diff", [])], r.get("notes", []), r.get("say", "")]
 
 
+def sent(env, events):
+    out = []
+    for e in events.split(";"):
+        kind, *n = e.split()
+        n = [int(x) for x in n]
+        out += [f"{'%02X' % ((0xC0 if kind == 'pc' else 0xB0) | n[0])}", *("%02X" % x for x in n[1:])]
+        if kind == "pc":
+            with open(Path(env["HOME"]) / ".config/TONE3000/TONE3000.log", "a") as f:
+                f.write("Loaded preset: x\n")
+    with open(env["MIDI_LOG"], "a") as f:
+        f.write(" ".join(out) + "\n")
+
+
 def blood_side(app, env, repo, picked):
     results, names = [], list(picked)
     p = subprocess.Popen([app, "tone", "serve", str(repo), "1", "rigd", env["GUITARMOOD_HISTORY"]], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -132,6 +145,9 @@ def blood_side(app, env, repo, picked):
             line = p.stdout.readline()
             assert line, "the helper stopped"
             r = json.loads(line)
+            if r["said"] == "midi":  # for the window's router, which sends it: here as Python's aseqsend has it
+                sent(env, r["send"])
+                continue
             if r["said"] != "rig" and r.get("phase") != "applying":
                 return r
     slowest = 0

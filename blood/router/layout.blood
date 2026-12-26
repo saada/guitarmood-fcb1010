@@ -37,6 +37,15 @@ pub fn Layout.song_events(l: Layout, pc: u64, sw: u64) -> Vec<Event> { find(l.so
 /// What a heavy PC's song needs after its preset: its echo time and its harmony's scale.
 pub fn Layout.after_preset(l: Layout, pc: u64) -> Vec<Event> { if l.needs_after is .Some(rows) { find(rows, Address { bank: pc, sw: 0 }) } else { [] } }
 
+/// The song the session starts on: the lowest heavy PC's.
+fn Layout.first_song(l: Layout) -> Vec<Event> { if l.first_pc() is .Some(pc) { l.after_preset(pc) } else { [] } }
+
+fn Layout.first_pc(l: Layout) -> Option<u64> {
+    let first: Option<Address> = .None
+    if l.needs_after is .Some(rows) { for r in rows { if first is .Some(f) { if r.at.bank < f.bank { first = .Some(r.at) } } else { first = .Some(r.at) } } }
+    if first is .Some(at) { .Some(at.bank) } else { .None }
+}
+
 /// Whether the router does the per-song helper's work.
 pub fn Layout.helps(l: Layout) -> bool { l.needs_after.is_some() }
 

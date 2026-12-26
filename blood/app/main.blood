@@ -13,6 +13,12 @@ const USAGE: str = """
     guitarmood knobs STEM [knob=value ...]
     guitarmood tabs tracks|import|align|show ...
     guitarmood router [run|table|volume] ...
+    guitarmood coach score DI SECTION SPEED ...        how a pass went
+    guitarmood studio songs|add|queue|adopt ...
+    guitarmood guitar_match fingerprint|compare ...
+    guitarmood rigsim [PRESET ...]         how loud and bright presets are; a new sound needs RIGSIM_HOST
+    guitarmood install|uninstall           the launcher's entry and icon, and Hyprland's rules
+    guitarmood covers                      which records' covers are here, and which are missing
     guitarmood window ...                  the window: today only for trying it out
     guitarmood songs ...                   what the window's Studio and Notes ask for, done to files
     guitarmood wire SOCKET                 a local socket as a program: stdin goes in, what it says comes out
@@ -27,7 +33,15 @@ const USAGE: str = """
     guitarmood guitar listen|noise|send HOME REPO ...   what Guitars asks for: its match and its hum, measured, and sent to the rig
     guitarmood ear sure|new QUANTUM        what the guitar plays, read again where one look isn't enough, for the mini-games
     guitarmood shot OUT.png ...            a picture of the window, without opening one
+
+    The old scripts' names work too, with .py or without: qtractor_rig is rig, fcb_router is router.
     """
+
+/// What a script was called, as this program calls it.
+priv fn new_name(word: str) -> str {
+    let w = if word.ends_with(".py") { word[..word.len() - 3].clone() } else { word.clone() }
+    match w { "qtractor_rig" => "rig", "fcb_router" => "router", "coach" => "listen", _ => w }
+}
 
 priv fn rig(args: Vec<str>) -> u8 needs { std.sys.Host, router.alsa.Alsa } {
     if !args.is_empty() && args[0] == "session" { return session(args.slice(1, args.len())) }
@@ -50,10 +64,20 @@ priv fn rig(args: Vec<str>) -> u8 needs { std.sys.Host, router.alsa.Alsa } {
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
     let rest = if args.is_empty() { args.clone() } else { args.slice(1, args.len()) }
-    match if args.is_empty() { "" } else { args[0].clone() } {
+    match if args.is_empty() { "" } else { new_name(args[0]) } {
         "rig" => provide { router.alsa.Alsa } { rig(rest) },
         "tone3000" => presets.cli.command(rest),
-        "knobs" => presets.cli.command(args),
+        "knobs" => {
+            let same: Vec<str> = ["knobs"]
+            for x in rest { same.push(x.clone()) }
+            presets.cli.command(same)
+        }
+        "studio" => listen.studio.command(rest, [own_program(), "studio"]),
+        "guitar_match" => presets.bench.command(rest),
+        "rigsim" => presets.sim.command(rest),
+        "install" => install_command(rest),
+        "uninstall" => uninstall_command(rest),
+        "covers" => covers_command(rest),
         "tabs" => tabs.cli.command(rest),
         "router" => provide { std.tasks.PoolTasks, router.alsa.Alsa } { router.app.from_args(rest) },
         "shot" => provide { std.tasks.PoolTasks, ui.WindowHost, window.Libc } { shot(rest) },

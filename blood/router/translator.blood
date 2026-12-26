@@ -31,6 +31,9 @@ pub struct Translator {
     games: Map<u64, str> = Map.new()
     /// SW10's tuner is on: the rig is muted.
     tuning: bool = false
+    journal: Journal = Journal {}
+    /// The last preset with a song's echo time and harmony: they stay for the presets that have none.
+    song_pc: Option<u64> = .None
 }
 
 pub fn Translator.new(move layout: Layout) -> Translator {
@@ -73,7 +76,10 @@ pub fn Translator.rest(mut t: Translator) -> Vec<Event> {
 priv fn Translator.follow(mut t: Translator, events: Vec<Event>, now: f64) -> Vec<Event> {
     for e in events {
         match e {
-            .Pc { ch, program } if ch == 0 => { t.heavy_pc = .Some(program) }
+            .Pc { ch, program } if ch == 0 => {
+                t.heavy_pc = .Some(program)
+                if !t.layout.after_preset(program).is_empty() { t.song_pc = .Some(program) }
+            }
             .Pc { ch, program } if ch == 1 => { t.clean_pc = .Some(program) }
             .Cc { ch, cc, value } if ch == 0 && cc == SCENE_SELECT_CC => { t.clean_selected = value > 63 }
             _ => {}
@@ -107,9 +113,10 @@ pub fn Translator.after(mut t: Translator, events: Vec<Event>) -> Vec<Event> {
     out
 }
 
-/// What a press on screen sent the rig: the next stomp starts from there.
+/// What the rig got from someone else, or before this router: the next stomp starts from there.
 pub fn Translator.played(mut t: Translator, events: Vec<Event>, now: f64) -> Vec<Event> {
     for e in events { t.effects.follow(t.layout, e) }
+    t.journal.heard(events)
     let out = t.follow(events, now)
     t.with_status(move out, false)
 }
@@ -172,6 +179,7 @@ priv fn Translator.press(mut t: Translator, at: Address, now: f64) -> Burst {
         events = kept
     }
     let out = t.effects.resolve(t.layout, events)
+    t.journal.heard(out)
     let dive = t.follow(out, now)
     append(mut out, t.with_status(move dive, t.whammy.mode && at.sw == 6))
     Burst { at: .Some(at), events: out }
