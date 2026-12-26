@@ -1,6 +1,6 @@
 /// Runs the golden cases (blood/golden/tabs/make.py) through the port and prints every mismatch.
 ///
-///     cd blood && blood run --release tabs.golden.main -- golden/tabs/model.json golden/tabs/align.json
+///     cd blood && blood run --release tabs.golden.main -- golden/tabs/model.json golden/tabs/align.json golden/tabs/files.json
 namespace tabs.golden
 
 @derive(std.Json)
@@ -185,12 +185,32 @@ priv fn run_align(g: AlignGolden, mut t: Tally) needs { std.sys.Stdio } fails { 
     }
 }
 
+@derive(std.Json)
+struct FileCase { file: str, score: Option<tabs.Score> }
+
+priv fn run_files(cases: Vec<FileCase>, dir: str, mut t: Tally) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    for c in cases {
+        let data = std.sys.Fs.read(std.path.join(dir, c.file))?
+        let got: Option<tabs.Score> = .None
+        let why = ""
+        try { got = .Some(tabs.read(c.file, data)?) } catch {
+            tabs.Error.NotATab(w) => { why = w.clone() },
+            tabs.Error.NoTrack { .. } | tabs.Error.NoNotes => { why = "no track" },
+        }
+        if c.score is .Some(want) && got is .Some(score) { same(mut t, score, want, c.file)? } else {
+            check(mut t, got.is_none() && c.score.is_none(), "${c.file}: read ${got.is_some()}, not ${c.score.is_some()} $why")?
+        }
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, tabs.Error } {
     let args = std.os.args()
     let t = Tally {}
     run_model(std.json.decode<ModelGolden>(std.sys.Fs.read_text(args[0])?)?, mut t)?
     run_align(std.json.decode<AlignGolden>(std.sys.Fs.read_text(args[1])?)?, mut t)?
+    let files = std.json.decode<Vec<FileCase>>(std.sys.Fs.read_text(args[2])?)?
+    run_files(files, std.path.parent(args[2]) ?? ".", mut t)?
     std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong; bar times at most ${t.worst_time} s apart, bar errors ${t.worst_ms} ms\n")?
     if t.wrong == 0 { 0 } else { 1 }
 }

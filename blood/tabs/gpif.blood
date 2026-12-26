@@ -1,0 +1,211 @@
+/// score.gpif: what Guitar Pro 6, 7 and 8 keep a score in.
+namespace tabs
+
+/// The elements at `path` by their id. A repeated id's last one counts.
+priv fn by_id(t: xml.Tree, path: str) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for k in t.all(0, path) { out.insert(t.attr(k, "id") ?? "", k) }
+    out
+}
+
+priv fn value_named(s: str) -> i64 {
+    match s {
+        "Whole" | "whole" => 1,
+        "Half" | "half" => 2,
+        "Quarter" | "quarter" => 4,
+        "Eighth" | "eighth" => 8,
+        "16th" => 16,
+        "32nd" => 32,
+        "64th" => 64,
+        "128th" => 128,
+        _ => 0,
+    }
+}
+
+/// A note's or a beat's properties by name.
+priv fn properties(t: xml.Tree, at: u64) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for p in t.all(at, "Properties/Property") { out.insert(t.attr(p, "name") ?? "", p) }
+    out
+}
+
+priv fn bend_value(t: xml.Tree, props: Map<str, u64>, name: str) -> f64 fails { Error } {
+    if props.lookup(name) is .Some(p) { float_or(t.text(p, "Float"), 0.0)? } else { 0.0 }
+}
+
+struct GpifNote { note: Note, tapped: bool }
+
+priv fn gpif_note(t: xml.Tree, at: u64, strings: i64) -> Option<GpifNote> fails { Error } {
+    let props = properties(t, at)
+    let .Some(string) = props.lookup("String") else { return .None }
+    let .Some(fret) = props.lookup("Fret") else { return .None }
+    let techs: Vec<str> = []
+    if props.contains("HopoOrigin") { techs.push("hp") }
+    if props.lookup("Slide") is .Some(p) {
+        let flags = int_or(t.text(p, "Flags"), 0)?
+        let bit: i64 = 1
+        for name in ["sl", "sl", "\\o", "/o", "s/", "s\\"] {
+            if flags / bit % 2 == 1 { techs.push(name.clone()) }
+            bit *= 2
+        }
+    }
+    let bend = 0.0
+    if props.contains("Bended") {
+        let from = bend_value(t, props, "BendOriginValue")?
+        let to = bend_value(t, props, "BendDestinationValue")?
+        let mid = if props.contains("BendMiddleValue") { bend_value(t, props, "BendMiddleValue")? } else { std.f64.max(from, to) }
+        bend = std.f64.max(std.f64.max(from, to), mid) / 50.0 // 100 is a whole tone
+        if from > 0.0 { techs.push("pb") }
+        if to < std.f64.max(from, mid) { techs.push("r") }
+    }
+    if t.has(at, "Vibrato") { techs.push("~") }
+    if props.contains("PalmMuted") { techs.push("pm") }
+    if t.has(at, "LetRing") { techs.push("lr") }
+    if t.has(at, "AntiAccent") { techs.push("()") }
+    if props.contains("Muted") { techs.push("x") }
+    if props.lookup("HarmonicType") is .Some(p) {
+        techs.push(match t.text(p, "HType") { "Artificial" => "AH", "Pinch" => "PH", "Tap" => "TH", "Semi" => "SH", _ => "NH" })
+    }
+    if t.has(at, "Accent") { techs.push("acc") }
+    if t.has(at, "Trill") { techs.push("tr") }
+    let tie = if t.first(at, "Tie") is .Some(e) { t.attr(e, "destination") == .Some("true") } else { false }
+    let note = Note { s: strings - int(t.text(string, "String"))?, f: int(t.text(fret, "Fret"))?, tie, techs, bend }
+    .Some(GpifNote { note, tapped: props.contains("Tapped") || props.contains("LeftHandTapped") })
+}
+
+struct BarTempo { bar: i64, at: f64, bpm: f64 }
+
+pub fn read_gpif(data: [u8]) -> Score fails { Error } {
+    let t = tree_of(data)?
+    let rhythms = by_id(t, "Rhythms/Rhythm")
+    let all_notes = by_id(t, "Notes/Note")
+    let all_beats = by_id(t, "Beats/Beat")
+    let all_voices = by_id(t, "Voices/Voice")
+    let all_bars = by_id(t, "Bars/Bar")
+    let tempos: Vec<BarTempo> = []
+    let tempo = 120.0
+    for a in t.all(0, "MasterTrack/Automations/Automation") {
+        if t.text(a, "Type") != "Tempo" { continue }
+        let value = t.text(a, "Value")
+        let bpm = if value.is_empty() { 120.0 } else { float(words(value).get_cloned(0) ?? "")? }
+        let x = BarTempo { bar: int_or(t.text(a, "Bar"), 0)?, at: float_or(t.text(a, "Position"), 0.0)?, bpm }
+        if x.bar == 0 && x.at == 0.0 { tempo = bpm }
+        tempos.push(x)
+    }
+    let masters = t.all(0, "MasterBars/MasterBar")
+    let bars: Vec<MasterBar> = []
+    for mb in masters {
+        let time = t.text(mb, "Time")
+        let parts = (if time.is_empty() { "4/4" } else { time }).split("/")
+        if parts.len() != 2 { fail .NotATab("a time signature we don't read: $time") }
+        let open = false
+        let close: i64 = 0
+        if t.first(mb, "Repeat") is .Some(r) {
+            open = t.attr(r, "start") == .Some("true")
+            if t.attr(r, "end") == .Some("true") { close = std.num.max(2, int_or(t.attr(r, "count") ?? "", 2)?) }
+        }
+        bars.push(MasterBar { ts: [int(parts[0])?, int(parts[1])?], open, close, alt: ints(t.text(mb, "AlternateEndings"))?,
+            marker: trimmed(t.text(mb, "Section/Text")) })
+    }
+    let tracks: Vec<Track> = []
+    let staff: u64 = 0
+    let capo: i64 = 0 // as tabs.py: a track that names no capo has the last one named before it
+    for tr in t.all(0, "Tracks/Track") {
+        let tuning: Option<Vec<i64>> = .None
+        for path in ["Properties/Property", "Staves/Staff/Properties/Property"] {
+            for p in t.all(tr, path) {
+                let name = t.attr(p, "name") ?? ""
+                if name == "Tuning" && tuning.is_none() { tuning = .Some(ints(t.text(p, "Pitches"))?) }
+                if name == "CapoFret" { capo = int_or(t.text(p, "Fret"), 0)? }
+            }
+        }
+        let percussion = tuning.is_none() || lower(t.text(tr, "InstrumentSet/Type")) == "drumkit"
+        let strings = tuning ?? []
+        strings.reverse() // the file has the low string first
+        if strings.is_empty() { strings = standard() }
+        let track_bars: Vec<Vec<Beat>> = []
+        for k in 0..masters.len() {
+            let ids = words(t.text(masters[k], "Bars"))
+            let out: Vec<Beat> = []
+            let bar = if staff < ids.len() { all_bars.lookup(ids[staff]) } else { Option<u64>.None }
+            if bar is .Some(b) { out = gpif_bar(t, b, all_voices, all_beats, all_notes, rhythms, strings.len().to_i64())? }
+            for x in tempos { if x.bar == k.to_i64() {
+                set_beat_tempo(mut out, x.at * bars[k].ts[0].to_f64() * 4.0 / bars[k].ts[1].to_f64(), x.bpm)
+            } }
+            track_bars.push(voices(out))
+        }
+        tracks.push(Track { name: trimmed(t.text(tr, "Name")), tuning: strings, capo, percussion, bars: track_bars })
+        staff += std.num.max(1, t.all(tr, "Staves/Staff").len())
+    }
+    Score { title: trimmed(t.text(0, "Score/Title")), artist: trimmed(t.text(0, "Score/Artist")), tempo, bars, tracks }
+}
+
+/// A tempo on the voice 1 beat at `q`, or on an empty beat of its own there.
+priv fn set_beat_tempo(mut out: Vec<Beat>, q: f64, bpm: f64) {
+    let hit: Option<u64> = .None
+    let nearest = std.f64.INFINITY
+    for i in 0..out.len() {
+        let d = (out[i].q - q).abs()
+        if out[i].voice == .Some(1) && d < nearest {
+            hit = .Some(i)
+            nearest = d
+        }
+    }
+    if hit is .Some(i) && nearest < 0.01 {
+        out[i].tempo = .Some(bpm)
+    } else if !out.is_empty() {
+        out.push(tempo_beat(q, bpm, .Some(1)))
+    }
+}
+
+priv fn tempo_beat(q: f64, bpm: f64, voice: Option<i64>) -> Beat {
+    Beat { q: round_to(q, 6), dur: 0.0, value: 4, dots: 0, rest: true, grace: true, techs: [], notes: [],
+        tempo: if bpm != 0.0 { .Some(bpm) } else { .None }, voice }
+}
+
+priv fn gpif_bar(t: xml.Tree, bar: u64, all_voices: Map<str, u64>, all_beats: Map<str, u64>, all_notes: Map<str, u64>,
+    rhythms: Map<str, u64>, strings: i64) -> Vec<Beat> fails { Error } {
+    let out: Vec<Beat> = []
+    let voice: i64 = 0
+    for id in words(t.text(bar, "Voices")) {
+        if id == "-1" { continue }
+        voice += 1
+        if voice > 2 { break }
+        let .Some(v) = all_voices.lookup(id) else { continue }
+        let q = 0.0
+        for bid in words(t.text(v, "Beats")) {
+            let .Some(b) = all_beats.lookup(bid) else { continue }
+            let value: i64 = 4
+            let dots: i64 = 0
+            let tup: Option<Vec<i64>> = .None
+            let rhythm = if t.first(b, "Rhythm") is .Some(rel) { rhythms.lookup(t.attr(rel, "ref") ?? "") } else { Option<u64>.None }
+            if rhythm is .Some(r) {
+                let named_value = t.text(r, "NoteValue")
+                // the lower-case names are MusicXML's
+                if value_named(named_value) != 0 && lower(named_value) != named_value || named_value.ends_with("th") || named_value == "32nd" {
+                    value = value_named(named_value)
+                    if value == 0 { value = 4 }
+                }
+                if t.first(r, "AugmentationDot") is .Some(dot) { dots = int_or(t.attr(dot, "count") ?? "", 1)? }
+                if t.first(r, "PrimaryTuplet") is .Some(p) { tup = .Some([int(t.attr(p, "num") ?? "")?, int(t.attr(p, "den") ?? "")?]) }
+            }
+            let grace = t.has(b, "GraceNotes")
+            let dur = if grace { 0.0 } else { length_of(value, dots, tup) }
+            let techs: Vec<str> = []
+            for p in t.all(b, "Properties/Property") { if t.attr(p, "name") == .Some("Tapped") && t.has(p, "Enable") { techs.push("T") } }
+            if t.has(b, "Tremolo") { techs.push("tp") }
+            let notes: Vec<Note> = []
+            for nid in words(t.text(b, "Notes")) {
+                let .Some(at) = all_notes.lookup(nid) else { continue }
+                if gpif_note(t, at, strings)? is .Some(n) {
+                    if n.tapped { techs.push("T") }
+                    notes.push(n.note.clone())
+                }
+            }
+            out.push(Beat { q: round_to(q, 6), dur: round_to(dur, 6), value, dots, tup, rest: notes.is_empty(), grace,
+                techs: tidy(techs), notes, voice: .Some(voice) })
+            q += dur
+        }
+    }
+    out
+}

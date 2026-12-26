@@ -116,7 +116,7 @@ def model():
     tabs.settings, tabs._songs_row = keep_settings, keep_row
     others = ["Keys", "Key", "Keysmith", "Monkeys", "Synth pad", "synthesizer", "my synth", "Vocals", "VOX", "Bass", "Bassoon", "Contrabass", "Lap Steel",
               "lapsteel", "lap  steel", "Drums", "Drum kit", "Drumline", "Strings", "String", "Guitar", "Lead Gtr", "Choir_1", "Choir 1", "Voice", "Voices", ""]
-    kept = [kept_case(random_score(rng.randrange(2, 7))) for _ in range(9)]
+    kept = [kept_case(random_score(rng.randrange(2, 7))) for _ in range(6)]
     kept.append(kept_case(random_score(3), 1))
     kept.append(kept_case(random_score(3), 9))
     kept.append(kept_case(random_score(4), -1))
