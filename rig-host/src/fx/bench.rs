@@ -177,3 +177,74 @@ pub fn run(cfg: Option<&Path>) -> Result<()> {
     }
     Ok(())
 }
+
+/// `rigd fx pace CONFIG FRAMES SECONDS OUT.csv`: the Blood effects (`RIGD_FX_LIB`) and the Rust ones on one realtime thread
+/// (SCHED_FIFO 83), each once per period in random order, with a new preset every 0.5 s, a knob every 0.1 s and the tuner
+/// now and then (experiments D130, `limits.txt`). With `heap.c` preloaded it counts the thread's heap calls too.
+pub fn pace(cfg: &Path, frames: usize, seconds: f64, out: &Path) -> Result<()> {
+    let c = Config::load(cfg)?;
+    let mut both = [Fx::new(&c, frames)?.expect("an fx section"), Fx::new(&c, frames)?.expect("an fx section")];
+    anyhow::ensure!(both[0].blood.is_some(), "RIGD_FX_LIB names no library that fits");
+    both[1].blood = None;
+    let heap: Option<unsafe extern "C" fn() -> libc::c_ulong> = unsafe { std::mem::transmute(libc::dlsym(libc::RTLD_DEFAULT, c"heap_calls".as_ptr())) };
+    let heap = move || heap.map_or(0, |f| unsafe { f() });
+    let blocks = (seconds * 48000.0 / frames as f64) as usize;
+    let per = move |s: f64| ((s * 48000.0 / frames as f64) as usize).max(1);
+    let x = guitar(48000);
+    let rows = std::thread::spawn(move || -> Result<Vec<[u64; 5]>> {
+        crate::no_denormals();
+        let p = libc::sched_param { sched_priority: 83 };
+        anyhow::ensure!(unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &p) } == 0, "no realtime priority");
+        let mut rows = vec![[1u64; 5]; blocks * 2];
+        let (mut l, mut r, mut key) = (vec![0.0f32; frames], vec![0.0f32; frames], vec![0.0f32; frames]);
+        let mut seed = 130u32;
+        let mut dice = move || { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); seed >> 16 };
+        let period = std::time::Duration::from_nanos((frames as u64 * 1_000_000_000) / 48000);
+        let mut due = Instant::now();
+        let presets = both[0].bank.len().max(1) as u32;
+        let pcs: Vec<u8> = (0..128u8).filter(|p| both[0].by_pc[*p as usize].is_some()).collect();
+        for b in 0..blocks {
+            for (i, k) in key.iter_mut().enumerate() {
+                *k = x[(b * frames + i) % x.len()];
+            }
+            let mut midi = [[0u8; 3]; 4];
+            let mut n = 0;
+            let mut say = |m| { midi[n] = m; n += 1 };
+            if b % per(0.5) == 0 {
+                say([0xC0 | both[0].amps[0], pcs[(dice() % presets) as usize], 0]);
+                say([0xB0 | super::CHANNEL, CC_LEAD, if b / per(0.5) % 2 == 1 { 127 } else { 0 }]);
+            }
+            if b % per(0.1) == per(0.1) / 2 {
+                say([0xB0 | super::CHANNEL, super::PARAMS[dice() as usize % super::params::N].cc, (dice() % 128) as u8]);
+            }
+            let t = b % per(7.0);
+            if t == per(6.0) || t == per(6.3) {
+                say([0xB0 | both[0].ccs.control_channel, both[0].ccs.tuner_mute, if t == per(6.0) { 127 } else { 0 }]);
+            }
+            let first = (dice() & 1) as usize;
+            for (turn, k) in [first, 1 - first].into_iter().enumerate() {
+                l.copy_from_slice(&key);
+                r.copy_from_slice(&key);
+                let (h, t) = (heap(), Instant::now());
+                midi[..n].iter().for_each(|m| both[k].midi(m));
+                both[k].front(&mut l, &mut r);
+                both[k].tails(&mut l, &mut r, &key);
+                let ns = t.elapsed().as_nanos() as u64;
+                rows[b * 2 + turn] = [k as u64, b as u64, ns, heap() - h, turn as u64];
+                anyhow::ensure!(l.iter().chain(&r).all(|v| v.is_finite()), "block {b}: not a number");
+            }
+            due += period;
+            match due.checked_duration_since(Instant::now()) {
+                Some(d) => std::thread::sleep(d),
+                None => due = Instant::now(),
+            }
+        }
+        anyhow::ensure!(!both[0].blood.as_ref().is_some_and(|b| b.dead()), "the library trapped");
+        Ok(rows)
+    }).join().map_err(|_| anyhow::anyhow!("the thread panicked"))??;
+    let mut text = String::from("language,frames,block,us,heap_calls,turn\n");
+    for [k, b, ns, h, turn] in rows {
+        text += &format!("{},{frames},{b},{:.2},{h},{turn}\n", ["blood", "rust"][k as usize], ns as f64 / 1e3);
+    }
+    Ok(std::fs::write(out, text)?)
+}

@@ -5,7 +5,7 @@
 namespace rigfx
 
 /// Raise it with every change to an entry's shape or to the parameter order. rigd refuses any other.
-priv const ABI: u32 = 3
+priv const ABI: u32 = 4
 
 /// The scene's parameters, in the order of rig-host/src/fx/params.rs.
 priv const PARAMS: u64 = 45
@@ -44,6 +44,13 @@ priv const DLY_MOD_MS: u64 = 34
 priv const DLY_MOD_HZ: u64 = 35
 priv const DLY_DRIVE: u64 = 36
 priv const DLY_BAL: u64 = 37
+priv const REV_ON: u64 = 38
+priv const REV_IR: u64 = 39
+priv const REV_DB: u64 = 40
+priv const REV_PRE: u64 = 41
+priv const REV_LC: u64 = 42
+priv const REV_HC: u64 = 43
+priv const REV_DLY: u64 = 44
 
 /// The longest block, in samples of both sides.
 priv const MOST: u64 = 16384
@@ -55,6 +62,7 @@ pub struct State {
     double: Double
     mod: Mod
     delay: Delay
+    reverb: Reverb
     /// A test's request: trap in the middle of the next block.
     trip: u32
     x: [f32; 16384]
@@ -78,7 +86,20 @@ pub fn init(mut st: State, s: [f32]) -> u32 {
     double_init(mut st.double)
     mod_init(mut st.mod)
     delay_init(mut st.delay, s)
+    reverb_init(mut st.reverb)
     1
+}
+
+/// What a room of `len` samples needs of rigd's two arrays: this much of the first per route (4 with 4 channels, else 2), and
+/// twice this of the second.
+@export("fx_room_floats")
+pub fn room_size(len: u64) -> u64 { room_floats(len) }
+
+/// One more room, before the first block. `spectra`: the array for the responses. `past`: how long the one for the input is.
+/// `ir`: 1, 2 or 4 channels, one after the other. -> 1, or 0 if it doesn't fit.
+@export("fx_room")
+pub fn room(mut st: State, mut spectra: [f32], past: u64, ir: [f32], channels: u64) -> u32 {
+    if room_add(mut st.reverb, mut spectra, past, ir, channels) { 1 } else { 0 }
 }
 
 /// A new scene, or a knob that moved in it.
@@ -88,6 +109,7 @@ pub fn apply(mut st: State, s: [f32], fresh: u32) -> u32 {
         aim(mut st.level.gain, gain(s[LEVEL_DB]))
         set(mut st.level.low, s[LEVEL_LC])
         delay_set(mut st.delay, s, fresh != 0)
+        reverb_set(mut st.reverb, s)
     }
     1
 }
@@ -119,9 +141,9 @@ pub fn front(mut st: State, s: [f32], mut l: [f32], mut r: [f32]) -> u32 {
     1
 }
 
-/// The delay's repeats alone, into `dl` and `dr`. `key`: the clean guitar, for the ducking. -> 1, or 0 after a trap.
-@export("fx_delay")
-pub fn delay(mut st: State, s: [f32], l: [f32], r: [f32], key: [f32], mut dl: [f32], mut dr: [f32]) -> u32 {
+/// The delay's repeats and the reverb, without the guitar, into `dl` and `dr`. `key`: the clean guitar, for the ducking. -> 1, or 0 after a trap.
+@export("fx_tails")
+pub fn tails(mut st: State, s: [f32], spectra: [f32], mut past: [f32], l: [f32], r: [f32], key: [f32], mut dl: [f32], mut dr: [f32]) -> u32 {
     let n = l.len()
     assert r.len() == n && dl.len() == n && dr.len() == n && 2 * n <= MOST && s.len() == PARAMS
     for i in 0..n {
@@ -131,6 +153,7 @@ pub fn delay(mut st: State, s: [f32], l: [f32], r: [f32], key: [f32], mut dl: [f
         st.y[2 * i + 1] = 0.0
     }
     provide { M } { delay_run(mut st.delay, s, st.x[0..2 * n], key, mut st.y[0..2 * n]) }
+    reverb_run(mut st.reverb, s, spectra, mut past, st.x[0..2 * n], mut st.y[0..2 * n])
     for i in 0..n {
         if st.trip == 2 && i == n / 2 { assert false }
         dl[i] = st.y[2 * i]
@@ -139,14 +162,19 @@ pub fn delay(mut st: State, s: [f32], l: [f32], r: [f32], key: [f32], mut dl: [f
     1
 }
 
-/// The tuner opened: nothing is left to come back when it closes.
+/// The tuner opened: nothing is left to come back when it closes. The delay and one room a block, or `all` rooms.
 @export("fx_kill")
-pub fn kill(mut st: State) -> u32 {
-    provide { M } { delay_kill(mut st.delay) }
+pub fn kill(mut st: State, all: u32) -> u32 {
+    if all != 0 {
+        while reverb_kill(mut st.reverb) {}
+    } else {
+        provide { M } { delay_kill(mut st.delay) }
+        reverb_kill(mut st.reverb)
+    }
     1
 }
 
-/// For the test of rigd's way out: the next call of fx_front (1) or fx_delay (2) traps half done.
+/// For the test of rigd's way out: the next call of fx_front (1) or fx_tails (2) traps half done.
 @export("fx_trip")
 pub fn trip(mut st: State, which: u32) -> u32 {
     st.trip = which
