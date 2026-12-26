@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["QT_QPA_PLATFORM"] = "offscreen"  # forced: a desktop session exports its own
 QML = Path(__file__).parents[1] / "src/guitarmood/qml"
 
 

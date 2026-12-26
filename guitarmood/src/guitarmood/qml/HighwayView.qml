@@ -457,7 +457,7 @@ Item {
             Layout.fillHeight: true; Layout.preferredWidth: Math.round(Ui.stage * 2.7); Layout.maximumWidth: Math.round(Ui.stage * 2.7)
             Layout.minimumWidth: Ui.label * 5
             spacing: Ui.gapS
-            UiIcon { visible: hw.hudH < Ui.label * 3; name: "flame"; size: Ui.title; color: hw.tierHues[hw.tier] }  // no room for "in a row"
+            UiIcon { visible: !hw.game && hw.hudH < Ui.label * 3; name: "flame"; size: Ui.title; color: hw.tierHues[hw.tier] }  // no room for "in a row"
             UiStageText {
                 id: streakText
                 objectName: "streak"
@@ -477,7 +477,7 @@ Item {
                     NumberAnimation { target: streakText; property: "scale"; to: 1.25; duration: Fx.tap; easing.type: Fx.out }
                     NumberAnimation { target: streakText; property: "scale"; to: 1; duration: Fx.swap; easing.type: Fx.pop } }
             }
-            UiText { visible: hw.hudH >= Ui.label * 3; role: "label"; elide: Text.ElideNone; color: Ui.c.light_foreground; text: "in a\nrow" }
+            UiText { visible: !hw.game && hw.hudH >= Ui.label * 3; role: "label"; elide: Text.ElideNone; color: Ui.c.light_foreground; text: "in a\nrow" }  // GIG says it in its own line
             Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
         }
         ColumnLayout {  // accuracy, live, with a meter
