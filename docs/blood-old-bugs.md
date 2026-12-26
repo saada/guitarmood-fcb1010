@@ -11,3 +11,12 @@ The port matches the old behavior unless an entry says otherwise.
   then. The Blood router drops that one burst and joins the new rig at its next check, within 1 s.
 - **Two paths into the rig at shutdown.** `_close()` links the pedal straight to the rig before the router's own client is gone, so a
   message in that moment can arrive twice. The Blood router takes its own link out first.
+
+## `remote.py`, the phone page
+
+- A POST that is refused (403 or 404) or longer than 4,096 bytes keeps its connection open with the body unread. The server then
+  reads that body as the next request. It still needs the token, so nothing gets in.
+- Every connection gets its own thread, with no limit and no timeout. 100 unfinished requests from anyone on the network held
+  100 threads.
+- `HEAD /api/events` opens the stream, though a HEAD has no body. The Blood server does the same.
+- A Take whose file is gone ends the connection with no answer. The Blood server does the same.

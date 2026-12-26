@@ -1,4 +1,4 @@
 Workspace {
-    members: ["rigfx", "live_levels", "live_levels/golden", "router", "router/golden", "router/alsa", "router/alsa/bench", "router/app", "router/side"]
+    members: ["rigfx", "live_levels", "live_levels/golden", "router", "router/golden", "router/alsa", "router/alsa/bench", "router/app", "router/side", "remote", "remote/app"]
     toolchain: "0.0.23"
 }
