@@ -324,6 +324,7 @@ Whammy and the pedal's addresses are the router's now, and `presets` owns TONE30
 
 - JSON as Python writes it: `presets/json`, `learning/json`, `pedal/pyjson`, `filming/py`. One owner for all four.
 - Python's rounding and number formats: `applogic/num`, `learning/num`, `pedal/numbers`, `filming/py`, `presets/text`, `router`'s `round2`.
+- History drawn twice: `app/history.blood` (on the real store) and the `screens/` page. The page should win.
 - History's store: `pedal/store` (the app's) and `window/history` (the Qt bridge's own copy).
 - FFTs: `rigfx/fft` (f32), `dsp/math`, `tabs/fft`.
 - The board in `presets/tails` (`layout_board`) repeats part of `pedal/tables`.
