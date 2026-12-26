@@ -47,3 +47,11 @@ priv fn idle_class() needs { Sys } {
     let zero: i32 = 0
     let _ = Sys.schedule(0, SCHED_IDLE, mut zero)
 }
+
+/// An audio thread's children don't play.
+priv fn ordinary_class() needs { Sys } {
+    let zero: i32 = 0
+    let _ = Sys.schedule(0, 0, mut zero)
+}
+
+priv fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }

@@ -64,7 +64,7 @@ priv fn fx_table() -> Vec<FxParam> {
     ]
 }
 
-extern service Pow { fn pow(x: f32, y: f32) -> f32 = "powf"; }
+pub shareable extern service Pow { fn pow(x: f32, y: f32) -> f32 = "powf"; }
 
 /// What a controller sets: `raw` out of `scale` (127, or 16383 with the fine half).
 priv fn from_midi(p: FxParam, raw: u32, scale: u32, irs: u64) -> f32 needs { Pow } {
@@ -208,3 +208,20 @@ priv fn scenes(t: Vec<FxParam>, obj: Vec<host.Entry>, irs: Vec<str>) -> Vec<Vec<
 }
 
 priv fn listed_values(v: host.Value) -> Vec<host.Value> fails { NoPlugin } { match v { .List(l) => l.clone(), _ => wrong("irs: expected a list")? } }
+
+/// The section's place in state.json: `v` holds every parameter's value now.
+pub fn fx_json(v: [f32], preset: Option<u64>, lead: bool) -> host.Value {
+    let t = fx_table()
+    let out: Vec<host.Entry> = []
+    for i in 0..t.len() {
+        let x: host.Value = match t[i].way {
+            .Switch => .Flag(v[i] > 0.5),
+            .Choice(which) => .Text(names(which)[std.num.min(v[i].to_u64(), names(which).len() - 1)].clone()),
+            .Ir => .Whole(v[i].to_u64()),
+            _ => .Float(std.f64.round(v[i].to_f64() * 10000.0) / 10000.0),
+        }
+        out.push(host.Entry { key: t[i].name.clone(), value: x })
+    }
+    let at: host.Value = if preset is .Some(p) { .Whole(p) } else { .Null }
+    .Dict([host.Entry { key: "preset", value: at }, host.Entry { key: "lead", value: .Flag(lead) }, host.Entry { key: "params", value: .Dict(out) }])
+}

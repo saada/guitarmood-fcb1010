@@ -3,7 +3,7 @@
 namespace host.plugin
 
 /// Calls through a plugin's own pointers, by shape: p is a pointer, u a u32, b a bool, d a double.
-extern service Call {
+pub shareable extern service Call {
     @indirect fn p_b(fp: u64, a: u64) -> bool;
     @indirect fn p(fp: u64, a: u64);
     @indirect fn none(fp: u64);
@@ -315,11 +315,48 @@ pub struct Processor {
     owned: Vec<u64>
 }
 
-pub fn Plugin.processor(p: Plugin, most: u64) -> Processor needs { std.Unsafe, C, At, Call } {
+/// What an audio thread needs to know of a plugin, looked up on the main one. Flat, so it can go to a thread that C started.
+@repr(C) @derive(Copy)
+pub struct Voice {
+    plugin: u64
+    inputs: [u32; 4]
+    outputs: [u32; 4]
+    n_in: u64
+    n_out: u64
+    /// The shifter's parameters, if it has them, and where it was, in semitones.
+    pitched: u64
+    pitch_on: u64
+    pitch_st: u64
+    now: i64
+}
+
+/// For the clients that play no plugin of this kind.
+pub fn Voice.none() -> Voice { Voice { plugin: 0, inputs: [0; 4], outputs: [0; 4], n_in: 0, n_out: 0, pitched: 0, pitch_on: 0, pitch_st: 0, now: 0 } }
+
+/// Its semitones as the state file's word: + 64, 64 without a shifter.
+pub fn Voice.tuning(v: Voice) -> u64 { (v.now + 64).to_u64() }
+
+pub fn Plugin.voice(p: Plugin) -> Voice needs { std.Unsafe, C, Call } {
+    let v = Voice { plugin: p.plugin, inputs: [0; 4], outputs: [0; 4], n_in: p.inputs.len(), n_out: p.outputs.len(), pitched: 0, pitch_on: 0, pitch_st: 0, now: 0 }
+    for i in 0..std.num.min(v.n_in, MOST_PORTS) { v.inputs[i] = p.inputs[i] }
+    for i in 0..std.num.min(v.n_out, MOST_PORTS) { v.outputs[i] = p.outputs[i] }
+    if p.pitch_ids() is .Some(ids) {
+        v.pitched = 1
+        v.pitch_on = ids.on.to_u64()
+        v.pitch_st = ids.st.to_u64()
+        v.now = (p.pitch_st() ?? 0).to_i64()
+    }
+    v
+}
+
+pub fn Plugin.processor(p: Plugin, most: u64) -> Processor needs { std.Unsafe, C, At, Call } { p.voice().processor(most) }
+
+/// On any thread, before the first block.
+pub fn Voice.processor(p: Voice, most: u64) -> Processor needs { std.Unsafe, C, At } {
     let owned: Vec<u64> = []
     let channels: Vec<Vec<u64>> = []
-    let n_in = p.inputs.len()
-    let n_out = p.outputs.len()
+    let n_in = std.num.min(p.n_in, MOST_PORTS)
+    let n_out = std.num.min(p.n_out, MOST_PORTS)
     let buffers = C.calloc(n_in + n_out + 1, 32)
     let events = C.calloc(E_SIZE, 1)
     let block = C.calloc(64 + 24 + 16, 1) // clap_process, then its lists of events in and out
@@ -353,7 +390,7 @@ pub fn Plugin.processor(p: Plugin, most: u64) -> Processor needs { std.Unsafe, C
     put32(block + 44, std.num.min(n_out, MOST_PORTS).to_u32())
     put64(block + 48, ins)
     put64(block + 56, outs)
-    Processor { plugin: p.plugin, channels, n_in, events, block, pitch: p.pitch_ids(), owned }
+    Processor { plugin: p.plugin, channels, n_in, events, block, pitch: if p.pitched == 1 { .Some(PitchIds { on: p.pitch_on.to_u32(), st: p.pitch_st.to_u32() }) } else { .None }, owned }
 }
 
 priv fn event_head(at: u64, size: u64, time: u32, kind: u16) needs { std.Unsafe } {

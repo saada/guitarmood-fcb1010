@@ -1,0 +1,354 @@
+/// The audio threads of `rigd run` (rig-host/src/main.rs, FrontHandler, InstanceHandler and BusHandler), one a client.
+///
+/// Nothing but a flat record can go to a function that C calls, and a chain of plugins is made of vectors. So each thread is
+/// one Blood function for as long as its client lives (libjack's process thread), and a task of its own makes the chain. The
+/// thread plays silence until it has it, and owns it from then on. Only TONE3000 itself is made on the main thread, which it
+/// insists on: its `Voice` is flat. The task also runs what the LV2 plugins can't do in time for the sound.
+namespace rigd
+
+priv const FRONT: u64 = 0
+priv const AMP: u64 = 1
+priv const BUS: u64 = 2
+
+/// To the thread: close what plays (the client goes on, silent), then leave. From it: the answers.
+priv const CLOSE: u64 = 1
+priv const LEAVE: u64 = 2
+priv const UP: u64 = 1
+priv const FAILED: u64 = 2
+priv const CLOSED: u64 = 3
+priv const GONE: u64 = 4
+
+/// Messages a ring holds.
+priv const MESSAGES: u64 = 1024
+
+/// Everything a thread is told. Ports, rings and words are addresses.
+@repr(C) @derive(Copy)
+pub struct Seat {
+    kind: u64
+    /// Which instance.
+    index: u64
+    client: u64
+    /// A longer cycle is played in blocks of this size: no plugin allows more than its maximum.
+    most: u64
+    inputs: [u64; 5]
+    outputs: [u64; 2]
+    /// The config file's text.
+    config: u64
+    config_len: u64
+    voice: host.plugin.Voice
+    guard: u64
+    /// Channel messages, a word each. The front runs first in each cycle, so it hands its own on to all the others there:
+    /// a switch lands in the same cycle everywhere.
+    midi: u64
+    hand_on: [u64; 16]
+    others: u64
+    orders: u64
+    news: u64
+    /// Goes up by one when a cycle starts and by one when it ends (watch.blood).
+    beat: u64
+    /// For the state file: a word for each plugin, for the three inserts, for the tuning, and for the effects section
+    /// (preset + 1, lead, then every value). 0: not told.
+    switches: u64
+    inserts: u64
+    tuning: u64
+    effects: u64
+    tap: Tap
+    samples: u64
+    rolls: u64
+    answers: u64
+    lost: u64
+    verbose: u64
+}
+
+shareable extern service Turn {
+    /// Frames to play, or 0 at the end.
+    fn wait(client: u64) -> u32 = "jack_cycle_wait"
+    fn signal(client: u64, status: i32) = "jack_cycle_signal"
+    fn copy(@ptr mut to: [f32], from: u64, bytes: u64) -> u64 = "memcpy"
+    fn paste(to: u64, @ptr from: [f32], bytes: u64) -> u64 = "memcpy"
+    fn text(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memcpy"
+}
+
+/// What host.plugin's parts call.
+pub bundle Plugins = {
+    host.plugin.C, host.plugin.At, host.plugin.Call, host.plugin.Lilv, host.plugin.Run, host.plugin.AtLv2, host.plugin.Down, host.plugin.Fx, host.plugin.Pow
+}
+
+/// What one thread plays: one of the three.
+struct Part { front: Vec<host.plugin.Stage> = [], amp: Vec<host.plugin.Chain> = [], bus: Vec<host.plugin.Bus> = [] }
+
+priv fn word_at(at: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at).read() }
+priv fn put(at: u64, v: u64) needs { std.Unsafe } { if at != 0 { std.ffi.MutPtr.from_raw<u64>(at).write(v) } }
+
+@c_fn("rigd_play")
+pub fn play(at: std.ffi.MutPtr<Seat>) {
+    provide { std.Unsafe } { provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, std.tasks.PoolTasks, audio.Rings, audio.Buffers, Turn, Sys,
+        host.plugin.C, host.plugin.At, host.plugin.Call, host.plugin.Lilv, host.plugin.Run, host.plugin.AtLv2, host.plugin.Down, host.plugin.Fx, host.plugin.Pow } {
+        let s = at.read()
+        thread(s)
+        audio.say(audio.ring_at(s.news), GONE)
+    } }
+}
+
+priv fn thread(s: Seat) needs { std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, audio.Rings, audio.Buffers, Turn, Sys, Plugins } {
+    let made: std.sync.Channel<Part> = std.sync.Channel.new(1)
+    let done: std.sync.Channel<Part> = std.sync.Channel.new(1)
+    scope {
+        let maker = fork { make(s, made, done) }
+        let _ = host.plugin.denormals_off()
+        cycles(s, made, done)
+        done.close()
+        maker.join_ok()
+    }
+    std.sync.Channel.release(move made)
+    std.sync.Channel.release(move done)
+}
+
+/// The task beside the audio thread.
+priv fn make(s: Seat, made: std.sync.Channel<Part>, done: std.sync.Channel<Part>) needs { std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.Clock, audio.Rings, Turn, Sys, Plugins } {
+    ordinary_class()
+    let text: Vec<u8> = Vec.filled(s.config_len, 0)
+    let _ = Turn.text(mut text, s.config, s.config_len)
+    let w = host.plugin.World.new(s.most)
+    let work: Vec<host.plugin.Work> = []
+    try {
+        let part = build(s, host.Config.parse(std.text.from_utf8_lossy(text))?, w, mut work)?
+        show(part, s)
+        let _ = made.send(move part)
+        audio.say(audio.ring_at(s.news), UP)
+    } catch {
+        host.Bad { .. } => failed(s, "the config"),
+        host.plugin.NoPlugin { why } => failed(s, why),
+        host.NoWav { why } => failed(s, why),
+        std.sys.IoError { path, kind } => failed(s, "$path: $kind"),
+    }
+    loop {
+        match done.recv_timeout(10_000_000) {
+            .Ok(part) => {
+                let Part { front, amp, bus } = move part
+                for x in move front { x.close() }
+                for x in move amp { x.close() }
+                for x in move bus { x.close() }
+                audio.say(audio.ring_at(s.news), CLOSED)
+                work.clear()
+            },
+            .Err(.Closed) => { break },
+            .Err(.Timeout) => { for x in work { x.run() } },
+        }
+    }
+    w.close()
+}
+
+priv fn failed(s: Seat, why: str) needs { std.sys.Stdio, audio.Rings, std.Unsafe } {
+    std.sys.Stdio.eprintln("Error: $why")
+    audio.say(audio.ring_at(s.news), FAILED)
+}
+
+priv fn build(s: Seat, cfg: host.Config, w: host.plugin.World, mut work: Vec<host.plugin.Work>) -> Part
+    needs { std.Unsafe, std.sys.Fs, std.sys.Stdio, Plugins } fails { host.plugin.NoPlugin, host.NoWav, std.sys.IoError } {
+    let part = Part {}
+    if s.kind == FRONT {
+        let x = host.plugin.stage(w, cfg.front)?
+        if s.verbose == 1 { tell(x) }
+        x.work(mut work)
+        part.front.push(move x)
+    }
+    if s.kind == AMP {
+        let x = host.plugin.Chain.new(w, cfg, s.index, s.voice, s.guard, s.most)?
+        if s.verbose == 1 {
+            tell(x.pre)
+            tell(x.post)
+        }
+        x.pre.work(mut work)
+        x.post.work(mut work)
+        part.amp.push(move x)
+    }
+    if s.kind == BUS {
+        // a mistake in the config's `fx` costs the effects, never the rig
+        let x = match move try whole_bus(w, cfg, s.most) {
+            .Ok(b) => b,
+            .Err(why) => {
+                std.sys.Stdio.eprintln("rigd: no effects section: ${why.why}")
+                host.plugin.Bus.new(w, cfg, s.most, false)?
+            }
+        }
+        if s.verbose == 1 { tell(x.stage) }
+        x.stage.work(mut work)
+        part.bus.push(move x)
+    }
+    part
+}
+
+priv fn whole_bus(w: host.plugin.World, cfg: host.Config, most: u64) -> host.plugin.Bus needs { std.Unsafe, std.sys.Fs, Plugins } fails { Stopped } {
+    try { host.plugin.Bus.new(w, cfg, most)? } catch {
+        host.plugin.NoPlugin { why } => { fail Stopped { why } }
+        host.NoWav { why } => { fail Stopped { why } }
+        std.sys.IoError { path, kind } => { fail Stopped { why: "$path: $kind" } }
+    }
+}
+
+priv fn tell(x: host.plugin.Stage) needs { std.sys.Stdio } {
+    for p in x.slots {
+        print("rigd:   ${p.label} (${if p.active { "on" } else { "off" }})")
+        for b in p.bindings() { print("rigd:     $b") }
+    }
+}
+
+/// The audio thread's share of a take: a cycle's five channels, frame by frame, or nothing of it when it doesn't fit whole.
+priv struct Recording { on: bool = false, lost: u64 = 0, mix: Vec<f32> }
+
+priv fn Recording.cycle(mut t: Recording, s: Seat, x: [Vec<f32>], out_l: Vec<f32>, out_r: Vec<f32>, n: u64) needs { std.Unsafe, audio.Rings } {
+    while audio.hear(audio.ring_at(s.rolls)) is .Some(order) {
+        if order == audio.ROLL {
+            t.lost = 0
+            t.on = true
+            put(s.lost, 0)
+        } else if t.on {
+            t.on = false
+            audio.say(audio.ring_at(s.answers), t.lost)
+        }
+    }
+    if !t.on { return }
+    let samples = audio.ring_at(s.samples)
+    let bytes = n * audio.CHANNELS * 4
+    if audio.Rings.space(samples) < bytes {
+        t.lost += n
+        put(s.lost, t.lost)
+        return
+    }
+    for i in 0..n {
+        t.mix[5 * i] = out_l[i]
+        t.mix[5 * i + 1] = out_r[i]
+        t.mix[5 * i + 2] = x[2][i]
+        t.mix[5 * i + 3] = x[3][i]
+        t.mix[5 * i + 4] = x[4][i]
+    }
+    let _ = audio.Rings.put_samples(samples, t.mix[0..n * audio.CHANNELS], bytes)
+}
+
+/// The realtime part. Once it plays it allocates nothing, waits for nothing but its turn, and touches no file.
+priv fn cycles(s: Seat, made: std.sync.Channel<Part>, done: std.sync.Channel<Part>)
+    needs { std.Unsafe, audio.Rings, audio.Buffers, Turn, Sys, Plugins } {
+    let part: Vec<Part> = Vec.with_capacity(1)
+    let wired: u64 = if s.kind == FRONT { 1 } else if s.kind == AMP { 2 } else { 5 }
+    let x: Vec<Vec<f32>> = []
+    for _ in 0..wired { x.push(Vec.filled(LONGEST, 0.0)) }
+    let l: Vec<f32> = Vec.filled(LONGEST, 0.0)
+    let r: Vec<f32> = Vec.filled(LONGEST, 0.0)
+    let tape = Recording { mix: if s.kind == BUS { Vec.filled(LONGEST * audio.CHANNELS, 0.0) } else { [] } }
+    let tap = s.tap
+    let beat: u64 = 0
+    let fresh = false
+    loop {
+        let frames = Turn.wait(s.client)
+        if frames == 0 { break }
+        beat += 1
+        put(s.beat, beat)
+        std.sync.fence(.Release)
+        if part.is_empty() {
+            if made.try_recv() is .Ok(p) {
+                part.push(move p)
+                fresh = true
+            }
+        }
+        let n = std.num.min(frames.to_u64(), LONGEST)
+        for k in 0..wired { let _ = Turn.copy(mut x[k], audio.Buffers.of(audio.port_at(s.inputs[k]), frames).raw(), n * 4) }
+        if s.kind == FRONT { tap_write(mut tap, x[0][0..n]) }
+        if part.is_empty() {
+            std.slice.fill(mut l[0..n], 0.0)
+            std.slice.fill(mut r[0..n], 0.0)
+        } else {
+            if messages(mut part[0], s) { fresh = true }
+            let at: u64 = 0
+            while at < n {
+                let to = std.num.min(at + s.most, n)
+                block(mut part[0], x, mut l, mut r, at, to)
+                at = to
+            }
+            // after the block, which takes a new scene
+            if fresh { show(part[0], s) }
+            fresh = false
+        }
+        if s.kind == BUS { tape.cycle(s, x, l, r, n) }
+        let _ = Turn.paste(audio.Buffers.of(audio.port_at(s.outputs[0]), frames).raw(), l, n * 4)
+        let _ = Turn.paste(audio.Buffers.of(audio.port_at(s.outputs[1]), frames).raw(), r, n * 4)
+        std.sync.fence(.Release)
+        beat += 1
+        put(s.beat, beat)
+        let order = audio.hear(audio.ring_at(s.orders))
+        if order == .Some(CLOSE) {
+            if (try part.pop()).ok() is .Some(p) {
+                for c in mut p.amp { c.stop() }
+                let _ = done.try_send(move p)
+            }
+        }
+        Turn.signal(s.client, 0)
+        // libjack's deactivate waits for ever for a thread that's inside jack_cycle_wait: it has to leave first
+        if order == .Some(LEAVE) { break }
+    }
+}
+
+/// The cycle's messages: they go with its first block. -> whether any came.
+priv fn messages(mut p: Part, s: Seat) -> bool needs { std.Unsafe, audio.Rings, Plugins } {
+    let any = false
+    let ring = audio.ring_at(s.midi)
+    while audio.hear(ring) is .Some(w) {
+        any = true
+        let bytes: [u8; 3] = [((w >> 16) & 255).to_u8(), ((w >> 8) & 255).to_u8(), (w & 255).to_u8()]
+        let msg = bytes[0..std.num.min(w >> 24, 3)]
+        for x in mut p.front { x.midi(msg) }
+        for x in mut p.amp { x.midi(msg) }
+        for x in mut p.bus { x.midi(msg) }
+        if msg.len() == 2 && msg[0] == host.PITCH { put(s.tuning, msg[1].to_u64()) }
+        for k in 0..s.others { audio.say(audio.ring_at(s.hand_on[k]), w) }
+    }
+    any
+}
+
+priv fn block(mut p: Part, x: Vec<Vec<f32>>, mut l: Vec<f32>, mut r: Vec<f32>, at: u64, to: u64) needs { std.Unsafe, Plugins } {
+    // the guitar is mono, on both sides, as on the Heavy track
+    for f in mut p.front {
+        std.slice.copy_from(mut l[at..to], x[0][at..to])
+        std.slice.copy_from(mut r[at..to], x[0][at..to])
+        f.process(mut l[at..to], mut r[at..to])
+    }
+    for c in mut p.amp { c.process(x[0][at..to], x[1][at..to], mut l[at..to], mut r[at..to], .None) }
+    for b in mut p.bus {
+        std.slice.copy_from(mut l[at..to], x[0][at..to])
+        std.slice.copy_from(mut r[at..to], x[1][at..to])
+        b.process(mut l[at..to], mut r[at..to], x[2][at..to])
+    }
+}
+
+priv fn bit(on: bool) -> u64 { if on { 1 } else { 0 } }
+
+priv fn switches(x: host.plugin.Stage, mut at: u64) needs { std.Unsafe } {
+    for p in x.slots {
+        put(at, bit(p.active))
+        at += 8
+    }
+}
+
+/// What's on, for the state file.
+priv fn show(p: Part, s: Seat) needs { std.Unsafe } {
+    let at = s.switches
+    for x in p.front { switches(x, mut at) }
+    for x in p.amp {
+        switches(x.pre, mut at)
+        switches(x.post, mut at)
+        if s.inserts != 0 {
+            put(s.inserts, bit(x.controls.selector))
+            put(s.inserts + 8, bit(x.controls.tuner))
+            put(s.inserts + 16, bit(x.controls.harmony))
+        }
+    }
+    for x in p.bus {
+        switches(x.stage, mut at)
+        for e in x.fx {
+            for i in 0..host.plugin.FX_PARAMS { put(s.effects + 24 + 8 * i, std.f32.to_bits(e.scene[i]).to_u64()) }
+            put(s.effects + 16, bit(e.lead))
+            put(s.effects + 8, if e.preset() is .Some(pc) { pc + 1 } else { 0 })
+            put(s.effects, 1)
+        }
+    }
+}
