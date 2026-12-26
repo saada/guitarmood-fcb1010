@@ -6,7 +6,7 @@ priv fn left(s: str, width: u64) -> str {
     out
 }
 
-priv fn right(s: str, width: u64) -> str {
+pub fn right(s: str, width: u64) -> str {
     let out = ""
     for _ in s.len()..std.num.max(width, s.len()) { out.push(" ") }
     out.push(s)

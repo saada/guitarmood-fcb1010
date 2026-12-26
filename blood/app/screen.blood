@@ -27,6 +27,8 @@ struct Owed { id: u64, room: Room, key: str, timer: bool }
 pub struct Screen {
     /// The look. This is the one place that says it: every color, and which highway is drawn, follow from it.
     pub skin: drawing.Skin = .Plain
+    /// Why there's no board.
+    pub no_board: str = ""
     pub w: f64
     pub h: f64
     /// The look's lights as pictures, once there is a renderer to hold them.
@@ -63,6 +65,9 @@ pub struct Screen {
     toast_id: u64 = 0
     /// The timer that ends the owner's presses for another pitch shift.
     settle_id: u64 = 0
+    /// The program that takes an install back, and what it said.
+    taking_id: u64 = 0
+    taken: str = ""
     /// What was asked for that nothing here does yet. The owner is told so each time.
     pub missed: Vec<str> = []
     /// Work that hasn't answered, by id.
@@ -169,6 +174,10 @@ priv fn read_song(text: str, w: f64, h: f64) -> screens.highway.State fails { st
 
 priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
     if a is .Line { id, text } {
+        if id == s.taking_id && id != 0 {
+            s.taken = text.clone()
+            return []
+        }
         let x = s.owes(id) ?? return []
         return s.tell(x.0, .Line { key: x.1.clone(), text: text.clone() })
     }
@@ -188,6 +197,14 @@ priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
         })
     }
     match a {
+        .Ended { id, err, error, .. } if id == s.taking_id && id != 0 => {
+            s.taking_id = 0
+            let v = pyjson.Json.read(s.taken) ?? pyjson.Json.of_object()
+            let why = if !v.at("error").is_null() { v.at("error").as_text() } else if error != "" { error.clone() } else { err.trim().clone() }
+            let said = std.json.object()
+            if v.at("error").is_text("") { said.push("restart", .Bool(true)) } else { said.push("error", .Str(if why == "" { "it ended without a word" } else { why })) }
+            return [s.ask_history(.Done { answer: said.finish() })]
+        }
         .History { panel, effects, error, .. } => {
             s.history = panel.clone()
             s.history.busy = ""
@@ -207,7 +224,12 @@ priv fn Screen.came(mut s: Screen, a: Answer) -> Vec<Work> {
                     } else { out.push(s.say("Undone. The rig plays it from its next start")) }
                     continue
                 }
-                if e.0 != "after" { out.push(s.not_yet("Taking an installed tone back")) }
+                if e.0 == "revert_install" {
+                    s.history.busy = panel.busy.clone()
+                    s.taken = ""
+                    s.taking_id = s.id()
+                    out.push(.Run { id: s.taking_id, program: s.here.me.clone(), args: ["vibe", "revert", e.1.clone(), s.here.repo.clone()], folder: "", limit_ms: 180000 })
+                }
             }
             return out
         }
@@ -578,7 +600,11 @@ priv fn Screen.did(mut s: Screen, d: shell.nav.Do) -> Vec<Work> {
         }
         .Press { sw } => return s.press(.None, sw),
         .ToggleTuner => return s.press(.None, 10),
-        .GigShown { .. } | .OpenVibe { .. } => return [],
+        .GigShown { .. } => return [],
+        .OpenVibe { kind, at } => {
+            s.rooms.vibe.asked(kind, at)
+            return []
+        }
         // the screen itself finds the Section to film
         .FilmSection => return [],
         // the one way to another pitch shift: a press of the owner's, settled (docs/blood-screens.md)
@@ -622,7 +648,7 @@ priv fn Screen.asked(mut s: Screen, a: screens.pages.Ask) -> Vec<Work> {
         .Press { sw } => s.press(.None, sw),
         .Job { key } => s.job(key),
         .Bank { number } => s.did(.LoadBank { bank: number.to_i64() }),
-        .NewSong { .. } => [s.not_yet("Vibe")],
+        .NewSong { bank, sw } => turn(mut s, .Nav { msg: .Vibe { kind: "song", at: "$bank,$sw" } }),
         .AddPedal => turn(mut s, .Nav { msg: .Vibe { kind: "pedal", at: "" } }),
         // named one by one, so a new Ask doesn't compile until it's answered here
         .Turn { knob, v, done } => {
@@ -777,7 +803,7 @@ pub fn Screen.empty(s: Screen) -> str {
     let page = s.nav.page()
     match if page == "" { s.nav.mode.clone() } else { page } {
         "setup" => "",
-        "play" => if s.board.is_some() { "" } else { "The board needs board= and presets= so far" },
+        "play" => if s.board.is_some() { "" } else if s.no_board != "" { "The board can't be read: ${s.no_board}" } else { "The board needs repo=" },
         _ => {
             if s.nav.highway_wide() {
                 if s.highway.is_some() { return "" }

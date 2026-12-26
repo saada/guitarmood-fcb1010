@@ -14,7 +14,12 @@ pub struct TakesRoom {
     /// The change to a Take that's being read, and what to say once it's written.
     change: Option<filming.takes.Change> = .None
     then: str = ""
+    /// The last thing the sign-in said.
+    youtube: str = ""
 }
+
+/// `guitarmood youtube auth` or `status`: the tokens stay in that program.
+priv fn youtube(here: Here, word: str, limit_ms: u64) -> Act { .Run { key: "youtube $word", argv: [here.me.clone(), "youtube", word.clone()], folder: "", limit_ms } }
 
 priv fn TakesRoom.key(r: TakesRoom) -> str { "play${r.turn}" }
 
@@ -67,8 +72,12 @@ priv fn TakesRoom.act(mut r: TakesRoom, d: screens.film.TakesDo, here: Here) -> 
             .ForgetMeta { dir } => [hands(here, "forget", [dir.clone()])],
             .ReadUpload { dir, anyway } => [hands(here, if anyway { "upload-anyway" } else { "upload" }, [dir.clone()], dir)],
             .Check { dir } => [hands(here, "check", [dir.clone()], dir)],
-            .AskYoutube => [hands(here, "account", [])],
-            .OpenSignIn => r.turned(.Do(.SignedIn { ok: false, out: "", err: "Signing in to YouTube isn't connected in Blood yet" }), here),
+            .AskYoutube => [youtube(here, "status", 90000)],
+            .OpenSignIn => {
+                r.youtube = ""
+                // `auth` itself waits five minutes for the browser
+                [youtube(here, "auth", 400000)]
+            },
             .Publish { dir } => [hands(here, "publish", [dir.clone()], dir)],
         },
     }
@@ -108,6 +117,14 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
             let why = (filming.py.parse(text) ?? .Null).text_at("error")
             return if why == "" { [] } else { r.turned(.Do(.Playing { what: "", error: why, clear: false }), here) }
         }
+        .Line { key: "youtube status", text } => {
+            return r.turned(.Do(.YoutubeSaid { out: text.clone(), err: "", secret: !text.contains("setup-help") }), here)
+        }
+        .Line { key: "youtube auth", text } => {
+            r.youtube = text.clone()
+            return []
+        }
+        .Ended { key: "youtube auth", code, err } => return r.turned(.Do(.SignedIn { ok: code == 0, out: r.youtube.clone(), err: err.clone() }), here),
         .Ended { key, .. } if key == r.key() => {
             return if r.page is .Some(p) && p.desk.playing != "" { r.turned(.Do(.Stop), here) } else { [] }
         }
@@ -172,7 +189,6 @@ pub fn TakesRoom.hear(mut r: TakesRoom, h: Heard, here: Here) -> Vec<Act> {
             if a.v.truth_at("ok") { out.push(hands(here, "settle", [])) }
             return out
         }
-        "account" => .YoutubeSaid { out: a.v.text_at("said"), err: error, secret: false },
         "publish" => {
             let out = r.turned(.Do(.Uploaded { dir, ok: false, last: a.v.text_at("told"), err: error }), here)
             if a.error == "" { for b in r.turned(.Do(.Say { text: a.v.text_at("told") }), here) { out.push(b.clone()) } }

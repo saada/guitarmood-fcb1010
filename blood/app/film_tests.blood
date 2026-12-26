@@ -67,6 +67,27 @@ test "takes: heard, kept, thrown away and put back" {
     assert wants(r.on(.Undo, h)) == "restore {\"dir\":\"/t/1\"}"
 }
 
+test "takes: the sign-in to YouTube is a program of its own, and its last word is said" {
+    let h = Here { home: "/h", me: "/bin/guitarmood" }
+    let r = TakesRoom {}
+    assert wants(r.hear(.Shown(true), h)).contains("status")
+    let _ = r.hear(.Line { key: "youtube status", text: "Not signed in: not signed in to YouTube: run `guitarmood youtube auth` (first `guitarmood youtube setup-help`)" }, h)
+    assert r.page is .Some(a) && a.desk.youtube is .Some(x) && !x.signed_in && !x.client_secret
+    let _ = r.hear(.Line { key: "youtube status", text: "Not signed in: 403 quotaExceeded" }, h)
+    assert r.page is .Some(b) && b.desk.youtube is .Some(y) && !y.signed_in && y.client_secret
+    assert wants(r.on(.Do(.SignIn), h)) == "auth"
+    let _ = r.hear(.Line { key: "youtube auth", text: "Sign in in the browser: https://accounts.google.com/x" }, h)
+    let _ = r.hear(.Line { key: "youtube auth", text: "Signed in to YouTube: Made up" }, h)
+    let out = wants(r.hear(.Ended { key: "youtube auth", code: 0, err: "" }, h))
+    assert out.contains("status")
+    assert r.page is .Some(e) && e.desk.message == "Signed in to YouTube: Made up"
+    let _ = r.hear(.Line { key: "youtube status", text: "Signed in: Made up" }, h)
+    assert r.page is .Some(d) && d.desk.youtube is .Some(z) && z.signed_in && z.channel == "Made up"
+    let _ = r.on(.Do(.SignIn), h)
+    let _ = r.hear(.Ended { key: "youtube auth", code: 1, err: "youtube: nobody signed in within 300 s\n" }, h)
+    assert r.page is .Some(f) && f.desk.message == "youtube: nobody signed in within 300 s"
+}
+
 test "songs: each next step opens its own screen" {
     let h = Here { home: "/h" }
     let note = "write /h/.cache/guitarmood/open-next.json"

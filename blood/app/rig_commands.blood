@@ -416,7 +416,8 @@ priv fn Place.status(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Process,
 
 // ------------------------------------------------------------------ for the window
 
-/// What the window's runner starts and stops the rig with: this program's own commands, and the unit `up` starts.
+/// What the window's runner starts and stops the rig with: this program's own commands, and the unit `up` starts. The first song and
+/// the guitar aren't here: the router tells a rig that starts everything (`router.Translator.again`).
 fn rig_tools(repo: str, home: str, me: str, guard: str) -> runner.Tools needs { std.sys.Env, std.sys.Fs } {
     let whole = std.sys.Fs.resolve(repo) ?? repo.clone()
     let r = place_of(presets.cli.Places { rigs: "$whole/rigs", home: home.clone() })
@@ -426,7 +427,7 @@ fn rig_tools(repo: str, home: str, me: str, guard: str) -> runner.Tools needs { 
         host: runs, unit: r.unit(), unit_options: options, state: "${r.dir()}/rigd/state.json", saved: r.session()
         router: [me.clone(), "router", "run", "--hooks", "--repo", whole.clone(), "--program", me.clone(), "--state", if r.host == .Rigd { "${r.dir()}/rigd/state.json" } else { "" }]
         guard: guard.clone(), client: r.host.name(), revives: r.word == "blood"
-        first_song_by: with_repo(whole, me, ["rig", "send-song"]), guitar_by: with_repo(whole, me, ["rig", "send-guitar"])
+        pull: ["git", "-C", whole.clone(), "pull", "--ff-only", "--autostash", "-q", "origin", "main"]
     }
 }
 
@@ -462,6 +463,50 @@ fn Place.greet(r: Place, what: str, port: str) needs { std.sys.Env, std.sys.Fs, 
     }
 }
 
+/// MIDI Machine Control into the host's port: Qtractor's control bus, or rigd's.
+priv fn Place.mmc(r: Place, commands: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Broken } {
+    let port = r.port() ?? fail Broken { what: "${r.host.name()} is not running — `guitarmood rig up`" }
+    for c in commands {
+        let (code, _, err) = ran(["aseqsend", "-p", port.clone(), "F0", "7F", "7F", "06", c.clone(), "F7"])
+        if code != 0 { fail Broken { what: "aseqsend: ${last_of(err)}" } }
+        doze(100)
+    }
+}
+
+priv fn Place.map(r: Place) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    try {
+        let j = pyjson.Json.new()
+        let chorus = false
+        for x in presets.cli.resolved(mut j, r.p, presets.cli.rig_files(r.p)?, presets.cli.read_lines(r.p.csv())?)? { chorus = chorus || j.text(x, "scene") == "clean" && j.has(x, "chorus") }
+        std.sys.Stdio.write_out(pedal.show_map(chorus))?
+    } catch {
+        std.sys.IoError { path, kind } => fail Broken { what: "$path: $kind" }
+        presets.cli.Quit { text, .. } => fail Broken { what: text.clone() }
+        _ => fail Broken { what: "a file in rigs/ can't be read" }
+    }
+}
+
+/// Records the rig's sound and the dry guitar, until `stop`.
+priv fn Place.record(r: Place) needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    r.mmc(["06", "02"])?
+    say("recording 'Rig Print' + 'DI' into ${r.dir()} — `guitarmood rig stop` to finish")
+}
+
+priv fn Place.stop(r: Place) needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.sys.Fs } fails { Broken } {
+    r.mmc(["01", "07"])?
+    // the two newest: the rig's sound and the guitar
+    let takes: Vec<(i64, str)> = []
+    for e in std.sys.Fs.list(r.dir()) ?? [] {
+        if !e.name.ends_with(".wav") { continue }
+        let f = "${r.dir()}/${e.name}"
+        if (try std.sys.Fs.stat(f)).ok() is .Some(s) { takes.push((s.modified.ns, f)) }
+    }
+    takes.sort_by { a, b => a.0.cmp(b.0) }
+    let out = "stopped"
+    for i in (if takes.len() > 2 { takes.len() - 2 } else { 0 })..takes.len() { out.push("\n  ${takes[i].1}") }
+    say(out)
+}
+
 const RIG_USAGE: str = """
     guitarmood rig build [--host]          the session from rigs/; --host writes and builds what the host runs too
     guitarmood rig up [--no-helper] [--python PROGRAM]
@@ -470,11 +515,14 @@ const RIG_USAGE: str = """
     guitarmood rig host [rigd|qtractor|blood]
     guitarmood rig router [python|blood]
     guitarmood rig status
+    guitarmood rig map        the chain and the footswitches in words
+    guitarmood rig record|stop     a take of the rig's sound and the dry guitar, in ~/Music/fcb-rig
+    guitarmood rig board       what the window shows of the banks, songs and presets, as JSON
     guitarmood rig send-song|send-guitar PORT     the first song's echo and harmony, or the guitar's match, to a running host
     """
 
 /// Whether `word` is one of these commands.
-pub fn is_rig_command(word: str) -> bool { "build up down host router status send-song send-guitar".split(" ").contains(word) }
+pub fn is_rig_command(word: str) -> bool { "build up down host router status map record stop board send-song send-guitar".split(" ").contains(word) }
 
 pub fn rig_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     let ways = UpWays { python: ["uv", "run"] }
@@ -504,6 +552,10 @@ pub fn rig_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
             "host" => r.choose_host(name)?,
             "router" => r.choose_router(name)?,
             "status" => r.status(),
+            "map" => r.map()?,
+            "record" => r.record()?,
+            "stop" => r.stop()?,
+            "board" => say(std.json.encode(own_desk(r.p)?.board)),
             _ => plainly(.Greet { place: r.clone(), what: args[0].clone(), port: name ?? fail Broken { what: "which port? guitarmood rig ${args[0]} PORT" } })?,
         }
         0

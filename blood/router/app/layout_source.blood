@@ -51,7 +51,8 @@ pub fn Source.paths(s: Source) -> Vec<str> needs { std.sys.Env } {
             let out: Vec<str> = []
             for name in names { out.push("$repo/$name") }
             let guitars = std.sys.Env.var("GUITARMOOD_GUITARS") ?? "${std.sys.Env.var("HOME") ?? ""}/.config/guitarmood/guitars"
-            out.push("$guitars/active")
+            // all of them: a calibrated guitar has a new match, and which is active is a file there too
+            out.push("$guitars")
             out
         }
     }

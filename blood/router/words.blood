@@ -7,6 +7,7 @@ pub fn Event.text(e: Event) -> str {
         .Cc { ch, cc, value } => "cc $ch $cc $value",
         .PitchBend { ch, value } => "pb $ch $value",
         .Cc14 { ch, cc, value } => "c14 $ch $cc $value",
+        .Pitch(st) => "pitch $st",
         .Fx(.Lead) => "fx lead",
         .Fx(.Delay) => "fx delay",
         .Fx(.Mod) => "fx mod",
@@ -44,8 +45,12 @@ pub struct Game { sw: u64, job: str }
 /// What the screen asks of the router (`fcb_router.Router.inject`).
 pub enum Command {
     Arm
-    /// The rig has just started, on its first song.
+    /// The rig is on its first song.
     Begin
+    /// The rig has heard nothing yet: it gets everything (`Translator.again`) once it's up.
+    Start
+    /// The owner's press on the Pitch shift screen, and nothing else.
+    Pitch(i64)
     ExpA(bool)
     PresetBank(u64)
     Played(Vec<Event>)
@@ -69,11 +74,17 @@ pub fn parse_command(line: str) -> Command fails { std.Malformed, std.Overflow }
     let bad = std.Malformed { at: 0 }
     if w[0] == "arm" { return .Arm }
     if w[0] == "begin" { return .Begin }
+    if w[0] == "start" { return .Start }
     if w[0] == "stop" { return .Stop }
     if w.len() < 2 { fail bad }
     match w[0] {
         "exp_a" if w[1] == "whammy" || w[1] == "wah" => .ExpA(w[1] == "whammy"),
         "tuner" if w[1] == "on" || w[1] == "off" => .Tuner(w[1] == "on"),
+        "pitch" => {
+            let st = std.num.parse_i64(w[1])?
+            if st < -12 || st > 12 { fail bad }
+            .Pitch(st)
+        }
         "preset_bank" => .PresetBank(std.num.parse_u64(w[1])?),
         "played" | "send" => {
             let events: Vec<Event> = []
@@ -118,6 +129,11 @@ pub fn Translator.apply(mut t: Translator, c: Command, now: f64) -> Reply {
         .Begin => {
             if t.layout.first_pc() is .Some(pc) { quiet(t.played([.Pc { ch: 0, program: pc }], now)) } else { Reply {} }
         }
+        .Pitch(st) => {
+            t.pitch = .Some(st)
+            t.pitch_due = true
+            quiet([.Pitch(st)])
+        }
         .Arm => quiet(t.arm(now)),
         .ExpA(whammy) => quiet(t.set_exp_a(whammy)),
         .PresetBank(bank) => {
@@ -151,6 +167,6 @@ pub fn Translator.apply(mut t: Translator, c: Command, now: f64) -> Reply {
             t.tuning = on
             Reply {}
         }
-        .Stop => Reply {},
+        .Start | .Stop => Reply {},
     }
 }

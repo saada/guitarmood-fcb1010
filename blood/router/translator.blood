@@ -34,6 +34,10 @@ pub struct Translator {
     journal: Journal = Journal {}
     /// The last preset with a song's echo time and harmony: they stay for the presets that have none.
     song_pc: Option<u64> = .None
+    /// The rig's pitch shift: the owner's last press, or what the host's state file said since. Before either it's the layout's.
+    pitch: Option<i64> = .None
+    /// The rig was told `pitch` and hasn't said yet that it's there: what it says until then is older.
+    pitch_due: bool = false
 }
 
 pub fn Translator.new(move layout: Layout) -> Translator {

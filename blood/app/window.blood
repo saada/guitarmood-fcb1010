@@ -232,6 +232,16 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
             return 1
         } }
         s.look()
+    } else if o.repo != "" {
+        // the checkout's own. One that can't be read is said on the board's page, and the window opens all the same
+        let whole = std.sys.Fs.resolve(o.repo) ?? o.repo.clone()
+        match try own_desk(presets.cli.Places { rigs: "$whole/rigs", home: std.sys.Env.var("HOME") ?? "" }) {
+            .Ok(d) => {
+                s.here.desk = .Some(move d)
+                s.look()
+            }
+            .Err(Broken { what }) => { s.no_board = what.clone() }
+        }
     }
     if o.made_up { s.made_up() }
     let home = std.sys.Env.var("HOME") ?? ""

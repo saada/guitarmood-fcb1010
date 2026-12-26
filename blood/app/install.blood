@@ -13,14 +13,28 @@ priv fn refresh() needs { std.sys.Process, std.sys.Env } {
 /// What the launcher starts: this program, on this checkout, with the guard built beside it (build-app).
 priv fn Place.launch(r: Place, me: str) -> str { "$me window rig=1 repo=${r.repo} guard=$me-guard" }
 
-priv fn install_into(r: Place, me: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Broken, std.sys.IoError, std.Malformed } {
+/// Today's Python program again, by uv: `install --python`, the way back.
+priv fn Place.python_launch(r: Place) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Broken } {
+    // Omarchy manages dev tools with mise (install.py, uv_path)
+    let uv = home_file(".local/share/mise/shims/uv")
+    if !(std.sys.Fs.exists(uv) ?? false) {
+        uv = presets.cli.env("UV")
+        if uv.is_empty() { uv = std.sys.which("uv", .AllowScripts) ?? fail Broken { what: "uv isn't there: the Python GuitarMood starts with it" } }
+    }
+    let project = "${r.repo}/guitarmood"
+    if !(std.sys.Fs.exists("$project/pyproject.toml") ?? false) { fail Broken { what: "$project has no Python GuitarMood" } }
+    shell.install.python_launch(uv, project)
+}
+
+priv fn install_into(r: Place, me: str, python: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Broken, std.sys.IoError, std.Malformed } {
     if presets.cli.env("HOME").is_empty() { fail Broken { what: "HOME isn't set" } }
+    let launch = if python { r.python_launch()? } else { r.launch(me) }
     for x in [me.clone(), r.repo.clone()] { if x.contains(" ") || x.contains("\"") { fail Broken { what: "the launcher can't start a path with a space or a quote in it: $x" } } }
-    if !std.sys.Fs.exists("$me-guard")? { fail Broken { what: "$me-guard isn't there: build both with blood/build-app" } }
+    if !python && !std.sys.Fs.exists("$me-guard")? { fail Broken { what: "$me-guard isn't there: build both with blood/build-app" } }
     let (entry, icon, hypr) = (home_file(shell.install.ENTRY), home_file(shell.install.ICON), home_file(shell.install.HYPR))
     let picture = std.sys.Fs.read_text("${r.repo}/guitarmood/src/guitarmood/guitarmood.svg")?
     for f in [entry.clone(), icon.clone()] { std.sys.Fs.make_dir_all(std.path.parent(f) ?? ".")? }
-    std.sys.write_text(entry, shell.install.entry(r.launch(me)))?
+    std.sys.write_text(entry, shell.install.entry(launch))?
     std.sys.write_text(icon, picture)?
     say("launcher: $entry")
     if std.sys.Fs.exists(hypr)? {
@@ -49,9 +63,10 @@ priv fn no_more(args: Vec<str>, name: str) -> bool needs { std.sys.Stdio } {
 }
 
 fn install_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
-    if !no_more(args, "install") { return 2 }
+    let python = args.len() == 1 && args[0] == "--python"
+    if !python && !no_more(args, "install") { return 2 }
     try {
-        install_into(place()?, own_program())?
+        install_into(place()?, own_program(), python)?
         0
     } catch {
         Broken { what } => {

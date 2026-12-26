@@ -46,12 +46,17 @@ straight to the rig, as the Python router does.
 | `volume RAW VALUE` | where EXP B (0-127) and its stage (0-16383) stand, from the router before this one: no jump at the next move |
 | `press BANK SW` | a switch clicked on the board: just what the pedal's own press does |
 | `send EVENTS` | messages for the rig as they are (`cc 11 41 77;cc 11 118 127`): a knob turned on the screen |
-| `begin` | the rig has just started, on its first song |
+| `begin` | the rig is on its first song |
+| `start` | the rig has just started: tell it everything below |
+| `pitch ST` | the owner's press on the Pitch shift screen, -12 to 12. Nothing else sends it |
 | `tuner on` or `tuner off` | the rig is in its tuner already, or not: SW10 goes on from there |
 | `stop` | stop |
 
-A rig that crashed and is back is told all that played (`journal.blood`), once `--state FILE`, rigd's state file, names a new process;
-without that option, 1.5 s after its port is there.
+A rig that starts is told everything it has to know, in one list (`journal.blood`, `Translator.again`): the tuner's mute, the match and gate
+of the guitar in the hand, EXP A's job and the bar, the pitch shift, the presets, controllers, switches and knobs, the song, EXP B. That's
+after `start`, and after every crash, once `--state FILE`, rigd's state file, names a new process; without that option, 1.5 s after its port
+is there. Until then it's sent nothing. The news then has `status told`. A rig that already played when the router started hears only the
+guitar's match and the bar at rest. `golden/app/effects.py start` crashes the rig at a bad moment for each entry.
 
 ### After a preset
 

@@ -5,6 +5,7 @@ const USAGE: str = """
     router [run]    play: the pedal's addresses in, the layout's messages out
     router table    print every address and what it sends now
     router volume   print the EXP B volume taper
+    router bench    what it adds between a press and the rig, on ports of its own
 
     --hooks              take commands on stdin and tell what happens on stdout (GuitarMood); the end of stdin stops it
     --repo DIR           the checkout whose rig.py makes the layout (default: here)
@@ -12,8 +13,8 @@ const USAGE: str = """
     --program PROGRAM    GuitarMood itself, whose `rig layout --songs` makes the layout instead: then the router also
                          sends each song's echo time and harmony after its preset, and SW10's mute
     --layout FILE        read the layout from a file instead
-    --state FILE         the host's state file. A host that comes back after a crash hears its preset, song, switches and knobs
-                         again as soon as this file has its new process (default: 1.5 s after its port is there)
+    --state FILE         the host's state file. A host that starts, or comes back after a crash, hears everything it has to know
+                         as soon as this file has its new process (default: 1.5 s after its port is there)
     --own NAME           this ALSA client's name (default: FCB Router)
     --pedal NAME         the pedal's ALSA client (default: USB Midi)
     --rig NAME           the host's ALSA client (default: rigd; Qtractor for the fallback host)
@@ -42,7 +43,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadUsage } {
     while i < args.len() {
         let a = args[i].clone()
         i += 1
-        if a == "run" || a == "table" || a == "volume" {
+        if a == "run" || a == "table" || a == "volume" || a == "bench" {
             o.command = a
             continue
         }
@@ -134,12 +135,26 @@ priv fn process_in(path: str) -> str needs { std.sys.Fs } {
 }
 
 /// A host that's back is told what it knew, once it's up. `known`: the process that was up last.
-priv fn catch_up(mut c: router.alsa.Client, state: str, mut known: str) needs { std.sys.Clock, std.sys.Fs, router.alsa.Alsa } fails { router.alsa.AlsaError } {
+priv fn catch_up(mut c: router.alsa.Client, state: str, mut known: str) needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, router.alsa.Alsa } fails { router.alsa.AlsaError } {
     let now = process_in(state)
     let waited = if c.back is .Some(b) { router.alsa.seconds() - b.since } else { BACK_S }
-    if waited < (if state.is_empty() { SETTLE_S } else if !now.is_empty() && now != known { 0.0 } else { BACK_S }) { return }
-    if !now.is_empty() { known = now }
-    if c.back.is_some() { c.again()? }
+    let up = if c.back is .Some(b) { b.up } else { false }
+    if waited < (if state.is_empty() { SETTLE_S } else if !now.is_empty() && (up || now != known) { 0.0 } else { BACK_S }) { return }
+    let same = known.is_empty() || now == known
+    if !now.is_empty() { known = now.clone() }
+    if c.back.is_some() {
+        let b = c.again()?
+        say("event ${b.text()}")
+        say("status told")
+    } else if same && !now.is_empty() && pitch_in(state) is .Some(st) { c.translator.saw_pitch(st) }
+}
+
+/// The pitch shift a state file has, if any.
+priv fn pitch_in(path: str) -> Option<i64> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    let found = (try std.json.Cursor.new(text).get_field("pitch")).ok() ?? return .None
+    let c = found ?? return .None
+    (try c.as_i64()).ok()
 }
 
 priv fn play(mut c: router.alsa.Client, state: str, hooks: bool, news: std.sync.Channel<News>, signals: std.sys.SignalWatcher)
@@ -161,7 +176,7 @@ priv fn play(mut c: router.alsa.Client, state: str, hooks: bool, news: std.sync.
                 .Layout(l) => {
                     let whammy = l.whammy
                     let n = l.len()
-                    c.translator.reload(l.clone())
+                    c.reload(l.clone())?
                     if whammy != c.translator.whammy.mode { obey(mut c, if whammy { "exp_a whammy" } else { "exp_a wah" })? }
                     say("status layout $n")
                 }
@@ -212,6 +227,14 @@ priv fn command(o: Options) -> u8 needs {
     match o.command {
         "table" => std.sys.Stdio.write_out(source.load()?.table())?,
         "volume" => std.sys.Stdio.write_out(router.volume_table())?,
+        "bench" => {
+            let (good, said) = bench(source.load()?)?
+            if !good {
+                std.sys.Stdio.eprintln(said)
+                return 1
+            }
+            std.sys.Stdio.write_out(said)?
+        }
         _ => run(o, source)?,
     }
     0

@@ -288,7 +288,7 @@ priv fn Service.go_on(mut s: Service, g: Got, news: std.sync.Channel<News>) need
             let state = read(s.tools.state)
             let _ = news.send(.Adopted(state.clone()))
             let port = s.find_port()
-            let tuning = state.contains("\"Tuner Mute\": true") || state.contains("\"Tuner Mute\":true")
+            let tuning = tuner_in(state)
             s.standing.tuning = tuning
             s.standing.adopted(state)
             s.over(.Some(.Adopted { port, tuning, error: "" }), news)
