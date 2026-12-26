@@ -159,7 +159,7 @@ does a word, Before, a knob and their undos with the mouse (25 s).
 
 **Practice, for other screens.** `.Practice { section, bars }` as an `Act` makes that library Section the one that's practiced, opens
 Learn's stage and starts it: Studio's "Save and practice", Gig's "Practice these bars" (`bars` from 0, or none for the whole Section). It
-never moves the rig's pitch shift. `.StopPractice` stops it. The loop itself is `guitarmood practice REPO serve QUANTUM SOCKET` (`blood/practice`), which `app/learn.blood`
+never moves the rig's pitch shift. What starts stops whatever played, on any page: `app/one_plays.blood`, and a new page that plays goes in its lists. The loop itself is `guitarmood practice REPO serve QUANTUM SOCKET` (`blood/practice`), which `app/learn.blood`
 starts and talks to in lines: a press in, what it says and where it is out, as JSON. The metronome is `.Open { name: "metronome" }`, and it follows Practice's
 player. "Wait for me" sends it `pause` and `resume`.
 

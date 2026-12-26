@@ -411,10 +411,10 @@ test "Vibe: a build is asked for with its words, watched, heard against the one 
     assert r.page is .Some(x) && x.log.is_empty() && x.jobs.len() == 1
     // both at -16 LUFS, and the other one goes on where this one was
     let first = r.on(.Do(.Hear { id: "a", which: "before" }), h)
-    assert first[0] is .StopPractice && first[1] is .Keep { argv, .. } && std.text.join(argv, " ").contains("volume=2") && !argv.contains("--loop-file=inf")
+    assert first[0] is .Keep { argv, .. } && std.text.join(argv, " ").contains("volume=2") && !argv.contains("--loop-file=inf")
     let _ = r.hear(line(r.player.key(), "3.5"), h)
     let other = r.on(.Do(.Hear { id: "a", which: "after" }), h)
-    assert other[0] is .End { .. } && other[2] is .Keep { argv, .. } && std.text.join(argv, " ").contains("3.5")
+    assert other[0] is .End { .. } && other[1] is .Keep { argv, .. } && std.text.join(argv, " ").contains("3.5")
     // a new one is a song, with no words of the preset that plays
     let _ = r.on(.Type("a glassy clean for the verse"), h)
     assert asks(r.on(.Build, h)) == "run start: vibe start /r song a glassy clean for the verse  "

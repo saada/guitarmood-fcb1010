@@ -168,6 +168,14 @@ priv fn StudioRoom.tell(mut r: StudioRoom, m: filming.desk.Msg, here: Here, mut 
     r.asked(here, mut out)
 }
 
+/// Something else plays now.
+fn StudioRoom.hush(mut r: StudioRoom, here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    r.tell(.Stop, here, mut out)
+    for a in r.player.stop() { out.push(a.clone()) }
+    out
+}
+
 /// The Section editor hears a message, and what it wants is done as Studio's is.
 fn StudioRoom.edit(mut r: StudioRoom, m: screens.rig.SectionMsg, here: Here, mut out: Vec<Act>) {
     let does: Vec<screens.rig.SectionDo> = []
@@ -239,7 +247,7 @@ priv fn StudioRoom.does(mut r: StudioRoom, d: filming.desk.Do, here: Here, mut o
         .AddTab { song, path } => out.push(slow("tab", song, [word("path", path)], here)),
         .QueueBacking { song } => out.push(r.desk.quick("queue", [word("song", song)])),
         .CancelBacking { song } => out.push(r.desk.quick("cancel", [word("song", song)])),
-        // Practice isn't in this window yet, so there's nothing of its to stop or to tell
+        // one_plays.blood stops it
         .StopPractice | .TellPractice => {}
         .StopPlaying => { for a in r.player.stop() { out.push(a.clone()) } }
         .Play { record, song, remove, from, to, gain } => {

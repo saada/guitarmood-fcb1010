@@ -33,7 +33,6 @@ out of date, and so is much of the "Missing" column below. "Shows" is what the o
 
 **Known to be so:**
 
-- Practice plays on when Studio plays a part or Takes plays a Take: the app passes over their "stop Practice" (read in `app/studio.blood` and `app/takes.blood`, not run). Shows: two songs at once.
 - Nothing in the app says that the Blood host died and the Rust one plays. Shows: only `pgrep -a rigd`, which then names `target/release/rigd`.
 - A part of the host that hangs costs the sound for about 6 s. Shows: silence, then the rig is back.
 - A mistake in an audio block (a trap) makes the rest of that block silent. Shows: one click or a short hole.
@@ -53,6 +52,7 @@ out of date, and so is much of the "Missing" column below. "Shows" is what the o
 
 **Fixed since it was written down:**
 
+- ~~Practice plays on when Studio or Takes plays~~: one thing plays at a time, and what starts last is heard; only a Take that records isn't cut (`app/one_plays.blood`).
 - ~~No JACK or CLAP host in Blood~~: `rigd run` (D135).
 - ~~The `libjack` client beside TONE3000 never tried~~: three amps at 512, 0 late cycles (D146, D147).
 - ~~FILM IT opens no camera~~: `filming/devices.blood`, `golden/filming/live/cameras.py`.
