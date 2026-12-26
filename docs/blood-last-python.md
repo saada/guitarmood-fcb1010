@@ -33,6 +33,13 @@ To run something from it: `git worktree add ../old-python old-python`. The owner
 - **The board, once it's edited.** The old answers for the board hold only for `pedal/tables.blood` as it was at the switch. After an edit the pedal's
   golden check says so and leaves the board out; `blood/check-board` checks the new one.
 
+## Checked without the old code
+
+On this branch, with the Python, the QML and the Rust gone: build-app, check-all, window.py, the other window checks, rehearse-switch, bootstrap and evenings.py (every
+command of docs/blood-trial.md in a made-up home, the way back through the old commit included). One check stays wrong, and was so before: with the rig closed,
+Studio's "Save and practice" opens an empty practice stage instead of the Section it saved (`golden/songwork/see.py … jobs`, app/learn.blood).
+Not run: `rigd/check/box.sh`, `endure.sh` and `take.sh late|taps`, for the folder above.
+
 ## The board is compiled in
 
 The router and the app read the board from the program, not from a file. After an edit to `blood/pedal/tables.blood`: `blood/build-app`, then open GuitarMood again.

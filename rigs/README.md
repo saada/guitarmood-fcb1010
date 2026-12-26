@@ -20,7 +20,7 @@ IRs come from the public [TONE3000](https://www.tone3000.com) catalog by id.
 
 Builds are cached in `~/.cache/tone3000-rig/builds` (experiments D34): a preset is rebuilt only
 when its JSON, its tone.csv row (or a `*`/`@tag` row that reaches it), a local file it reads or
-tone3000.py itself changes, so a rig start, `build`, `tune` and rigsim reuse the rest. A hit is
+the builder (`blood/presets/`) itself changes, so a rig start, `build`, `tune` and rigsim reuse the rest. A hit is
 byte-identical to the build it stored. `T3K_BUILD_CACHE=0` builds everything from scratch.
 
 ## Research helpers
@@ -336,9 +336,6 @@ darker, tighter, looser, more/less attack, more/less gain, less fizz, warmer, mo
 mid-forward, drier, wetter, roomier. A `*`/`@tag` add cell moves its offset; an empty preset cell starts from the
 preset's JSON value; a set cell starts from today's resolved value. A tune that would take a
 value out of range leaves tone.csv unchanged. History is `rigs/.tune-history` (gitignored).
-Hooks for the simulator and docs, in tone3000.py: `resolved(name)` (merged settings, params and
-resolved blocks), `affected(target)` (preset names a `*`/`@tag`/preset target reaches) and
-`build_presets(names, out_dir)` (the `.t3kpreset` files, never into `~/.config/TONE3000`).
 
 ### Reverb level (`verb_db`, experiments D30)
 
@@ -438,7 +435,7 @@ here 50), `gateRange` (20–80 dB, here 80): the builder's defaults reproduce v0
 a tight high-gain preset can set e.g. release 15 / hold 10. Pitch (≥ 0.0.11, off by default):
 `pitchEnabled`, `pitchSemitones` (−24…24), `pitchStep` (1 = whole semitones), `pitchTonality`
 (1000–20000 Hz, 20000 = off), `pitchWindow` (0–3 = 20/30/40/60 ms; adds 11/16/21/31 ms latency
-while on). Unknown ids are an error. The full baseline is `BASE_PARAMS` in tone3000.py.
+while on). Unknown ids are an error. The full baseline is `BASE_PARAMS` in `blood/presets/sheet.blood`.
 Output level (+12 dB) and gate (on at −60 dB) are global (`GLOBAL_PARAMS`) and win over `params`; tone.csv's gate and tone-stack columns win over both.
 `outputLevel` is a fixed per-preset level, not the volume pedal: EXP B drives the DAW's Volume
 stage on top of it (0 dB at full toe and until the pedal moves, heel silent; `blood/router/`, D22).
