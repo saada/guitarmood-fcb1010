@@ -85,8 +85,8 @@ test "level, speed, pitch and tab buttons" {
     let slow = gig(made_gig(), [.Activate { id: spot(row.child("speeds"), 0) }]).s.s.speed
     let fast = gig(made_gig(), [.Activate { id: spot(row.child("speeds"), 1) }]).s.s.speed
     assert slow < 100 && fast > 100
-    let pitch = gig(made_gig(), [.Activate { id: spot(row.child("tools"), 0) }])
-    assert pitch.did.len() == 1 && pitch.did[0] is .OpenPitch
+    // Alpha's record is tuned as the rig is: nothing about the pitch, so no button
+    assert made_gig().wants_pitch().is_none() && gig(made_gig(), [.Activate { id: spot(row.child("tools"), 0) }]).did.is_empty()
     // Beta's record is tuned a semitone down, and its tab is guessed. The pitch is the whole rig's, so its note only opens Pitch shift.
     let set = gig(made_gig(), [.Key { key: .Right }, .Activate { id: spot(row.child("tools"), 0) }, .Activate { id: spot(row.child("tools"), 1) }])
     let n = set.did.len()

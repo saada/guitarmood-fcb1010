@@ -140,10 +140,8 @@ pub fn Chain.close(move c: Chain) needs { std.Unsafe, C, Call, Lilv, Run } {
 
 pub fn Chain.process(mut c: Chain, in_l: [f32], in_r: [f32], mut l: [f32], mut r: [f32], open: Option<bool>) needs { std.Unsafe, C, Call, Run, Down } {
     let n = in_l.len()
-    for i in 0..n {
-        c.in_l[i] = in_l[i]
-        c.in_r[i] = in_r[i]
-    }
+    std.slice.copy_from(mut c.in_l[0..n], in_l)
+    std.slice.copy_from(mut c.in_r[0..n], in_r[0..n])
     let to: f32 = if open ?? c.controls.input_open(c.role) { 1.0 } else { 0.0 }
     let right = c.gate // the same glide on both sides
     c.gate.apply(to, mut c.in_l[0..n])
@@ -191,7 +189,7 @@ pub fn Bus.close(move bus: Bus) needs { std.Unsafe, C, Lilv, Run } {
     for x in move fx { x.close() }
 }
 
-pub fn Bus.midi(mut b: Bus, msg: [u8]) needs { std.Unsafe, Fx, Pow } {
+pub fn Bus.midi(mut b: Bus, msg: [u8]) needs { std.Unsafe, C, Fx, Pow } {
     b.stage.midi(msg)
     for x in mut b.fx { x.midi(msg) }
 }

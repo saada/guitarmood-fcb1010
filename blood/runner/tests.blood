@@ -25,6 +25,11 @@ test "a router that starts after a crash is told what the last one had" {
     // the next heavy preset starts with its own controllers
     s.heard("event 5,1|pc 0 18", ["8", "9"])
     assert s.lines().contains("played pc 1 3;pc 0 18\npreset_bank 5\n")
+    // SW10 is a toggle, and the rig stays muted meanwhile
+    s.heard("event 5,10|cc 0 28 127", ["8", "9"])
+    assert s.lines().contains("tuner on\n")
+    s.heard("event 5,10|cc 0 28 127", ["8", "9"])
+    assert !s.lines().contains("tuner")
 }
 
 test "samples from bytes that come in pieces" {

@@ -18,9 +18,10 @@ fn node_of(listing: str) -> Option<str> {
     .None
 }
 
-/// Raw float32 mono 48 kHz on stdout. SHORTS_CAPTURE runs another command that writes the same.
-priv fn recorder(quantum: str) -> Vec<str> needs { std.sys.Env, std.sys.Process } {
-    let own = std.sys.Env.var("SHORTS_CAPTURE") ?? ""
+/// Raw float32 mono 48 kHz on stdout, or nothing when the input isn't plugged in. `other` names the variable that can hold another command
+/// that writes the same.
+pub fn recorder(quantum: str, other: str) -> Vec<str> needs { std.sys.Env, std.sys.Process } {
+    let own = std.sys.Env.var(other) ?? ""
     if own != "" {
         let words: Vec<str> = []
         for w in own.split(" ") { if w != "" { words.push(w.clone()) } }
@@ -90,7 +91,7 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Host, dsp.M } {
         std.sys.Stdio.eprintln(EAR_USAGE)
         return 2
     }
-    let from = recorder(args[1])
+    let from = recorder(args[1], "SHORTS_CAPTURE")
     if from.is_empty() {
         std.sys.Stdio.eprintln("the guitar's input isn't plugged in")
         return 1

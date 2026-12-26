@@ -477,6 +477,15 @@ fn Screen.look(mut s: Screen) {
 
 /// `event BANK,SW|pc 0 5;cc 0 81 127`: a burst the router has played (router/README.md, "News").
 pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
+    if line.starts_with("missing ") { return [s.say("${line[8..]}: its sound isn't on the board now")] }
+    // A Section starts whose record is tuned another way than the rig. A note only: the pitch is the owner's one setting (D124, D138)
+    if line.starts_with("pitch ") {
+        let w = line[6..].split_once(" ") ?? return []
+        let note = applogic.gig_screen.record_note(std.text.parse_i64(w.before) ?? 0, s.rooms.pitch.st)
+        if note == "" { return [] }
+        // its sound isn't on the board: said just before, and kept
+        return [s.say(if s.toast.starts_with("${w.after}: its sound") { "${s.toast}. $note" } else { note })]
+    }
     if !line.starts_with("event ") { return [] }
     let cut = line[6..].split_once("|") ?? return []
     let held = std.mem.replace(mut s.here.desk, .None)
@@ -680,7 +689,8 @@ priv fn in_hand(s: Screen) -> screens.rig.InHand {
 }
 priv fn light(s: Screen) -> screens.rig.Light {
     let l = screens.rig.Light { open: s.nav.doctor }
-    if s.doctor is .Some(d) {
+    // no rig was asked for, so nothing is wrong with it
+    if s.here.rig && s.doctor is .Some(d) {
         l.level = d.verdict.top.level.clone()
         l.headline = d.verdict.top.headline.clone()
     }
@@ -729,9 +739,40 @@ priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
 
 priv fn wrap_page(move a: screens.pages.Ask) -> Msg { .Page { ask: move a } }
 
+/// Why the page can't be drawn, "" when it can.
+pub fn Screen.empty(s: Screen) -> str {
+    if s.nav.doctor { return if s.doctor.is_some() { "" } else { "The doctor's look at the rig isn't connected in Blood yet" } }
+    if s.nav.shows(.History) { return "" }
+    if s.room is .Some(room) { return s.rooms.missing(room) }
+    let page = s.nav.page()
+    match if page == "" { s.nav.mode.clone() } else { page } {
+        "setup" => "",
+        "play" => if s.board.is_some() { "" } else { "The board needs board= and presets= so far" },
+        "progress" => if s.progress.is_some() { "" } else { "Progress isn't connected to your passes in Blood yet" },
+        _ => {
+            if s.nav.highway_wide() {
+                if s.highway.is_some() { return "" }
+                if s.song_error != "" { return "The song can't be shown: ${s.song_error}" }
+            }
+            "${if s.nav.learn_stage() { "The practice stage" } else { title(if page == "" { s.nav.mode } else { page }) }} isn't drawn in Blood yet"
+        }
+    }
+}
+
+/// The bar's red words, "" when nothing is wrong.
+pub fn Screen.alarm(s: Screen) -> str {
+    let l = light(s)
+    if l.words() == "Doctor" { "" } else { l.words() }
+}
+
 priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
+    let why = s.empty()
+    if why != "" {
+        nothing(s, t, mut v, why)
+        return
+    }
     if s.nav.doctor {
-        if s.doctor is .Some(d) { v.scope("doctor", wrap_page) { mut v => d.draw(t, mut v) } } else { nothing(s, t, mut v, "The doctor's look at the rig isn't connected in Blood yet") }
+        if s.doctor is .Some(d) { v.scope("doctor", wrap_page) { mut v => d.draw(t, mut v) } }
         return
     }
     if s.nav.shows(.History) {
@@ -739,28 +780,22 @@ priv fn body(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
         return
     }
     if s.room is .Some(room) {
-        let why = s.rooms.missing(room)
-        if why != "" { nothing(s, t, mut v, why) } else { v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(room, t, mut v) } }
+        v.scope("room", |move m: RoomMsg| -> Msg { .Room { msg: move m } }) { mut v => s.rooms.draw(room, t, mut v) }
         return
     }
     let page = s.nav.page()
     match if page == "" { s.nav.mode.clone() } else { page } {
         "setup" => v.scope("setup", |move m: screens.pages.StartMsg| -> Msg { .Start { msg: move m } }) { mut v => s.start.draw(t, mut v) },
-        "play" => { if s.board is .Some(b) { v.scope("board", wrap_page) { mut v => b.draw(t, mut v) }; return }; nothing(s, t, mut v, "The board needs board= and presets= so far") }
-        "progress" => { if s.progress is .Some(p) { v.scope("progress", |move m: screens.pages.ProgressMsg| -> Msg { .Progress { msg: move m } }) { mut v => p.draw(t, mut v) }; return }; nothing(s, t, mut v, "Progress isn't connected to your passes in Blood yet") }
-        _ => {
-            if s.nav.highway_wide() && s.highway is .Some(h) {
-                v.scope("highway", |move m: screens.highway.Msg| -> Msg { .Highway { msg: m } }) { mut v =>
-                    match s.skin {
-                        .Forge => screens.highway.draw_forge(h, mut v, true),
-                        .Plain => screens.highway.draw_today(h, mut v),
-                    }
+        "play" => if s.board is .Some(b) { v.scope("board", wrap_page) { mut v => b.draw(t, mut v) } },
+        "progress" => if s.progress is .Some(p) { v.scope("progress", |move m: screens.pages.ProgressMsg| -> Msg { .Progress { msg: move m } }) { mut v => p.draw(t, mut v) } },
+        _ => if s.highway is .Some(h) {
+            v.scope("highway", |move m: screens.highway.Msg| -> Msg { .Highway { msg: m } }) { mut v =>
+                match s.skin {
+                    .Forge => screens.highway.draw_forge(h, mut v, true),
+                    .Plain => screens.highway.draw_today(h, mut v),
                 }
-                return
             }
-            let place = if s.nav.learn_stage() { "The practice stage" } else { title(if page == "" { s.nav.mode } else { page }) }
-            nothing(s, t, mut v, if s.nav.highway_wide() && s.song_error != "" { "The song can't be shown: ${s.song_error}" } else { "$place isn't drawn in Blood yet" })
-        }
+        },
     }
 }
 

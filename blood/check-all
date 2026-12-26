@@ -10,7 +10,7 @@ set -u
 cd "$(dirname "$(realpath "$0")")"
 BLOOD=${BLOOD:-$HOME/.local/opt/blood-0.0.23/blood}
 export BLOOD_CC=${BLOOD_CC:-$HOME/.local/opt/wgpu-native-29.0.1.1/clang-wgpu}  # the window's renderer
-export BLOOD BLOOD_CACHE_MAX_GB=${BLOOD_CACHE_MAX_GB:-4}
+export BLOOD BLOOD_CACHE_MAX_GB=${BLOOD_CACHE_MAX_GB:-3}
 GOLDEN="
 live_levels|live_levels.golden.main|golden/live_levels/cases.json
 applogic|applogic.golden.main|golden/applogic
@@ -51,7 +51,7 @@ dsp|against rigd's Rust in rigfx's line; every tuning with --full rigfx
 rigd|its ears and metronome against the Rust rigd's, two rigds on a private server: rigd/check
 learning|its player with mpv itself: golden/learning/check_play.py, and learning/play/check.sh on a graph of its own; the listen clip and the doctors fixes (stand-in programs only): golden/learning/check_clip.py, check_fixes.py, and what Practice's panel gets: check_coach.py, with learning/bench; a whole session on an audio server of its own: golden/learning/check_session.sh
 screens|pictures: tools/compare in its own folder
-app|the real window on a display of its own, needs sway, wtype and grim: golden/app/window.py; the whole rig it makes against Python's, needs numpy: golden/app/end_to_end.py
+app|the real window on a display of its own, needs sway, wtype and grim: golden/app/window.py; the whole rig it makes against Python's, needs numpy: golden/app/end_to_end.py; the rig's own commands beside Python's, in a made-up laptop: golden/app/rig_commands.py; what the rig hears of every press, needs alsa-midi: golden/app/effects.py; the pedal's MIDI on ports of its own, needs python-rtmidi: golden/app/pedal_midi.py; calibrating a guitar beside Python's, on made-up takes: golden/app/guitar.py
 songwork|the library, tabs and Studio against the Python, with pyguitarpro: golden/songwork/check.py; the window with them: golden/songwork/see.py
 remote|its answers against remote.py: remote/side/compare.py, limits.py and pairing.py, with Python
 runner|the rig's whole life with stand-ins, a minute: runner/side/life.py, with Python

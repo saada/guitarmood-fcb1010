@@ -16,6 +16,8 @@ struct Standing {
     /// The whammy's mode, and whether it's armed.
     whammy: bool = false
     armed: bool = true
+    /// SW10's tuner is on.
+    tuning: bool = false
 }
 
 /// What the screen asked the router.
@@ -53,6 +55,7 @@ priv fn Standing.follow(mut s: Standing, events: str) {
             "cc" => {
                 if w.len() < 4 { continue }
                 let key = "cc ${w[1]} ${w[2]}"
+                if key == "cc 0 28" && (std.text.parse_u64(w[3]) ?? 0) > 63 { s.tuning = !s.tuning }
                 s.ccs = s.ccs.filter { c => c.0 != key }
                 s.ccs.push((key, e.clone()))
             }
@@ -77,6 +80,7 @@ fn Standing.lines(s: Standing) -> str {
     if !s.preset_bank.is_empty() { out.push("${s.preset_bank}\n") }
     if !s.games.is_empty() { out.push("${s.games}\n") }
     if s.raw != "0" || s.value != "0" { out.push("volume ${s.raw} ${s.value}\n") }
+    if s.tuning { out.push("tuner on\n") }
     if s.whammy && !s.armed { out.push("arm\n") }
     out
 }

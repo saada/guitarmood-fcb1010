@@ -52,7 +52,7 @@ priv fn shorts(here: Here, name: str) -> str { "${here.home}/Music/fcb-rig/short
 fn GigRoom.wire(r: GigRoom) -> str { "mpv${r.wires}" }
 priv fn GigRoom.ear(r: GigRoom) -> str { "ears${r.hears}" }
 /// "PC BANK SW PITCH NAME" with "-" for PITCH, whatever it said.
-priv fn preset_only(sound: str) -> str {
+fn preset_only(sound: str) -> str {
     let out: Vec<str> = []
     for w in sound.split(" ") { out.push(if out.len() == 3 { "-" } else { w.clone() }) }
     std.text.join(out, " ")

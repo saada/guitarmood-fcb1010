@@ -1,6 +1,9 @@
 /// The logic's words in capitals (for the pedal and the phone) as a screen says them: Ui.qml's `calm`.
 namespace drawing
 
+/// Several things in one line, as the owner reads them: Python joins them with a dot, a screen with a comma.
+pub fn joined(words: str) -> str { words.replace(" · ", ", ") }
+
 /// "OPEN THE GUITAR INPUT" gives "Open the guitar input"; words with small letters already stay as they are.
 pub fn calm(words: str) -> str {
     let b = std.bytes.of_str(words)

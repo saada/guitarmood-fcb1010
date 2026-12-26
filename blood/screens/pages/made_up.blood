@@ -64,6 +64,14 @@ pub fn made_doctor() -> Doctor {
     Doctor { verdict: applogic.doctor.diagnose(f), drops: log.entries.clone(), now: 19000.0, latency_ms: .Some(6.4) }
 }
 
+/// The doctor's look with no rig, as `blood/try-it` has it: nothing is wrong, and the drops are the made-up ones.
+pub fn made_quiet_doctor() -> Doctor {
+    let d = made_doctor()
+    d.verdict = applogic.doctor.diagnose(applogic.doctor.Facts { engine: "demo", rig_running: .Some(false), interface: applogic.doctor.Interface { present: .Some(true), name: "Example 2i2", known: true }, disk: applogic.doctor.Disk { level: "ok", free_gb: .Some(120.0) } })
+    d.latency_ms = .None
+    d
+}
+
 priv fn sw(n: u64, kind: str, key: str, label: str, detail: str, on: bool) -> applogic.rig.Cell { applogic.rig.Cell { sw: n, kind: kind.clone(), key: key.clone(), label: label.clone(), detail: detail.clone(), on: on } }
 priv fn gear(role: str, name: str, words: str, on: bool) -> applogic.rig.Stage { applogic.rig.Stage { role: role.clone(), name: name.clone(), detail: words.clone(), on: .Some(on), gear: applogic.gear.plain(role) } }
 

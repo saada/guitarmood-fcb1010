@@ -71,17 +71,18 @@ priv fn read_desk(o: Options) -> Desk needs { std.sys.Fs } fails { std.sys.IoErr
 }
 
 /// The program's own tools: the router is this program again, and with `stand-ins` everything around it is made up.
-priv fn tools(o: Options, home: str, me: str, quantum: u64) -> runner.Tools {
-    let t = runner.Tools.rigd(o.repo, home, o.python, o.guard, me, quantum)
+priv fn tools(o: Options, home: str, me: str, quantum: u64) -> runner.Tools needs { std.sys.Env, std.sys.Fs } {
+    let t = rig_tools(o.repo, home, me, o.guard)
     if o.stand_ins != "" {
+        t = runner.Tools.rigd(o.repo, home, o.python, o.guard, me, quantum)
         t.presets = [o.python.clone(), o.stand_ins.clone(), "presets"]
         t.session = [[o.python.clone(), o.stand_ins.clone(), "session"]]
         t.host = ["rigd", "run", "config.json"]
         t.state = "$home/state.json"
         t.first_song = [["B0", "50", "40"]]
+        t.router = [me.clone(), "router", "run", "--hooks"]
     }
-    t.router = [me.clone(), "router", "run", "--hooks"]
-    if o.layout != "" { for x in ["--layout", o.layout.clone()] { t.router.push(x.clone()) } } else { for x in ["--repo", o.repo.clone(), "--python", o.python.clone()] { t.router.push(x.clone()) } }
+    if o.layout != "" { for x in ["--layout", o.layout.clone()] { t.router.push(x.clone()) } }
     if o.pedal != "" { for x in ["--pedal", o.pedal.clone()] { t.router.push(x.clone()) } }
     if o.own != "" { t.own = o.own.clone() }
     if o.client != "" { t.client = o.client.clone() }
@@ -196,7 +197,7 @@ priv fn show(o: Options, mut a: App, mut lanes: Lanes, answers: std.sync.Channel
         }
         if o.log {
             let playing = if a.s.board is .Some(b) && screens.pages.playing(b.snap) is .Some(c) { c.label.clone() } else { "" }
-            let now = "at ${a.s.place()} | bank ${if a.s.board is .Some(b) { b.snap.bank.number } else { 0 }} | plays $playing | rig ${a.s.engine} | pedal ${a.s.router_up} | light ${if a.s.doctor is .Some(d) { "${d.verdict.top.level} ${d.verdict.top.headline}" } else { "" }} | banner ${if a.s.rooms.banner.page.is_some() { "yes" } else { "no" }} | says ${a.s.toast}"
+            let now = "at ${a.s.place()} | bank ${if a.s.board is .Some(b) { b.snap.bank.number } else { 0 }} | plays $playing | rig ${a.s.engine} | pedal ${a.s.router_up} | practice ${a.s.rooms.learn.state()} | empty ${if a.s.room == .Some(.Practice) && a.s.rooms.learn.bare() { "no Section" } else { a.s.empty() }} | alarm ${a.s.alarm()} | light ${if a.s.doctor is .Some(d) { "${d.verdict.top.level} ${d.verdict.top.headline}" } else { "" }} | banner ${if a.s.rooms.banner.page.is_some() { "yes" } else { "no" }} | says ${a.s.toast}"
             if now != was { std.sys.Stdio.eprintln(now) }
             was = now
         }
@@ -245,8 +246,9 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     let a = App { s: move s, asks: move first }
     let code: u8 = 0
     // without `rig=1` the runner keeps programs for the screens, and never looks at the rig
-    let rig = shell.rig.Rig { no_rig: !o.rig }
-    let bye = runner.beside(tools(o, home, me, quantum), rig, { asks, news =>
+    let no_build = std.sys.Env.var_non_empty("GUITARMOOD_NO_BUILD").is_some()
+    let rig = shell.rig.Rig { no_rig: !o.rig, no_build, host: if o.stand_ins == "" { rig_host(o.repo, home) } else { "rigd" } }
+    let bye = runner.beside(own, rig, { asks, news =>
         if o.rig { let _ = asks.send(.Rig(.Start)) }
         beside_lanes { mut l, answers, to_files, to_lanes => code = show(o, mut a, mut l, answers, to_files, to_lanes, asks, news) }
     }) catch { std.sys.IoError { path, kind } => {
@@ -261,7 +263,7 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
 
 /// Made-up content for the screens that can't read the owner's files yet. Nothing in it is anyone's.
 fn Screen.made_up(mut s: Screen) {
-    s.doctor = .Some(screens.pages.made_doctor())
+    s.doctor = .Some(screens.pages.made_quiet_doctor())
     s.progress = (try screens.pages.made_progress()).ok()
     s.rooms.made_up()
 }

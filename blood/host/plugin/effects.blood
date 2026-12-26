@@ -140,7 +140,7 @@ pub fn Effects.preset(x: Effects) -> Option<u64> {
 
 /// One message. A Program Change, the Selector and the lead switch load a scene; a CC on the section's channel moves one
 /// parameter of what plays now.
-pub fn Effects.midi(mut x: Effects, msg: [u8]) needs { std.Unsafe, Fx, Pow } {
+pub fn Effects.midi(mut x: Effects, msg: [u8]) needs { std.Unsafe, C, Fx, Pow } {
     if msg.len() < 2 || msg[0] >= 0xF0 { return }
     let kind = msg[0] & 0xF0
     let ch = msg[0] & 0x0F
@@ -196,7 +196,7 @@ pub fn Effects.midi(mut x: Effects, msg: [u8]) needs { std.Unsafe, Fx, Pow } {
     }
 }
 
-pub fn Effects.take_scene(mut x: Effects) needs { std.Unsafe, Fx } {
+pub fn Effects.take_scene(mut x: Effects) needs { std.Unsafe, C, Fx } {
     if !x.reload { return }
     x.reload = false
     if x.preset() is .Some(pc) {
@@ -206,13 +206,13 @@ pub fn Effects.take_scene(mut x: Effects) needs { std.Unsafe, Fx } {
     x.apply(true)
 }
 
-pub fn Effects.apply(mut x: Effects, fresh: bool) needs { std.Unsafe, Fx } {
+pub fn Effects.apply(mut x: Effects, fresh: bool) needs { std.Unsafe, C, Fx } {
     put_samples(x.c_scene, x.scene, FX_PARAMS)
     if !x.dead { x.dead = Fx.apply(x.state, x.c_scene, FX_PARAMS, if fresh { 1 } else { 0 }) != 1 }
 }
 
 /// The guitar's own path, in place: level and mids, the double, the modulation.
-pub fn Effects.front(mut x: Effects, mut l: [f32], mut r: [f32]) needs { std.Unsafe, Fx } {
+pub fn Effects.front(mut x: Effects, mut l: [f32], mut r: [f32]) needs { std.Unsafe, C, Fx } {
     x.take_scene()
     let n = l.len()
     if x.dead || n > x.most { return }
@@ -230,7 +230,7 @@ pub fn Effects.front(mut x: Effects, mut l: [f32], mut r: [f32]) needs { std.Uns
 pub fn Effects.wire(x: Effects, k: u64) -> u64 { x.wires + 4 * x.most * k }
 
 /// The delay and the reverb, added to the signal. `key`: the clean guitar, for the ducking.
-pub fn Effects.tails(mut x: Effects, mut l: [f32], mut r: [f32], key: [f32]) needs { std.Unsafe, Fx } {
+pub fn Effects.tails(mut x: Effects, mut l: [f32], mut r: [f32], key: [f32]) needs { std.Unsafe, C, Fx } {
     let n = l.len()
     let to: f32 = if x.tuner { 0.0 } else { 1.0 }
     if to != x.ret_to {

@@ -28,6 +28,8 @@ pub extern service Alsa {
     fn port_info_set_port(info: u64, port: i32) = "snd_seq_port_info_set_port";
     fn port_info_get_port(info: u64) -> i32 = "snd_seq_port_info_get_port";
     fn port_info_get_name(info: u64) -> std.ffi.CStr = "snd_seq_port_info_get_name";
+    fn port_info_get_capability(info: u64) -> u32 = "snd_seq_port_info_get_capability";
+    fn port_info_get_type(info: u64) -> u32 = "snd_seq_port_info_get_type";
     fn query_next_port(seq: u64, info: u64) -> i32 = "snd_seq_query_next_port";
     fn subs_malloc(mut q: u64) -> i32 = "snd_seq_query_subscribe_malloc";
     fn subs_free(q: u64) = "snd_seq_query_subscribe_free";
@@ -35,6 +37,7 @@ pub extern service Alsa {
     fn subs_set_type(q: u64, kind: i32) = "snd_seq_query_subscribe_set_type";
     fn subs_set_index(q: u64, i: i32) = "snd_seq_query_subscribe_set_index";
     fn subs_get_addr(q: u64) -> u64 = "snd_seq_query_subscribe_get_addr";
+    fn get_port_info(seq: u64, client: i32, port: i32, info: u64) -> i32 = "snd_seq_get_any_port_info";
     fn query_subscribers(seq: u64, q: u64) -> i32 = "snd_seq_query_port_subscribers";
     fn sub_malloc(mut s: u64) -> i32 = "snd_seq_port_subscribe_malloc";
     fn sub_free(s: u64) = "snd_seq_port_subscribe_free";
@@ -54,6 +57,8 @@ const ENOENT: i32 = -2
 const CAN_READ: u32 = 1 + 32
 const CAN_WRITE: u32 = 2 + 64
 const GENERIC_APPLICATION: u32 = 2 + 1048576
+/// Generic MIDI, a synth, or an application's: what counts as a MIDI port.
+const MIDI_KINDS: u32 = 2 + 1024 + 1048576
 /// Send at once, to every subscriber.
 const QUEUE_DIRECT: u8 = 253
 const TO_SUBSCRIBERS: u8 = 254
@@ -150,6 +155,24 @@ pub fn Seq.ports(s: Seq) -> Vec<Named> needs { Alsa } fails { AlsaError } {
                 port: (Alsa.port_info_get_name(pi).to_str() ?? "").trim()
             })
         }
+    }
+    out
+}
+
+/// Every MIDI port of others that can be heard, or written to, as `client:port 24:0`: the names python-rtmidi gives.
+pub fn Seq.midi_ports(s: Seq, write: bool) -> Vec<Named> needs { Alsa } fails { AlsaError } {
+    let want = if write { CAN_WRITE } else { CAN_READ }
+    let pi: u64 = 0
+    ok("port_info", Alsa.port_info_malloc(mut pi))?
+    defer Alsa.port_info_free(pi)
+    let out: Vec<Named> = []
+    for n in s.ports()? {
+        // client 0 is the sequencer itself
+        if n.at.client == 0 || n.at.client == s.client { continue }
+        if Alsa.get_port_info(s.raw, n.at.client.to_i32(), n.at.port.to_i32(), pi) < 0 { continue }
+        if Alsa.port_info_get_capability(pi) & want != want || Alsa.port_info_get_type(pi) & MIDI_KINDS == 0 { continue }
+        let port = Alsa.port_info_get_name(pi).to_str() ?? ""
+        out.push(Named { at: n.at, client: n.client.clone(), port: "${n.client}:$port ${n.at.client}:${n.at.port}" })
     }
     out
 }

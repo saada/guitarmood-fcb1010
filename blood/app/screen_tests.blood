@@ -131,3 +131,15 @@ test "a page's own content has at least half the window, whatever is above and b
     assert std.text.join(out, "\n") == ""
     }
 }
+
+test "the bar alarms for a rig whose guitar isn't patched in, and says plain Doctor when no rig was asked for" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.doctor = .Some(screens.pages.made_doctor())
+    s.here.rig = true
+    assert s.alarm() == "The guitar isn't patched into the rig"
+    s.here.rig = false
+    assert s.alarm() == ""
+    // and what a look around shows has nothing red in it
+    s.made_up()
+    assert s.doctor is .Some(d) && d.verdict.top.level == "ok"
+}

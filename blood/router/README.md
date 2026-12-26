@@ -44,7 +44,15 @@ straight to the rig, as the Python router does.
 | `games 1=JOB 3=JOB` or `games off` | the mini-games came on screen, or went. A job has no spaces |
 | `sound PC BANK SW PITCH NAME` | a Section's sound. `-` for what isn't given; the name may have spaces |
 | `volume RAW VALUE` | where EXP B (0-127) and its stage (0-16383) stand, from the router before this one: no jump at the next move |
+| `tuner on` or `tuner off` | the rig is in its tuner already, or not: SW10 goes on from there |
 | `stop` | stop |
+
+### After a preset
+
+With `--program`, the layout is GuitarMood's own (`rig layout --songs`) and the router also sends what `qtractor_rig.py`'s helper and
+GuitarMood's engine send today: a scene bank's echo time and harmony after its preset (CC 85 to 88), and the mute when SW10 is pressed (CC 29).
+They follow the burst in the same write, and the news doesn't name them. `played` sends nothing: it says what the rig has already.
+`golden/app/effects.py` compares every message with Python's. With `--repo` alone nothing changes: Python sends them.
 
 ### News
 

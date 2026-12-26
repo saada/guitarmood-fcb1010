@@ -146,8 +146,6 @@ priv fn apart(st: i64) -> str {
     "$n semitone${if n == 1 { "" } else { "s" }} ${if st < 0 { "down" } else { "up" }}"
 }
 
-priv fn semitones(n: i64) -> str { if n == 0 { "off" } else if n < 0 { "−${-n}" } else { "+$n" } }
-
 pub fn Gig.draw(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
     if g.s.running() || g.saving { g.song(t, mut v) } else if g.s.phase is .Done && g.s.result is .Some(r) { g.end(r, t, mut v) } else { g.list(t, mut v) }
 }
@@ -226,10 +224,13 @@ priv fn Gig.chosen(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64) {
     else if guessed { kit.say(mut v, t, "status", if card.tab == "none" { "No tab yet" } else { "Guessed tab, judged on timing only" }, .Body, c.yellow) }
     else if s.view is .Some(l) && l.song == s.song && !l.backing { kit.say(mut v, t, "status", "The record keeps its own guitar", .Body, c.yellow) }
     let tools: Vec<kit.Choice<GigMsg>> = []
-    let off = g.wants_pitch()
-    tools.push(kit.Choice { label: if off is .Some(st) { "The record is ${apart(st - g.rig_pitch)}" } else { "Pitch ${semitones(g.rig_pitch)}" }, look: kit.Btn { tone: if off.is_some() { .Warn } else { .Calm } }, msg: GigMsg.Pitch })
+    // the record's tuning, only when the rig's isn't the same: moving it is the owner's
+    if g.wants_pitch() is .Some(st) {
+        kit.say(mut v, t, "record", "The record is ${apart(st - g.rig_pitch)}", .Body, c.yellow)
+        tools.push(kit.Choice { label: "Pitch shift", look: kit.Btn { tone: .Warn }, msg: GigMsg.Pitch })
+    }
     if guessed { tools.push(kit.Choice { label: if s.tab_busy { "Reading the tab" } else if g.adding { "Never mind" } else { "Add a real tab" }, look: kit.Btn { off: s.tab_busy || s.busy() }, msg: GigMsg.AddTab }) }
-    kit.buttons(mut v, t, "tools", tools, w)
+    if !tools.is_empty() { kit.buttons(mut v, t, "tools", tools, w) }
     if g.adding && guessed { kit.file_box(mut v, t, "file", "Paste the path of a tab: Guitar Pro 3 to 8, or MusicXML", g.path, "Read it", w, { move x => .Path { s: move x } }, .TakeTab) }
 }
 

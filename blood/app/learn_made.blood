@@ -1,0 +1,521 @@
+/// LEARN's made-up song, two Sections of it, and the player who practices them, for looking around without a rig or anyone's files
+/// (`blood/try-it`). It stands where the program `guitarmood practice serve` does, answers the same lines, and plays into the same judge
+/// as rigd's ears do, so the highway, wait mode, the results and the plan are the real ones. It writes nothing and makes no sound.
+namespace app
+
+const MADE_POLL_MS: u64 = 25
+const MADE_LEAD_S: f64 = 1.0
+/// How long the player looks at a note that wait mode stands at.
+const MADE_THINKS_S: f64 = 0.7
+const MADE_NOTICE: str = "A made-up song and player. Nothing sounds without the rig"
+
+pub struct Made {
+    /// Which Section, and what Practice knows of each.
+    at: u64 = 0
+    coaches: Vec<learning.coach.Coach> = []
+    passes: Vec<learning.progress.Pass> = []
+    mix: Vec<i64> = [25, 100, 100, 100]
+    click_sound: str = "wood", click_level: i64 = 3
+    run: Option<learning.plan.Run> = .None
+    planning: bool = false
+    on: bool = false, paused: bool = false, hearing: bool = false
+    pos: f64 = 0.0, seen: f64 = 0.0
+    /// The song's place the player has played up to, the last note that was judged, and since when the record stands.
+    played: f64 = -1.0, judged: f64 = -1.0
+    stands: Option<f64> = .None
+    /// Each bar of the pass: notes right, and notes.
+    tally: Vec<(u64, u64)> = []
+    clean_run: u64 = 0
+    noticed: bool = false
+}
+
+enum MadeDoes { Nothing, Start, Stop, Again }
+
+const MADE_IDS: [str; 2] = ["made-up-riff", "made-up-chorus"]
+const MADE_NAMES: [str; 2] = ["Alpha Song, riff", "Alpha Song, chorus"]
+/// From the first note to the end, in the song's seconds. A bar is two.
+const MADE_SPANS: [(f64, f64); 2] = [(2.0, 14.0), (14.0, 30.0)]
+
+/// `day` is yesterday: the Section with a history has it from there.
+fn Made.new(day: str) -> Made {
+    let m = Made {}
+    for k in 0..2u64 {
+        let (first, end) = MADE_SPANS[k]
+        let c = learning.coach.Coach { name: MADE_NAMES[k].clone(), speed: .Some(0.75), grid: true, steady: true, need: 4, guide: 25 }
+        for i in 0..((end - first) / 2.0).to_u64() { c.bars.push(first + 2.0 * i.to_f64()) }
+        m.coaches.push(c)
+    }
+    for i in 0..5u64 {
+        let bars: Vec<Option<f64>> = [.Some(if b == 4 { 0.5 } else if b == 1 { 0.8 } else { 1.0 }) for b in 0..6u64]
+        m.scored("${day}T18:0$i:00", 82.0 + 2.0 * i.to_f64(), 42 + i.to_i64(), 48, 1, bars)
+    }
+    m
+}
+
+fn Made.coach(m: Made) -> learning.coach.Coach { m.coaches[m.at].clone() }
+
+/// The bars that play, as the song's seconds.
+priv fn Made.span(m: Made) -> (f64, f64) {
+    let c = m.coaches[m.at]
+    let (first, end) = MADE_SPANS[m.at]
+    let .Some(b) = c.loop_bars else { return (first, end) }
+    (c.bars[b.first.to_u64()], if b.last + 1 < c.bars.len().to_i64() { c.bars[(b.last + 1).to_u64()] } else { end })
+}
+
+priv fn Made.speed(m: Made) -> f64 { m.coaches[m.at].speed ?? 1.0 }
+
+/// The loop as the program tells of it.
+fn Made.loop_now(m: Made) -> practice.Loop {
+    let (first, to) = m.span()
+    let beats: Vec<f64> = [0.5 * i.to_f64() for i in 0..68u64]
+    let downbeats: Vec<f64> = [2.0 * i.to_f64() for i in 0..17u64]
+    practice.Loop { key: MADE_IDS[m.at].clone(), from: first - MADE_LEAD_S, first, to, bars: m.coaches[m.at].loop_bars, hearing: m.hearing, grid: .Some(learning.grid.Grid { beats, downbeats, first_note: .Some(first), steady: .Some(true) }) }
+}
+
+/// The Section's part of the made-up song, as `practice road` cuts it.
+fn Made.road(m: Made) -> practice.Road {
+    let x = made_packet("alpha")
+    let (first, end) = MADE_SPANS[m.at]
+    let from = first - MADE_LEAD_S
+    x.view.first_note = first
+    x.view.to = end
+    x.view.tab.retain { n => n.t >= from && n.t < end }
+    x.notes.retain { n => n.t >= from && n.t < end }
+    x.view.beats.retain { t => t >= from && t <= end }
+    x.view.bars.retain { t => t >= from && t <= end }
+    x.loaded.title = MADE_NAMES[m.at].clone()
+    practice.Road { key: MADE_IDS[m.at].clone(), from, packet: move x }
+}
+
+/// What the screens show, as `practice look` reads it.
+fn Made.look(m: Made, stamp: str, now: f64) -> practice.Look {
+    let c = m.coach()
+    let backing = c.hear == "backing"
+    let names: [(str, str); 4] = [("guitar", "Guitar"), ("drums", "Drums"), ("bass", "Bass & keys"), ("vocals", "Vocals")]
+    let out = practice.Look { coach: c, current: MADE_IDS[m.at].clone(), key: MADE_IDS[m.at].clone(), bpm: 120.0 }
+    out.mixer = .Some(learning.panel.Mixer {
+        ok: true, on: backing, why: if backing { "" } else { "Hear the Backing to mix the parts" }, custom: m.mix != [25, 100, 100, 100]
+        parts: [learning.panel.Fader { part: names[i].0.clone(), label: names[i].1.clone(), level: m.mix[i] } for i in 0..4u64]
+    })
+    for i in 0..2u64 { out.sections.push(practice.Choice { id: MADE_IDS[i].clone(), name: MADE_NAMES[i].clone() }) }
+    out.plan = (try m.status(stamp, now)).ok()
+    out
+}
+
+/// `learning.today.status`, from memory.
+priv fn Made.status(m: Made, stamp: str, now: f64) -> learning.today.Status fails { std.Malformed, std.Overflow } {
+    let .Some(r) = m.run else { return learning.today.Status { state: "ready", plan: m.plan(stamp)?, states: ["next"] } }
+    let running = r.state == "running"
+    let left = r.left(now)
+    let counts = m.planning && m.on
+    learning.today.Status {
+        state: if !running { r.state.clone() } else if m.planning { "running" } else { "paused" }
+        plan: r.plan.clone(), step: if running { .Some(r.step) } else { .None }, states: r.step_states(), left_s: .Some(learning.num.round_int(left)), ends_at: if counts { .Some(now + left) } else { .None }
+        counting: counts, up: r.up, started: .Some(r.started.clone()), recap: if running { .None } else { .Some(learning.plan.recap(r, m.passes, .None)?) }
+    }
+}
+
+priv fn Made.plan(m: Made, stamp: str) -> learning.plan.Plan fails { std.Malformed, std.Overflow } {
+    let all: Vec<learning.plan.Section> = [learning.plan.Section { id: MADE_IDS[i].clone(), name: MADE_NAMES[i].clone(), seconds: .Some(MADE_SPANS[i].1 - MADE_SPANS[i].0) } for i in 0..2u64]
+    let weak = learning.plan.Weak { passes: m.coaches[0].passes.len() }
+    if m.coaches[0].drill is .Some(d) { weak.drill = .Some(learning.plan.Drill { loop_bars: learning.progress.LoopBars { first: d.first, last: d.last }, speed: d.speed }) }
+    learning.plan.build(stamp[0..10].clone(), all, m.passes, .Some(MADE_IDS[0]), .Some(weak), learning.plan.Hints {})?
+}
+
+/// The end of the day, from today's passes.
+fn Made.day(m: Made, stamp: str) -> practice.Day {
+    let today = stamp[0..10].clone()
+    let all: Vec<applogic.session.Pass> = []
+    for x in m.passes { all.push(applogic.session.Pass { section: x.section.clone(), name: x.name.clone(), day: x.day.clone(), speed: x.speed, score: x.score ?? 0.0, seconds: x.seconds, clean: x.clean, whole: x.loop_bars.is_none() }) }
+    let r = applogic.session.practice_recap(all, today)
+    let out = practice.Day { head: learning.session_screen.head(r, 0.0), recap: .Some(r), tomorrow: (try m.plan(stamp)).ok() }
+    for i in 0..2u64 { out.names.push(practice.Choice { id: MADE_IDS[i].clone(), name: MADE_NAMES[i].clone() }) }
+    out
+}
+
+// ---------------------------------------------------------------- a line for the program
+
+/// What `guitarmood practice serve` does with it, in memory. The words are for the owner.
+fn Made.does(mut m: Made, line: str, stamp: str, now: f64) -> (str, MadeDoes) {
+    let w = line.trim().split(" ")
+    let arg = if w.len() > 1 { w[1].clone() } else { "" }
+    let on = arg == "on"
+    match w[0] {
+        "go" => return ("", if m.on { .Nothing } else { .Start }),
+        "play" => {
+            if m.on { return ("", .Stop) }
+            if m.run is .Some(r) { if r.state == "running" && !m.planning { return m.plans("resume", stamp, now) } } else { return m.plans("start", stamp, now) }
+            return ("", .Start)
+        }
+        "stop" => return ("", if m.on { .Stop } else { .Nothing }),
+        "pause" | "resume" => { m.paused = w[0] == "pause" }
+        "practice" => {
+            m.pick(arg)
+            m.coaches[m.at].loop_bars = m.bars_of(if w.len() > 2 { w[2].clone() } else { "" })
+            return ("", if m.on { .Again } else { .Start })
+        }
+        "select" => {
+            m.pick(arg)
+            return ("Section ${MADE_NAMES[m.at]}", m.again())
+        }
+        "next" => {
+            if m.planning { return m.plans("next", stamp, now) }
+            m.at = 1 - m.at
+            return ("Section ${MADE_NAMES[m.at]}", m.again())
+        }
+        "speed" => {
+            m.coaches[m.at].speed = .Some(learning.practicing.stepped(std.num.parse_f64(arg) ?? 1.0, 0.0))
+            return ("Practice ${learning.progress.percent(m.speed())}", .Nothing)
+        }
+        "slower" | "faster" => {
+            m.coaches[m.at].speed = .Some(learning.practicing.stepped(m.speed(), if w[0] == "faster" { 0.05 } else { -0.05 }))
+            return ("Practice ${learning.progress.percent(m.speed())}", .Nothing)
+        }
+        "click" => for i in 0..2u64 { m.coaches[i].click = arg.clone() },
+        "click-sound" => { m.click_sound = arg.clone() }
+        "click-level" => { m.click_level = std.num.parse_i64(arg) ?? 3 }
+        "loop" => {
+            m.coaches[m.at].loop_bars = m.bars_of(arg)
+            return ("", m.again())
+        }
+        "drill" | "drill-cycle" => {
+            let .Some(d) = m.coaches[m.at].drill else { return ("Drill: weak spots need 4 scored passes: play the whole Section a few times", .Nothing) }
+            let b = learning.progress.LoopBars { first: d.first, last: d.last }
+            let off = w[0] == "drill-cycle" && m.coaches[m.at].loop_bars == .Some(b)
+            m.coaches[m.at].loop_bars = if off { .None } else { .Some(b) }
+            if !off { m.coaches[m.at].speed = .Some(d.speed) }
+            return (if off { "The whole Section" } else { "Drill: bars ${d.first + 1} to ${d.last + 1} at ${learning.progress.percent(d.speed)}" }, if m.on { .Again } else { .Start })
+        }
+        "trainer" => for i in 0..2u64 { m.coaches[i].trainer = on },
+        "hear" => for i in 0..2u64 { m.coaches[i].hear = arg.clone() },
+        "hearfirst" => {
+            for i in 0..2u64 { m.coaches[i].hear_first = on }
+            return ("", m.again())
+        }
+        "guide" => m.levels("guitar", std.num.parse_i64(arg) ?? 0),
+        "mix" => {
+            let cut = arg.split("=")
+            if cut.len() == 2 { m.levels(cut[0], std.num.parse_i64(cut[1]) ?? 0) } else { m.mix = [25, 100, 100, 100] }
+        }
+        "plan" => return m.plans(arg, stamp, now),
+        _ => {}
+    }
+    ("", .Nothing)
+}
+
+priv fn Made.levels(mut m: Made, part: str, level: i64) {
+    let i: u64 = match part { "guitar" => 0, "drums" => 1, "bass" => 2, _ => 3 }
+    m.mix[i] = std.num.clamp(level, 0, 100)
+    if i == 0 { for k in 0..2u64 { m.coaches[k].guide = m.mix[0] } }
+}
+
+priv fn Made.again(m: Made) -> MadeDoes { if m.on { .Again } else { .Nothing } }
+
+priv fn Made.pick(mut m: Made, id: str) { for i in 0..2u64 { if MADE_IDS[i] == id { m.at = i } } }
+
+priv fn Made.bars_of(m: Made, words: str) -> Option<learning.progress.LoopBars> {
+    let at = words.split("-")
+    if at.len() != 2 { return .None }
+    let (a, b) = (std.num.parse_i64(at[0]) ?? 0, std.num.parse_i64(at[1]) ?? -1)
+    if a < 0 || b < a || b >= m.coaches[m.at].bars.len().to_i64() { .None } else { .Some(learning.progress.LoopBars { first: a, last: b }) }
+}
+
+priv fn Made.plans(mut m: Made, what: str, stamp: str, now: f64) -> (str, MadeDoes) {
+    if what == "start" {
+        let p = m.plan(stamp) catch { _ => return ("Plan: today's can't be made", .Nothing) }
+        m.run = .Some(learning.plan.Run.new(move p, now, stamp, m.coaches[0].trainer))
+        m.planning = true
+        return m.step()
+    }
+    let .Some(r) = m.run.clone() else { return ("No plan running: Today's plan in Learn starts one", .Nothing) }
+    if r.state != "running" { return ("No plan running: Today's plan in Learn starts one", .Nothing) }
+    match what {
+        "resume" => {
+            m.planning = true
+            m.step()
+        }
+        "next" => {
+            r.advance(now, "next", stamp)
+            m.planning = r.state == "running"
+            m.run = .Some(r.clone())
+            if m.planning { m.step() } else { ("Today's plan done", if m.on { .Stop } else { .Nothing }) }
+        }
+        _ => {
+            r.finish(now, "stopped", stamp)
+            m.planning = false
+            m.run = .Some(move r)
+            ("Plan stopped", .Nothing)
+        }
+    }
+}
+
+/// The step's Section, bars, speed and trainer. A Take is only named: there's no camera here.
+priv fn Made.step(mut m: Made) -> (str, MadeDoes) {
+    let .Some(r) = m.run else { return ("", .Nothing) }
+    let s = r.plan.steps[r.step].clone()
+    let n = r.plan.steps.len()
+    let head = "Plan ${r.step + 1} of $n, ${s.title}"
+    m.pick(s.section)
+    m.coaches[m.at].loop_bars = s.loop_bars
+    m.coaches[m.at].speed = .Some(learning.practicing.stepped(if s.speed > 0.0 { s.speed } else { 0.75 }, 0.0))
+    for i in 0..2u64 { m.coaches[i].trainer = s.trainer }
+    if s.take { return ("$head: film it, then Next step", if m.on { .Stop } else { .Nothing }) }
+    ("$head, ${MADE_NAMES[m.at]}, ${learning.plan.bars_words(s.loop_bars)}, ${learning.progress.percent(m.speed())}", if m.on { .Again } else { .Start })
+}
+
+// ---------------------------------------------------------------- the player
+
+/// The loop starts, or goes round.
+priv fn Made.begin(mut m: Made, at: f64) {
+    m.pos = m.span().0 - MADE_LEAD_S
+    m.seen = at
+    m.paused = false
+    m.played = -1.0
+    m.judged = -1.0
+    m.stands = .None
+    m.tally = Vec.filled<(u64, u64)>(m.coaches[m.at].bars.len(), (0, 0))
+}
+
+/// The record's place at `at`. True when the loop went round.
+priv fn Made.goes(mut m: Made, at: f64) -> bool {
+    if !m.paused { m.pos += (at - m.seen) * m.speed() }
+    m.seen = at
+    let (first, to) = m.span()
+    if m.pos < to { return false }
+    m.pos = first - MADE_LEAD_S + std.f64.min(1.0, m.pos - to)
+    m.played = -1.0
+    m.judged = -1.0
+    if m.coaches[m.at].hear_first { m.hearing = !m.hearing }
+    true
+}
+
+/// How the player plays the note at `t`: how late, and how far off its pitch. None leaves it out.
+priv fn made_hand(t: f64) -> Option<(f64, f64)> {
+    let i = ((t - 2.0) / 0.25 + 0.5).to_i64()
+    if i % 29 == 17 { .None } else if i % 31 == 11 { .Some((0.01, 1.0)) } else if i % 13 == 7 { .Some((0.06, 0.0)) } else { .Some((0.006, 0.0)) }
+}
+
+/// What rigd's ears would say now. `line` is where a note picked now lands in the song.
+priv fn Made.ears(mut m: Made, j: learning.live_screen.State, at: f64, quantum: u64) -> learning.ears.Heard {
+    let sample = (at * 48000.0).to_i64()
+    let out = learning.ears.Heard { clock: .Some(learning.ears.Clock { sample, arrived: at }), heard_to: .Some(sample) }
+    let .Some(line) = j.song_time(at) else { return out }
+    if m.hearing { return out }
+    // a pick reaches the rig's ears this much later
+    let now = line - 1.5 * quantum.to_f64() / 48000.0 * m.speed()
+    let from = m.played
+    m.played = now
+    let last = -1.0
+    if j.stands() {
+        let since = m.stands ?? at
+        m.stands = .Some(since)
+        if at - since < MADE_THINKS_S { return out }
+        m.stands = .None
+        for k in j.required {
+            let n = j.tab[k].note
+            if n.t > m.judged && n.midi is .Some(midi) {
+                out.onsets.push(learning.ears.Onset { sample, midi: .Some(midi.to_f64()), level_db: .Some(-20.0) })
+                break
+            }
+        }
+        return out
+    }
+    m.stands = .None
+    for k in j.required {
+        let n = j.tab[k].note
+        // a chord is one pick
+        if n.t == last { continue }
+        last = n.t
+        let .Some((late, off)) = made_hand(n.t) else { continue }
+        let when = n.t + late * m.speed()
+        if when > from && when <= now && from >= 0.0 && n.midi is .Some(midi) {
+            out.onsets.push(learning.ears.Onset { sample: sample - ((now - when) / m.speed() * 48000.0).to_i64(), midi: .Some(midi.to_f64() + off), level_db: .Some(-20.0) })
+        }
+    }
+    out
+}
+
+priv fn Made.note_judged(mut m: Made, n: learning.live_judge.Judged) {
+    m.judged = std.f64.max(m.judged, n.t)
+    let bars = m.coaches[m.at].bars
+    for k in 0..bars.len() {
+        if n.t < bars[k] || k + 1 < bars.len() && n.t >= bars[k + 1] { continue }
+        let (right, all) = m.tally[k]
+        m.tally[k] = (right + (if n.verdict is .Miss | .Wrong { 0 } else { 1 }), all + 1)
+    }
+}
+
+/// A pass is over: Practice's own numbers of it, and the plan's next step when this one's time is up.
+priv fn Made.pass_over(mut m: Made, p: learning.live_screen.PassEnd, stamp: str, now: f64) -> (str, MadeDoes) {
+    let tally = m.tally.clone()
+    m.tally = Vec.filled<(u64, u64)>(tally.len(), (0, 0))
+    if p.partial || p.wait || p.stats.notes == 0 { return ("", .Nothing) }
+    let bars: Vec<Option<f64>> = [if t.1 == 0 { Option<f64>.None } else { .Some(t.0.to_f64() / t.1.to_f64()) } for t in tally]
+    let clean = m.scored(stamp, p.stats.accuracy_pct, p.stats.counts.right().to_i64(), p.stats.notes.to_i64(), p.stats.extra, bars)
+    let words = "Pass, ${learning.num.round_int(p.stats.accuracy_pct)}${if clean { ", clean" } else { "" }}, ${learning.progress.percent(m.speed())}"
+    m.clean_run = if clean { m.clean_run + 1 } else { 0 }
+    if m.coaches[m.at].trainer && m.clean_run >= 3 && m.speed() < 1.0 {
+        m.clean_run = 0
+        m.coaches[m.at].speed = .Some(learning.practicing.stepped(m.speed(), 0.05))
+        words.push(", faster now")
+    }
+    if m.planning && m.run.clone() is .Some(held) {
+        let r = held.clone()
+        r.wraps += 1
+        let due = r.due(now)
+        m.run = .Some(r)
+        if due { return m.plans("next", stamp, now) }
+    }
+    (words, .Nothing)
+}
+
+/// Keeps a pass, and what it says of the weak bars. True when it's a clean one.
+priv fn Made.scored(mut m: Made, stamp: str, score: f64, hit: i64, notes: i64, extra: i64, bars: Vec<Option<f64>>) -> bool {
+    let clean = score >= 90.0
+    let speed = m.speed()
+    let (first, to) = m.span()
+    let c = m.coaches[m.at].clone()
+    m.passes.push(learning.progress.Pass { t: stamp.clone(), day: stamp[0..10].clone(), section: MADE_IDS[m.at].clone(), name: c.name.clone(), speed, loop_bars: c.loop_bars, seconds: (to - first) / speed, score: .Some(score), clean, timing: .Some(82.0), pitch: .Some(94.0), rule: .Some(3), current: true })
+    c.passes.push(learning.coach.Done { t: stamp.clone(), speed: .Some(speed), loop_bars: c.loop_bars, score: .Some(score), clean, hit: .Some(hit), expected: .Some(notes), extra: .Some(extra), pitch_ok: .Some(0.94), on_beat: .Some(0.82), bars: bars.clone() })
+    let whole: Vec<learning.coach.Done> = []
+    for p in c.passes { if p.loop_bars.is_none() { whole.push(p.clone()) } }
+    c.need = 4 - std.num.min(4, whole.len())
+    if c.need == 0 {
+        c.weak = []
+        c.top = []
+        let worst = 0u64
+        for b in 0..c.bars.len() {
+            let (sum, n) = (0.0f64, 0.0f64)
+            for p in whole { if b < p.bars.len() && p.bars[b] is .Some(x) {
+                sum += 1.0 - x
+                n += 1.0
+            } }
+            let miss = if n > 0.0 { learning.num.round_to(sum / n, 3) } else { 0.0 }
+            c.weak.push(learning.coach.WeakBar { bar: b.to_i64(), miss, ready: true })
+            if miss > c.weak[worst].miss { worst = b }
+            if miss >= 0.1 && c.top.len() < 3 { c.top.push(b.to_i64()) }
+        }
+        let first_bar = std.num.min(worst, c.bars.len() - 2).to_i64()
+        c.drill = .Some(learning.weak_spots.Drill { first: first_bar, last: first_bar + 1, speed: learning.practicing.stepped(speed, -0.1), clean_at: .None, played_at: .Some(speed) })
+    }
+    m.coaches[m.at] = move c
+    clean
+}
+
+// ---------------------------------------------------------------- in LEARN's room
+
+priv fn made_stamp(here: Here) -> str { presets.civil(here.wall_ns / 1_000_000_000) }
+priv fn made_now(here: Here) -> f64 { here.wall_ns.to_f64() / 1.0e9 }
+
+/// No rig was asked for, and the page is made up.
+fn LearnRoom.pretends(r: LearnRoom, here: Here) -> bool { r.made && !here.rig }
+
+/// The made-up player for as long as `f` needs them.
+priv fn LearnRoom.with_made<T>(mut r: LearnRoom, here: Here, f: (mut Made) -> T) -> T {
+    let held = std.mem.replace(mut r.player, .None)
+    let m = match move held { .Some(x) => x, .None => Made.new(presets.civil(here.wall_ns / 1_000_000_000 - 86400)[0..10].clone()) }
+    let out = f(mut m)
+    r.player = .Some(move m)
+    out
+}
+
+/// A line that would go to the program.
+fn LearnRoom.made_line(mut r: LearnRoom, line: str, here: Here) -> Vec<Act> {
+    let (stamp, now) = (made_stamp(here), made_now(here))
+    let (words, does) = r.with_made(here, { mut m => m.does(line, stamp, now) })
+    r.made_does(words, does, here)
+}
+
+priv fn LearnRoom.made_does(mut r: LearnRoom, words: str, does: MadeDoes, here: Here) -> Vec<Act> {
+    let out: Vec<Act> = []
+    let on = r.on
+    match does {
+        .Start | .Again => {
+            if !on { for a in r.tells(practice.Told { on: .Some(true) }, here) { out.push(a.clone()) } }
+            let over = r.with_made(here, { mut m =>
+                m.on = true
+                m.hearing = m.coaches[m.at].hear_first
+                m.begin(here.now)
+                m.loop_now()
+            })
+            for a in r.tells(practice.Told { playing: .Some(over) }, here) { out.push(a.clone()) }
+            if !on { out.push(.After { key: "made", ms: MADE_POLL_MS }) }
+        }
+        .Stop => {
+            r.with_made(here, { mut m => { m.on = false } })
+            for a in r.tells(practice.Told { on: .Some(false) }, here) { out.push(a.clone()) }
+        }
+        .Nothing => {}
+    }
+    let planning = r.with_made(here, { mut m =>
+        if m.run.clone() is .Some(held) {
+            let r2 = held.clone()
+            let _ = r2.count(m.on && m.planning, here.wall_ns.to_f64() / 1.0e9)
+            m.run = .Some(r2)
+        }
+        m.planning
+    })
+    let first = does is .Start && r.with_made(here, { mut m =>
+        let x = !m.noticed
+        m.noticed = true
+        x
+    })
+    let said = if first { MADE_NOTICE.clone() } else { words.clone() }
+    for a in r.tells(practice.Told { say: if said == "" { .None } else { .Some(said) }, changed: .Some(true), planning: .Some(planning) }, here) { out.push(a.clone()) }
+    out
+}
+
+/// What the screens show, read from the made-up player.
+fn LearnRoom.made_look(mut r: LearnRoom, here: Here) -> Vec<Act> {
+    let (stamp, now) = (made_stamp(here), made_now(here))
+    r.look = .Some(r.with_made(here, { mut m => m.look(stamp, now) }))
+    let kept = r.with_made(here, { mut m =>
+        let v = learning.json.dict()
+        v.set("click", .Str(m.coaches[m.at].click.clone()))
+        v.set("click_sound", .Str(m.click_sound.clone()))
+        v.set("click_level", learning.json.int_of(m.click_level))
+        v
+    })
+    r.rewrite()
+    r.clicked(.Kept(kept), here.now, here)
+}
+
+/// The next moment of the loop: the record, and what the made-up player plays to it.
+fn LearnRoom.made_poll(mut r: LearnRoom, here: Here) -> Vec<Act> {
+    if !r.on { return [] }
+    let (round, pos, speed, over) = r.with_made(here, { mut m =>
+        let round = m.goes(here.now)
+        (round, m.pos, m.speed(), m.loop_now())
+    })
+    let out: Vec<Act> = [.After { key: "made", ms: MADE_POLL_MS }]
+    // the turn to listen and the turn to play change with the lap
+    if round && r.with_made(here, { mut m => m.coaches[m.at].hear_first }) { for a in r.tells(practice.Told { playing: .Some(over) }, here) { out.push(a.clone()) } }
+    for a in r.tells(practice.Told { at: .Some(practice.Place { t: here.now, pos: .Some(pos), speed }) }, here) { out.push(a.clone()) }
+    let held = std.mem.replace(mut r.judge, .None)
+    let .Some(j) = move held else { return out }
+    let heard = r.with_made(here, { mut m => m.ears(j, here.now, here.quantum) })
+    r.judge = .Some(move j)
+    for a in r.judged(.Ears(heard), here) { out.push(a.clone()) }
+    out
+}
+
+/// What the judge said, for the player's own book.
+fn LearnRoom.made_heard(mut r: LearnRoom, e: learning.live_screen.Effect, here: Here) -> Vec<Act> {
+    match e {
+        .Judged { note, .. } => {
+            r.with_made(here, { mut m => m.note_judged(note) })
+            []
+        }
+        .PassEnded(p) => {
+            let (stamp, now) = (made_stamp(here), made_now(here))
+            let (words, does) = r.with_made(here, { mut m => m.pass_over(p, stamp, now) })
+            if words == "" && does is .Nothing { [] } else { r.made_does(words, does, here) }
+        }
+        _ => [],
+    }
+}
+
+fn LearnRoom.made_day(mut r: LearnRoom, here: Here) -> practice.Day {
+    let stamp = made_stamp(here)
+    r.with_made(here, { mut m => m.day(stamp) })
+}

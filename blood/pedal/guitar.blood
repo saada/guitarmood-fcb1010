@@ -71,6 +71,21 @@ pub fn clean_match(m: Option<Match>) -> Match fails { BadBands } {
 
 priv fn Gate.is_measured(g: Gate) -> bool { g.threshold_db.is_some() || g.floor_db.is_some() || g.at.is_some() }
 
+/// A guitar from its file. A calibration is an object there, and stays JSON text here.
+pub fn guitar_of(from: pyjson.Json) -> Guitar fails { std.json.Bad } {
+    let j = from.clone()
+    let voices = [kept_as_text(v) for v in j.at("voices").items()]
+    if !voices.is_empty() { j.put("voices", pyjson.Json.of_list(voices)) }
+    std.json.decode<Guitar>(kept_as_text(j).to_text(0))?
+}
+
+priv fn kept_as_text(from: pyjson.Json) -> pyjson.Json {
+    let j = from.clone()
+    let c = j.at("calibration")
+    if c.is_set() && !c.is_null() && !(c.kind() is .Str) { j.put("calibration", pyjson.Json.of_text(c.to_text(0))) }
+    j
+}
+
 /// A guitar with the selected voice's settings as its own.
 pub fn resolve(g: Guitar) -> Guitar fails { BadBands } {
     let out = g.clone()
