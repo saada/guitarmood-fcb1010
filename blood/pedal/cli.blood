@@ -77,8 +77,11 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
     0
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    try { run(std.os.args())? } catch {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } { command(std.os.args())? }
+
+/// The command line without the program's name.
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    try { run(args)? } catch {
         pedal.Wrong { what } => {
             std.sys.Stdio.eprintln(what)
             1

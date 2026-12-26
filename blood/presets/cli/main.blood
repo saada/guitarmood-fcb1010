@@ -343,9 +343,11 @@ priv fn write_history(mut h: presets.Json, path: str, items: Vec<u64>) needs { s
     replace_text(path, h.dumps(all, presets.Style { indent: 1 }))?
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } { command(std.os.args()) }
+
+/// The command line without the program's name.
+pub fn command(all: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process } {
     try {
-        let all = std.os.args()
         let cmd = if all.is_empty() { "map" } else { all[0].clone() }
         let args = if all.is_empty() { all.clone() } else { all.slice(1, all.len()) }
         if cmd == "configure" { refuse_live("configure")? }

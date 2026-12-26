@@ -182,9 +182,12 @@ priv fn command(o: Options) -> u8 needs {
     0
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals } { from_args(std.os.args()) }
+
+/// The command line without the program's name.
+pub fn from_args(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals } {
     provide { std.tasks.PoolTasks, router.alsa.Alsa } {
-        try { command(read_options(std.os.args())?)? } catch {
+        try { command(read_options(args)?)? } catch {
             BadUsage {} => {
                 std.sys.Stdio.eprintln(USAGE)
                 2
