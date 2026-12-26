@@ -137,7 +137,7 @@ pub fn made_metronome(which: str) -> Metronome {
     s
 }
 
-priv fn made_word(word: str, why: str, diff: [str]) -> applogic.tone_screen.Word { applogic.tone_screen.Word { word: word.clone(), why: why.clone(), diff: diff.to_vec() } }
+priv fn made_word(word: str, why: str, diff: [str]) -> applogic.tone_screen.Word { applogic.tone_screen.Word { word: word.clone(), why: why.clone(), does: std.text.join(diff.to_vec(), " · "), diff: diff.to_vec(), to: [applogic.tone_screen.Goal { col: c.clone() } for c in ["eq_100", "eq_250", "eq_650", "eq_3k5", "in_db", "verb_db"]] } }
 
 /// A sound after one word, "brighter": Before is there to hear. "tone-before" plays it.
 pub fn made_tone(which: str) -> applogic.tone_screen.State {

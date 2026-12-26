@@ -123,17 +123,6 @@ pub fn cut(s: str, n: u64) -> str {
     "${std.text.trim_end(s[0..i])}…"
 }
 
-/// As many of `parts` as fit in `n` characters, each of them whole, and nothing when not even the first does.
-pub fn whole_parts(parts: Vec<str>, n: u64) -> str {
-    let out = ""
-    for p in parts {
-        let longer = if out == "" { p.clone() } else { "$out, $p" }
-        if letters(longer) > n { break }
-        out = longer
-    }
-    out
-}
-
 /// Words in `most` lines of `n` characters, never ending in the middle of a word: what comes after a " · " goes first, then whole words.
 /// Only a single word longer than a line is cut.
 pub fn short(words: str, n: u64, most: u64) -> Vec<str> {

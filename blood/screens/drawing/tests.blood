@@ -378,10 +378,7 @@ test "no switch's name is cut on the pedal at 1200, not on its switch and not on
     }
 }
 
-test "a line under a word has whole parts only, and lines of bars show whole" {
-    let parts: Vec<str> = ["100 Hz +15 dB → +16 dB", "250 Hz body +1 dB → +2 dB"]
-    assert whole_parts(parts, 60) == "100 Hz +15 dB → +16 dB, 250 Hz body +1 dB → +2 dB"
-    assert whole_parts(parts, 40) == "100 Hz +15 dB → +16 dB" && whole_parts(parts, 10) == ""
+test "lines of bars show whole" {
     let high: Vec<f64> = [200.0, 200.0, 210.0, 150.0]
     assert whole_lines(high, 390.0, 10.0) == 2 && whole_lines(high, 389.0, 10.0) == 1 && whole_lines(high, 900.0, 0.0) == 4
     assert folds(high, 390.0, 10.0) == [0.0, 0.0, 0.0, 0.0]
