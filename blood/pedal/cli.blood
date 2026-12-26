@@ -1,0 +1,88 @@
+/// The read-only commands of `rig.py`. Nothing here opens a MIDI port.
+///
+///     cd blood && blood run pedal.cli.main -- show ..            the board, from the repo at `..`
+///     cd blood && blood run pedal.cli.main -- verify ..          build and check both SysEx dumps
+///     cd blood && blood run pedal.cli.main -- layout .. facts    what the FCB router reads, as JSON
+///
+/// `facts` is a JSON file with what other modules know: `after` (each preset's DAW settings), `exp_a` and `fx`.
+namespace pedal.cli
+
+const USAGE: str = "usage: show REPO | verify REPO | layout REPO FACTS\n"
+
+@derive(std.Json)
+struct Facts { after: Vec<pedal.AfterPc>, exp_a: str, fx: std.json.Value }
+
+/// The files in `rigs/` by PC, then the generated harmony partner of each heavy one.
+priv fn read_rigs(repo: str) -> Vec<pedal.RigInfo> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let rigs: Vec<pedal.RigInfo> = []
+    for e in std.sys.Fs.list("$repo/rigs")? {
+        if !e.name.ends_with(".json") { continue }
+        let j = pedal.Json.parse(std.sys.Fs.read_text("$repo/rigs/${e.name}")?)?
+        rigs.push(pedal.RigInfo {
+            pc: j.at("pc").as_f64().to_u8()
+            bank: if j.has("bank") { .Some(j.at("bank").as_f64().to_u64()) } else { .None }
+            name: j.at("name").as_text()
+            scene: if j.has("scene") { .Some(j.at("scene").as_text()) } else { .None }
+            instance: if j.has("instance") { .Some(j.at("instance").as_text()) } else { .None }
+            vibe: j.has("vibe")
+        })
+    }
+    rigs.sort_by { a, b => a.pc.cmp(b.pc) }
+    let heavy: Vec<pedal.RigInfo> = []
+    let next = 0u8
+    for r in rigs {
+        next = std.num.max(next, r.pc + 1)
+        if r.scene is .Some(s) && s == "heavy" { heavy.push(r.clone()) }
+    }
+    heavy.sort_by { a, b => (a.bank ?? 0).cmp(b.bank ?? 0) }
+    for h in heavy {
+        rigs.push(pedal.RigInfo { pc: next, bank: h.bank, name: h.name.replace("Heavy", "Harmony"), scene: .Some("harmony"), instance: .None, vibe: false })
+        next += 1
+    }
+    rigs
+}
+
+/// `rig.py layout`'s line.
+priv fn layout_line(b: pedal.Board, rigs: Vec<pedal.RigInfo>, facts: Facts) -> str fails { std.json.Bad } {
+    let dives: Vec<str> = []
+    let pcs: Vec<u8> = []
+    for r in rigs { pcs.push(r.pc) }
+    for d in pedal.ranges(pcs) { dives.push("\"${d.pc}\": ${pedal.float_text(d.st)}") }
+    let whammy = std.text.join(dives, ", ")
+    let fx = pedal.Json.parse(std.json.encode(facts.fx))?.dumps(0)
+    "{\"layout\": ${pedal.layout_json(b.layout(facts.after))}, \"whammy\": {$whammy}, \"exp_a\": \"${facts.exp_a}\", \"fx\": $fx, \"song_toggles\": ${pedal.song_toggles_json()}}\n"
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, pedal.Wrong } {
+    if args.len() < 2 {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let rigs = read_rigs(args[1])?
+    let songs: Vec<pedal.Song> = []
+    for s in pedal.SONGS { songs.push(s.clone()) }
+    let b = pedal.Board.new(move songs, rigs, [])?
+    if args[0] == "show" { std.sys.Stdio.write_out(b.show())? } else if args[0] == "verify" {
+        let n = b.verify(b.build())?.len()
+        let u = pedal.verify_universal(pedal.universal())?.len()
+        std.sys.Stdio.write_out("the layout ($n bytes) and the universal address map ($u bytes) check out\n")?
+    } else if args[0] == "layout" && args.len() > 2 {
+        let facts = std.json.decode<Facts>(std.sys.Fs.read_text(args[2])?)?
+        std.sys.Stdio.write_out(layout_line(b, rigs, facts)?)?
+    } else {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    try { run(std.os.args())? } catch {
+        pedal.Wrong { what } => {
+            std.sys.Stdio.eprintln(what)
+            1
+        },
+        _ => ?,
+    }
+}

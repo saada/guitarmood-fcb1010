@@ -1,0 +1,188 @@
+/// JSON files as Python's `json` reads and writes them, so a file the app wrote before stays byte for byte the same.
+namespace pedal
+
+/// A JSON value. A number is kept as Python writes it.
+@derive(Eq)
+pub enum Json { Null, Bool(bool), Number(str), Text(str), List(Vec<Json>), Object(Vec<Member>) }
+
+@derive(Eq)
+pub struct Member { pub key: str, pub value: Json }
+
+/// Python's `repr` of a float.
+pub fn float_text(x: f64) -> str {
+    let s = "$x"
+    let e = s.find("e") ?? s.len()
+    if e == s.len() { return s }
+    let minus = s.byte(e + 1) == '-'
+    let digits = s[if minus { e + 2 } else { e + 1 }..s.len()]
+    let sign = if minus { "-" } else { "+" }
+    let zero = if digits.len() < 2 { "0" } else { "" }
+    "${s[0..e]}e$sign$zero$digits"
+}
+
+pub fn Json.float(x: f64) -> Json { .Number(float_text(x)) }
+
+pub fn Json.text(s: str) -> Json { .Text(s.clone()) }
+
+pub fn Json.parse(text: str) -> Json fails { std.json.Bad } { from_value(std.json.Value.parse(text)?) }
+
+priv fn from_value(v: std.json.Value) -> Json {
+    match v {
+        .Null => .Null,
+        .Bool(b) => .Bool(b),
+        .Number(n) => {
+            if n.text == "-0" { return .Number("0") }
+            let whole = !n.text.contains(".") && !n.text.contains("e") && !n.text.contains("E")
+            if whole { .Number(n.text.clone()) } else { Json.float(std.num.parse_f64(n.text) ?? 0.0) }
+        },
+        .Str(s) => .Text(s.clone()),
+        .List(items) => {
+            let out: Vec<Json> = []
+            for i in 0..items.len() { out.push(from_value(items[i])) }
+            .List(move out)
+        },
+        .Object { keys, values } => {
+            let out = Json.Object([])
+            for i in 0..keys.len() { out.set(keys[i], from_value(values[i])) }
+            out
+        },
+    }
+}
+
+/// The member's value, or null when it's missing or this isn't an object.
+pub fn Json.at(j: Json, key: str) -> Json {
+    if j is .Object(ms) { for m in ms { if m.key == key { return m.value.clone() } } }
+    .Null
+}
+
+pub fn Json.has(j: Json, key: str) -> bool {
+    if j is .Object(ms) { for m in ms { if m.key == key { return true } } }
+    false
+}
+
+/// Replaces a member where it stands, or adds it at the end.
+pub fn Json.set(mut j: Json, key: str, move value: Json) {
+    let ms = j.members()
+    for i in 0..ms.len() {
+        if ms[i].key == key {
+            ms[i].value = move value
+            j = .Object(move ms)
+            return
+        }
+    }
+    ms.push(Member { key: key.clone(), value: move value })
+    j = .Object(move ms)
+}
+
+pub fn Json.drop_key(mut j: Json, key: str) {
+    let kept: Vec<Member> = []
+    for m in j.members() { if m.key != key { kept.push(m.clone()) } }
+    j = .Object(move kept)
+}
+
+pub fn Json.members(j: Json) -> Vec<Member> { if j is .Object(ms) { ms.clone() } else { [] } }
+
+pub fn Json.items(j: Json) -> Vec<Json> { if j is .List(xs) { xs.clone() } else { [] } }
+
+pub fn Json.as_text(j: Json) -> str { if j is .Text(s) { s.clone() } else { "" } }
+
+pub fn Json.is_text(j: Json, want: str) -> bool { j is .Text(s) && s == want }
+
+pub fn Json.as_f64(j: Json) -> f64 { if j is .Number(n) { std.num.parse_f64(n) ?? 0.0 } else { 0.0 } }
+
+pub fn Json.is_null(j: Json) -> bool { j is .Null }
+
+/// What Python's `if` makes of it.
+pub fn Json.is_set(j: Json) -> bool {
+    match j {
+        .Null => false,
+        .Bool(b) => b,
+        .Number(_) => j.as_f64() != 0.0,
+        .Text(s) => !s.is_empty(),
+        .List(xs) => !xs.is_empty(),
+        .Object(ms) => !ms.is_empty(),
+    }
+}
+
+/// `json.dumps(j, indent=indent)`. With no indent it's `json.dumps(j)`.
+pub fn Json.dumps(j: Json, indent: u64) -> str {
+    let out = ""
+    write_json(mut out, j, indent, 1)
+    out
+}
+
+priv fn new_line(mut out: str, indent: u64, depth: u64) {
+    if indent == 0 { return }
+    out.push("\n")
+    for _ in 0..indent * depth { out.push(" ") }
+}
+
+priv fn write_json(mut out: str, j: Json, indent: u64, depth: u64) {
+    let comma = if indent == 0 { ", " } else { "," }
+    match j {
+        .Null => out.push("null"),
+        .Bool(b) => out.push(if b { "true" } else { "false" }),
+        .Number(n) => out.push(n),
+        .Text(s) => write_text(mut out, s),
+        .List(xs) => {
+            if xs.is_empty() {
+                out.push("[]")
+                return
+            }
+            out.push("[")
+            for i in 0..xs.len() {
+                if i > 0 { out.push(comma) }
+                new_line(mut out, indent, depth)
+                write_json(mut out, xs[i], indent, depth + 1)
+            }
+            new_line(mut out, indent, depth - 1)
+            out.push("]")
+        },
+        .Object(ms) => {
+            if ms.is_empty() {
+                out.push("{}")
+                return
+            }
+            out.push("{")
+            for i in 0..ms.len() {
+                if i > 0 { out.push(comma) }
+                new_line(mut out, indent, depth)
+                write_text(mut out, ms[i].key)
+                out.push(": ")
+                write_json(mut out, ms[i].value, indent, depth + 1)
+            }
+            new_line(mut out, indent, depth - 1)
+            out.push("}")
+        },
+    }
+}
+
+priv fn write_unit(mut out: str, unit: u32) {
+    let digits: [u8; 16] = b"0123456789abcdef"
+    out.push("\\u")
+    for shift in [12u32, 8, 4, 0] { push_char(mut out, digits[((unit >> shift) & 15).to_u64()].to_u32()) }
+}
+
+/// Python escapes everything that isn't printable ASCII.
+priv fn write_text(mut out: str, s: str) {
+    out.push("\"")
+    for ch in s.chars() {
+        let c: u32 = ch
+        match c {
+            0x22 => out.push("\\\""),
+            0x5c => out.push("\\\\"),
+            0x0a => out.push("\\n"),
+            0x0d => out.push("\\r"),
+            0x09 => out.push("\\t"),
+            0x08 => out.push("\\b"),
+            0x0c => out.push("\\f"),
+            _ => {
+                if c >= 32 && c < 127 { push_char(mut out, c) } else if c < 0x10000 { write_unit(mut out, c) } else {
+                    write_unit(mut out, 0xd800 + ((c - 0x10000) >> 10))
+                    write_unit(mut out, 0xdc00 + ((c - 0x10000) & 0x3ff))
+                }
+            },
+        }
+    }
+    out.push("\"")
+}
