@@ -377,7 +377,12 @@ priv fn upper(s: str) -> str {
 pub fn whole(sub: str, most: u64 = 26) -> str {
     if kit.chars(sub) < most { return sub.clone() }
     let cut = sub.rfind(",") ?? sub.rfind(" ") ?? return sub.clone()
-    sub[..cut].clone()
+    let out = sub[..cut].clone()
+    // nor does it end on a word that only leads to the next: "1959HW Plexi on a" is "1959HW Plexi"
+    loop {
+        let last = out.rfind(" ") ?? return out
+        match out[last + 1..out.len()] { "a" | "an" | "the" | "on" | "in" | "at" | "of" | "with" | "and" | "into" | "+" | "&" | "/" => { out = out[..last].clone() }, _ => return out }
+    }
 }
 
 /// The cable's lengths that lead to a piece, or go under it, under the pieces: `live` is whether the signal runs in them.

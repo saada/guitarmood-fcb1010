@@ -5,8 +5,8 @@ namespace screens.pages
 /// `since` is the time since the last press, in seconds; `unset` shows the offer to set up the pedal.
 /// `record` is `applogic.rig.Rig.record`'s. `turned` is the knob in the hand: keep it from the `Turn` asks until the snapshot has it.
 pub struct Board { snap: applogic.rig.Snapshot, since: f64 = 1.0e9, unset: bool = false, covers: Vec<Cover> = [], record: Option<applogic.rig.Record> = .None, turned: Option<(str, f64)> = .None
-    /// The guitar in the hand, where the chain starts.
-    guitar: kit.Pic = kit.Pic {}
+    /// The guitar in the hand, where the chain starts, and its name: the bar's own, so the two never differ.
+    guitar: kit.Pic = kit.Pic {}, guitar_name: str = ""
     /// SW1 and SW4 are the metronome's, and whether it goes.
     click: Option<bool> = .None
     /// How many pieces of the chain the hand has moved past, and the piece that must be in sight.
@@ -44,9 +44,10 @@ priv fn title_of(s: applogic.rig.Snapshot) -> str { if s.tuning { "Tuner" } else
 /// under Night Lead is "Example Band, Sample Album (1984)". A preset that tells its story another way has its switch's "Example Band, 1984".
 pub fn record_of(s: applogic.rig.Snapshot) -> str {
     let sound = title_of(s)
-    let said = if playing(s) is .Some(x) { x.detail.clone() } else { "" }
+    let said = if playing(s) is .Some(x) { x.detail.replace(" · ", ", ") } else { "" }
     if s.tuning || !s.reference.starts_with("$sound: ") { return if said != sound { said } else { "" } }
     let by = s.reference[sound.len() + 2..s.reference.len()].clone()
+    if said.starts_with("$by, ") { return said }  // the switch has the year too
     let open = by.find(" (") ?? return by
     let year = by[open + 2..by.len()].clone()
     let n = 0u64
@@ -190,7 +191,9 @@ fn Board.laid(b: Board, t: drawing.Theme, r: drawing.Rect) -> Path {
         let g = snap.chain[i]
         if g.role == "tuner" && snap.tuning { out.mute = i }
         let treads = g.gear.kind == "wah"
-        let piece = screens.gear.Piece { face: g.gear.clone(), on: g.on, sw: g.sw, exp: if treads { snap.exp_a.value } else { .None }, readout: if treads && g.on == .Some(true) { snap.exp_a.readout.clone() } else { "" },
+        let face = g.gear.clone()
+        if face.kind == "jack" && b.guitar_name != "" { face.model = b.guitar_name.clone() }
+        let piece = screens.gear.Piece { face: face, on: g.on, sw: g.sw, exp: if treads { snap.exp_a.value } else { .None }, readout: if treads && g.on == .Some(true) { snap.exp_a.readout.clone() } else { "" },
             reached: i <= out.mute, turned: b.turned.clone(), right: g.side == "R", pic: if g.gear.kind == "jack" { b.guitar } else { kit.Pic {} } }
         // the guitar's picture is as wide as its place allows; a narrow window needs the room for the gear
         let q = if piece.shape() == .Guitar { drawing.guitar_places(std.f64.min(160.0 * s, std.f64.max(84.0 * s, r.w * 0.26)), s) } else { piece.places(s) }

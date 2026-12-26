@@ -112,7 +112,7 @@ def main():
             time.sleep(1.5)
             desk.picture("gear-history")
             told = heard()
-            desk.click(1107, 128)  # its Undo
+            desk.click(1107, 148)  # its Undo
             ok("History takes the knob back", back(), m.at())
             time.sleep(1.5)
             ok("and the rig hears it", heard() > told and c.log().count("aseqsend") == start, c.log()[-300:])

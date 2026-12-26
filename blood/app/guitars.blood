@@ -26,6 +26,13 @@ pub fn GuitarsRoom.held(r: GuitarsRoom) -> kit.Pic {
     screens.rig.pic_of(r.pics, x.active())
 }
 
+/// Its name, or "" before the room knows.
+pub fn GuitarsRoom.held_name(r: GuitarsRoom) -> str {
+    let .Some(x) = r.page else { return "" }
+    for g in x.view.at("items").items() { if g.at("id").is_text(x.active()) { return g.at("name").as_text() } }
+    ""
+}
+
 /// Other guitars than the last time, or another picture of one: `guitarmood guitar pictures` makes them.
 priv fn GuitarsRoom.draw_them(mut r: GuitarsRoom, here: Here) -> Vec<Act> {
     let .Some(x) = r.page else { return [] }

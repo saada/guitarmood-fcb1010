@@ -545,7 +545,10 @@ test "under the song's name goes whose record it is, never the name again" {
     assert record_of(s) == "Example Band, Sample Album (1984)"
     s.reference = "Night Lead: Example Band (1978, Sample Studios, recorded Sep 8 1977 in two"
     assert record_of(s) == "Example Band (1978)"
+    s.reference = "Night Lead: Example Band"
+    assert record_of(s) == "Example Band, 1984"
+    assert screens.gear.whole("1959HW Plexi on a 4x12", 22) == "1959HW Plexi" && screens.gear.whole("JCM800", 22) == "JCM800" && screens.gear.whole("Quad Preamp + 2:90 pow", 22) == "Quad Preamp + 2:90"
     s.reference = "Night Lead (Example Band, 1992, Sample Studios): the solo"
     let .Some(x) = playing(s) else { assert false; return }
-    assert record_of(s) == x.detail && x.detail != "" && !x.detail.contains("Night Lead")
+    assert record_of(s) == x.detail.replace(" · ", ", ") && x.detail != "" && !record_of(s).contains("·") && !x.detail.contains("Night Lead")
 }

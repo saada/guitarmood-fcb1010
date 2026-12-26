@@ -59,7 +59,7 @@ state, hands `draw` the theme, and does what comes back:
 
 | Screen (`screens.pages`) | State | Draw | Messages |
 |---|---|---|---|
-| Board | `Board { snap: applogic.rig.Snapshot, since, unset, covers, record, turned }` | `b.draw(t, mut v)`; under other pages `b.draw_strip(strip, t, mut v)`, `drawing.strip_for` says which | `Ask` |
+| Board | `Board { snap: applogic.rig.Snapshot, since, unset, covers, guitar, guitar_name, record, turned }` | `b.draw(t, mut v)`; under other pages `b.draw_strip(strip, t, mut v)`, `drawing.strip_for` says which | `Ask` |
 | History | `history.Panel` (`history.on` in `blood/window` fills it) | `draw_history(p, t, mut v)` | `Ask` |
 | Doctor | `Doctor { verdict: applogic.doctor.diagnose(facts), drops, now, latency_ms, busy, said }` | `d.draw(t, mut v)` | `Ask` |
 | Setup | `Start { data: onboarding.look(phones) }` | `s.draw(t, mut v)` | `StartMsg`; `s.on(msg)` gives the `Ask`s |

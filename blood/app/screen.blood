@@ -531,7 +531,7 @@ fn Screen.look(mut s: Screen) {
             s.nav.facts.down = if snap.down is .Some(n) { n.to_i64() } else { -1 }
             if d.peek is .Some(b) && rigapp.peek.peek(d.rig, b, d.board, mut d.rigs, d.roots, on_desk)? is .Some(other) { snap = other.clone() }
             s.here.snap = .Some(snap.clone())
-            let next = screens.pages.Board { snap: move snap, covers: s.rooms.setlist.covers.clone(), guitar: s.rooms.guitars.held() }
+            let next = screens.pages.Board { snap: move snap, covers: s.rooms.setlist.covers.clone(), guitar: s.rooms.guitars.held(), guitar_name: s.rooms.guitars.held_name() }
             s.board = .Some(if s.board is .Some(was) { next.after(was) } else { next })
         } catch { pedal.BadBands { .. } => {} }
         s.here.desk = .Some(move d)
