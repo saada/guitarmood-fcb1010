@@ -1,0 +1,157 @@
+/// The sound that's gone while the guitar plays (silence.py, experiments D64), on what two `guitarmood doctor tap`s hear.
+///
+/// A tap is one `pw-record` that nothing links by itself, with D64's own settings: its latency is never below the rig's cycle, so it can't pull
+/// the graph to a smaller one. One listens to what feeds the rig's guitar input, one to what the rig plays.
+/// The decisions are `rigapp.silence`'s.
+namespace app
+
+const TAP: str = "guitarmood-silence"
+const TAP_LATENCY: str = "1024/48000"
+const TAP_RATE: u64 = 48000
+/// 50 ms.
+const TAP_BLOCK: u64 = 2400
+/// A tap says what it heard this often, and the look back stays this much behind it, so that one tap's late words are no silence.
+const TAP_SAYS_NS: u64 = 250000000
+const LATE_WORDS_S: f64 = 0.5
+/// A tap that says nothing for this long hears nothing: the look doesn't wait for it.
+const TAP_GONE_S: f64 = 2.0
+/// The rig patches its ports again, and an interface comes back: the tap looks at its link this often.
+const RELINK_NS: u64 = 3000000000
+/// This long after it starts, a tap that hasn't been linked yet is no silence.
+const FIRST_LINK_S: f64 = 10.0
+const HEARD_S: f64 = 10.0
+/// The doctor counts the silences of the last two minutes.
+const COUNTED_S: f64 = 120.0
+
+/// The level of a block of raw 32-bit floats, in dBFS.
+fn level_db(samples: Vec<f64>) -> f64 {
+    let sum = 0.0
+    for x in samples { sum += x * x }
+    20.0 * ((if samples.is_empty() { 0.0 } else { (sum / samples.len().to_f64()).sqrt() }) + 1.0e-9).log10()
+}
+
+/// The links that a tap lacks: from what feeds the guitar's input, or from the rig's two outputs, to its own ports.
+fn tap_links(name: str, all: str, inputs: str, guitar_in: str, out: (str, str)) -> Vec<(str, str)> {
+    let have = rigapp.silence.links(all)
+    let from: Vec<str> = if name.ends_with("-in") { [x.from.clone() for x in have if x.to == guitar_in && !x.from.starts_with(TAP)] } else { [out.0.clone(), out.1.clone()] }
+    let to: Vec<str> = [x.trim().clone() for x in inputs.lines() if x.trim().starts_with("$name:")]
+    to.sort()
+    let lacks: Vec<(str, str)> = []
+    for i in 0..std.num.min(from.len(), to.len()) { if !have.any({ x => x.from == from[i] && x.to == to[i] }) { lacks.push((from[i].clone(), to[i].clone())) } }
+    lacks
+}
+
+/// `doctor tap in|out`: until it's ended, the levels it hears as [{t, db}], with t in seconds of the clock that never goes back.
+priv fn tap(which: str) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    if (std.sys.Env.var("GUITARMOOD_SILENCE") ?? "") == "0" { return 0 }
+    let host: pedal.Host = .Rigd
+    let name = "$TAP-$which"
+    let channels: u64 = if which == "in" { 1 } else { 2 }
+    let cmd = std.sys.command("pw-record")
+    cmd.args = ["-P", "{ node.name = $name node.autoconnect = false }", "--latency", TAP_LATENCY.clone(), "--rate", "$TAP_RATE", "--channels", "$channels", "--format", "f32", "--raw", "-"]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return 1 }
+    child.close_stdin()
+    let held = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let heard: Vec<rigapp.silence.Level> = []
+    let said_at = 0u64
+    let linked_at: Option<u64> = .None
+    let open = true
+    while open {
+        try { let _ = child.read_stderr_within(mut err, 0)? } catch { std.sys.IoError { .. } => {} }
+        err = std.bytes.Bytes.new()
+        try {
+            if child.read_stdout_within(mut held, 100000000)? == 0 { open = false }
+        } catch { std.sys.IoError { kind, .. } => { if !(kind is .TimedOut | .WouldBlock) { open = false } } }
+        let now = std.sys.Clock.now()
+        let size = TAP_BLOCK * channels * 4
+        while held.len() >= size {
+            let block = std.bytes.Bytes.new()
+            block.push_bytes(held.view_of()[0..size])
+            held.consume(size)
+            heard.push(rigapp.silence.Level { t: now.to_f64() / 1.0e9, db: level_db(runner.samples(mut block)) })
+        }
+        if !heard.is_empty() && now - said_at >= TAP_SAYS_NS {
+            std.sys.Stdio.write_out("${std.json.encode(heard)}\n") catch { _ => { open = false } }
+            heard = []
+            said_at = now
+        }
+        // its ports come a moment after it starts
+        if open && (linked_at.is_none() || now - (linked_at ?? 0) >= RELINK_NS) {
+            for l in tap_links(name, said("pw-link", ["-l"]), said("pw-link", ["-i"]), host.guitar_in(), host.rig_out()) { let _ = said("pw-link", [l.0.clone(), l.1.clone()]) }
+            linked_at = .Some(now)
+        }
+    }
+    child.abort()
+    0
+}
+
+/// What the window keeps of the two taps.
+pub struct Listening {
+    since: f64 = 0.0
+    watch: rigapp.silence.Watch = rigapp.silence.Watch {}
+    /// The last ten seconds, for the doctor's meters; and what the watch hasn't looked at yet.
+    guitar: Vec<rigapp.silence.Level> = []
+    sound: Vec<rigapp.silence.Level> = []
+    new_guitar: Vec<rigapp.silence.Level> = []
+    new_sound: Vec<rigapp.silence.Level> = []
+}
+
+/// What the taps heard, for the doctor.
+@derive(Eq)
+pub struct Meters { pub in_peak: Option<f64> = .None, pub out_db: Option<f64> = .None, pub silent: bool = false }
+
+fn Listening.heard(mut l: Listening, guitar: bool, text: str) {
+    let levels = std.json.decode<Vec<rigapp.silence.Level>>(text) ?? return
+    if levels.is_empty() { return }
+    let from = levels[levels.len() - 1].t - HEARD_S
+    if guitar {
+        l.new_guitar.append_copy(levels)
+        l.guitar.append_copy(levels)
+        l.guitar.retain { x => x.t >= from }
+    } else {
+        l.new_sound.append_copy(levels)
+        l.sound.append_copy(levels)
+        l.sound.retain { x => x.t >= from }
+    }
+}
+
+priv fn newest(x: Vec<rigapp.silence.Level>) -> f64 { if x.is_empty() { 0.0 } else { x[x.len() - 1].t } }
+
+/// Up to when both taps are known. One that has stopped isn't waited for.
+priv fn Listening.known(l: Listening, now: f64) -> f64 {
+    let to = now - LATE_WORDS_S
+    for t in [newest(l.guitar), newest(l.sound)] { if now - t < TAP_GONE_S && t < to { to = t } }
+    to
+}
+
+/// The silence is the owner's own.
+fn Listening.excuse(mut l: Listening, now: f64) { l.watch.excuse(now) }
+
+/// The silences that ended since the last look, or that have gone on for a minute.
+fn Listening.look(mut l: Listening, now: f64, wall: f64, excused: bool) -> Vec<applogic.drops.Event> {
+    if excused { l.excuse(now) }
+    if newest(l.sound) == 0.0 && now - l.since < FIRST_LINK_S {
+        l.new_guitar = []
+        return []
+    }
+    let at = l.known(now)
+    let upto = rigapp.silence.settled(at)
+    let guitar = [x for x in l.new_guitar if x.t < upto.0]
+    let sound = [x for x in l.new_sound if x.t < upto.1]
+    l.new_guitar.retain { x => x.t >= upto.0 }
+    l.new_sound.retain { x => x.t >= upto.1 }
+    [rigapp.silence.silence_event(s, now, wall) for s in l.watch.check(at, guitar, sound, excused)]
+}
+
+fn Listening.meters(l: Listening, now: f64) -> Meters {
+    let m = Meters {}
+    if now - newest(l.guitar) <= 1.0 {
+        let peak = -200.0
+        for x in l.guitar { peak = std.f64.max(peak, x.db) }
+        m.in_peak = .Some(peak)
+    }
+    if now - newest(l.sound) <= 1.0 { m.out_db = .Some(l.sound[l.sound.len() - 1].db) }
+    if newest(l.sound) > 0.0 || now - l.since >= FIRST_LINK_S { m.silent = rigapp.silence.dead_now(l.guitar, l.sound, l.known(now), l.watch.excused_at) }
+    m
+}

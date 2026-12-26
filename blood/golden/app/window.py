@@ -138,11 +138,19 @@ class Mood:
         lines = [x for x in self.log.read_text().splitlines() if x.startswith("at ")]
         return lines[-1] if lines else ""
 
+    def on_screen(self):
+        """The display shows the window. Its log can be ahead of that: with the laptop busy, "rig live" came before the first picture, and a click
+        then went to the empty desktop (experiments D145). Neither the log nor sway's tree says when: the picture does, once it has more than one color."""
+        if not getattr(self, "seen", False):
+            px = self.desk.pixels("0,0 200x40")
+            self.seen = any(px[i:i + 3] != px[:3] for i in range(3, len(px), 3))
+        return self.seen
+
     def until(self, text, limit=6.0):
-        """The last thing it says of itself has `text` in it. -> seconds since it was started, or None"""
+        """The last thing it says of itself has `text` in it, and the display shows it. -> seconds since it was started, or None"""
         end = time.monotonic() + limit
         while time.monotonic() < end:
-            if text in self.at():
+            if text in self.at() and self.on_screen():
                 return time.monotonic() - self.began
             time.sleep(0.005)
         return None
@@ -541,10 +549,62 @@ def plug(c, there=True):
         card.symlink_to(face / "sound/card1")
 
 
+def drops(c):
+    """The drop log's file, as today's GuitarMood reads it: the last word on each, oldest first."""
+    f = Path(c.env["HOME"]) / ".local/state/guitarmood/drops.jsonl"
+    got = {}
+    for line in f.read_text().splitlines() if f.exists() else []:
+        e = json.loads(line)
+        got[e["id"]] = e
+    return sorted(got.values(), key=lambda e: e["t"])
+
+
+def kernel(c, text, ago=0.0):
+    with (c.dir / "kernel").open("a") as f:
+        f.write(f"{time.time() - ago:.6f} {text}\n")
+
+
+def silences(c, m, desk):
+    """What the doctor hears and what the kernel says, and the file they go to."""
+    ok("the cut from before the window is in the log, with its end", [(e["title"], round(e["back"] - e["t"])) for e in drops(c) if e["kind"] == "cut"] == [("Example 2i2 USB dropped off USB", 4)], drops(c))
+    ok("late samples are in it, with what was going on", any(e["kind"] == "drop" and e["count"] > 0 and e["clues"] and e["ctx"]["quantum"] == 512 for e in drops(c)), drops(c))
+    ok("each tap is linked once", sorted((c.dir / "tap-links").read_text().splitlines()) == [
+        "Example:capture_1 guitarmood-silence-in:input_MONO", "rigd-bus:out_l guitarmood-silence-out:input_FL", "rigd-bus:out_r guitarmood-silence-out:input_FR"])
+    ok("as D64 measured them", all("node.autoconnect = false" in x and "--latency 1024/48000" in x for x in c.log().splitlines() if "pw-record" in x) and c.log().count("pw-record") == 2)
+    ok("two taps run", sum("pw-record" in x for x in left(c)) == 2, left(c))
+    (c.dir / "playing").touch()
+    time.sleep(3)
+    ok("playing, and the rig sounds: no silence", not any(e["kind"] == "silence" for e in drops(c)) and "nothing comes out" not in m.at(), m.at())
+    (c.dir / "dead").touch()
+    ok("the guitar plays and nothing comes out: the doctor says so", m.until("light stop The guitar comes in but nothing comes out", 5), m.at())
+    desk.picture("doctor-silent")
+    (c.dir / "dead").unlink()
+    ok("sound again: it's in the log", c.wait("the silence is logged", lambda: any(e["kind"] == "silence" for e in drops(c)), 5) is not False)
+    s = [e for e in drops(c) if e["kind"] == "silence"]
+    ok("once, with its length", len(s) == 1 and s[0]["count"] == 1 and re.fullmatch(r"The rig went silent for \d\.\d s while you played", s[0]["title"]), s)
+    ok("and the doctor counts it", m.until("light warn The rig went silent 1 time while you played", 4), m.at())
+    (c.dir / "playing").unlink()
+    time.sleep(1.5)
+    (c.dir / "dead").touch()
+    time.sleep(2)
+    ok("a guitar that rests is no silence", len([e for e in drops(c) if e["kind"] == "silence"]) == 1)
+    (c.dir / "dead").unlink()
+    kernel(c, "usb 3-1: USB disconnect, device number 7")
+    ok("the interface leaves USB: in the log at once", c.wait("the cut is logged", lambda: len([e for e in drops(c) if e["kind"] == "cut"]) == 2, 4) is not False)
+    kernel(c, "usb 3-1: new high-speed USB device number 8 using xhci_hcd")
+    ok("and back", c.wait("its end is logged", lambda: all(e.get("back") for e in drops(c) if e["kind"] == "cut"), 4) is not False)
+    code = "import sys; from guitarmood import drops, health; print([health.view(e, 0)['title'] for e in drops.DropLog(sys.argv[1]).events])"
+    r = subprocess.run([sys.executable, "-c", code, str(Path(c.env["HOME"]) / ".local/state/guitarmood/drops.jsonl")], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(BLOOD.parent / "guitarmood/src"), "QT_QPA_PLATFORM": "offscreen"})
+    ok("today's GuitarMood reads the file", r.returncode == 0 and len(__import__("ast").literal_eval(r.stdout)) == len(drops(c)), r.stdout + r.stderr[-300:])
+
+
 def doctor(desk):
     """The doctor on a stand-in rig: all good, the interface unplugged, late samples, a lost link and its fix, and the rig down."""
     c = life.Case("doctor")
     plug(c)
+    kernel(c, "usb 3-1: USB disconnect, device number 5", 7200)
+    kernel(c, "usb 3-1: new high-speed USB device number 6 using xhci_hcd", 7196)
+    kernel(c, "usb 3-9: USB disconnect, device number 2", 7000)
     try:
         m = Mood(desk, "doctor", "open=doctor", case=c, made_up=False)
         ok("the doctor opens beside a live rig", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
@@ -569,11 +629,15 @@ def doctor(desk):
         ok("nothing was linked by itself", "pw-link" not in c.log())
         time.sleep(0.4)
         desk.picture("banner-link")
+        (c.dir / "unlinked").unlink()
+        ok("linked again: the light no longer stops", m.until("light warn Crackles", 9), m.at())
+        silences(c, m, desk)
         os.kill(c.pid("unit"), signal.SIGKILL)
         os.kill(c.pid("rigd"), signal.SIGKILL)
         ok("the rig down: the light says so", m.until("light stop The rig stopped", 8), m.at())
         time.sleep(0.4)
         desk.picture("banner-down")
+        ok("and the taps end with it", c.wait("no tap is left", lambda: not any("pw-record" in x or " tap " in x for x in left(c)), 5) is not False, left(c))
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
         c.wait("nothing is left", lambda: not left(c), 5)

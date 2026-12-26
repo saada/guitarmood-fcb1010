@@ -48,7 +48,7 @@ class Case:
         self.own, self.pedal, self.rig = f"Life router {tag}", f"Life pedal {tag}", f"Life rig {tag}"
         (self.dir / "bin").mkdir()
         (self.dir / "faults").mkdir()
-        for p in "systemd-run systemctl pgrep aseqsend pw-top pw-link pw-dump journalctl".split():
+        for p in "systemd-run systemctl pgrep aseqsend pw-top pw-link pw-dump pw-record journalctl".split():
             f = self.dir / "bin" / p
             f.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{HERE}/stand_ins.py" {p} "$@"\n')
             f.chmod(0o755)

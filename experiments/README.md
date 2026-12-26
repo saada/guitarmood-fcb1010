@@ -8412,3 +8412,17 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   many, at most 3.8 ms off. A song without loops or new speeds clicks as before.
 - **Conclusion.** The next round's first beats are asked for before the player is back at the start, and standing there isn't a pause.
 - **Not measured.** This Python beside a real mpv, a sound card, and any of it by ear.
+
+## D145 — The click that the Tone check lost went to an empty display, before the window's first picture
+
+- **Question.** `golden/app/tone_window.py` lost its first click in 1 of 4 runs. Would the owner press a button that does nothing?
+- **Hypothesis.** The app drops a click while something in it changes.
+- **Method.** One step many times, each with a live made-up rig: a fresh window, a click on Tone once its log says "rig live". Then the display's own messages to the window
+  (`WAYLAND_DEBUG`), and its picture just before each click.
+- **Result** (d145/clicks.csv). The hypothesis was wrong. 0 lost of 460 with a pedal pressed every 10 to 90 ms, 0 of 192 with the window stopped for part of the click, 0 of 112 as a new
+  window's first. Starved on two cores by four busy programs: 8 of 17, always the first click. The window then got no button at all; the pointer entered it later. Of 46 windows clicked by the
+  old wait with the display looked at first, 7 lost the click, all 7 while the display was still blank, and none of those that were drawn.
+- **What the owner gets.** There's no button to see or press yet: a click that early goes to whatever is under the window. Once the window is drawn, no click was lost.
+- **Conclusion.** The window checks now wait for the picture; neither the log nor sway's tree says when it's there. Window by window in one run: 3 lost of 18 before, 0 of 17 after, and 0 of 42 in
+  a run of its own. The rate moves with the laptop's other work (0 of 31 in one run with the old wait), so only the runs side by side compare.
+- **Not measured.** The owner's own display, Hyprland, and a real mouse.
