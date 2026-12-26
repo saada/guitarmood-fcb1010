@@ -63,14 +63,15 @@ priv fn transform(mut re: [f64], mut im: [f64], t: Turns) {
 }
 
 /// One side. The spectra lie one after another: the kernel's parts, and the past input's, a ring with the newest at `head`.
-priv struct Side { parts: u64, kr: Vec<f64>, ki: Vec<f64>, xr: Vec<f64>, xi: Vec<f64>, head: u64 = 0, window: Vec<f64>, fill: u64 = 0 }
+priv struct Side { parts: u64, kr: Vec<f64>, ki: Vec<f64>, xr: Vec<f64>, xi: Vec<f64>, head: u64 = 0, window: Vec<f64>, fill: u64 = 0, re: Vec<f64>, im: Vec<f64>, wet: Vec<f32> }
 
-priv fn Side.new(kernel: [f32], t: Turns) -> Side {
+priv fn Side.new(kernel: [f32], t: Turns, most: u64) -> Side {
     let end = kernel.len()
     while end > 0 && kernel[end - 1] == 0.0 { end -= 1 }
     let parts = std.num.max((end + PART - 1) / PART, 1)
     let s = Side {
         parts, kr: [], ki: [], xr: Vec.filled(parts * BINS, 0.0), xi: Vec.filled(parts * BINS, 0.0), window: Vec.filled(SPAN, 0.0),
+        re: Vec.filled(SPAN, 0.0), im: Vec.filled(SPAN, 0.0), wet: Vec.filled(most, 0.0),
     }
     for p in 0..parts {
         let re: Vec<f64> = Vec.filled(SPAN, 0.0)
@@ -86,41 +87,44 @@ priv fn Side.new(kernel: [f32], t: Turns) -> Side {
 }
 
 priv fn Side.clear(mut s: Side) {
-    s.xr = Vec.filled(s.parts * BINS, 0.0)
-    s.xi = Vec.filled(s.parts * BINS, 0.0)
-    s.window = Vec.filled(SPAN, 0.0)
+    for v in mut s.xr { v = 0.0 }
+    for v in mut s.xi { v = 0.0 }
+    for v in mut s.window { v = 0.0 }
     s.head = 0
     s.fill = 0
 }
 
-priv fn Side.process(mut s: Side, x: [f32], mut out: [f32], t: Turns) {
+/// Into `wet`.
+priv fn Side.process(mut s: Side, x: [f32], t: Turns) {
     let done: u64 = 0
     while done < x.len() {
         let n = std.num.min(PART - s.fill, x.len() - done)
         for i in 0..n { s.window[PART + s.fill + i] = x[done + i].to_f64() }
-        let re = s.window.clone()
-        let im: Vec<f64> = Vec.filled(SPAN, 0.0)
-        transform(mut re, mut im, t)
+        for i in 0..SPAN {
+            s.re[i] = s.window[i]
+            s.im[i] = 0.0
+        }
+        transform(mut s.re, mut s.im, t)
         for b in 0..BINS {
-            s.xr[s.head * BINS + b] = re[b]
-            s.xi[s.head * BINS + b] = im[b]
-            re[b] = 0.0
-            im[b] = 0.0
+            s.xr[s.head * BINS + b] = s.re[b]
+            s.xi[s.head * BINS + b] = s.im[b]
+            s.re[b] = 0.0
+            s.im[b] = 0.0
         }
         for p in 0..s.parts {
             let k = p * BINS
             let h = (s.head + s.parts - p) % s.parts * BINS
             for b in 0..BINS {
-                re[b] += s.xr[h + b] * s.kr[k + b] - s.xi[h + b] * s.ki[k + b]
-                im[b] += s.xr[h + b] * s.ki[k + b] + s.xi[h + b] * s.kr[k + b]
+                s.re[b] += s.xr[h + b] * s.kr[k + b] - s.xi[h + b] * s.ki[k + b]
+                s.im[b] += s.xr[h + b] * s.ki[k + b] + s.xi[h + b] * s.kr[k + b]
             }
         }
         for b in 1..PART {
-            re[SPAN - b] = re[b]
-            im[SPAN - b] = -im[b]
+            s.re[SPAN - b] = s.re[b]
+            s.im[SPAN - b] = -s.im[b]
         }
-        transform(mut im, mut re, t)
-        for i in 0..n { out[done + i] = (re[PART + s.fill + i] / SPAN.to_f64()).to_f32() }
+        transform(mut s.im, mut s.re, t)
+        for i in 0..n { s.wet[done + i] = (s.re[PART + s.fill + i] / SPAN.to_f64()).to_f32() }
         s.fill += n
         done += n
         if s.fill == PART {
@@ -137,9 +141,10 @@ priv fn Side.process(mut s: Side, x: [f32], mut out: [f32], t: Turns) {
 /// One moved reverb or echo: the kernel's two sides, and the gains it blends with.
 pub struct Tail { gains: TailGains, turns: Turns, l: Side, r: Side }
 
-pub fn Tail.new(l: [f32], r: [f32], mix: f32, on: bool) -> Tail {
+/// `most`: the longest block. After this nothing is allocated.
+pub fn Tail.new(l: [f32], r: [f32], mix: f32, on: bool, most: u64) -> Tail {
     let t = turns()
-    Tail { gains: TailGains.new(mix, on), l: Side.new(l, t), r: Side.new(r, t), turns: t }
+    Tail { gains: TailGains.new(mix, on), l: Side.new(l, t, most), r: Side.new(r, t, most), turns: t }
 }
 
 /// On, with its history cleared so that no stale tail rings out, or off.
@@ -152,9 +157,7 @@ pub fn Tail.set(mut t: Tail, on: bool) {
 
 pub fn Tail.process(mut t: Tail, mut l: [f32], mut r: [f32]) {
     if !t.gains.on || l.len() == 0 { return }
-    let wet_l: Vec<f32> = Vec.filled(l.len(), 0.0)
-    let wet_r: Vec<f32> = Vec.filled(l.len(), 0.0)
-    t.l.process(l, mut wet_l, t.turns)
-    t.r.process(r, mut wet_r, t.turns)
-    t.gains.blend(mut l, mut r, wet_l, wet_r)
+    t.l.process(l, t.turns)
+    t.r.process(r, t.turns)
+    t.gains.blend(mut l, mut r, t.l.wet, t.r.wet)
 }

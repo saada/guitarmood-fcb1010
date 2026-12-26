@@ -16,4 +16,4 @@ exec nice -n 19 bwrap --ro-bind /usr /usr --ro-bind /etc/fonts /etc/fonts --ro-b
     --bind "$s/t" /t --ro-bind "$(readlink -f "$HOME/.clap/TONE3000.clap")" /t/T.clap --ro-bind "$s/rust" /rust --ro-bind "$s/blood" /blood \
     --ro-bind "$repo" /repo --ro-bind "$HOME/.cache/tone3000-rig" /cache --ro-bind "$HOME/.lv2/mod-spliceshifter.lv2" /lv2/mod-spliceshifter.lv2 \
     --unshare-all --die-with-parent --clearenv --setenv HOME /t/home --setenv PATH /usr/bin --setenv PYTHONDONTWRITEBYTECODE 1 \
-    --setenv LV2_PATH /lv2:/usr/lib/lv2 --setenv PYTHONPATH "${PYTHONPATH-}" "$@"
+    ${GOLDEN_LIVE:+--setenv GOLDEN_LIVE 1} ${GOLDEN_SETTLE:+--setenv GOLDEN_SETTLE 1} --setenv LV2_PATH /lv2:/usr/lib/lv2 --setenv PYTHONPATH "${PYTHONPATH-}" "$@"

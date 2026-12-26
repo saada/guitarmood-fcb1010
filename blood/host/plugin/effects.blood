@@ -1,0 +1,351 @@
+/// The effects section after the amps: the control half of rig-host/src/fx.rs. The sound is blood/rigfx, linked in.
+/// `midi`, `front` and `tails` run on the bus's audio thread and never allocate, lock or call the system.
+namespace host.plugin
+
+/// blood/rigfx's entries, each a slice's address and length after the state. After a trap an entry answers 0.
+extern service Fx {
+    fn size() -> u64 = "fx_size";
+    fn init(st: u64, s: u64, n: u64) -> u32 = "fx_init";
+    fn room_floats(len: u64) -> u64 = "fx_room_floats";
+    fn room(st: u64, spectra: u64, n: u64, past: u64, ir: u64, len: u64, channels: u64) -> u32 = "fx_room";
+    fn apply(st: u64, s: u64, n: u64, fresh: u32) -> u32 = "fx_apply";
+    fn front(st: u64, s: u64, n: u64, l: u64, ln: u64, r: u64, rn: u64) -> u32 = "fx_front";
+    fn tails(st: u64, s: u64, n: u64, sp: u64, spn: u64, past: u64, pn: u64, l: u64, ln: u64, r: u64, rn: u64, key: u64, kn: u64, dl: u64, dln: u64, dr: u64, drn: u64) -> u32 = "fx_tails";
+    fn kill(st: u64, all: u32) -> u32 = "fx_kill";
+}
+
+pub struct Effects {
+    channel: u8
+    ccs: host.Ccs
+    /// The heavy and the clean instance's MIDI channels.
+    amps: [u8; 2]
+    table: Vec<FxParam>
+    /// Two scenes a preset, and each program's preset and each CC's parameter (-1: none).
+    bank: Vec<Vec<f32>>
+    by_pc: Vec<i32>
+    by_cc: Vec<i32>
+    irs: u64
+    pcs: [i32; 2]
+    selector: bool = false
+    tuner: bool = false
+    lead: bool = false
+    /// The next block, or the next knob, takes a new scene.
+    reload: bool = true
+    /// The low 7 bits for the next CC.
+    fine: Option<u8> = .None
+    /// What plays now, and the same for blood/rigfx.
+    scene: Vec<f32>
+    c_scene: u64
+    state: u64
+    spectra: u64
+    spectra_len: u64
+    past: u64
+    past_len: u64
+    /// Five blocks for blood/rigfx: left, right, key, and the returns.
+    wires: u64
+    most: u64
+    /// 1, or 0 under the tuner: the returns are muted and emptied.
+    ret: f32 = 1.0
+    ret_to: f32 = 1.0
+    ret_step: f32 = 0.0
+    ret_left: u32 = 0
+    /// blood/rigfx trapped: the guitar passes, without effects.
+    dead: bool = false
+}
+
+/// The section, or nothing without an `fx` object.
+pub fn Effects.new(cfg: host.Config, most: u64) -> Vec<Effects> needs { std.Unsafe, C, Fx, std.sys.Fs } fails { NoPlugin, host.NoWav, std.sys.IoError } {
+    let .Some(v) = cfg.fx else { return [] }
+    let obj = match v { .Dict(d) => d.clone(), _ => wrong("expected an object")? }
+    let channel: u64 = 11
+    let start: i32 = -1
+    let irs: Vec<str> = []
+    let rooms: Vec<Vec<Vec<f32>>> = []
+    let presets: Vec<host.Value> = []
+    for e in obj {
+        if e.key == "channel" { channel = match e.value { .Whole(n) => n, _ => wrong("channel")? } }
+        else if e.key == "start" { start = match e.value { .Whole(n) => n.to_i32(), .Null => -1, _ => wrong("start")? } }
+        else if e.key == "presets" { presets = match e.value { .List(l) => l.clone(), _ => wrong("presets")? } }
+        else if e.key == "irs" {
+            for i in listed_values(e.value)? {
+                let d = match i { .Dict(d) => d.clone(), _ => wrong("irs")? }
+                let name = match entry(d, "name") { .Some(.Text(t)) => t.clone(), _ => wrong("irs: missing field `name`")? }
+                let file = match entry(d, "file") { .Some(.Text(t)) => t.clone(), _ => wrong("irs: missing field `file`")? }
+                let seconds: f64 = 2.5
+                if entry(d, "seconds") is .Some(x) { seconds = plain_number(x) ?? wrong("irs: seconds")? }
+                rooms.push(prepare(host.read_wav(std.sys.Fs.read(file)?)?, seconds.to_f32(), "irs $name: $file")?)
+                irs.push(name)
+            }
+        } else { return wrong("unknown field `${e.key}`, expected one of `channel`, `irs`, `presets`, `start`")? }
+    }
+    let t = fx_table()
+    let bank: Vec<Vec<f32>> = []
+    let by_pc: Vec<i32> = Vec.filled(128, -1)
+    let by_cc: Vec<i32> = Vec.filled(128, -1)
+    for i in 0..t.len() { by_cc[t[i].cc.to_u64()] = i.to_i32() }
+    for p in presets {
+        let d = match p { .Dict(d) => d.clone(), _ => wrong("presets: expected an object")? }
+        let pc = match entry(d, "pc") { .Some(.Whole(n)) if n < 128 => n, _ => wrong("presets: each has a \"pc\", 0..127")? }
+        if by_pc[pc] >= 0 { return wrong("presets: pc $pc twice")? }
+        by_pc[pc] = (bank.len() / 2).to_i32()
+        let both = scenes(t, d, irs)?
+        bank.push(both[0].clone())
+        bank.push(both[1].clone())
+    }
+    let amps: [u8; 2] = [0, 1]
+    if channel >= 16 || channel.to_u8() == cfg.ccs.control_channel { return wrong("channel $channel is taken")? }
+    for k in 0..cfg.instances.len() { // the first of each role
+        let i = cfg.instances[cfg.instances.len() - 1 - k]
+        if i.channel.to_u64() == channel || i.tail_channel.to_u64() == channel { return wrong("channel $channel is taken")? }
+        if i.role == .Heavy { amps[0] = i.channel }
+        if i.role == .Clean { amps[1] = i.channel }
+    }
+    let scene = defaults(t)
+    let c_scene = C.calloc(FX_PARAMS, 4)
+    put_samples(c_scene, scene, FX_PARAMS)
+    let state = C.calloc(Fx.size() / 8 + 1, 8)
+    if Fx.init(state, c_scene, FX_PARAMS) != 1 { return wrong("blood/rigfx didn't start")? }
+    let spectra_len: u64 = 0
+    let past_len: u64 = 0
+    for r in rooms {
+        let need = Fx.room_floats(r[0].len())
+        spectra_len += need * (if r.len() == 4 { 4 } else { 2 })
+        past_len += need * 2
+    }
+    let spectra = C.calloc(spectra_len + 1, 4)
+    let past = C.calloc(past_len + 1, 4)
+    let _ = C.memset(past, 1, past_len * 4) // the pages are there before the first note
+    let _ = C.memset(past, 0, past_len * 4)
+    for i in 0..rooms.len() {
+        let len = rooms[i][0].len()
+        let all = C.calloc(len * rooms[i].len() + 1, 4)
+        for c in 0..rooms[i].len() { put_samples(all + 4 * c * len, rooms[i][c], len) }
+        let good = Fx.room(state, spectra, spectra_len, past_len, all, len * rooms[i].len(), rooms[i].len()) == 1
+        C.free(all)
+        if !good { return wrong("irs ${irs[i]}: it doesn't fit")? }
+    }
+    [Effects {
+        channel: channel.to_u8(), ccs: cfg.ccs.clone(), amps, table: t, bank, by_pc, by_cc, irs: irs.len(), pcs: [start, start], scene, c_scene, state,
+        spectra, spectra_len, past, past_len, wires: C.calloc(5 * most, 4), most,
+    }]
+}
+
+pub fn Effects.close(move x: Effects) needs { C } { for at in [x.c_scene, x.state, x.spectra, x.past, x.wires] { C.free(at) } }
+
+/// The program that plays, if it's one with effects.
+pub fn Effects.preset(x: Effects) -> Option<u64> {
+    let pc = x.pcs[if x.selector { 1 } else { 0 }]
+    if pc >= 0 && x.by_pc[pc.to_u64()] >= 0 { .Some(pc.to_u64()) } else { .None }
+}
+
+/// One message. A Program Change, the Selector and the lead switch load a scene; a CC on the section's channel moves one
+/// parameter of what plays now.
+pub fn Effects.midi(mut x: Effects, msg: [u8]) needs { std.Unsafe, Fx, Pow } {
+    if msg.len() < 2 || msg[0] >= 0xF0 { return }
+    let kind = msg[0] & 0xF0
+    let ch = msg[0] & 0x0F
+    if kind == 0xC0 {
+        for k in 0..2u64 {
+            if ch != x.amps[k] { continue }
+            x.pcs[k] = (msg[1] & 0x7F).to_i32()
+            if (k == 1) == x.selector {
+                x.lead = false
+                x.reload = true
+            }
+        }
+        return
+    }
+    if kind != 0xB0 || msg.len() < 3 { return }
+    let cc = msg[1]
+    let v = msg[2]
+    if ch == x.ccs.control_channel {
+        if cc == x.ccs.select && x.selector != (v >= 64) {
+            x.selector = v >= 64
+            x.lead = false
+            x.reload = true
+        } else if cc == x.ccs.tuner_mute { x.tuner = v >= 64 }
+    } else if ch == x.channel {
+        if cc == 119 { x.fine = .Some(v & 0x7F) }
+        else if cc == 110 { // the lead
+            x.take_scene()
+            if x.lead != (v >= 64) {
+                x.lead = v >= 64
+                x.reload = true
+            }
+        } else if cc == 118 { // what plays now becomes the preset's own
+            if v < 64 { return }
+            x.take_scene()
+            if x.preset() is .Some(pc) {
+                let at = 2 * x.by_pc[pc].to_u64() + (if x.lead { 1 } else { 0 })
+                for i in 0..FX_PARAMS { x.bank[at][i] = x.scene[i] }
+            }
+        } else if x.by_cc[(cc & 0x7F).to_u64()] >= 0 {
+            let id = x.by_cc[(cc & 0x7F).to_u64()].to_u64()
+            let raw = v.to_u32()
+            let scale: u32 = 127
+            if x.fine is .Some(lo) {
+                raw = (raw << 7) | lo.to_u32()
+                scale = 16383
+            }
+            x.fine = .None
+            let to = from_midi(x.table[id], raw, scale, x.irs)
+            x.take_scene()
+            x.scene[id] = std.f32.clamp(to, x.table[id].min, x.table[id].max)
+            x.apply(false)
+        }
+    }
+}
+
+pub fn Effects.take_scene(mut x: Effects) needs { std.Unsafe, Fx } {
+    if !x.reload { return }
+    x.reload = false
+    if x.preset() is .Some(pc) {
+        let at = 2 * x.by_pc[pc].to_u64() + (if x.lead { 1 } else { 0 })
+        for i in 0..FX_PARAMS { x.scene[i] = x.bank[at][i] }
+    } else { for i in 0..FX_PARAMS { x.scene[i] = x.table[i].start } } // its own sound, and what rang rings out
+    x.apply(true)
+}
+
+pub fn Effects.apply(mut x: Effects, fresh: bool) needs { std.Unsafe, Fx } {
+    put_samples(x.c_scene, x.scene, FX_PARAMS)
+    if !x.dead { x.dead = Fx.apply(x.state, x.c_scene, FX_PARAMS, if fresh { 1 } else { 0 }) != 1 }
+}
+
+/// The guitar's own path, in place: level and mids, the double, the modulation.
+pub fn Effects.front(mut x: Effects, mut l: [f32], mut r: [f32]) needs { std.Unsafe, Fx } {
+    x.take_scene()
+    let n = l.len()
+    if x.dead || n > x.most { return }
+    let right = x.wires + 4 * x.most
+    put_samples(x.wires, l, n)
+    put_samples(right, r, n)
+    if Fx.front(x.state, x.c_scene, FX_PARAMS, x.wires, n, right, n) != 1 {
+        x.dead = true
+        return
+    }
+    get_samples(x.wires, mut l, n)
+    get_samples(right, mut r, n)
+}
+
+pub fn Effects.wire(x: Effects, k: u64) -> u64 { x.wires + 4 * x.most * k }
+
+/// The delay and the reverb, added to the signal. `key`: the clean guitar, for the ducking.
+pub fn Effects.tails(mut x: Effects, mut l: [f32], mut r: [f32], key: [f32]) needs { std.Unsafe, Fx } {
+    let n = l.len()
+    let to: f32 = if x.tuner { 0.0 } else { 1.0 }
+    if to != x.ret_to {
+        x.ret_to = to
+        x.ret_left = 480
+        x.ret_step = (to - x.ret) / 480.0
+    }
+    if x.dead || n > x.most { return }
+    if x.ret_left == 0 && x.ret == 0.0 { // the tuner: silence, and nothing left to come back when it closes
+        x.dead = Fx.kill(x.state, 0) != 1
+        return
+    }
+    if !x.tuner && x.ret == 0.0 { x.dead = Fx.kill(x.state, 1) != 1 }
+    put_samples(x.wire(0), l, n)
+    put_samples(x.wire(1), r, n)
+    put_samples(x.wire(2), key, n)
+    if x.dead || Fx.tails(x.state, x.c_scene, FX_PARAMS, x.spectra, x.spectra_len, x.past, x.past_len, x.wire(0), n, x.wire(1), n, x.wire(2), n, x.wire(3), n, x.wire(4), n) != 1 {
+        x.dead = true
+        return
+    }
+    let dl = std.ffi.Ptr.from_raw<f32>(x.wire(3))
+    let dr = std.ffi.Ptr.from_raw<f32>(x.wire(4))
+    for i in 0..n {
+        if x.ret_left > 0 {
+            x.ret_left -= 1
+            x.ret = if x.ret_left == 0 { x.ret_to } else { x.ret + x.ret_step }
+        }
+        l[i] += x.ret * dl.read_at(i)
+        r[i] += x.ret * dr.read_at(i)
+    }
+}
+
+// ---------------------------------------------------------------- loading a room
+
+/// A sinc resampler (Hann, 32 zero crossings a side).
+priv fn resample(x: Vec<f32>, rate: u32) -> Vec<f32> {
+    if rate == 48000 { return x.clone() }
+    let pi = 3.141592653589793
+    let ratio = rate.to_f64() / 48000.0
+    let cut = if 1.0 / ratio < 1.0 { 1.0 / ratio } else { 1.0 }
+    let half = 32.0 / cut
+    let out: Vec<f32> = []
+    for i in 0..(x.len().to_f64() / ratio).to_u64() {
+        let at = i.to_f64() * ratio
+        let from = if at > half { std.f64.ceil(at - half).to_u64() } else { 0 }
+        let sum = 0.0
+        for k in from..std.num.min((at + half).to_u64(), x.len() - 1) + 1 {
+            let d = at - k.to_f64()
+            let s = pi * d * cut
+            let sinc = if std.f64.abs(s) < 1e-9 { 1.0 } else { std.f64.sin(s) / s }
+            sum += x[k].to_f64() * cut * sinc * (0.5 + 0.5 * std.f64.cos(pi * d / half))
+        }
+        out.push(sum.to_f32())
+    }
+    out
+}
+
+priv fn pole(hz: f32) -> f32 {
+    let g = std.f32.tan(3.1415927 * hz / 48000.0)
+    g / (1.0 + g)
+}
+
+/// A guitar's share of a sound: 100 Hz to 2 kHz, falling.
+priv fn weigh(c: Vec<f32>) -> f32 {
+    let low = pole(100.0)
+    let high = pole(2000.0)
+    let z: [f32; 3] = [0.0, 0.0, 0.0]
+    let sum: f32 = 0.0
+    for x in c {
+        let v = (x - z[0]) * low
+        let p = v + z[0]
+        z[0] = p + v
+        let y = x + (x - p - x)
+        let s = y
+        for k in 1..3u64 {
+            let w = (s - z[k]) * high
+            let q = w + z[k]
+            z[k] = q + w
+            s = q
+        }
+        s = y + (s - y)
+        sum += s * s
+    }
+    sum
+}
+
+/// Ready to play: 48 kHz, its silent start dropped, cut to length, and at unit level over a guitar's spectrum.
+priv fn prepare(w: host.Wav, seconds: f32, what: str) -> Vec<Vec<f32>> fails { NoPlugin } {
+    let n = w.channels.len()
+    if n != 1 && n != 2 && n != 4 { return wrong("$what: $n channels: an impulse response has 1, 2 or 4 (LL LR RL RR)")? }
+    let ch: Vec<Vec<f32>> = []
+    let peak: f32 = 0.0
+    for c in w.channels {
+        let x = resample(c, w.rate)
+        for v in x { if size_of(v) > peak { peak = size_of(v) } }
+        ch.push(x)
+    }
+    if peak <= 0.0 { return wrong("$what: it is silent")? }
+    let first = std.u64.MAX
+    for c in ch {
+        let i: u64 = 0
+        while i < c.len() && size_of(c[i]) <= peak * 0.01 { i += 1 }
+        if i < c.len() { first = std.num.min(first, i) }
+    }
+    let len = std.num.min(ch[0].len(), first + (seconds * 48000.0).to_u64()) - first
+    let fade = std.num.max(len / 10, 1)
+    let sum: f32 = 0.0
+    for c in mut ch {
+        c = c[first..first + len].to_vec()
+        for i in 0..fade { c[len - fade + i] *= 0.5 * (1.0 + std.f32.cos(3.1415927 * (i + 1).to_f32() / fade.to_f32())) }
+        sum += weigh(c)
+    }
+    let click: Vec<f32> = Vec.filled(4800, 0.0)
+    click[0] = 1.0
+    let g = std.f32.sqrt(weigh(click) * (if n == 1 { 1.0 } else { 2.0 }) / sum)
+    for c in mut ch { for v in mut c { v *= g } }
+    ch
+}
