@@ -105,11 +105,11 @@ class Desk:
 class Mood:
     """One GuitarMood on it, with the rig's programs of a life.Case."""
 
-    def __init__(self, desk, name, *more, case=None):
+    def __init__(self, desk, name, *more, case=None, made_up=True):
         self.desk, self.log = desk, SCRATCH / f"{name}.log"
         g = BLOOD / "golden"
         args = [f"board={g}/applogic/view.json", f"presets={g}/applogic/presets.json", f"song={BLOOD}/screens/highway/demo.json",
-                f"history={SCRATCH}/history", "made-up=1", "log=1", *more]
+                f"history={SCRATCH}/history", "log=1", *(["made-up=1"] if made_up else []), *more]
         env = clean(WAYLAND_DISPLAY=str(DISPLAY))
         if case:
             env |= case.env | {"XDG_RUNTIME_DIR": str(RUN)}
@@ -252,6 +252,26 @@ def places(desk):
         ok(f"{name} ends", m.ends(5) != "killed")
 
 
+def real(desk):
+    """The rig's screens on a home folder that has next to nothing, with no rig: they read it, and a dead end says so in words."""
+    home = SCRATCH / "home"
+    log = home / ".local/state/guitarmood/drops.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(json.dumps({"id": "a", "t": time.time() - 60, "kind": "cut", "title": "An example cable fell out", "clues": ["a made-up cable"]}) + "\n")
+    shots = []
+    for name, where in (("guitars", "at guitars |"), ("search", "at find |"), ("learn", "at learn |"), ("band", "at band |"), ("drops", "/drops |"), ("fcb", "/fcb |")):
+        m = Mood(desk, f"real-{name}", "look=plain", f"open={name}", f"repo={BLOOD.parent}", made_up=False)
+        ok(f"{name} opens without made-up content", m.until(where), m.at())
+        time.sleep(1.2)
+        desk.picture(f"real-{name}")
+        shots.append((SCRATCH / f"real-{name}.png").read_bytes())
+        quiet(m)
+        m.p.terminate()
+        ok(f"{name} ends", m.ends(5) != "killed")
+    ok("each has its own page", len(set(shots)) == len(shots))
+    ok("looking writes nothing", [str(f.relative_to(home)) for f in home.rglob("*") if f.is_file() and "/.cache/" not in str(f) and "guitars" in str(f)] == [] and log.exists())
+
+
 def left(case):
     return [" ".join(Path(w).name for w in c.split()[:4]) for c in life.ours(case.dir).values()]
 
@@ -370,6 +390,7 @@ def main():
             m.p.terminate()
             ok(f"{look}: SIGTERM ends it", m.ends(5) != "killed")
         places(desk)
+        real(desk)
         try_it(desk)
         rig(desk, result)
     ok("the user session's environment is as it was", session() == was)
