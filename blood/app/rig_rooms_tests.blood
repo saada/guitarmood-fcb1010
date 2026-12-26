@@ -8,6 +8,7 @@ priv fn asks(acts: Vec<Act>) -> str {
             .Run { key, argv, .. } => "run $key: ${std.text.join(argv.slice(1, argv.len()), " ")}",
             .Read { key, path } => "read $key $path",
             .Write { key, path, text } => "write $key $path $text",
+            .Append { key, path, text } => "append $key $path $text",
             .Remove { key, path } => "remove $key $path",
             .After { key, ms } => "after $key $ms",
             .Forget { key } => "forget $key",
@@ -323,7 +324,7 @@ test "the doctor: what it reads, what it says, and that only a press fixes anyth
     h.router_up = true
     h.now = 100.0
     let r = BannerRoom {}
-    assert asks(r.start(h)) == "after tick 300"
+    assert asks(r.start(h)) == "read log /h/.local/state/guitarmood/drops.jsonl; after tick 300"
     assert asks(r.hear(.Fired { key: "tick" }, h)) == "after tick 1000; read state /s.json; run slow: doctor slow 0 0 0"
     // rigd wasn't seen yet, so nothing is good yet
     assert r.doctor is .Some(d) && d.verdict.top.headline == "Checking…"
@@ -579,4 +580,82 @@ test "an empty switch opens Vibe on that switch, and what's typed already stays"
     r.asked("pedal", "")
     let _ = r.hear(.Shown(true), h)
     assert r.page is .Some(b) && b.kind == "pedal" && b.at == "" && b.prompt == "a glassy clean"
+}
+
+test "the drop log: the journals from where the file ends, and a line for each entry that changed" {
+    let h = here(true)
+    h.engine = "live"
+    h.state = "/s.json"
+    h.now = 100.0
+    h.wall_ns = 1800000000000000000
+    let r = BannerRoom {}
+    let started = r.start(h)
+    assert asks(started) == "read log /h/.local/state/guitarmood/drops.jsonl; after tick 300"
+    // the file ends an hour ago: a day back would tell the same cut again
+    let old = "{\"id\": \"a\", \"kind\": \"cut\", \"key\": \"gone:3-1\", \"title\": \"Example dropped off USB\", \"rank\": 50, \"ports\": [\"3-1\"], \"t\": 1799996400.0, \"last\": 1799996400.5, \"ctx\": {\"quantum\": 512}}\n"
+    assert asks(r.hear(.Text { key: "log", text: old, error: "" }, h)) == ""
+    let _ = r.hear(.Fired { key: "tick" }, h)
+    let slow = "{\"interface\": {\"present\": true, \"name\": \"Example\", \"known\": false}, \"links\": null, \"capture\": null, \"journal\": null, \"usb\": [{\"port\": \"3-1\", \"name\": \"Example\"}], \"hubs\": []}"
+    let asked = asks(r.hear(line("slow", slow), h))
+    assert asked.contains("keep kernel: _TRANSPORT=kernel") && asked.contains("--since @1799996400 ") && asked.contains("spa\\.alsa")
+    assert !asks(r.hear(line("slow", slow), h)).contains("keep kernel")
+    // what the log already has is left out, and the device that's back ends its cut
+    let _ = r.hear(line("kernel", "{\"MESSAGE\": \"usb 3-1: USB disconnect, device number 5\", \"__REALTIME_TIMESTAMP\": \"1799996400500000\"}"), h)
+    assert !asks(r.hear(.Fired { key: "tick" }, h)).contains("append")
+    let _ = r.hear(line("kernel", "{\"MESSAGE\": \"usb 3-1: new high-speed USB device number 6 using xhci_hcd\", \"__REALTIME_TIMESTAMP\": \"1799996404000000\"}"), h)
+    let wrote = asks(r.hear(.Fired { key: "tick" }, h))
+    assert wrote.contains("append kept /h/.local/state/guitarmood/drops.jsonl {\"id\": \"a\"") && wrote.contains("\"back\": 1799996404.0") && wrote.contains("\"ctx\": {\"quantum\": 512}") && wrote.contains("\"rank\": 50")
+    assert !asks(r.hear(.Fired { key: "tick" }, h)).contains("append")
+    r.forget()
+    assert r.log().is_empty()
+    // a window that only looks reads and writes none of it
+    let q = BannerRoom {}
+    let g = here(false)
+    assert asks(q.start(g)) == "after tick 300" && !asks(q.hear(line("slow", slow), g)).contains("keep kernel")
+}
+
+test "a line of the log is read back as it was, and a long file is written anew" {
+    let e = applogic.drops.Entry { id: "7.000-xrun", last: 9.5, parts: ["one"], back: .Some(8.0), ctx: "{\"load\": 41}", event: applogic.drops.Event { kind: "drop", title: "2 dropouts", detail: "d", key: "xrun", rank: 3, ports: ["3-1"], t: 7.0, count: 2, clues: ["heat"] } }
+    let back = drops_in(drop_line(e))
+    assert back.len() == 1 && back[0] == e
+    let text = ""
+    for _ in 0..1201u64 { text.push(drop_line(e)) }
+    assert compacted(drop_line(e), back).is_none() && compacted(text, drops_in(text)) == .Some(drop_line(e))
+}
+
+priv fn blocks(from: f64, n: u64, db: f64) -> str { std.json.encode([rigapp.silence.Level { t: from + i.to_f64() * 0.05, db } for i in 0..n]) }
+
+test "a silence: the guitar plays and the rig doesn't, unless it's the owner's own or a tap is late" {
+    // both play for 2 s, then the rig is gone for 1 s
+    let l = Listening { since: 100.0 }
+    l.heard(true, blocks(100.0, 80, -20.0))
+    l.heard(false, blocks(100.0, 40, -25.0))
+    l.heard(false, blocks(102.0, 20, -200.0))
+    l.heard(false, blocks(103.0, 20, -25.0))
+    assert !l.meters(104.0).silent
+    let own = Listening { since: 100.0, guitar: l.guitar.clone(), sound: l.sound.clone(), new_guitar: l.new_guitar.clone(), new_sound: l.new_sound.clone() }
+    let got = l.look(104.5, 1000.0, false)
+    assert got.len() == 1 && got[0].title == "The rig went silent for 1.0 s while you played"
+    own.excuse(102.5)
+    assert own.look(104.5, 1000.0, false).is_empty()
+    // the sound's words come a second late: nothing is said before they're here
+    let late = Listening { since: 100.0 }
+    late.heard(true, blocks(100.0, 60, -20.0))
+    late.heard(false, blocks(100.0, 40, -25.0))
+    assert late.look(103.0, 1000.0, false).is_empty() && !late.meters(103.0).silent
+    late.heard(false, blocks(102.0, 40, -25.0))
+    late.heard(true, blocks(103.0, 20, -20.0))
+    assert late.look(104.5, 1000.0, false).is_empty()
+    // a tap that has stopped isn't waited for
+    late.heard(true, blocks(104.0, 80, -20.0))
+    assert late.meters(108.0).silent
+}
+
+test "a tap's links: from what feeds the guitar's input, once" {
+    let all = "Example:capture_1\n  |-> rigd-front:in\nrigd-bus:out_l\n  |-> guitarmood-silence-out:input_FL\n"
+    let ins = "rigd-front:in\nguitarmood-silence-out:input_FR\nguitarmood-silence-out:input_FL\nguitarmood-silence-in:input_MONO\n"
+    let out = ("rigd-bus:out_l", "rigd-bus:out_r")
+    assert tap_links("guitarmood-silence-in", all, ins, "rigd-front:in", out) == [("Example:capture_1", "guitarmood-silence-in:input_MONO")]
+    assert tap_links("guitarmood-silence-out", all, ins, "rigd-front:in", out) == [("rigd-bus:out_r", "guitarmood-silence-out:input_FR")]
+    assert (level_db([0.1, -0.1]) + 20.0).abs() < 0.001 && level_db([]) < -170.0
 }

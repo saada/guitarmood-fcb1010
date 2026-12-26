@@ -4,7 +4,8 @@
 /// whether rigd still runs, and `pw-top`'s table through `rigapp.health`. `guitarmood doctor slow` adds what needs another program.
 /// `learning.doctor_screen` makes the verdict. A fix runs when the owner presses its button, and never else.
 /// `guitarmood doctor watch` stays beside it while the rig runs: the presets that TONE3000 loads, heat, what's busy and the disk.
-/// Not looked at yet: the kernel's and PipeWire's journals, and a silence while the guitar plays.
+/// So do two taps on the sound (`silence.blood`). The kernel's and PipeWire's journals say what happened to the interface on USB, also while no window was
+/// open. What went wrong goes into drops.jsonl. Only the window that has the rig does any of this.
 namespace app
 
 pub struct BannerRoom {
@@ -26,18 +27,68 @@ pub struct BannerRoom {
     fcb: Option<bool> = .None
     /// An interface was there while this window was open.
     seen: str = ""
+    /// The log's file has been read, and the journals are followed from `since` (the wall's clock).
+    kept: bool = false
+    following: bool = false
+    since: f64 = 0.0
+    listening: Listening = Listening {}
+    /// What the journals said since the last second.
+    events: Vec<applogic.drops.Event> = []
+    hubs: Vec<applogic.drops.Device> = []
+}
+
+/// A first start looks this far back.
+const HISTORY_S: f64 = 86400.0
+
+/// A line of `journalctl -o json`: when, and what. What isn't UTF-8 comes as numbers.
+fn journal_entry(line: str) -> Option<(f64, str)> {
+    let j = pyjson.Json.read(line) ?? return .None
+    let m = j.at("MESSAGE")
+    let text = m.as_text()
+    if !m.items().is_empty() {
+        let bytes: Vec<u8> = [x.as_f64().to_u8() for x in m.items()]
+        text = std.text.from_utf8_lossy(bytes)
+    }
+    if text == "" { return .None }
+    .Some(((std.num.parse_f64(j.at("__REALTIME_TIMESTAMP").as_text()) ?? return .None) / 1.0e6, text))
+}
+
+/// Only the lines that `applogic.drops` can know, from `since` on and then as they come.
+priv fn journal(key: str, of: Vec<str>, about: str, since: f64) -> Act {
+    let argv: Vec<str> = ["journalctl"]
+    for a in of { argv.push(a.clone()) }
+    for a in ["-o", "json", "--output-fields=MESSAGE", "--no-pager", "-f", "--since", "@${since.floor().to_i64()}", "-g", about.clone()] { argv.push(a.clone()) }
+    .Keep { key: key.clone(), argv, how: runner.How { quiet: true } }
+}
+
+/// The owner cleared the log.
+pub fn BannerRoom.forget(mut r: BannerRoom) {
+    r.health.log = applogic.drops.Log {}
+    r.health.changed = []
+}
+
+/// The tuner's mute, or the volume pedal down.
+priv fn own_silence(here: Here) -> bool { if here.desk is .Some(d) { d.rig.tuning || (d.rig.volume_db ?? -200.0) < -40.0 } else { true } }
+
+/// What changed in the log goes to its file.
+priv fn BannerRoom.keep(mut r: BannerRoom, here: Here) -> Vec<Act> {
+    if !r.kept || r.health.changed.is_empty() { return [] }
+    let text = ""
+    for id in std.mem.replace(mut r.health.changed, []) { for e in r.health.log.entries { if e.id == id { text.push(drop_line(e)) } } }
+    [.Append { key: "kept", path: log_path(here, ".jsonl"), text }]
 }
 
 /// The dropouts of this window, newest first.
 pub fn BannerRoom.log(r: BannerRoom) -> Vec<applogic.drops.Entry> { r.health.log.entries.clone() }
 
 priv fn BannerRoom.watch(r: BannerRoom) -> str { "watch${r.watch_turn}" }
+priv fn BannerRoom.tap(r: BannerRoom, which: str) -> str { "tap$which${r.watch_turn}" }
 priv fn BannerRoom.top(r: BannerRoom) -> str { "top${r.turn}" }
 
 pub fn BannerRoom.start(mut r: BannerRoom, here: Here) -> Vec<Act> {
     r.health.rig_quantum = here.quantum
     r.doctor = .Some(learning.doctor_screen.State.new(here.quantum.to_i64(), here.rig))
-    [.After { key: "tick", ms: 300 }]
+    if here.rig { [.Read { key: "log", path: log_path(here, ".jsonl") }, .After { key: "tick", ms: 300 }] } else { [.After { key: "tick", ms: 300 }] }
 }
 
 /// What costs nothing to know.
@@ -62,7 +113,17 @@ priv fn BannerRoom.facts(r: BannerRoom, here: Here) -> applogic.doctor.Facts {
             f.load = r.health.strip.load
         }
     }
+    f.usb = applogic.doctor.Part { level: r.health.strip.usb.grade.name(), detail: r.health.strip.usb.detail.clone() }
     if r.watching {
+        let m = r.listening.meters(here.now)
+        f.in_peak = m.in_peak
+        f.out_db = m.out_db
+        f.silent = m.silent
+        let wall = here.wall_ns.to_f64() / 1.0e9
+        for i in 0..std.num.min(r.health.log.entries.len(), 30) {
+            let e = r.health.log.entries[i]
+            if e.event.kind == "silence" && wall - e.last <= COUNTED_S { f.silences += e.event.count }
+        }
         let s = r.health.strip
         f.preset = applogic.doctor.Part { level: s.preset.grade.name(), detail: s.preset.detail.clone() }
         f.disk = applogic.doctor.Disk { level: s.disk.grade.name(), free_gb: r.watched.free_gb }
@@ -155,13 +216,38 @@ pub fn BannerRoom.hear(mut r: BannerRoom, h: Heard, here: Here) -> Vec<Act> {
                 r.watching = true
                 r.watched = Watched {}
                 out.push(.Keep { key: r.watch(), argv: [here.me.clone(), "doctor", "watch", "${here.home}/.config/TONE3000/TONE3000.log", here.home.clone()], how: runner.How { quiet: true } })
-            } else if !live && r.watching { out.push(.End { key: r.watch() }) }
+                r.listening = Listening { since: here.now }
+                for x in ["in", "out"] { out.push(.Keep { key: r.tap(x), argv: [here.me.clone(), "doctor", "tap", x.clone()], how: runner.How {} }) }
+            } else if !live && r.watching { for k in [r.watch(), r.tap("in"), r.tap("out")] { out.push(.End { key: k.clone() }) } }
             let seen = rigapp.health.Seen { now: here.now, wall: here.wall_ns.to_f64() / 1.0e9, host_runs: live, rows: r.rows.clone(), temp: r.watched.temp, top: r.watched.top.clone(), throttles: r.watched.throttles, free_gb: r.watched.free_gb }
             seen.loaded = std.mem.replace(mut r.loaded, [])
+            seen.events = std.mem.replace(mut r.events, [])
+            if live && r.watching { for e in r.listening.look(here.now, seen.wall, own_silence(here)) { seen.events.push(e.clone()) } }
             r.health.tick(seen)
+            for a in r.keep(here) { out.push(a.clone()) }
             let f = r.facts(here)
             for a in r.tell(.Facts(f), here) { out.push(a.clone()) }
             out
+        }
+        // no file is a log with nothing in it
+        .Text { key: "log", text, .. } => {
+            r.health.log.entries = drops_in(text)
+            r.kept = true
+            r.since = here.wall_ns.to_f64() / 1.0e9 - HISTORY_S
+            for e in r.health.log.entries { r.since = std.f64.max(r.since, e.last) }
+            if compacted(text, r.health.log.entries) is .Some(x) { [.Write { key: "kept", path: log_path(here, ".jsonl"), text: x }] } else { [] }
+        }
+        .Line { key: "kernel", text } => {
+            if journal_entry(text) is .Some(e) && e.0 > r.since && applogic.drops.classify_kernel(e.1, r.health.watched, r.hubs) is .Some(ev) { r.events.push(applogic.drops.Event { t: e.0, ..ev }) }
+            []
+        }
+        .Line { key: "pipewire", text } => {
+            if journal_entry(text) is .Some(e) && e.0 > r.since && applogic.drops.classify_pipewire(e.1) is .Some(ev) { r.events.push(applogic.drops.Event { t: e.0, ..ev }) }
+            []
+        }
+        .Line { key, text } if key == r.tap("in") || key == r.tap("out") => {
+            r.listening.heard(key == r.tap("in"), text)
+            []
         }
         .Text { key: "state", text, .. } => {
             let j = pyjson.Json.read(text) ?? pyjson.Json.of_object()
@@ -197,7 +283,18 @@ pub fn BannerRoom.hear(mut r: BannerRoom, h: Heard, here: Here) -> Vec<Act> {
             if x.interface.name != "" { r.seen = x.interface.name.clone() }
             x.interface.known = r.seen != ""
             if x.interface.name == "" { x.interface.name = r.seen.clone() }
-            r.tell(.Read(x), here)
+            // the last layout stands while it's unplugged
+            if !x.usb.is_empty() {
+                r.health.watched = x.usb.clone()
+                r.hubs = x.hubs.clone()
+            }
+            let out = r.tell(.Read(x), here)
+            if r.kept && !r.following {
+                r.following = true
+                out.push(journal("kernel", ["_TRANSPORT=kernel"], "^usb ", r.since))
+                out.push(journal("pipewire", ["--user", "-u", "pipewire", "-u", "wireplumber"], "spa\\.alsa", r.since))
+            }
+            out
         }
         // it said nothing: an empty answer, so it's asked again
         .Ended { key: "slow", code, .. } => if code == 0 { [] } else { r.tell(.Read(learning.doctor_screen.Slow {}), here) },
@@ -213,6 +310,7 @@ pub fn BannerRoom.hear(mut r: BannerRoom, h: Heard, here: Here) -> Vec<Act> {
         .Fired { key: "preset unknown" } => r.tell(.Fixed(learning.doctor_screen.preset_sent(false)), here),
         .Fired { key: "no fix" } => r.tell(.Fixed("Blood can't do that yet"), here),
         .Router(line) => {
+            if r.watching && own_silence(here) { r.listening.excuse(here.now) }
             if line.starts_with("status links ") { r.fcb = .Some(line[13..].starts_with("1")) }
             // a preset was sent, so TONE3000 must log that it loads. Without its log nothing can be said
             if line.starts_with("event ") && r.watched.log && here.desk is .Some(d) {

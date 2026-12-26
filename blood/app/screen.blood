@@ -360,6 +360,7 @@ fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
         match a {
             .Read { key, path } => out.push(.Read { id: s.owe(room, key, false), path: path.clone() }),
             .Write { key, path, text } => out.push(.Write { id: s.owe(room, key, false), path: path.clone(), text: text.clone() }),
+            .Append { key, path, text } => out.push(.Append { id: s.owe(room, key, false), path: path.clone(), text: text.clone() }),
             .Remove { key, path } => out.push(.Remove { id: s.owe(room, key, false), path: path.clone() }),
             .Run { key, argv, folder, limit_ms } => out.push(.Run { id: s.owe(room, key, false), program: argv[0].clone(), args: argv.slice(1, argv.len()), folder: folder.clone(), limit_ms }),
             .Question { key, socket, text, limit_ms } => out.push(.Ask { id: s.owe(room, key, false), socket: socket.clone(), text: text.clone(), limit_ms }),

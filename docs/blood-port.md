@@ -248,8 +248,8 @@ the retired `biasfx2.py` aren't listed.
 | `guitarmood/src/guitarmood/cameras_bridge.py` | 193 | partly proven | filming/cameras.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/covers.py` | 203 | partly proven | rigapp/covers.blood | the downloads |
 | `guitarmood/src/guitarmood/doctor.py` | 475 | partly proven | applogic/doctor.blood | reading the system |
-| `guitarmood/src/guitarmood/doctor_bridge.py` | 424 | partly proven | learning/doctor_screen.blood | its drawing, reading the facts and running the fixes |
-| `guitarmood/src/guitarmood/drops.py` | 407 | partly proven | applogic/drops.blood | following the journal |
+| `guitarmood/src/guitarmood/doctor_bridge.py` | 424 | partly proven | learning/doctor_screen.blood | a real laptop's faults |
+| `guitarmood/src/guitarmood/drops.py` | 407 | partly proven | applogic/drops.blood | a real cut on USB: the journals only had stand-ins |
 | `guitarmood/src/guitarmood/engine.py` | 606 | proven | rigapp/engine.blood, rigapp/work.blood, rigapp/listen.blood, runner/runner.blood |  |
 | `guitarmood/src/guitarmood/fcb_setup.py` | 242 | partly proven | rigapp/setup.blood | the MIDI port |
 | `guitarmood/src/guitarmood/filming_bridge.py` | 527 | partly proven | filming/filmdesk.blood | its drawing, and doing what it asks |
@@ -274,7 +274,7 @@ the retired `biasfx2.py` aren't listed.
 | `guitarmood/src/guitarmood/retune.py` | 165 | proven | applogic/retune.blood |  |
 | `guitarmood/src/guitarmood/session.py` | 178 | proven | applogic/session.blood |  |
 | `guitarmood/src/guitarmood/session_bridge.py` | 250 | partly proven | learning/session_screen.blood | its drawing, and doing what it asks |
-| `guitarmood/src/guitarmood/silence.py` | 242 | partly proven | rigapp/silence.blood | the two recorders |
+| `guitarmood/src/guitarmood/silence.py` | 242 | partly proven | rigapp/silence.blood | the two recorders on the running rig: only stand-ins so far |
 | `guitarmood/src/guitarmood/state.py` | 689 | proven | applogic/state.blood, applogic/rig.blood, applogic/snapshot.blood, applogic/chain.blood, applogic/pedals.blood |  |
 | `guitarmood/src/guitarmood/studio_bridge.py` | 509 | partly proven | filming/desk.blood | its drawing, and doing what it asks |
 | `guitarmood/src/guitarmood/suggest.py` | 174 | proven | applogic/suggest.blood |  |
