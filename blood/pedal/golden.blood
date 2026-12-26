@@ -1,0 +1,444 @@
+/// Runs the golden cases (golden/make.py) through the port and prints every mismatch.
+///
+///     cd blood && blood run pedal.golden.main -- pedal/golden/cases.json
+///
+/// Text, bytes, whole numbers and rounded numbers must be equal. The whammy's curve and lag and the gate's dB come from
+/// `pow`, `log` and `exp`, which may differ in the last bits between math libraries, so those are held to 1e-9 of a
+/// semitone or dB, a millionth of a pitch bend step.
+namespace pedal.golden
+
+const CLOSE: f64 = 0.000000001
+
+@derive(std.Json)
+struct EncodeCase { config: str, dump: str }
+
+@derive(std.Json)
+struct ReadCase { dump: str, config: Option<str> }
+
+@derive(std.Json)
+struct SysexCases { encode: Vec<EncodeCase>, read: Vec<ReadCase> }
+
+@derive(std.Json)
+struct CheckCase { universal: bool, at: u64, value: u8, says: str }
+
+@derive(std.Json)
+struct SongRow { bank: u64, pc: u8, row: Vec<str> }
+
+@derive(std.Json)
+struct BoardCase {
+    name: str
+    scene_banks: Vec<u64>
+    without_songs_of: Option<u64>
+    rigs: Vec<pedal.RigInfo>
+    show: str
+    config: str
+    dump: str
+    verify: str
+    layout: str
+    checks: Vec<CheckCase>
+    song_rows: Vec<SongRow>
+}
+
+@derive(std.Json)
+struct AddressCase { m: Vec<std.json.Value>, at: Vec<u64> }
+
+@derive(std.Json)
+struct Op { op: str, x: f64, now: f64, events: Vec<Vec<u64>>, cur: f64, target: f64, gliding: bool }
+
+@derive(std.Json)
+struct Run { mode: bool, dive: f64, ops: Vec<Op> }
+
+@derive(std.Json)
+struct Curve { dive: f64, st: Vec<f64> }
+
+@derive(Copy, std.Json)
+struct BendCase { st: f64, bend: u64, back: f64 }
+
+@derive(std.Json)
+struct WhammyCases { runs: Vec<Run>, shift: Vec<Curve>, bend: Vec<BendCase> }
+
+@derive(std.Json)
+struct Resolved {
+    id: str
+    voice: Option<str>
+    @std.Json(rename: "match")
+    match_: pedal.Match
+    setting: Option<str>
+    gate: Option<pedal.Gate>
+    calibration: Option<str>
+}
+
+@derive(std.Json)
+struct GuitarCase {
+    guitar: pedal.Guitar
+    bands: Option<u64>
+    resolved: Option<Resolved>
+    ccs: Vec<Vec<u8>> = []
+    threshold: f64 = 0.0
+    quantized: Option<pedal.Match>
+    whammy: bool = false
+    summary: str = ""
+}
+
+@derive(std.Json)
+struct NameCase { name: str, slug: str, new_id: str }
+
+@derive(std.Json)
+struct AliasCase { id: str, hit: Vec<str> }
+
+@derive(Copy, std.Json)
+struct GateCase { db: f64, @std.Json(rename: "for") threshold: f64, cc: u8 }
+
+@derive(std.Json)
+struct GuitarCases {
+    cases: Vec<GuitarCase>
+    names: Vec<NameCase>
+    taken: Vec<str>
+    all: Vec<pedal.Guitar>
+    aliases: Vec<AliasCase>
+    gate_from_cc: Vec<f64>
+    gates: Vec<GateCase>
+}
+
+@derive(std.Json)
+struct RecipeOut { song: str, artist: str, preset: str, bank: u64, switch: u64, pc: u8, record_st: i64, tip: str }
+
+@derive(std.Json)
+struct SoundOut { bank: u64, switch: u64, pc: u8, name: str, why: str, record_st: i64 }
+
+@derive(std.Json)
+struct KeyCase { text: str, key: str }
+
+@derive(std.Json)
+struct Ask { title: str, artist: str, album: str, sound: Option<SoundOut> }
+
+@derive(std.Json)
+struct TitleCases { csv: str, albums: Vec<pedal.AlbumPreset>, recipes: Vec<RecipeOut>, keys: Vec<KeyCase>, asks: Vec<Ask> }
+
+@derive(std.Json)
+struct UndoCase { entries: Vec<pedal.Edit>, undo: Option<u64>, redo: Option<u64> }
+
+@derive(std.Json)
+struct DownCase { env: str, file: str, rigd: bool, shifts: Vec<i64> }
+
+@derive(std.Json)
+struct ChosenCase { env: str, file: str, process: str, name: str, prefix: str, guitar_in: str, ports: Vec<str>, downshift: Vec<DownCase> }
+
+@derive(std.Json)
+struct LoadCase { rows: Vec<pedal.NodeLoad>, load: Option<f64> }
+
+@derive(std.Json)
+struct TripCase { objects: std.json.Value, quantum: u64, rate: f64, whammy: bool, trip: Option<Vec<f64>> }
+
+@derive(std.Json)
+struct HostCase { host: str, loads: Vec<LoadCase>, trips: Vec<TripCase> }
+
+@derive(std.Json)
+struct HostCases { chosen: Vec<ChosenCase>, hosts: Vec<HostCase> }
+
+@derive(std.Json)
+struct RoundCase { x: f64, one: f64, two: f64, text: str }
+
+@derive(std.Json)
+struct Golden {
+    sysex: SysexCases
+    boards: Vec<BoardCase>
+    after: Vec<pedal.AfterPc>
+    universal: str
+    universal_dump: str
+    addresses: Vec<AddressCase>
+    song_toggles: str
+    whammy: WhammyCases
+    guitars: GuitarCases
+    titles: TitleCases
+    undo: Vec<UndoCase>
+    host: HostCases
+    rounding: Vec<RoundCase>
+}
+
+@derive(Copy)
+pub struct Tally { checked: u64 = 0, wrong: u64 = 0 }
+
+pub fn check(mut t: Tally, same: bool, what: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.checked += 1
+    if !same {
+        t.wrong += 1
+        if t.wrong <= 40 { std.sys.Stdio.write_out("MISMATCH $what\n")? }
+    }
+}
+
+priv fn close(a: f64, b: f64) -> bool { (a - b).abs() <= CLOSE }
+
+pub fn hex(bytes: [u8]) -> str {
+    let digits: [u8; 16] = b"0123456789abcdef"
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for b in bytes {
+        out.push_byte(digits[(b / 16).to_u64()])
+        out.push_byte(digits[(b % 16).to_u64()])
+    }
+    out.to_str() ?? ""
+}
+
+priv fn nibble(c: u8) -> u8 { if c >= 'a' { c - 'a' + 10 } else { c - '0' } }
+
+pub fn unhex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() / 2 { out.push(nibble(s.byte(2 * i)) * 16 + nibble(s.byte(2 * i + 1))) }
+    out
+}
+
+priv fn flag(b: bool) -> u8 { if b { 1 } else { 0 } }
+
+/// A configuration as make.py's `flat` writes it: 28 bytes a preset, then 19.
+pub fn flat(f: pedal.Fcb) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in f.presets {
+        for s in p.pc {
+            out.push(flag(s.on))
+            out.push(s.program)
+        }
+        for s in p.cc { for b in [flag(s.on), s.cc, s.value] { out.push(b) } }
+        for b in [flag(p.relay[0]), flag(p.relay[1]), flag(p.exp_a.on), p.exp_a.cc, p.exp_a.min, p.exp_a.max] { out.push(b) }
+        for b in [flag(p.exp_b.on), p.exp_b.cc, p.exp_b.min, p.exp_b.max, flag(p.note_on), p.note] { out.push(b) }
+    }
+    for c in f.channels.pc { out.push(c) }
+    for c in f.channels.cc { out.push(c) }
+    for b in [f.channels.exp_a, f.channels.exp_b, f.channels.note, flag(f.direct_select), flag(f.running_status), flag(f.merge)] { out.push(b) }
+    for b in [flag(f.relay[0]), flag(f.relay[1]), f.calibration[0], f.calibration[1], f.calibration[2], f.calibration[3]] { out.push(b) }
+    out
+}
+
+pub fn unflat(b: Vec<u8>) -> pedal.Fcb {
+    let f = pedal.Fcb.new()
+    for i in 0..100u64 {
+        let v = b.view_of()[i * 28..i * 28 + 28]
+        let p = f.presets[i]
+        for k in 0..5u64 { p.pc[k] = pedal.ProgramSlot { on: v[2 * k] == 1, program: v[2 * k + 1] } }
+        for k in 0..2u64 { p.cc[k] = pedal.ControlSlot { on: v[10 + 3 * k] == 1, cc: v[11 + 3 * k], value: v[12 + 3 * k] } }
+        p.relay = [v[16] == 1, v[17] == 1]
+        p.exp_a = pedal.Expression { on: v[18] == 1, cc: v[19], min: v[20], max: v[21] }
+        p.exp_b = pedal.Expression { on: v[22] == 1, cc: v[23], min: v[24], max: v[25] }
+        p.note_on = v[26] == 1
+        p.note = v[27]
+        f.presets[i] = p
+    }
+    let g = b.view_of()[2800..2819]
+    f.channels = pedal.Channels { pc: [g[0], g[1], g[2], g[3], g[4]], cc: [g[5], g[6]], exp_a: g[7], exp_b: g[8], note: g[9] }
+    f.direct_select = g[10] == 1
+    f.running_status = g[11] == 1
+    f.merge = g[12] == 1
+    f.relay = [g[13] == 1, g[14] == 1]
+    f.calibration = [g[15], g[16], g[17], g[18]]
+    f
+}
+
+priv fn run_sysex(c: SysexCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..c.encode.len() {
+        check(mut t, hex(unflat(unhex(c.encode[i].config)).to_sysex()) == c.encode[i].dump, "sysex: encode $i")?
+    }
+    for i in 0..c.read.len() {
+        let got: Option<str> = if pedal.Fcb.from_sysex(unhex(c.read[i].dump)) is .Some(f) { .Some(hex(flat(f))) } else { .None }
+        check(mut t, got == c.read[i].config, "sysex: read $i")?
+    }
+}
+
+priv fn verdict(b: pedal.Board, f: pedal.Fcb, universal: bool) -> str {
+    try {
+        if universal { pedal.verify_universal(f)? } else { b.verify(f)? }
+        "ok"
+    } catch { pedal.Wrong { what } => what.clone() }
+}
+
+priv fn run_board(c: BoardCase, after: Vec<pedal.AfterPc>, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, pedal.Wrong } {
+    let songs: Vec<pedal.Song> = []
+    for s in pedal.SONGS { if c.without_songs_of != .Some(s.bank) { songs.push(s.clone()) } }
+    let b = pedal.Board.new(move songs, c.rigs, c.scene_banks)?
+    let f = b.build()
+    check(mut t, b.show() == c.show, "${c.name}: show")?
+    check(mut t, hex(flat(f)) == c.config, "${c.name}: build")?
+    check(mut t, hex(f.to_sysex()) == c.dump, "${c.name}: dump")?
+    let says = verdict(b, f, false)
+    check(mut t, says == c.verify, "${c.name}: verify says $says, not ${c.verify}")?
+    check(mut t, pedal.layout_json(b.layout(after)) == c.layout, "${c.name}: layout")?
+    let base = [flat(f), flat(pedal.universal())]
+    for k in c.checks {
+        let bytes = base[if k.universal { 1 } else { 0 }].clone()
+        bytes[k.at] = k.value
+        let got = verdict(b, unflat(bytes), k.universal)
+        check(mut t, got == k.says, "${c.name}: byte ${k.at} = ${k.value} says $got, not ${k.says}")?
+    }
+    for r in c.song_rows {
+        let row: Vec<str> = []
+        for s in b.song_toggles(r.bank, r.pc) { row.push("${s.switch} ${s.cc} ${s.name}") }
+        check(mut t, row == r.row, "${c.name}: bank ${r.bank} with PC ${r.pc}")?
+    }
+}
+
+priv fn message(m: Vec<std.json.Value>) -> pedal.Msg {
+    let n: Vec<u8> = []
+    for v in m { n.push((v.as_u64() ?? 0).to_u8()) }
+    if n.len() == 3 { .Pc { ch: n[1], program: n[2] } } else { .Cc { ch: n[1], cc: n[2], value: n[3] } }
+}
+
+priv fn run_addresses(cases: Vec<AddressCase>, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..cases.len() {
+        let c = cases[i]
+        let m = message(c.m)
+        let hit: Vec<u64> = if pedal.address_of(m) is .Some(at) { [at.0, at.1] } else { [] }
+        check(mut t, hit == c.at, "address $i decodes")?
+        if !c.at.is_empty() { check(mut t, pedal.address(c.at[0], c.at[1]) == m, "address $i")? }
+    }
+}
+
+priv fn run_whammy(c: WhammyCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..c.runs.len() {
+        let w = pedal.Whammy.new(c.runs[i].mode, c.runs[i].dive)
+        for k in 0..c.runs[i].ops.len() {
+            let o = c.runs[i].ops[k]
+            let got = match o.op {
+                "tick" => w.tick(o.now),
+                "pedal" => w.pedal(o.x.to_i64(), o.now),
+                "arm" => w.toggle_arm(o.now),
+                "mode" => w.set_mode(o.x != 0.0),
+                "dive" => w.set_dive(o.x, o.now),
+                _ => w.rest(),
+            }
+            let events: Vec<Vec<u64>> = []
+            for e in got {
+                events.push(match e {
+                    .Cc { cc, value } => [cc.to_u64(), value.to_u64()],
+                    .Bend(st) => [st],
+                })
+            }
+            check(mut t, events == o.events, "whammy run $i, op $k (${o.op}): events")?
+            check(mut t, close(w.cur, o.cur) && close(w.target(), o.target) && w.gliding() == o.gliding, "whammy run $i, op $k (${o.op}): state")?
+        }
+    }
+    for s in c.shift { for raw in 0..s.st.len() { check(mut t, close(pedal.shift_for(raw.to_i64(), s.dive), s.st[raw]), "shift for $raw")? } }
+    for b in c.bend {
+        check(mut t, pedal.pitchbend(b.st) == b.bend, "pitch bend of ${b.st}")?
+        check(mut t, close(pedal.st_from_pitchbend(b.bend), b.back), "semitones of ${b.bend}")?
+    }
+}
+
+priv fn same_match(a: Option<pedal.Match>, b: Option<pedal.Match>) -> bool {
+    let .Some(x) = a else { return b.is_none() }
+    let .Some(y) = b else { return false }
+    x.gain_db == y.gain_db && x.eq_db == y.eq_db
+}
+
+priv fn same_gate(a: Option<pedal.Gate>, b: Option<pedal.Gate>) -> bool {
+    let .Some(x) = a else { return b.is_none() }
+    let .Some(y) = b else { return false }
+    x.threshold_db == y.threshold_db && x.floor_db == y.floor_db && x.at == y.at
+}
+
+priv fn run_guitar(c: GuitarCase, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, pedal.BadBands } {
+    let id = c.guitar.id.clone()
+    let got: Result<pedal.Guitar, pedal.BadBands> = try pedal.resolve(c.guitar)
+    match got {
+        .Err(e) => check(mut t, c.bands == .Some(e.found), "$id: ${e.found} bands")?,
+        .Ok(g) => {
+            let .Some(want) = c.resolved else {
+                check(mut t, false, "$id: should be refused")?
+                return
+            }
+            check(mut t, g.voice == want.voice && g.setting == want.setting && g.calibration == want.calibration, "$id: voice")?
+            check(mut t, same_match(g.match_, .Some(want.match_.clone())), "$id: match")?
+            check(mut t, same_gate(g.gate, want.gate), "$id: gate")?
+            let ccs: Vec<Vec<u8>> = []
+            for x in pedal.input_ccs(g)? { ccs.push([x.cc, x.value]) }
+            check(mut t, ccs == c.ccs, "$id: CCs")?
+            check(mut t, pedal.gate_threshold(g) == c.threshold, "$id: threshold")?
+            check(mut t, same_match(.Some(pedal.quantized(g.match_)?), c.quantized), "$id: quantized")?
+            check(mut t, pedal.plays_whammy(g) == c.whammy, "$id: EXP A")?
+            let line = pedal.summary(g)?
+            check(mut t, line == c.summary, "$id: summary '$line', not '${c.summary}'")?
+        },
+    }
+}
+
+priv fn run_guitars(c: GuitarCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, pedal.BadBands } {
+    for g in c.cases { run_guitar(g, mut t)? }
+    for n in c.names {
+        check(mut t, pedal.slug(n.name) == n.slug, "slug of '${n.name}': ${pedal.slug(n.name)}")?
+        check(mut t, pedal.new_id(n.name, c.taken) == n.new_id, "new id of '${n.name}'")?
+    }
+    for a in c.aliases {
+        let hit: Vec<str> = if pedal.alias(c.all, a.id) is .Some(h) { [h.0.clone(), h.1.clone()] } else { [] }
+        check(mut t, hit == a.hit, "alias ${a.id}")?
+    }
+    for i in 0..c.gate_from_cc.len() { check(mut t, close(pedal.gate_from_cc(i.to_u8()), c.gate_from_cc[i]), "gate at CC value $i")? }
+    for g in c.gates { check(mut t, pedal.gate_for(g.db) == g.threshold && pedal.gate_cc(g.db) == g.cc, "gate for ${g.db}")? }
+}
+
+priv fn run_titles(c: TitleCases, b: pedal.Board, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    for k in c.keys { check(mut t, pedal.title_key(k.text) == k.key, "key of '${k.text}': '${pedal.title_key(k.text)}'")? }
+    let rows = b.recipes(c.csv)?
+    check(mut t, rows.len() == c.recipes.len(), "${rows.len()} recipes, not ${c.recipes.len()}")?
+    for i in 0..std.num.min(rows.len(), c.recipes.len()) {
+        let r = rows[i]
+        let got = RecipeOut { song: r.song.clone(), artist: r.artist.clone(), preset: r.preset.clone(), bank: r.bank, switch: r.switch, pc: r.pc, record_st: r.record_st, tip: r.tip.clone() }
+        check(mut t, std.json.encode(got) == std.json.encode(c.recipes[i]), "recipe $i")?
+    }
+    for a in c.asks {
+        let got: Option<SoundOut> = .None
+        if b.suggest_sound(rows, c.albums, a.title, a.artist, a.album) is .Some(s) {
+            got = .Some(SoundOut { bank: s.bank, switch: s.switch, pc: s.pc, name: s.name.clone(), why: s.why.clone(), record_st: s.record_st })
+        }
+        check(mut t, std.json.encode(got) == std.json.encode(a.sound), "sound of '${a.title}' by '${a.artist}' on '${a.album}'")?
+    }
+}
+
+priv fn run_host(c: HostCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for x in c.chosen {
+        let h = pedal.chosen(x.env, x.file)
+        let out = h.rig_out()
+        let rec = h.record_print_in()
+        let ports: Vec<str> = [out.0.clone(), out.1.clone(), rec.0.clone(), rec.1.clone()]
+        let named = h.process() == x.process && h.name() == x.name && h.node_prefix() == x.prefix
+        check(mut t, named && h.guitar_in() == x.guitar_in && ports == x.ports, "host '${x.env}' '${x.file}'")?
+        for d in x.downshift {
+            let rigd = h.downshifts(d.env, d.file)
+            let shifts = [pedal.preset_shift(st, rigd) for st in -14i64..3]
+            check(mut t, rigd == d.rigd && shifts == d.shifts, "downshift '${d.env}' '${d.file}'")?
+        }
+    }
+    for x in c.hosts {
+        let h = pedal.chosen(x.host, "")
+        for i in 0..x.loads.len() { check(mut t, h.load(x.loads[i].rows) == x.loads[i].load, "${x.host} load $i")? }
+        for i in 0..x.trips.len() {
+            let r = x.trips[i]
+            let got: Option<Vec<f64>> = .None
+            if h.round_trip(r.objects, r.quantum, r.rate, r.whammy) is .Some(p) { got = .Some([p.ms, p.capture_ms, p.dsp_ms, p.playback_ms, p.converters_ms]) }
+            check(mut t, got == r.trip, "${x.host} round trip $i")?
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, pedal.Wrong, pedal.BadBands } {
+    let golden = std.json.decode<Golden>(std.sys.Fs.read_text(std.os.args()[0])?)?
+    let t = Tally {}
+    run_sysex(golden.sysex, mut t)?
+    for b in golden.boards { run_board(b, golden.after, mut t)? }
+    check(mut t, hex(flat(pedal.universal())) == golden.universal, "the universal map")?
+    check(mut t, hex(pedal.verify_universal(pedal.universal())?) == golden.universal_dump, "the universal map's dump")?
+    run_addresses(golden.addresses, mut t)?
+    check(mut t, pedal.song_toggles_json() == golden.song_toggles, "the songs' own switches")?
+    run_whammy(golden.whammy, mut t)?
+    run_guitars(golden.guitars, mut t)?
+    let songs: Vec<pedal.Song> = []
+    for s in pedal.SONGS { songs.push(s.clone()) }
+    run_titles(golden.titles, pedal.Board.new(move songs, golden.boards[0].rigs, [])?, mut t)?
+    for i in 0..golden.undo.len() {
+        let u = golden.undo[i]
+        check(mut t, pedal.last_undoable(u.entries) == u.undo && pedal.last_redoable(u.entries) == u.redo, "undo $i")?
+    }
+    run_host(golden.host, mut t)?
+    for r in golden.rounding {
+        check(mut t, pedal.round1(r.x) == r.one && pedal.round2(r.x) == r.two && pedal.signed1(r.x) == r.text, "rounding ${r.x}")?
+    }
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}

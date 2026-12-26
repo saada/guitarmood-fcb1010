@@ -1,0 +1,224 @@
+/// Songs by title: `rigs/songs.csv` and the sound a new Section starts on. A port of `rig.py`'s D100 part.
+namespace pedal
+
+/// A row of songs.csv whose preset is on the board.
+pub struct Recipe {
+    pub song: str
+    pub artist: str
+    pub preset: str
+    pub bank: u64
+    pub switch: u64
+    pub pc: u8
+    pub record_st: i64
+    pub tip: str
+}
+
+/// The album a preset was made after.
+@derive(std.Json)
+pub struct AlbumPreset { pub name: str, pub artist: str, pub album: str }
+
+pub struct Sound { pub bank: u64, pub switch: u64, pub pc: u8, pub name: str, pub why: str, pub record_st: i64 }
+
+priv fn push_char(mut s: str, c: u32) { std.text.push_char(mut s, std.text.Char(c)) }
+
+priv fn chars_of(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let code: u32 = c
+        out.push(code)
+    }
+    out
+}
+
+priv fn is_word(c: u32) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
+
+priv fn is_space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || (c >= 28 && c <= 32) || c == 0x85 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a)
+        || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000
+}
+
+/// Lower case for matching ASCII. The Kelvin sign and the dotted I are the two others whose lower case has an ASCII letter.
+priv fn lower_ascii(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c >= 'A' && c <= 'Z' { push_char(mut out, c + 32) } else if c == 0x212a { out.push("k") } else if c == 0x130 {
+            out.push("i")
+            push_char(mut out, 0x307)
+        } else { push_char(mut out, c) }
+    }
+    out
+}
+
+/// `s` without the whitespace Python strips.
+priv fn stripped(s: str) -> str {
+    let cs = chars_of(s)
+    let from = 0u64
+    let to = cs.len()
+    while from < to && is_space(cs[from]) { from += 1 }
+    while to > from && is_space(cs[to - 1]) { to -= 1 }
+    let out = ""
+    for i in from..to { push_char(mut out, cs[i]) }
+    out
+}
+
+/// A title for matching: lower case, with no bracketed part, no " - Live" tail, no punctuation and no leading "the".
+pub fn title_key(text: str) -> str {
+    let kept = without_brackets(chars_of(lower_ascii(text)))
+    let end = tail_start(kept)
+    let out = ""
+    for i in 0..end {
+        if is_word(kept[i]) { push_char(mut out, kept[i]) } else if !out.is_empty() && !out.ends_with(" ") { out.push(" ") }
+    }
+    let end_at = if out.ends_with(" ") { out.len() - 1 } else { out.len() }
+    let from: u64 = if out[0..end_at].starts_with("the ") { 4 } else { 0 }
+    out[from..end_at].clone()
+}
+
+/// Drops each "(..)" or "[..]" on one line, with the spaces before it.
+priv fn without_brackets(cs: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i = 0u64
+    while i < cs.len() {
+        let j = i
+        while j < cs.len() && is_space(cs[j]) { j += 1 }
+        if j < cs.len() && (cs[j] == '(' || cs[j] == '[') {
+            let k = j + 1
+            while k < cs.len() && cs[k] != ')' && cs[k] != ']' && cs[k] != '\n' { k += 1 }
+            if k < cs.len() && cs[k] != '\n' {
+                i = k + 1
+                continue
+            }
+        }
+        out.push(cs[i])
+        i += 1
+    }
+    out
+}
+
+/// Where a spaced dash starts, or the end.
+priv fn tail_start(cs: Vec<u32>) -> u64 {
+    for i in 0..cs.len() {
+        let j = i
+        while j < cs.len() && is_space(cs[j]) { j += 1 }
+        if j > i && j + 1 < cs.len() && cs[j] == '-' && is_space(cs[j + 1]) { return i }
+    }
+    cs.len()
+}
+
+/// The rows of a CSV text, with quoted fields, as Python's `csv` reads them. Blank lines are left out.
+priv fn csv_rows(text: str) -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let field: std.bytes.Bytes = std.bytes.Bytes.new()
+    let bytes = std.bytes.of_str(text)
+    let quoted = false
+    let started = false
+    let i = 0u64
+    while i <= bytes.len() {
+        let c: u8 = if i < bytes.len() { bytes[i] } else { '\n' }
+        if quoted && i < bytes.len() {
+            if c == '"' && i + 1 < bytes.len() && bytes[i + 1] == '"' {
+                field.push_byte('"')
+                i += 1
+            } else if c == '"' { quoted = false } else { field.push_byte(c) }
+        } else if c == '"' && field.is_empty() && !started {
+            quoted = true
+            started = true
+        } else if c == ',' {
+            row.push(field.to_str() ?? "")
+            field.clear()
+            started = false
+        } else if c == '\n' || c == '\r' {
+            if !row.is_empty() || started || !field.is_empty() {
+                row.push(field.to_str() ?? "")
+                rows.push(std.mem.take(mut row))
+            }
+            field.clear()
+            started = false
+            quoted = false
+        } else {
+            field.push_byte(c)
+            started = true
+        }
+        i += 1
+    }
+    rows
+}
+
+/// The songs in songs.csv's text whose preset is on the board.
+pub fn Board.recipes(b: Board, csv: str) -> Vec<Recipe> fails { std.Malformed, std.Overflow } {
+    let rows = csv_rows(csv)
+    let out: Vec<Recipe> = []
+    for r in 1..rows.len() {
+        let preset = stripped(cell_of(rows[0], rows[r], "preset"))
+        let at: Option<Song> = .None
+        for s in b.songs { if lower_ascii(s.name) == lower_ascii(preset) { at = .Some(s.clone()) } }
+        let .Some(s) = at else { continue }
+        let st = stripped(cell_of(rows[0], rows[r], "record_st"))
+        out.push(Recipe {
+            song: stripped(cell_of(rows[0], rows[r], "song"))
+            artist: stripped(cell_of(rows[0], rows[r], "artist"))
+            preset
+            bank: s.bank
+            switch: s.switch
+            pc: s.pc
+            record_st: if st.is_empty() { 0 } else { std.num.parse_i64(st[if st.starts_with("+") { 1u64 } else { 0u64 }..st.len()])? }
+            tip: stripped(cell_of(rows[0], rows[r], "tip"))
+        })
+    }
+    out
+}
+
+/// The row's cell under a heading, or nothing.
+priv fn cell_of(heads: Vec<str>, row: Vec<str>, name: str) -> str {
+    for i in 0..heads.len() { if heads[i] == name && i < row.len() { return row[i].clone() } }
+    ""
+}
+
+/// The recipe for a song's title, and its artist when both have one.
+pub fn recipe_for(rows: Vec<Recipe>, title: str, artist: str) -> Option<Recipe> {
+    let want = title_key(title)
+    let who = title_key(artist.replace(" - Topic", ""))
+    let first: Option<Recipe> = .None
+    for r in rows {
+        if title_key(r.song) != want { continue }
+        if who.is_empty() || r.artist.is_empty() || title_key(r.artist) == who { return .Some(r.clone()) }
+        if first.is_none() { first = .Some(r.clone()) }
+    }
+    first
+}
+
+/// A song's sound on the board: its recipe, else its album's preset, else its artist's only preset.
+pub fn Board.suggest_sound(b: Board, rows: Vec<Recipe>, albums: Vec<AlbumPreset>, title: str, artist: str, album: str) -> Option<Sound> {
+    if recipe_for(rows, title, artist) is .Some(r) {
+        return .Some(Sound { bank: r.bank, switch: r.switch, pc: r.pc, name: r.preset.clone(), why: "songs.csv: ${r.song}", record_st: r.record_st })
+    }
+    let who = title_key(artist.replace(" - Topic", ""))
+    if who.is_empty() { return .None }
+    let mine = 0u64
+    let only: Option<Song> = .None
+    let of_album: Option<Song> = .None
+    for a in albums {
+        let .Some(s) = b.song_named(a.name) else { continue }
+        if title_key(a.artist) != who { continue }
+        mine += 1
+        only = .Some(s.clone())
+        // the album's main sound comes before its clean one
+        if !album.is_empty() && title_key(a.album) == title_key(album) {
+            let better = if of_album is .Some(o) { b.clean.contains(o.pc) && !b.clean.contains(s.pc) } else { true }
+            if better { of_album = .Some(s.clone()) }
+        }
+    }
+    if of_album is .Some(s) { return .Some(sound_of(s, "the album: $album")) }
+    if mine == 1 && only is .Some(s) { return .Some(sound_of(s, "the artist: $artist")) }
+    .None
+}
+
+priv fn Board.song_named(b: Board, name: str) -> Option<Song> {
+    for s in b.songs { if s.name == name { return .Some(s.clone()) } }
+    .None
+}
+
+priv fn sound_of(s: Song, why: str) -> Sound {
+    Sound { bank: s.bank, switch: s.switch, pc: s.pc, name: s.name.clone(), why: why.clone(), record_st: 0 }
+}

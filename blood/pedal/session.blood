@@ -1,0 +1,654 @@
+/// The generated Qtractor session (`rig.qtr`), which rigd reads too, and the CCs that set it per song. A port of the pure
+/// part of `qtractor_rig.py`. The TONE3000 states come in as the session holds them: another module makes them.
+namespace pedal
+
+const LV2_FILTER: str = "http://lsp-plug.in/plugins/lv2/filter_stereo"
+const LV2_GATE: str = "http://lsp-plug.in/plugins/lv2/gate_stereo"
+const LV2_MATCH: str = "http://gareus.org/oss/lv2/fil4#stereo"
+const LV2_WHAMMY: str = "http://moddevices.com/plugins/mod-devel/SpliceShifter"
+const LV2_SCALES: str = "http://gareus.org/oss/lv2/fat1#scales"
+const LV2_CONVOLVER: str = "http://gareus.org/oss/lv2/zeroconvolv#CfgStereo"
+const CONVOLVER_IR: str = "http://gareus.org/oss/lv2/zeroconvolv#ir"
+const ATOM_PATH: str = "http://lv2plug.in/ns/ext/atom#Path"
+/// Past any plugin's own ports: the session finds the switch by its name.
+const ACTIVATE_INDEX: u64 = 1000
+const CC_TUNER_MUTE: u64 = 29
+const CC_HARMONY: u64 = 25
+const CC_HARMONY_SCALE: u64 = 86
+const CC_HICUT: u8 = 102
+const CC_CLEAN_HICUT: u8 = 103
+const CC_HARMONY_HICUT: u8 = 104
+const HICUT_LOW: f64 = 10.0
+const HICUT_HIGH: f64 = 24000.0
+const MATCH_FREQ: [str; 6] = ["100.0", "250.0", "650.0", "1600.0", "3500.0", "8000.0"]
+const MATCH_WIDTH: [str; 6] = ["1.0", "1.39", "1.39", "1.39", "1.0", "1.0"]
+const SCALES: [str; 25] = [
+    "Chromatic", "C Major", "Db Major", "D Major", "Eb Major", "E Major", "F Major", "F# Major", "G Major", "Ab Major", "A Major",
+    "Bb Major", "B Major", "C Minor", "C# Minor", "D Minor", "Eb Minor", "E Minor", "F Minor", "F# Minor", "G Minor", "G# Minor",
+    "A Minor", "Bb Minor", "B Minor",
+]
+
+/// A client's port on the audio graph.
+@derive(std.Json)
+pub struct GraphPort { pub client: str, pub port: str }
+
+/// A long echo or reverb that the session plays after a TONE3000.
+@derive(std.Json)
+pub struct Tail { pub file: str, pub mix: f64, pub label: str, pub enabled: bool = false }
+
+/// One TONE3000's state, as the text of its `config` element.
+@derive(std.Json)
+pub struct States { pub heavy: Option<str>, pub clean: Option<str>, pub harmony: Option<str> }
+
+@derive(std.Json)
+pub struct SessionInput {
+    pub dir: str
+    pub tone3000: str
+    pub guitar_in: GraphPort
+    /// The interface's output, whose two ports are playback_FL and playback_FR.
+    pub output: str
+    pub fcb: GraphPort
+    /// The plugged-in guitar, with its voice resolved.
+    pub guitar: Guitar
+    pub states: States
+    /// The High Cut each instance starts at, in Hz.
+    pub heavy_hicut: f64
+    pub clean_hicut: f64
+    pub clean_chorus_on: bool
+    /// The tails of channels 1, 2 and 3.
+    pub tails: Vec<Vec<Tail>>
+    pub buffered_tails: u64 = 0
+    /// A tail's CC flips its own Enable port instead of bypassing the plugin.
+    pub tails_by_port: bool = false
+}
+
+struct Attr { name: str, value: str }
+
+/// An element with either text or children.
+struct Xml { tag: str, attrs: Vec<Attr> = [], text: str = "", kids: Vec<Xml> = [] }
+
+fn xml(tag: str) -> Xml { Xml { tag: tag.clone() } }
+
+fn leaf(tag: str, text: str) -> Xml { Xml { tag: tag.clone(), text: text.clone() } }
+
+/// `x` with one more attribute.
+fn with(move x: Xml, name: str, value: str) -> Xml {
+    x.attrs.push(Attr { name: name.clone(), value: value.clone() })
+    x
+}
+
+priv fn number_field(mut x: Xml, tag: str, value: u64) { x.kids.push(leaf(tag, "$value")) }
+
+priv fn text_field(mut x: Xml, tag: str, value: str) { x.kids.push(leaf(tag, value)) }
+
+priv fn one(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+priv fn escaped(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+priv fn write_xml(mut out: str, x: Xml, depth: u64) {
+    out.push("<${x.tag}")
+    for a in x.attrs {
+        let v = escaped(a.value).replace("\"", "&quot;").replace("\r", "&#13;").replace("\n", "&#10;").replace("\t", "&#09;")
+        out.push(" ${a.name}=\"$v\"")
+    }
+    if x.kids.is_empty() && x.text.is_empty() {
+        out.push(" />")
+        return
+    }
+    out.push(">")
+    out.push(escaped(x.text))
+    for k in x.kids {
+        out.push("\n")
+        for _ in 0..=depth { out.push(" ") }
+        write_xml(mut out, k, depth + 1)
+    }
+    if !x.kids.is_empty() {
+        out.push("\n")
+        for _ in 0..depth { out.push(" ") }
+    }
+    out.push("</${x.tag}>")
+}
+
+/// A linear gain for `x` dB, to six places.
+priv fn gain(x: f64) -> str { float_text(scaled(std.f64.pow(10.0, x / 20.0), 1000000.0) / 1000000.0) }
+
+priv fn connections(tag: str, ports: Vec<GraphPort>) -> Xml {
+    let c = xml(tag)
+    for i in 0..ports.len() {
+        let e = with(xml("connect"), "index", "$i")
+        text_field(mut e, "client", ports[i].client)
+        text_field(mut e, "port", ports[i].port)
+        c.kids.push(move e)
+    }
+    c
+}
+
+priv fn ports_of(client: str, ports: [str]) -> Vec<GraphPort> {
+    let out: Vec<GraphPort> = []
+    for p in ports { out.push(GraphPort { client: client.clone(), port: p.clone() }) }
+    out
+}
+
+priv fn input_bus(name: str, channels: u64, ports: Vec<GraphPort>) -> Xml {
+    let b = bus(name, "input", channels)
+    number_field(mut b, "input-gain", 1)
+    number_field(mut b, "input-panning", 0)
+    b.kids.push(connections("input-connects", ports))
+    b
+}
+
+priv fn bus(name: str, mode: str, channels: u64) -> Xml {
+    let b = with(with(xml("audio-bus"), "name", name), "mode", mode)
+    number_field(mut b, "monitor", 0)
+    number_field(mut b, "channels", channels)
+    number_field(mut b, "auto-connect", 0)
+    b
+}
+
+priv fn output_bus(name: str, ports: Vec<GraphPort>, plugins: Vec<Plugin>) -> Xml {
+    let b = bus(name, "output", 2)
+    number_field(mut b, "output-gain", 1)
+    number_field(mut b, "output-panning", 0)
+    let chain = xml("output-plugins")
+    for p in plugins { chain.kids.push(plugin_xml(p)) }
+    b.kids.push(move chain)
+    b.kids.push(connections("output-connects", ports))
+    b
+}
+
+priv fn controller(name: str, index: u64, c: Control, channel: u64) -> Xml {
+    let e = with(with(with(xml("controller"), "name", name), "index", "$index"), "type", c.kind)
+    number_field(mut e, "channel", channel)
+    number_field(mut e, "param", c.number)
+    number_field(mut e, "logarithmic", one(c.cubic))
+    number_field(mut e, "feedback", 0)
+    number_field(mut e, "invert", 0)
+    number_field(mut e, "hook", one(c.mode == .Hook))
+    number_field(mut e, "latch", one(c.mode == .Latch))
+    e
+}
+
+priv fn plugin_head(kind: str, file: str, index: u64, label: str, active: bool) -> Xml {
+    let p = with(xml("plugin"), "type", kind)
+    if !file.is_empty() { text_field(mut p, "filename", file) }
+    number_field(mut p, "index", index)
+    text_field(mut p, "label", label)
+    number_field(mut p, "activated", one(active))
+    p
+}
+
+priv fn param(index: u64, name: str, value: str) -> Xml { with(with(leaf("param", value), "index", "$index"), "name", name) }
+
+priv fn plugin_xml(p: Plugin) -> Xml {
+    let e = plugin_head("LV2", p.uri, 0, p.label, p.active)
+    e.kids.push(xml("configs"))
+    let ps = xml("params")
+    for port in p.ports { ps.kids.push(param(port.index, port.name, port.value)) }
+    e.kids.push(move ps)
+    if p.controls.any({ c => c.port.is_none() }) { number_field(mut e, "activate-subject-index", ACTIVATE_INDEX) }
+    let cs = xml("controllers")
+    for c in p.controls {
+        let index = c.port ?? ACTIVATE_INDEX
+        let name = "Activate"
+        for port in p.ports { if port.index == index { name = port.name.clone() } }
+        cs.kids.push(controller(name, index, c, 0))
+    }
+    e.kids.push(move cs)
+    e
+}
+
+priv fn tone3000_xml(s: SessionInput, label: str, state: Option<str>) -> Xml {
+    let p = plugin_head("CLAP", s.tone3000, 0, label, true)
+    let configs = xml("configs")
+    if state is .Some(text) { configs.kids.push(with(leaf("config", text), "key", "state")) }
+    p.kids.push(move configs)
+    p.kids.push(xml("params"))
+    p
+}
+
+/// An audio insert: what it sends out, how much it passes on, and what it takes back.
+struct Insert { label: str, returns: Vec<GraphPort> = [], send: u64 = 0, dry: u64 = 0, wet: u64 = 1, active: bool = true, cc: Option<u64> = .None, mode: Mode = .Latch }
+
+priv fn insert_xml(i: Insert) -> Xml {
+    let p = plugin_head("Insert", "", 2, i.label, i.active)
+    let configs = xml("configs")
+    for ch in 0..i.returns.len() {
+        configs.kids.push(with(leaf("config", "$ch|${i.returns[ch].client}|${i.returns[ch].port}"), "key", "in_$ch"))
+    }
+    p.kids.push(move configs)
+    let ps = xml("params")
+    ps.kids.push(param(0, "Send Gain", "${i.send}"))
+    ps.kids.push(param(1, "Dry Gain", "${i.dry}"))
+    ps.kids.push(param(2, "Wet Gain", "${i.wet}"))
+    ps.kids.push(param(3, "Latency (frames)", "0"))
+    p.kids.push(move ps)
+    if i.cc is .Some(cc) {
+        number_field(mut p, "activate-subject-index", ACTIVATE_INDEX)
+        let cs = xml("controllers")
+        cs.kids.push(controller("Activate", ACTIVATE_INDEX, Control { number: cc, port: .None, mode: i.mode }, 0))
+        p.kids.push(move cs)
+    }
+    p
+}
+
+priv fn tail_xml(s: SessionInput, t: Tail, channel: u64, index: u64) -> Xml {
+    let label = ""
+    let n = 0u64
+    for c in "Tail ${index + 1}: ${t.label}".chars() {
+        if n < 60 { push_char(mut label, c) }
+        n += 1
+    }
+    let p = plugin_head("LV2", LV2_CONVOLVER, 0, label, t.enabled || s.tails_by_port)
+    let configs = xml("configs")
+    configs.kids.push(with(with(leaf("config", t.file), "key", CONVOLVER_IR), "type", ATOM_PATH))
+    p.kids.push(move configs)
+    let dry = if t.mix < 1.0 { scaled(20.0 * std.f64.max(0.000001, 1.0 - t.mix).log10(), 1000.0) / 1000.0 } else { -60.0 }
+    let ps = xml("params")
+    ps.kids.push(param(2, "Buffered/Latent Convolution", "${s.buffered_tails}"))
+    ps.kids.push(param(3, "Dry Signal Level", float_text(dry)))
+    ps.kids.push(param(4, "Wet Signal Level", "0.0"))
+    ps.kids.push(param(5, "Enable", "${one(t.enabled || !s.tails_by_port)}"))
+    p.kids.push(move ps)
+    if !s.tails_by_port { number_field(mut p, "activate-subject-index", ACTIVATE_INDEX) }
+    let cs = xml("controllers")
+    let switch = Control { number: index, port: .None, mode: .Latch }
+    cs.kids.push(if s.tails_by_port { controller("Enable", 5, switch, channel + 8) } else { controller("Activate", ACTIVATE_INDEX, switch, channel + 8) })
+    p.kids.push(move cs)
+    p
+}
+
+priv fn track(name: str, kind: str, buses: (str, str), channel: Option<u64>, state: [bool; 3]) -> Xml {
+    let t = with(with(xml("track"), "name", name), "type", kind)
+    let props = xml("properties")
+    text_field(mut props, "input-bus", buses.0)
+    text_field(mut props, "output-bus", buses.1)
+    if channel is .Some(ch) {
+        number_field(mut props, "midi-omni", 0)
+        number_field(mut props, "midi-channel", ch)
+        number_field(mut props, "midi-drums", 0)
+    }
+    t.kids.push(move props)
+    let s = xml("state")
+    number_field(mut s, "mute", one(state[0]))
+    number_field(mut s, "solo", 0)
+    number_field(mut s, "record", one(state[1]))
+    number_field(mut s, "monitor", one(state[2]))
+    number_field(mut s, "gain", 1)
+    number_field(mut s, "panning", 0)
+    t.kids.push(move s)
+    t.kids.push(xml("controllers"))
+    t.kids.push(xml("clips"))
+    t
+}
+
+/// A rig's track: what feeds it, the plugins before its TONE3000, the TONE3000 with its tails, and the plugins after.
+priv fn rig_track(s: SessionInput, name: str, channel: u64, move head: Vec<Xml>, before: Vec<Plugin>, state: Option<str>, after: Vec<Plugin>) -> Xml {
+    let t = track(name, "midi", ("FCB", "MIDI Out"), .Some(channel), [false, false, true])
+    let ps = xml("plugins")
+    ps.kids = move head
+    for p in before { ps.kids.push(plugin_xml(p)) }
+    ps.kids.push(tone3000_xml(s, "TONE3000 $name", state))
+    if channel < s.tails.len() { for i in 0..s.tails[channel].len() { ps.kids.push(tail_xml(s, s.tails[channel][i], channel, i)) } }
+    for p in after { ps.kids.push(plugin_xml(p)) }
+    number_field(mut ps, "audio-output-bus", 0)
+    text_field(mut ps, "audio-output-bus-name", "Rig")
+    number_field(mut ps, "audio-output-auto-connect", 0)
+    t.kids.push(move ps)
+    t
+}
+
+priv fn port(index: u64, name: str, value: str) -> Port { Port { index, name: name.clone(), value: value.clone() } }
+
+/// The gate on the raw guitar, at the threshold its CC will set.
+priv fn guitar_gate(g: Guitar) -> Plugin {
+    let threshold = gate_from_cc(gate_cc(gate_threshold(g)))
+    Plugin {
+        label: "Guitar Gate", uri: LV2_GATE.clone(), active: true
+        ports: [
+            port(8, "Enabled", "1"), port(9, "Input gain", "1.0"), port(10, "Output gain", "1.0"), port(15, "Stereo split", "0"),
+            port(17, "Sidechain input", "0"), port(18, "Sidechain mode", "1"), port(19, "Sidechain lookahead", "0.0"),
+            port(21, "Sidechain source", "0"), port(22, "Sidechain reactivity", "10.0"), port(23, "Sidechain preamp", "1.0"),
+            port(24, "High-pass filter mode", "0"), port(26, "Low-pass filter mode", "0"), port(28, "Hysteresis", "1"),
+            port(29, "Curve threshold", gain(threshold)), port(30, "Curve zone size", gain(-1.0)),
+            port(31, "Hysteresis threshold", gain(-3.0)), port(32, "Hysteresis zone size", gain(-1.0)), port(33, "Attack", "1.0"),
+            port(34, "Release", "30.0"), port(35, "Hold time", "20.0"), port(36, "Reduction", gain(-80.0)),
+            port(37, "Makeup gain", "1.0"), port(38, "Dry gain", "0.0"), port(39, "Wet gain", "1.0"), port(40, "Dry/Wet balance", "100.0"),
+        ]
+        controls: [Control { number: CC_GATE.to_u64(), port: .Some(29), mode: .Hook, cubic: true }]
+    }
+}
+
+/// The input trim and EQ that make this guitar reach the rig like the JP70.
+priv fn guitar_match(g: Guitar) -> Plugin fails { BadBands } {
+    let m = clean_match(g.match_)?
+    let ports: Vec<Port> = [port(2, "Enable", "1"), port(3, "Gain", float_text(m.gain_db)), port(6, "Highpass", "0"), port(9, "Lowpass", "0")]
+    let controls: Vec<Control> = [Control { number: CC_GAIN.to_u64(), port: .Some(3), mode: .Hook }]
+    for i in 0..BANDS {
+        let on = 12 + 4 * i
+        ports.push(port(on, "Section $on on", "1"))
+        ports.push(port(on + 1, "Frequency ${on + 1}", MATCH_FREQ[i]))
+        ports.push(port(on + 2, "Bandwidth ${on + 2}", MATCH_WIDTH[i]))
+        ports.push(port(on + 3, "Gain ${on + 3}", float_text(m.eq_db[i])))
+        controls.push(Control { number: CC_BAND.to_u64() + i, port: .Some(on + 3), mode: .Hook })
+    }
+    Plugin { label: "Guitar Match", uri: LV2_MATCH.clone(), active: true, ports: move ports, controls: move controls }
+}
+
+priv fn whammy_stage(g: Guitar) -> Plugin {
+    Plugin {
+        label: "Whammy", uri: LV2_WHAMMY.clone(), active: plays_whammy(g)
+        ports: [port(2, "Pitch", "0.0"), port(3, "Step", "0"), port(4, "Buffer", "0"), port(5, "Tonality", "20000.0"), port(6, "Mix", "100.0"), port(8, "Splice search", "1")]
+        controls: [Control { kind: "PITCHBEND", number: 0, port: .Some(2), mode: .Hook }, Control { number: CC_ACTIVE.to_u64(), port: .None, mode: .Latch }]
+    }
+}
+
+pub fn hicut_cc(hz: f64) -> u8 { to_steps(hz, HICUT_LOW, HICUT_HIGH, 127.0).to_u8() }
+
+/// The cutoff a CC value lands on.
+pub fn hicut_hz(cc: u8) -> f64 { round1(HICUT_LOW + (HICUT_HIGH - HICUT_LOW) * cc.to_f64() / 127.0) }
+
+priv fn high_cut(label: str, cc: u8, hz: f64) -> Plugin {
+    Plugin {
+        label: label.clone(), uri: LV2_FILTER.clone(), active: true
+        ports: [
+            port(4, "Enabled", "1"), port(5, "Input gain", "1.0"), port(6, "Output gain", "1.0"), port(7, "Filter mode", "0"),
+            port(20, "Filter type", "0"), port(21, "Filter mode", "2"), port(22, "Filter slope", "1"),
+            port(23, "Frequency", float_text(hicut_hz(hicut_cc(hz)))), port(26, "Quality factor", "0.0"),
+        ]
+        controls: [Control { number: cc.to_u64(), port: .Some(23), mode: .Hook }]
+    }
+}
+
+/// One scale step up, or with no offset only a snap to the scale.
+priv fn scale_step(label: str, offset: str, cc: u64) -> Plugin {
+    Plugin {
+        label: label.clone(), uri: LV2_SCALES.clone(), active: true
+        ports: [port(3, "Mode", "2.0"), port(7, "Filter", "0.02"), port(8, "Correction", "1.0"), port(9, "Offset", offset), port(11, "Fast Correction", "1.0"), port(12, "Scale", "8.0")]
+        controls: [Control { number: cc, port: .Some(12), mode: .Hook }]
+    }
+}
+
+/// The heavy rig's chorus on the clean instance, switched by its own CCs.
+priv fn clean_chorus(on: bool) -> Plugin {
+    let p = chorus()
+    p.label = "Clean Chorus"
+    p.active = on
+    p.controls = [
+        Control { number: 96, port: .None, mode: .Latch }, Control { number: 97, port: .Some(13), mode: .Hook },
+        Control { number: 98, port: .Some(21), mode: .Hook }, Control { number: 99, port: .Some(47), mode: .Hook },
+    ]
+    p
+}
+
+priv fn midi_bus(name: str, mode: str) -> Xml {
+    let b = with(with(xml("midi-bus"), "name", name), "mode", mode)
+    number_field(mut b, "monitor", 0)
+    b
+}
+
+priv fn devices(s: SessionInput) -> Xml {
+    let out = ports_of(s.output, ["playback_FL", "playback_FR"])
+    let audio = xml("audio-engine")
+    let control = xml("audio-control")
+    text_field(mut control, "transport-mode", "none")
+    number_field(mut control, "timebase", 0)
+    audio.kids.push(move control)
+    audio.kids.push(output_bus("Master", out, []))
+    audio.kids.push(output_bus("Rig", out, [compressor(), volume(), limiter()]))
+    audio.kids.push(input_bus("Rig Print", 2, ports_of("Qtractor", ["Rig/out_1", "Rig/out_2"])))
+    audio.kids.push(input_bus("Guitar In", 1, [s.guitar_in.clone()]))
+    audio.kids.push(input_bus("Record Print", 2, ports_of("Practice", ["out_0", "out_1"])))
+    let midi = xml("midi-engine")
+    let mc = xml("midi-control")
+    text_field(mut mc, "mmc-mode", "input")
+    number_field(mut mc, "mmc-device", 127)
+    text_field(mut mc, "spp-mode", "none")
+    text_field(mut mc, "clock-mode", "none")
+    midi.kids.push(move mc)
+    let fcb = midi_bus("FCB", "input")
+    fcb.kids.push(connections("input-connects", [s.fcb.clone()]))
+    midi.kids.push(move fcb)
+    midi.kids.push(midi_bus("MIDI Out", "output"))
+    let d = xml("devices")
+    d.kids.push(move audio)
+    d.kids.push(move midi)
+    d
+}
+
+priv fn tracks(s: SessionInput) -> Xml fails { BadBands } {
+    let t = xml("tracks")
+    let view_ = xml("view")
+    number_field(mut view_, "pixels-per-beat", 32)
+    number_field(mut view_, "horizontal-zoom", 100)
+    number_field(mut view_, "vertical-zoom", 100)
+    number_field(mut view_, "snap-per-beat", 4)
+    t.kids.push(move view_)
+    let muted = Insert { label: "Tuner Mute", send: 1, wet: 0, active: false, cc: .Some(CC_TUNER_MUTE) }
+    let selector = Insert { label: "Selector", send: 1, wet: 0, active: false, cc: .Some(SELECT_CC.to_u64()) }
+    let heavy: Vec<Xml> = [
+        insert_xml(Insert { label: "Guitar", returns: [s.guitar_in.clone(), s.guitar_in.clone()] }),
+        plugin_xml(guitar_gate(s.guitar)), plugin_xml(guitar_match(s.guitar)?), plugin_xml(whammy_stage(s.guitar)),
+        insert_xml(muted), insert_xml(selector), insert_xml(Insert { label: "Harmony Tap", send: 1, dry: 1, wet: 0 }),
+    ]
+    t.kids.push(rig_track(s, "Heavy", 0, move heavy, [wah(), vibe()], s.states.heavy,
+        [octaver(), chorus(), solo(), high_cut("High Cut", CC_HICUT, s.heavy_hicut)]))
+    let harmony_in = Insert {
+        label: "Harmony In", returns: ports_of("Qtractor", ["Harmony Tap/out_1", "Harmony Tap/out_2"])
+        active: false, cc: .Some(CC_HARMONY), mode: .Toggle
+    }
+    let steps: Vec<Plugin> = [
+        scale_step("Harmony Step 1", "2.0", CC_HARMONY_SCALE), scale_step("Harmony Step 2", "2.0", CC_HARMONY_SCALE + 1),
+        scale_step("Harmony Snap", "0.0", CC_HARMONY_SCALE + 2),
+    ]
+    t.kids.push(rig_track(s, "Harmony", 2, [insert_xml(harmony_in)], steps, s.states.harmony, [high_cut("Harmony High Cut", CC_HARMONY_HICUT, s.heavy_hicut)]))
+    let clean_in = Insert { label: "Clean In", returns: ports_of("Qtractor", ["Selector/out_1", "Selector/out_2"]) }
+    t.kids.push(rig_track(s, "Clean", 1, [insert_xml(clean_in)], [], s.states.clean,
+        [clean_chorus(s.clean_chorus_on), high_cut("Clean High Cut", CC_CLEAN_HICUT, s.clean_hicut)]))
+    t.kids.push(tape("Rig Print", "Rig Print", false, true))
+    t.kids.push(tape("DI", "Guitar In", true, true))
+    t.kids.push(tape("Record Print", "Record Print", true, true))
+    t.kids.push(tape("Backing", "Rig Print", false, false))
+    t
+}
+
+/// A track that records a bus, or plays a file.
+priv fn tape(name: str, input: str, mute: bool, armed: bool) -> Xml {
+    let t = track(name, "audio", (input.clone(), "Master"), .None, [mute, armed, false])
+    t.kids.push(xml("plugins"))
+    t
+}
+
+/// The whole session file.
+pub fn session_xml(s: SessionInput) -> str fails { BadBands } {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE qtractorSession>\n"
+    write_xml(mut out, session_tree(s)?, 0)
+    out.push("\n")
+    out
+}
+
+priv fn session_tree(s: SessionInput) -> Xml fails { BadBands } {
+    let root = with(with(xml("session"), "name", "rig"), "version", "Qtractor 1.6.4")
+    let props = xml("properties")
+    text_field(mut props, "directory", s.dir)
+    text_field(mut props, "description", "FCB1010 + TONE3000 rig (generated by qtractor_rig.py)")
+    number_field(mut props, "tempo", 120)
+    number_field(mut props, "ticks-per-beat", 960)
+    number_field(mut props, "beats-per-bar", 4)
+    number_field(mut props, "beat-divisor", 2)
+    root.kids.push(move props)
+    root.kids.push(devices(s))
+    root.kids.push(tracks(s)?)
+    root
+}
+
+// The CCs a song sends
+
+/// A chorus's settings, or the vibe's, whose depth isn't in ms.
+@derive(Copy, std.Json)
+pub struct Sweep { pub rate_hz: f64, pub depth: f64, pub mix: f64 }
+
+priv fn sweep_ccs(s: Sweep, first: u8, depth: (f64, f64)) -> Vec<CcValue> {
+    [
+        CcValue { cc: first, value: to_steps(s.rate_hz, 0.01, 20.0, 127.0).to_u8() },
+        CcValue { cc: first + 1, value: to_steps(s.depth, depth.0, depth.1, 127.0).to_u8() },
+        CcValue { cc: first + 2, value: to_steps(s.mix, 0.0, 1.0, 127.0).to_u8() },
+    ]
+}
+
+pub fn chorus_ccs(s: Sweep) -> Vec<CcValue> { sweep_ccs(s, 89, (0.1, 20.0)) }
+
+pub fn vibe_ccs(s: Option<Sweep>) -> Vec<CcValue> { if s is .Some(v) { sweep_ccs(v, 93, (0.0, 10.0)) } else { [] } }
+
+/// The clean instance's chorus: its settings and on, or only off.
+pub fn clean_chorus_ccs(s: Option<Sweep>) -> Vec<CcValue> {
+    let .Some(v) = s else { return [CcValue { cc: 96, value: 0 }] }
+    let out = sweep_ccs(v, 97, (0.1, 20.0))
+    out.push(CcValue { cc: 96, value: 127 })
+    out
+}
+
+/// The High Cut's CCs after a Program Change on channel 0 (heavy, and its harmony partner) or 1 (clean).
+pub fn hicut_ccs(channel: u64, hz: f64) -> Vec<CcValue> {
+    let value = hicut_cc(hz)
+    match channel {
+        0 => [CcValue { cc: CC_HICUT, value }, CcValue { cc: CC_HARMONY_HICUT, value }],
+        1 => [CcValue { cc: CC_CLEAN_HICUT, value }],
+        _ => [],
+    }
+}
+
+/// The CC value that lands on a scale, or none for an unknown one.
+pub fn scale_cc(scale: str) -> Option<u64> {
+    for i in 0..SCALES.len() { if SCALES[i] == scale { return .Some((i * 127 + 23) / 24) } }
+    .None
+}
+
+/// Qtractor.conf with the settings an unattended start needs, everything else as it was.
+pub fn patched_conf(text: str) -> str {
+    let lines: Vec<str> = []
+    for l in text.lines() { lines.push(l.clone()) }
+    for s in CONF {
+        let header = "[${s.section}]"
+        if !lines.contains(header) {
+            lines.push("")
+            lines.push(header.clone())
+        }
+        let start = 0u64
+        while lines[start] != header { start += 1 }
+        let hit = start + 1
+        while hit < lines.len() && !lines[hit].starts_with("[") && !lines[hit].starts_with("${s.key}=") && lines[hit] != s.key { hit += 1 }
+        let line = "${s.key}=${s.value}"
+        if hit < lines.len() && !lines[hit].starts_with("[") { lines[hit] = move line } else { insert_line(mut lines, hit, line) }
+    }
+    "${std.text.join(lines, "\n")}\n"
+}
+
+priv fn insert_line(mut lines: Vec<str>, at: u64, line: str) {
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        if i == at { out.push(line.clone()) }
+        out.push(lines[i].clone())
+    }
+    if at >= lines.len() { out.push(line.clone()) }
+    lines = move out
+}
+
+struct Setting { section: str, key: str, value: str }
+
+const CONF: [Setting; 12] = [
+    Setting { section: "Default", key: "AutoMonitor", value: "false" },
+    Setting { section: "Default", key: "AutoDeactivate", value: "false" },
+    Setting { section: "Default", key: "SessionBackup", value: "false" },
+    Setting { section: "Options", key: "Audio\\MasterAutoConnect", value: "false" },
+    Setting { section: "Options", key: "Audio\\SelfConnected", value: "false" },
+    Setting { section: "Options", key: "Display\\ConfirmRemove", value: "false" },
+    Setting { section: "Options", key: "Display\\ConfirmArchive", value: "false" },
+    Setting { section: "Options", key: "Midi\\ControlBus", value: "false" },
+    Setting { section: "Options", key: "Midi\\MmcMode", value: "1" },
+    Setting { section: "Plugins", key: "AudioOutputBus", value: "false" },
+    Setting { section: "Plugins", key: "AudioOutputAutoConnect", value: "false" },
+    Setting { section: "AutoSave", key: "Enabled", value: "false" },
+]
+
+/// The CCs a TONE3000 listens to. The heavy one also takes the scene's drive as its input level.
+pub fn midi_map(heavy: bool) -> Vec<Mapping> {
+    let out: Vec<Mapping> = []
+    for m in TONE3000_MAP { out.push(m.clone()) }
+    if heavy { out.push(Mapping { target: "inputLevel", cc: DRIVE_CC }) }
+    out
+}
+
+/// A TONE3000 parameter's value.
+@derive(Eq, std.Json)
+pub struct Param { pub id: str, pub value: f64 }
+
+priv fn param_named(ps: Vec<Param>, id: str) -> Option<f64> {
+    let found: Option<f64> = .None
+    for p in ps { if p.id == id { found = .Some(p.value) } }
+    found
+}
+
+/// The parameters a TONE3000 starts the session with: the standalone's saved ones, with the start preset's values over
+/// them and the ones they lack after them, the rig's tuning, and the values that are the same for every preset.
+pub fn start_params(saved: Vec<Param>, preset: Option<Vec<Param>>, tuned: Vec<Param>, globals: Vec<Param>) -> Vec<Param> {
+    let out = saved.clone()
+    if preset is .Some(own) {
+        let values = own.clone()
+        for id in ["pitchEnabled", "pitchSemitones"] {
+            let value = param_named(tuned, id) ?? 0.0
+            let known = false
+            for v in mut values {
+                if v.id == id {
+                    v.value = value
+                    known = true
+                }
+            }
+            if !known { values.push(Param { id: id.clone(), value }) }
+        }
+        for v in values {
+            let known = false
+            for p in mut out {
+                if p.id == v.id {
+                    p.value = v.value
+                    known = true
+                }
+            }
+            if !known { out.push(v.clone()) }
+        }
+    }
+    for p in mut out { if param_named(globals, p.id) is .Some(v) { p.value = v } }
+    out
+}
+
+/// The CCs that switch an instance's tails to a preset's: on for the ones it uses, off for the rest. They go out on the
+/// instance's tail channel, 8 above its own.
+pub fn tail_ccs(used: Vec<u64>, count: u64) -> Vec<CcValue> { [CcValue { cc: i.to_u8(), value: on_off(used.contains(i)) } for i in 0..count] }
+
+priv fn plugin_names(ps: Vec<Plugin>) -> Vec<str> { [if p.active { p.label.clone() } else { "${p.label} (off)" } for p in ps] }
+
+/// The chain and the footswitches in words, as `qtractor_rig.py map` prints them.
+pub fn show_map(clean_chorus_on: bool) -> str {
+    let before = std.text.join(plugin_names([wah(), vibe()]), " -> ")
+    let after = std.text.join(plugin_names([octaver(), chorus(), solo()]), " -> ")
+    let clean = std.text.join(plugin_names([clean_chorus(clean_chorus_on)]), " -> ")
+    let out = "Heavy: Guitar -> Selector -> $before -> TONE3000 Heavy -> $after -> bus Rig\n"
+    out.push("Clean: Selector send -> TONE3000 Clean -> $clean -> bus Rig\n")
+    out.push("Rig bus: ${std.text.join(plugin_names([compressor(), volume(), limiter()]), " -> ")}\n\nFCB1010:\n")
+    out.push("  SW1-5    PC 0-14   TONE3000 presets (rigs/)\n  SW6      CC 20     wah on/off (Qtractor)\n")
+    out.push("  SW7      CC 21     octaver on/off (Qtractor)\n")
+    out.push("  SW7 80s  CC $MOD_CC     chorus on/off (Qtractor); CC 89-91 its rate/depth/mix\n")
+    out.push("  SW7 LEG  CC $VIBE_CC     vibe on/off (Qtractor); CC 93-95 its rate/depth/mix\n")
+    for m in midi_map(false) { out.push("           CC ${padded("${m.cc}", 5)} TONE3000 ${m.target}\n") }
+    out.push("  EXP A    CC $WAH_SWEEP_CC     wah sweep (Qtractor)\n")
+    out.push("  EXP B    CC $VOLUME_CC      volume (Qtractor, Rig bus, before the limiter; 0 dB at the toe and until moved, heel silent)\n")
+    out.push("\nScene banks (03-09), CC 80 drive / CC 81 selector:\n")
+    for s in SCENES {
+        let loads = match s.loads {
+            .Silent => "None",
+            .Clean => "clean",
+            .Acoustic => "acoustic",
+        }
+        out.push("  ${padded(s.name, 9)} CC80=${padded("${s.drive}", 3)} CC81=${padded("${s.select}", 3)} clean instance: $loads preset\n")
+    }
+    out
+}

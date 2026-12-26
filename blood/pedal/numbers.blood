@@ -1,0 +1,29 @@
+/// Python's rounding, which the numbers in the profiles and on the board were made with.
+namespace pedal
+
+/// `x * scale` rounded to a whole number from the exact product, ties to even: `round(x, 1)` is this over 10.
+pub fn scaled(x: f64, scale: f64) -> f64 {
+    let twice = x * (2.0 * scale)
+    let error = std.f64.fma(x, 2.0 * scale, -twice)
+    let low = (twice / 2.0).floor()
+    let half = 2.0 * low + 1.0
+    if twice < half || (twice == half && error < 0.0) {
+        low
+    } else if twice > half || error > 0.0 { low + 1.0 } else if low % 2.0 == 0.0 { low } else { low + 1.0 }
+}
+
+pub fn round1(x: f64) -> f64 { scaled(x, 10.0) / 10.0 }
+
+pub fn round2(x: f64) -> f64 { scaled(x, 100.0) / 100.0 }
+
+/// A number the way Python's `+.1f` writes it: always signed, one decimal.
+pub fn signed1(x: f64) -> str {
+    let tenths = scaled(x.abs(), 10.0).to_u64()
+    let sign = if x < 0.0 { "-" } else { "+" }
+    "$sign${tenths / 10}.${tenths % 10}"
+}
+
+/// A CC value for `x` on a control that spans `lo` to `hi`, kept in 0 to `top`.
+pub fn to_steps(x: f64, lo: f64, hi: f64, top: f64) -> u64 {
+    std.num.clamp(((x - lo) / (hi - lo) * top).round_ties_even(), 0.0, top).to_u64()
+}

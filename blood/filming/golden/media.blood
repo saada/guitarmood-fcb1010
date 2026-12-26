@@ -1,0 +1,240 @@
+namespace filming.golden
+
+/// A made-up sound: notes of [start, length, period, amplitude] over noise, all in whole numbers.
+@derive(std.Json)
+struct Synth { n: u64, seed: i64, noise: i64, notes: Vec<Vec<i64>> }
+
+@derive(std.Json)
+struct Media {
+    a: Option<Synth> = .None
+    b: Option<Synth> = .None
+    rate: u64 = 48000
+    lag: f64 = 0.0
+    beat: f64 = 0.0
+    window: f64 = 0.0
+    shift: i64 = 0
+    make: Vec<str> = []
+    path: str = ""
+    cuts: Vec<filming.qc.Shown> = []
+    shots: str = ""
+}
+
+priv fn wave(s: Option<Synth>) -> Vec<f64> {
+    let .Some(y) = s else { return [] }
+    let out = Vec.filled<i64>(y.n, 0)
+    for note in y.notes {
+        let (at, long, period, amp) = (note[0], note[1], note[2], note[3])
+        for k in 0..std.num.min(long, y.n.to_i64() - at) {
+            let q = amp * (2 * (k % period) - period).abs() / period
+            out[(at + k).to_u64()] += 2 * q * (long - k) / long - amp * (long - k) / long
+        }
+    }
+    let seed = y.seed
+    if y.noise > 0 {
+        for i in 0..y.n {
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+            out[i] += (seed >> 16) % (2 * y.noise + 1) - y.noise
+        }
+    }
+    out.map { v => v.to_f64() / 32768.0 }
+}
+
+/// The same answer within the tolerances make.py states. `loose` is for numbers ffmpeg printed with one decimal.
+priv fn near(want: filming.py.Val, got: filming.py.Val, loose: f64) -> bool {
+    match want {
+        .List(a) => {
+            if !(got is .List(_)) { return false }
+            let b = if got is .List(xs) { xs.clone() } else { [] }
+            if a.len() != b.len() { return false }
+            for i in 0..a.len() { if !near(a[i], b[i], if i == 0 { loose } else { 0.0 }) { return false } }
+            true
+        },
+        .Obj(a) => {
+            let b = filming.py.fields(got)
+            if a.len() != b.len() { return false }
+            for i in 0..a.len() { if a[i].key != b[i].key || !near(a[i].val, b[i].val, loose) { return false } }
+            true
+        },
+        .Num(x) => if got is .Num(y) { (x - y).abs() <= std.f64.max(loose, std.f64.max(1e-7, 1e-5 * x.abs())) } else { false },
+        _ => filming.py.dumps(want) == filming.py.dumps(got),
+    }
+}
+
+priv fn nums_of(xs: Vec<f64>) -> filming.py.Val {
+    let out: Vec<filming.py.Val> = []
+    for x in xs { out.push(.Num(x)) }
+    .List(out)
+}
+
+priv fn of_media(f: str, c: std.json.Cursor) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } fails { std.json.Bad, std.sys.IoError } {
+    if f == "media.thumb" { return of_thumb(c)? }
+    let m = c.decode<Media>()?
+    match f {
+        "media.onsets" => nums_of(filming.media.onsets(wave(m.a), m.rate)),
+        "media.xcorr" => {
+            let l = filming.media.xcorr(wave(m.a), wave(m.b), m.rate, m.lag)
+            nums_of([l.s, l.conf])
+        },
+        "media.beat" => {
+            let x = wave(m.a)
+            .List([
+                match filming.media.beat_phase(x, m.rate, m.beat) { .Some(p) => nums_of([p.s, p.conf]), .None => .Null },
+                match filming.media.seam_beat_jump(x, m.rate, m.beat, m.window) { .Some(j) => nums_of([j.0, j.1]), .None => .Null },
+            ])
+        },
+        "media.balance" => {
+            let g = wave(m.a)
+            let b = wave(m.b)
+            let back: Vec<f64> = []
+            for v in b {
+                back.push(v)
+                back.push(v / 2.0)
+            }
+            let master: Vec<f64> = []
+            for i in 0..g.len() {
+                let k = i.to_i64() - m.shift
+                for c in 0..2u64 {
+                    let under = if k >= 0 && k < g.len().to_i64() { back[2 * k.to_u64() + c] * 0.5 } else { 0.0 }
+                    master.push(g[i] + under)
+                }
+            }
+            std.sys.Fs.make_dir_all(ROOT)?
+            let r = filming.media.balance(filming.measure.Sound { x: master, channels: 2, rate: 48000 }, filming.measure.Sound { x: back, channels: 2, rate: 48000 }, ROOT) catch { filming.media.Unreadable { why } => return filming.py.text(why), _ => ? }
+            std.sys.Fs.remove_tree(ROOT)?
+            .List([filming.py.opt_num(r.0), .Num(r.1.s), .Num(r.1.conf)])
+        },
+        "media.args" => .List([filming.py.texts(filming.media.probe_args(m.path)), filming.py.texts(filming.media.frame_times_args(m.path))]),
+        "media.scan_args" => filming.py.texts(filming.media.scan_args(m.path, m.cuts, m.shots, 270, 480)),
+        "media.clip" => of_clip(m.make) catch { filming.media.Unreadable { why } => filming.py.text(why), _ => ? },
+        _ => filming.py.text("unknown"),
+    }
+}
+
+priv fn when(s: filming.media.Audio) -> Vec<filming.py.Pair> {
+    [filming.py.pair("codec", filming.py.text(s.codec)), filming.py.pair("start", .Num(s.start)), filming.py.pair("end", .Num(s.end))]
+}
+
+priv fn of_clip(argv: Vec<str>) -> filming.py.Val needs { std.sys.Fs, std.sys.Process } fails { filming.media.Unreadable, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(ROOT)?
+    std.sys.Process.run_status(std.sys.argv_command(argv))?
+    let path = argv[argv.len() - 1].clone()
+    let p = filming.media.probe(path)?
+    let video: filming.py.Val = .Null
+    if p.video is .Some(v) {
+        let ps = when(v.1)
+        ps.push(filming.py.pair("width", .Int(v.0.width.to_i64())))
+        ps.push(filming.py.pair("height", .Int(v.0.height.to_i64())))
+        ps.push(filming.py.pair("rotation", .Int(v.0.rotation.to_i64())))
+        ps.push(filming.py.pair("fps", .Num(v.0.fps)))
+        video = .Obj(ps)
+    }
+    let audio: filming.py.Val = match p.audio { .Some(a) => .Obj(when(a)), .None => .Null }
+    let out: Vec<filming.py.Pair> = [
+        filming.py.pair("probe", .Obj([filming.py.pair("duration", .Num(p.duration)), filming.py.pair("start", .Num(p.start)), filming.py.pair("video", video), filming.py.pair("audio", audio)])),
+        filming.py.pair("tags", filming.songs.tags(path) catch { filming.files.Refused { why } => filming.py.text(why), _ => ? }),
+    ]
+    if p.audio is .Some(_) {
+        let ways: Vec<(f64, f64, u64, u64)> = [(0.0, -1.0, 1, 16000), (0.21, 0.4, 2, 48000), (0.4, 1.0, 1, 48000)]
+        for w in ways {
+            let x = filming.media.decode(path, w.0, if w.1 < 0.0 { .None } else { .Some(w.1) }, w.2, w.3, ROOT)?.x
+            let total: i64 = 0
+            for v in x { total += (v * 32768.0).abs().to_i64() }
+            out.push(filming.py.pair("decode${w.3}${w.2}", .List([.Int(x.len().to_i64()), .Num(total.to_f64()), .Num(x[x.len() / 3])])))
+        }
+    }
+    let times: filming.py.Val = .Null
+    if p.video is .Some(_) {
+        let cuts: Vec<filming.qc.Shown> = [filming.qc.Shown { a: 0.0, b: 0.3, angle: "wide" }, filming.qc.Shown { a: 0.3, b: 0.6, angle: "neck" }]
+        let s = filming.media.scan(path, cuts, "$ROOT/shots", 54, 96, ROOT)?
+        let black: Vec<filming.py.Val> = []
+        for b in s.black { black.push(.Bool(b)) }
+        out.push(filming.py.pair("scan", .List([.Int(s.diff.len().to_i64()), .List(black), nums_of(s.diff.slice(1, s.diff.len()).clone()), filming.py.texts(s.shots)])))
+        if filming.media.frame_times(path)? is .Some(t) { times = nums_of(t) }
+    }
+    out.push(filming.py.pair("times", times))
+    std.sys.Fs.remove_tree(ROOT)?
+    .Obj(out)
+}
+
+@derive(std.Json)
+struct ThumbIn { a: Synth, at: Option<f64> = .None, take_start: f64, shots: Vec<filming.media.OnScreen>, angles: Vec<filming.media.Source> }
+
+priv fn of_thumb(c: std.json.Cursor) -> filming.py.Val fails { std.json.Bad } {
+    let t = c.decode<ThumbIn>()?
+    let at = match t.at { .Some(x) => x, .None => filming.media.loudest(wave(.Some(t.a.clone())), 48000) }
+    match filming.media.thumb(t.shots, t.angles, t.take_start, at, "$ROOT/thumb.jpg") {
+        .Some(h) => .List([.Num(h.time), filming.py.text(h.angle), filming.py.texts(h.args)]),
+        .None => .Null,
+    }
+}
+
+@derive(std.Json)
+struct Add { name: str, size: u64, title: str }
+
+@derive(std.Json)
+struct Songs {
+    texts: Vec<str> = []
+    text: str = ""
+    title: str = ""
+    songs: Vec<Add> = []
+    recipes: Vec<filming.songs.Recipe> = []
+    albums: Vec<filming.songs.Album> = []
+    board: Vec<filming.songs.Slot> = []
+    asks: Vec<Vec<str>> = []
+}
+
+priv fn specs_in(c: std.json.Cursor) -> Vec<filming.py.Val> fails { std.json.Bad } {
+    let v = filming.py.parse(std.text.from_utf8_slice(c.raw()?) catch { std.Malformed { .. } => "", _ => ? }) ?? .Null
+    if v.at("specs") is .Some(.List(xs)) { xs.clone() } else { [] }
+}
+
+/// angles.json, the songs and the words of titles.
+priv fn of_songs(f: str, c: std.json.Cursor) -> filming.py.Val needs { std.sys.Fs } fails { std.json.Bad, std.sys.IoError, std.Malformed } {
+    if f == "angles.save" {
+        let path = "$ROOT/shorts/angles.json"
+        let got = filming.angles.save(path, specs_in(c)?) catch { filming.angles.Bad { why } => return filming.py.text(why), filming.py.NotWhole { why } => return filming.py.text(why), _ => ? }
+        return .List([.List(got), filming.py.text(std.sys.Fs.read_text(path)?)])
+    }
+    if f == "angles.rotate" {
+        let spec = filming.angles.spec_of(specs_in(c)?[0]) catch { filming.py.NotWhole { why } => return filming.py.text(why), _ => ? }
+        return filming.py.text(filming.angles.vertical_filter(spec, 1080, 1920))
+    }
+    let s = c.decode<Songs>()?
+    match f {
+        "py.title" => filming.py.texts([filming.py.title(s.text), filming.py.capitalize(s.text)]),
+        "pipe.short" => filming.py.texts([filming.pipeline.short_name(s.text, s.title), filming.board.title_from(filming.py.lower(s.title).replace(" ", "-"), [s.text.clone()])]),
+        "songs.plain" => filming.py.texts(s.texts.map { t => filming.songs.plain(t) }),
+        "songs.suggest" => {
+            let out: Vec<filming.py.Val> = []
+            for a in s.asks { out.push(filming.songs.suggest_sound(a[0], a[1], a[2], s.recipes, s.albums, s.board) ?? .Null) }
+            .List(out)
+        },
+        _ => {
+            if std.sys.Fs.exists(ROOT)? { std.sys.Fs.remove_tree(ROOT)? }
+            std.sys.Fs.make_dir_all("$ROOT/in")?
+            let at = filming.files.Studio { records: "$ROOT/records", shorts: "$ROOT/shorts" }
+            let out: Vec<filming.py.Val> = []
+            for a in s.songs {
+                let text = ""
+                for _ in 0..a.size { text.push("x") }
+                std.sys.Fs.write("$ROOT/in/${a.name}", std.bytes.of_str(text))?
+                if a.name.starts_with("ready") {
+                    std.sys.Fs.make_dir_all("$ROOT/records/backing")?
+                    for k in ["no-guitar", "no-guitar-no-vocals"] { std.sys.Fs.write("$ROOT/records/backing/ready.$k.flac", [])? }
+                }
+                let r = filming.songs.add_song(at, "$ROOT/in/${a.name}", a.title) catch {
+                    filming.files.Refused { why } => {
+                        out.push(filming.py.text(why))
+                        continue
+                    },
+                    _ => ?,
+                }
+                out.push(.List([filming.py.text(r.0), .Bool(r.1)]))
+            }
+            let tree: Vec<filming.py.Pair> = []
+            put_tree(mut tree, "")?
+            std.sys.Fs.remove_tree(ROOT)?
+            .List([.List(out), .Obj(tree)])
+        },
+    }
+}

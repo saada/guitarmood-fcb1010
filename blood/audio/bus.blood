@@ -1,0 +1,93 @@
+/// rigd-bus without its plugins (rig-host/src/main.rs, BusHandler): five inputs, the first two out again, and all five to
+/// the recorder. No memory is shared between threads: each callback has its own ring to the main one, and the audio
+/// thread takes its orders from another.
+namespace audio
+
+/// rig L, rig R, DI, print L, print R.
+priv const CHANNELS: u64 = 5
+/// The longest block, in frames.
+priv const MOST: u64 = 8192
+/// Orders to the audio thread. Its answer to HALT is the frames it lost, after the last sample of the take.
+priv const ROLL: u64 = 1
+priv const HALT: u64 = 2
+
+/// Added to the thread's number by the first block, which `thread_ready` must come before, on the same thread.
+priv const FIRST_BLOCK: u64 = 4294967296
+
+/// The audio thread's own. The ports and rings are here as addresses, because C may not write into a record of pointers.
+@repr(C)
+pub struct Bus {
+    input: [u64; 5]
+    output: [u64; 2]
+    samples: u64
+    orders: u64
+    answers: u64
+    /// Where the first block says which thread it runs on.
+    ready: u64
+    began: u64
+    rolling: u64
+    /// Frames the ring had no room for: a take with gaps.
+    lost: u64
+    mix: [f32; 40960]
+}
+
+priv fn port_at(address: u64) -> std.ffi.MutPtr<Port> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Port>(address) }
+
+priv fn ring_at(address: u64) -> std.ffi.MutPtr<Ring> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Ring>(address) }
+
+/// The recorder's tap: a cycle, frame by frame, or nothing of it when it doesn't fit whole.
+priv fn tap(mut b: Bus, n: u64) needs { Rings, std.Unsafe } {
+    let bytes = n * CHANNELS * 4
+    let samples = ring_at(b.samples)
+    if Rings.space(samples) >= bytes { let _ = Rings.put_samples(samples, b.mix[0..n * CHANNELS], bytes) } else { b.lost += n }
+}
+
+@c_fn("audio_bus_process")
+pub fn bus_process(frames: u32, mut b: Bus) -> i32 {
+    provide { Rings, Buffers, std.Unsafe } {
+        if b.began == 0 {
+            b.began = 1
+            say(ring_at(b.ready), FIRST_BLOCK + Buffers.thread().to_u64())
+        }
+        while hear(ring_at(b.orders)) is .Some(order) {
+            if order == ROLL {
+                b.lost = 0
+                b.rolling = 1
+            } else if b.rolling == 1 {
+                b.rolling = 0
+                say(ring_at(b.answers), b.lost)
+            }
+        }
+        let n = std.num.min(frames.to_u64(), MOST)
+        for c in 0..CHANNELS {
+            let from = Buffers.of(port_at(b.input[c]), frames)
+            for i in 0..n { b.mix[i * CHANNELS + c] = from.read_at(i) }
+        }
+        for c in 0..2u64 {
+            let to = Buffers.of(port_at(b.output[c]), frames)
+            for i in 0..n { to.write_at(i, b.mix[i * CHANNELS + c]) }
+        }
+        if b.rolling == 1 { tap(mut b, n) }
+    }
+    0
+}
+
+/// Each of these tells its ring. The first runs on the audio thread before its first block, so it also makes Blood's
+/// record of that thread, which would otherwise be allocated in the first block.
+@c_fn("audio_thread_ready")
+pub fn thread_ready(to: std.ffi.MutPtr<Ring>) { provide { Rings, Buffers } { say(to, Buffers.thread().to_u64()) } }
+
+@c_fn("audio_block_changed")
+pub fn block_changed(frames: u32, to: std.ffi.MutPtr<Ring>) -> i32 {
+    provide { Rings } { say(to, frames.to_u64()) }
+    0
+}
+
+@c_fn("audio_xrun")
+pub fn xrun(to: std.ffi.MutPtr<Ring>) -> i32 {
+    provide { Rings } { say(to, 1) }
+    0
+}
+
+@c_fn("audio_gone")
+pub fn gone(to: std.ffi.MutPtr<Ring>) { provide { Rings } { say(to, 1) } }

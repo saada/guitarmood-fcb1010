@@ -1,0 +1,76 @@
+/// A made-up bridge, for guitarmood-host/HostTest.qml only: every way a slot, a timer and a job can talk to the host.
+namespace window
+
+pub const fake.DESCRIBE: str = """
+    {"name":"fake","bridge":"fake","test":true,"props":{"n":0,"got":[],"calls":0,"failed":""},"signals":{"spoke":3,"poked":0},"slots":{"start":0,"add":2,"say":3,"timed":1,"tick":0,"count":2,"got_":2,"flood":0,"flooded":1,"deaf":1,"trapJob":0,"trapHere":0,"jobFailed":1,"heard":3,"shutdown":0},"listens":{"other.spoke":["heard",3]},"reads":["other.level"]}
+    """
+
+@derive(std.Json)
+struct fake.State { n: i64 = 0, calls: u64 = 0, ticks: i64 = 0, got: Vec<str> = [], last: Option<f64> = .None }
+
+fn fake.turn(mut t: Turn, before: str) fails { Broken } {
+    let s = if before == "" { fake.State {} } else { std.json.decode<fake.State>(before) catch { std.json.Bad { .. } => fail Broken { what: "fake's state" } } }
+    s.calls += 1
+    match t.slot.clone() {
+        "start" => {},
+        "add" => {
+            s.last = .Some(t.arg_f64(0) + t.arg_f64(1))
+            t.result = of(s.last)
+        },
+        "say" => {
+            t.emit("spoke", t.args.clone())
+            t.emit("poked", [])
+        },
+        "timed" => t.every("tick", t.arg_int(0)),
+        "tick" => {
+            s.ticks += 1
+            if s.ticks == 5 { t.every("tick", 0) }
+            s.n = s.ticks
+            t.set("n", int(s.n))
+        },
+        "count" => t.start("count", t.args.clone()),
+        "got_" => {
+            s.got.push("${t.arg_int(0)}:${t.arg_str(1)}")
+            t.set("got", of(s.got))
+        },
+        "flood" => t.start("flood", []),
+        "flooded" => {},
+        "deaf" => t.start("deaf", t.args.clone()),
+        "trapJob" => t.start("trap", []),
+        "trapHere" => {
+            s.n = 99
+            assert s.n == 0
+        },
+        "jobFailed" => t.set("failed", t.arg(0)),
+        "heard" => {
+            t.ask("other.answer", [t.arg(2), member(t.read, "other.level")])
+            t.ask("nobody.home", [int(1)])
+        },
+        "shutdown" => {},
+        _ => fail Broken { what: "no slot ${t.slot}" },
+    }
+    t.set("calls", std.json.Value.from_u64(s.calls))
+    t.state = std.json.encode(s)
+}
+
+fn fake.job(job: str, args: Vec<std.json.Value>, host: JobHost) needs { HostCalls, Libc } fails { Broken } {
+    match job {
+        "count" => {
+            let n = (args[0].as_f64() ?? 0.0).to_i64()
+            for k in 0..n {
+                if !host.post("got_", [int(k), string("é$k")]) { return }
+                if !host.wait((args[1].as_f64() ?? 0.0).to_u32()) { return }
+            }
+        },
+        "flood" => {
+            let k: i64 = 0
+            while host.post("flooded", [int(k)]) { k += 1 }
+        },
+        "deaf" => {
+            let left: Vec<i64> = [0, 0]
+            let _ = Libc.nanosleep([(args[0].as_f64() ?? 0.0).to_i64(), 0], mut left)
+        },
+        "trap" => { assert args.len() > 0 },
+        _ => fail Broken { what: "no job $job" },
+    }
+}

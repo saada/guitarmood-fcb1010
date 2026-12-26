@@ -1,0 +1,426 @@
+/// LEARN's note highway: the gems, chord brackets, hand boxes, bar grid and the card after each pass.
+/// A port of `highway.py`, whose module doc says what each one is for.
+namespace applogic.highway
+
+const CHORD_GAP: f64 = 0.03
+const WIDE: i64 = 4
+const REPEAT_GAP: f64 = 0.32
+const TENDENCY_MS: f64 = 12.0
+const DRILL_SHARE: f64 = 0.3
+const QUIET_S: f64 = 4.0
+
+/// An open string, given by its pitch or by its name ("Eb", "D#4").
+pub enum Open {
+    Midi(i64)
+    Name(str)
+}
+
+/// String 1, the highest, comes first. `midi` holds none for a string known by name only.
+@derive(Eq, std.Json)
+pub struct Tuning { n: u64, midi: Vec<Option<i64>>, names: Vec<str>, label: str }
+
+pub fn note_name(pitch: i64) -> str {
+    let names = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+    names[(((pitch % 12) + 12) % 12).to_u64()].clone()
+}
+
+priv fn spelled(name: str) -> str {
+    let s = name.trim()
+    let end = s.len()
+    while end > 0 && (s.byte(end - 1) >= '0' && s.byte(end - 1) <= '9' || s.byte(end - 1) == '-') { end -= 1 }
+    let letter = capital(s[..end])
+    match letter { "Db" => "C#", "D#" => "Eb", "Gb" => "F#", "G#" => "Ab", "A#" => "Bb", _ => letter }
+}
+
+priv fn capital(s: str) -> str {
+    if s.is_empty() { return "" }
+    let first = applogic.text.upper(s[..1])
+    "$first${s[1..]}"
+}
+
+/// `low_high` is the open strings from the lowest; none of them means B standard, seven strings.
+pub fn tuning(low_high: Vec<Open>) -> Tuning {
+    if low_high.is_empty() {
+        return tuning([.Midi(35), .Midi(40), .Midi(45), .Midi(50), .Midi(55), .Midi(59), .Midi(64)])
+    }
+    let n = low_high.len()
+    let midi: Vec<Option<i64>> = []
+    let names: Vec<str> = []
+    for k in 0..n {
+        match low_high[n - 1 - k] {
+            .Midi(p) => {
+                midi.push(.Some(p))
+                names.push(note_name(p))
+            },
+            .Name(s) => {
+                midi.push(.None)
+                names.push(spelled(s))
+            },
+        }
+    }
+    let twice = false
+    for k in 1..n { if names[k] == names[0] { twice = true } }
+    if twice { names[0] = applogic.text.lower(names[0]) }
+    let shown: Vec<str> = []
+    for k in 0..n { shown.push(capital(names[n - 1 - k])) }
+    Tuning { n, midi, names, label: std.text.join(shown, " ") }
+}
+
+/// A tab's note. String 0 is one the guitar doesn't reach.
+@derive(std.Json)
+pub struct Note { id: str, t: f64, d: f64 = 0.0, string: i64 = 0, fret: i64 = -1, tech: str = "" }
+
+/// A note as drawn: string `s`, fret `f`, required at this level, its chord's number or -1, a quick repeat.
+@derive(Eq, std.Json)
+pub struct Gem { id: str, t: f64, d: f64, s: i64, f: i64, tech: str, req: bool, ch: i64, rep: bool }
+
+@derive(Copy)
+priv struct Played { t: f64, fret: i64 }
+
+/// The tab's gems by time. `required` is the ids the level asks for, or none for all.
+pub fn lane_notes(tab: Vec<Note>, required: Option<Set<str>>) -> Vec<Gem> {
+    let order: Vec<u64> = []
+    for i in 0..tab.len() { if tab[i].string > 0 && tab[i].fret >= 0 { order.push(i) } }
+    order.sort_by { a, b =>
+        let x = tab[a]
+        let y = tab[b]
+        if x.t != y.t { applogic.num.by_value(x.t, y.t) } else if x.string != y.string { y.string.cmp(x.string) } else { a.cmp(b) }
+    }
+    let gems: Vec<Gem> = []
+    let last_on: Map<i64, Played> = Map.new()
+    let start = 0.0
+    let from: u64 = 0
+    let chord: i64 = 0
+    for i in order {
+        let n = tab[i]
+        if gems.is_empty() || n.t - start > CHORD_GAP {
+            close(mut gems, from, mut chord)
+            from = gems.len()
+            start = n.t
+        }
+        let rep = match last_on.lookup(n.string) { .Some(p) => p.fret == n.fret && n.t - p.t <= REPEAT_GAP, .None => false }
+        gems.push(Gem {
+            id: n.id.clone(), t: applogic.num.round_to(n.t, 4), d: applogic.num.round_to(std.f64.max(0.0, n.d), 4),
+            s: n.string, f: n.fret, tech: n.tech.clone(), ch: -1, rep,
+            req: match required { .Some(ids) => ids.contains(n.id), .None => true },
+        })
+        last_on.insert(n.string, Played { t: n.t, fret: n.fret })
+    }
+    close(mut gems, from, mut chord)
+    gems
+}
+
+/// Numbers the attack from `from` on as a chord if it holds two or more. A chord's notes are never repeats.
+priv fn close(mut gems: Vec<Gem>, from: u64, mut chord: i64) {
+    if gems.len() < from + 2 { return }
+    for k in from..gems.len() {
+        gems[k].ch = chord
+        gems[k].rep = false
+    }
+    chord += 1
+}
+
+/// An attack of two or more gems, from string `lo` to `hi`.
+@derive(Copy, Eq, std.Json)
+pub struct Chord { t: f64, lo: i64, hi: i64, n: u64, req: bool }
+
+/// The chords in the order of their numbers, which is by time.
+pub fn chords(gems: Vec<Gem>) -> Vec<Chord> {
+    let out: Vec<Chord> = []
+    let at: i64 = -1
+    for g in gems {
+        if g.ch < 0 { continue }
+        if g.ch != at {
+            at = g.ch
+            out.push(Chord { t: g.t, lo: g.s, hi: g.s, n: 0, req: false })
+        }
+        let k = out.len() - 1
+        out[k].t = std.f64.min(out[k].t, g.t)
+        out[k].lo = std.num.min(out[k].lo, g.s)
+        out[k].hi = std.num.max(out[k].hi, g.s)
+        out[k].n += 1
+        if g.req { out[k].req = true }
+    }
+    out
+}
+
+/// A chord's name by its pitches with the lowest as root, or "" when it isn't a shape we name.
+pub fn chord_name(midis: Vec<i64>) -> str {
+    if midis.is_empty() { return "" }
+    let low = midis[0]
+    for m in midis { low = std.num.min(low, m) }
+    let mask: u64 = 0
+    for m in midis { mask |= 1 << ((m - low) % 12).to_u64() }
+    let kind = match mask {
+        0b000010000001 => "5",
+        0b000010010001 => "",
+        0b000010001001 => "m",
+        0b010010010001 => "7",
+        0b010010001001 => "m7",
+        0b100010010001 => "maj7",
+        0b000010000101 => "sus2",
+        0b000010100001 => "sus4",
+        0b000001001001 => "dim",
+        0b000100010001 => "aug",
+        _ => return "",
+    }
+    "${note_name(low)}$kind"
+}
+
+/// A chord with what the view announces: `fresh` when it's another chord than the last, `clear` the seconds to the next fresh one.
+@derive(Eq, std.Json)
+pub struct Named { t: f64, lo: i64, hi: i64, n: u64, req: bool, name: str, fresh: bool, on_bar: bool, clear: f64 }
+
+/// `chords` with names. `midi` is the open strings, string 1 first.
+pub fn named(gems: Vec<Gem>, midi: Vec<Option<i64>>, bars: Vec<f64>) -> Vec<Named> {
+    let chs = chords(gems)
+    let pitches: Vec<Vec<i64>> = []
+    let at: i64 = -1
+    for g in gems {
+        if g.ch < 0 { continue }
+        if g.ch != at {
+            at = g.ch
+            pitches.push([])
+        }
+        if g.s > 0 && g.s.to_u64() <= midi.len() {
+            if midi[g.s.to_u64() - 1] is .Some(open) { pitches[pitches.len() - 1].push(open + g.f) }
+        }
+    }
+    let out: Vec<Named> = []
+    let last = ""
+    let last_t = -1e9
+    for k in 0..chs.len() {
+        let c = chs[k]
+        let name = chord_name(pitches[k])
+        let on_bar = false
+        for b in bars { if -0.05 < c.t - b && c.t - b < 0.12 { on_bar = true } }
+        let fresh = !name.is_empty() && (name != last || c.t - last_t > QUIET_S)
+        last = name.clone()
+        last_t = c.t
+        out.push(Named { t: c.t, lo: c.lo, hi: c.hi, n: c.n, req: c.req, name, fresh, on_bar, clear: 0.0 })
+    }
+    let next = 1e9
+    for k in 0..out.len() {
+        let i = out.len() - 1 - k
+        out[i].clear = applogic.num.round_to(next - out[i].t, 3)
+        if out[i].fresh { next = out[i].t }
+    }
+    out
+}
+
+/// Frets `lo` to `hi` under the hand from `t0` to `t1`.
+@derive(Copy, Eq, std.Json)
+pub struct Span { t0: f64, t1: f64, lo: i64, hi: i64 }
+
+/// Where the fretting hand sits: runs of fretted notes that fit a box. One shorter than `min_s` folds into the box before.
+pub fn hand_spans(gems: Vec<Gem>, min_s: f64) -> Vec<Span> {
+    let spans: Vec<Span> = []
+    for g in gems {
+        if g.f <= 0 { continue }
+        let k = spans.len()
+        if k > 0 && std.num.max(spans[k - 1].hi, g.f) - std.num.min(spans[k - 1].lo, g.f) <= WIDE {
+            spans[k - 1].lo = std.num.min(spans[k - 1].lo, g.f)
+            spans[k - 1].hi = std.num.max(spans[k - 1].hi, g.f)
+            spans[k - 1].t1 = g.t + g.d
+        } else {
+            spans.push(Span { t0: g.t, t1: g.t + g.d, lo: g.f, hi: g.f })
+        }
+    }
+    let merged: Vec<Span> = []
+    for s in spans {
+        let k = merged.len()
+        if k > 0 && s.t1 - s.t0 < min_s {
+            merged[k - 1].lo = std.num.min(merged[k - 1].lo, s.lo)
+            merged[k - 1].hi = std.num.max(merged[k - 1].hi, s.hi)
+            merged[k - 1].t1 = s.t1
+        } else {
+            merged.push(s)
+        }
+    }
+    let out: Vec<Span> = []
+    for i in 0..merged.len() {
+        let s = merged[i]
+        let t1 = if i + 1 < merged.len() { merged[i + 1].t0 } else { s.t1 }
+        out.push(Span { t0: applogic.num.round_to(s.t0, 4), t1: applogic.num.round_to(std.f64.max(t1, s.t0), 4), lo: s.lo, hi: s.hi })
+    }
+    out
+}
+
+/// Bar line `n`, from 1.
+@derive(Copy, Eq, std.Json)
+pub struct BarLine { t: f64, n: u64 }
+
+@derive(Eq, std.Json)
+pub struct Lines { bars: Vec<BarLine>, beats: Vec<f64> }
+
+/// The bar lines and the beats between them, from `a` to `b`.
+pub fn grid(bars: Vec<f64>, beats: Vec<f64>, a: f64, b: f64) -> Lines {
+    let lines: Vec<BarLine> = []
+    let on_bar: Set<i64> = Set.new()
+    for i in 0..bars.len() {
+        on_bar.insert(applogic.num.thousandths(bars[i]))
+        if a - 0.001 <= bars[i] && bars[i] <= b + 0.001 { lines.push(BarLine { t: applogic.num.round_to(bars[i], 4), n: i + 1 }) }
+    }
+    let ticks: Vec<f64> = []
+    for x in beats {
+        if a - 0.001 <= x && x <= b + 0.001 && !on_bar.contains(applogic.num.thousandths(x)) { ticks.push(applogic.num.round_to(x, 4)) }
+    }
+    Lines { bars: lines, beats: ticks }
+}
+
+/// The last bar, from 0, that starts by time `t`, or 0.
+pub fn bar_of(t: f64, bars: Vec<f64>) -> u64 {
+    let k: u64 = 0
+    for i in 0..bars.len() { if bars[i] <= t + 0.001 { k = i } }
+    k
+}
+
+/// A judged note. `dt_ms` is how late it came, when it was played at all.
+@derive(Copy)
+pub struct Judged { t: f64, verdict: applogic.gig.Verdict, dt_ms: Option<f64> }
+
+@derive(Copy, Eq, std.Json)
+pub struct Streaks { run: i64, best: i64 }
+
+/// The current run of right notes and the longest.
+pub fn streaks(events: Vec<Judged>) -> Streaks {
+    let s = Streaks { run: 0, best: 0 }
+    for e in events {
+        s.run = if e.verdict.right() { s.run + 1 } else { 0 }
+        s.best = std.num.max(s.best, s.run)
+    }
+    s
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Worst { i: u64, j: u64, share: f64 }
+
+@derive(Copy, Eq, std.Json)
+pub struct BarCost { bar: u64, cost: f64 = 0.0, miss: i64 = 0, wrong: i64 = 0, early: i64 = 0, late: i64 = 0 }
+
+priv fn cost_at(costs: Vec<BarCost>, bar: u64) -> f64 {
+    for c in costs { if c.bar == bar { return c.cost } }
+    0.0
+}
+
+/// The one or two neighbouring bars that cost the most. `costs` is by bar.
+pub fn worst_span(costs: Vec<BarCost>) -> Option<Worst> {
+    let total = 0.0
+    for c in costs { total += c.cost }
+    if total <= 0.0 { return .None }
+    let w = Worst { i: 0, j: 0, share: -1.0 }
+    for c in costs {
+        let two = c.cost + cost_at(costs, c.bar + 1)
+        if c.cost > w.share + 1e-9 { w = Worst { i: c.bar, j: c.bar, share: c.cost } }
+        if two > w.share + 1e-9 { w = Worst { i: c.bar, j: c.bar + 1, share: two } }
+    }
+    if w.j > w.i && cost_at(costs, w.j) <= 0.0 { w.j = w.i }
+    if w.j > w.i && cost_at(costs, w.i) <= 0.0 { w.i = w.j }
+    w.share = w.share / total
+    .Some(w)
+}
+
+/// The one thing to do next. `arg` is the practice action's argument.
+@derive(Eq, std.Json)
+pub struct Next { kind: str, label: str, why: str, arg: str }
+
+priv fn next(kind: str, label: str, why: str, arg: str) -> Next {
+    Next { kind: kind.clone(), label: label.clone(), why: why.clone(), arg: arg.clone() }
+}
+
+pub fn next_step(acc: i64, speed: Option<i64>, level: i64, max_level: Option<i64>, span: Option<Worst>) -> Next {
+    let top = max_level ?? 1
+    let at = speed ?? 100
+    if at == 0 { at = 100 }
+    if acc >= 95 && top > 1 && level < top { return next("level-up", "LEVEL UP · ${level + 1}", "clean enough to add notes", "${level + 1}") }
+    if acc >= 90 && at < 100 { return next("speed-up", "FASTER · +5 % SPEED", "clean enough at $at % speed", "") }
+    if acc >= 90 { return next("film", "READY TO FILM", "clean at full speed: FILM is bank 8", "") }
+    if span is .Some(w) && w.share >= DRILL_SHARE && acc >= 50 {
+        let label = if w.i == w.j { "DRILL BAR ${w.i + 1}" } else { "DRILL BARS ${w.i + 1}–${w.j + 1}" }
+        let tenths = std.num.max(1, applogic.num.whole(w.share * 10.0))
+        return next("drill", label, "$tenths in 10 of what went wrong is there", "${w.i}-${w.j}")
+    }
+    if acc < 60 && top > 1 && level > 1 { return next("level-down", "LEVEL DOWN · ${level - 1}", "fewer notes until it sits", "${level - 1}") }
+    if acc < 60 && at > 50 { return next("slower", "SLOWER · −5 % SPEED", "too many slips at $at % speed", "") }
+    next("again", "AGAIN", "one more pass", "")
+}
+
+/// The trainer's speed and the difficulty a pass was played at, and the best accuracy there before it.
+@derive(std.Json)
+pub struct PassAt { speed: Option<i64> = .None, level: i64 = 1, max_level: Option<i64> = .None, best: Option<i64> = .None }
+
+/// The card after a pass. `bars` is the three that cost the most, worst first.
+@derive(Eq, std.Json)
+pub struct PassResult {
+    hit: i64
+    early: i64
+    late: i64
+    wrong: i64
+    miss: i64
+    total: i64
+    right: i64
+    accuracy: i64
+    clean: bool
+    best_streak: i64
+    tendency: str
+    tendency_ms: i64
+    bars: Vec<BarCost>
+    best_before: Option<i64> = .None
+    delta: Option<i64> = .None
+    new_best: bool
+    first_best: bool
+    speed: Option<i64> = .None
+    level: i64
+    next: Next
+}
+
+priv fn costs_by_bar(events: Vec<Judged>, bars: Vec<f64>) -> Vec<BarCost> {
+    let per: Vec<BarCost> = []
+    for e in events {
+        let b = bar_of(e.t, bars)
+        let k: u64 = 0
+        while k < per.len() && per[k].bar != b { k += 1 }
+        if k == per.len() { per.push(BarCost { bar: b }) }
+        per[k].cost += e.verdict.cost()
+        match e.verdict {
+            .Hit => {},
+            .Early => { per[k].early += 1 },
+            .Late => { per[k].late += 1 },
+            .Wrong => { per[k].wrong += 1 },
+            .Miss => { per[k].miss += 1 },
+        }
+    }
+    per.sort_by { a, b => a.bar.cmp(b.bar) }
+    per
+}
+
+/// The results card for one pass: its judged notes by time, the Section's bar starts, and the judge's own numbers.
+pub fn pass_result(events: Vec<Judged>, bars: Vec<f64>, at: PassAt, stats: applogic.gig.PassStats) -> PassResult {
+    let counts = applogic.gig.Counts {}
+    let timed: Vec<f64> = []
+    for e in events {
+        counts.add(e.verdict)
+        if e.verdict.right() && e.dt_ms is .Some(dt) { timed.push(dt) }
+    }
+    let total = counts.total()
+    let right = counts.right()
+    let acc = if total == 0 { 0 } else { applogic.num.whole(stats.accuracy_pct ?? (100 * right).to_f64() / total.to_f64()) }
+    let mean = if timed.is_empty() { 0.0 } else { applogic.num.sum(timed) / timed.len().to_f64() }
+    let per = costs_by_bar(events, bars)
+    let one_bar = per.len() < 2 || bars.len() < 2 // drilling it is the whole pass again
+    let costly: Vec<BarCost> = []
+    if !one_bar { for b in per { if b.cost > 0.0 { costly.push(BarCost { cost: applogic.num.round_to(b.cost, 1), ..b }) } } }
+    costly.sort_by { a, b => if a.cost != b.cost { applogic.num.by_value(b.cost, a.cost) } else { a.bar.cmp(b.bar) } }
+    while costly.len() > 3 { costly = costly.slice(0, 3) }
+    let new_best = total > 0 && (match at.best { .Some(b) => acc > b, .None => true })
+    PassResult {
+        hit: counts.hit, early: counts.early, late: counts.late, wrong: counts.wrong, miss: counts.miss, total, right,
+        accuracy: acc, clean: total > 0 && counts.miss == 0 && counts.wrong == 0,
+        best_streak: std.num.max(streaks(events).best, stats.best_streak ?? 0),
+        tendency: if mean <= -TENDENCY_MS { "early" } else if mean >= TENDENCY_MS { "late" } else { "on time" },
+        tendency_ms: applogic.num.whole(mean), bars: costly, best_before: at.best,
+        delta: match at.best { .Some(b) => .Some(acc - b), .None => .None }, new_best, first_best: new_best && at.best.is_none(),
+        speed: at.speed, level: at.level,
+        next: next_step(acc, at.speed, at.level, at.max_level, if one_bar { .None } else { worst_span(per) }),
+    }
+}

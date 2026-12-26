@@ -1,0 +1,161 @@
+/// Done for today (experiments D104): the tuner's three taps, the queue's progress and what was practiced today.
+/// A port of `session.py`'s logic. The camera gap, the guards and the streak are progress.py's and plan.py's.
+namespace applogic.session
+
+const TAPS: u64 = 3
+const WINDOW_S: f64 = 2.0
+const MIN_GAP_S: f64 = 0.08
+
+/// The tuner's recent taps, in seconds.
+pub struct Gesture { priv times: Vec<f64> = [] }
+
+pub fn Gesture.new() -> Gesture { Gesture {} }
+
+/// True on the third tap within two seconds. A tap 80 ms after another isn't a foot's.
+pub fn Gesture.tap(mut g: Gesture, now: f64) -> bool {
+    let n = g.times.len()
+    if n > 0 && now - g.times[n - 1] < MIN_GAP_S { return false }
+    g.times.push(now)
+    g.times.retain { t => !(now - t > WINDOW_S) }
+    if g.times.len() < TAPS { return false }
+    g.times.clear()
+    true
+}
+
+pub fn Gesture.reset(mut g: Gesture) { g.times.clear() }
+
+/// One of the queue's jobs, already named. `at` is when it finished, or last changed (epoch seconds).
+@derive(std.Json)
+pub struct Job { id: str, kind: str = "backing", name: str, state: str = "", at: f64 = 0.0, progress: f64 = 0.0, note: str = "", error: str = "" }
+
+@derive(Eq, std.Json)
+pub struct JobRow { id: str, kind: str, name: str, state: str, progress: f64, note: str, error: str }
+
+@derive(Eq, std.Json)
+pub struct Queue { jobs: Vec<JobRow>, active: u64, progress: f64 }
+
+priv fn active(state: str) -> bool { state == "waiting" || state == "running" || state == "paused" }
+
+/// The last `n` characters of `s`.
+priv fn tail(s: str, n: u64) -> str {
+    let total: u64 = 0
+    for _ in s.chars() { total += 1 }
+    if total <= n { return s.clone() }
+    let out = ""
+    let k: u64 = 0
+    for c in s.chars() {
+        if k >= total - n { std.text.push_scalar(mut out, c) }
+        k += 1
+    }
+    out
+}
+
+/// The jobs still active, or finished since `since`, and how far they are together.
+pub fn jobs_view(jobs: Vec<Job>, since: f64) -> Queue {
+    let rows: Vec<JobRow> = []
+    let done: Vec<f64> = []
+    let n: u64 = 0
+    for j in jobs {
+        if !active(j.state) && j.at < since { continue }
+        let progress = if j.state == "done" { 1.0 } else { applogic.num.round_to(j.progress, 3) }
+        if active(j.state) { n += 1 }
+        done.push(if j.state == "failed" { 1.0 } else { progress })
+        rows.push(JobRow {
+            id: j.id.clone(), kind: j.kind.clone(), name: j.name.clone(), state: j.state.clone(), progress,
+            note: j.note.clone(), error: tail(j.error, 200),
+        })
+    }
+    let whole = if rows.is_empty() { 1.0 } else { applogic.num.sum(done) / done.len().to_f64() }
+    Queue { jobs: rows, active: n, progress: applogic.num.round_to(whole, 3) }
+}
+
+/// One pass from the log. `day` is "2026-01-31"; `current` says it was scored by today's rule; `whole` that it had no loop.
+@derive(std.Json)
+pub struct Pass {
+    section: str
+    name: str = ""
+    day: str
+    speed: f64
+    score: f64 = 0.0
+    seconds: f64 = 0.0
+    current: bool = true
+    clean: bool = false
+    whole: bool = true
+    take: bool = false
+}
+
+@derive(Eq, std.Json)
+pub struct SectionRow { id: str, name: str, passes: u64, clean: u64, minutes: f64, best_clean: str, top: f64 }
+
+@derive(Eq, std.Json)
+pub struct Gain { id: str, name: str, from: str, to: str, text: str }
+
+@derive(Eq, std.Json)
+pub struct Recap { minutes: f64, passes: u64, clean: u64, sections: Vec<SectionRow>, gains: Vec<Gain>, takes: u64 }
+
+priv fn percent(x: f64) -> str { "${applogic.num.whole(x * 100.0)} %" }
+
+/// A Section's fastest clean whole pass, today's or from before it. 0 is none.
+priv fn best_clean(passes: Vec<Pass>, section: str, day: str, today: bool) -> f64 {
+    let best = 0.0
+    for p in passes {
+        let when = if today { p.day == day } else { std.text.cmp(p.day, day) is .Less }
+        if when && p.section == section && p.current && p.clean && p.whole { best = std.f64.max(best, p.speed) }
+    }
+    best
+}
+
+/// Today's passes in a few numbers: each Section by minutes, and where the best clean speed went up.
+pub fn practice_recap(passes: Vec<Pass>, day: str) -> Recap {
+    let ids: Vec<str> = []
+    let seconds: Vec<f64> = []
+    let clean: u64 = 0
+    let takes: u64 = 0
+    for p in passes {
+        if p.day != day { continue }
+        seconds.push(p.seconds)
+        if p.clean { clean += 1 }
+        if p.take { takes += 1 }
+        if !ids.contains(p.section) { ids.push(p.section.clone()) }
+    }
+    let sections: Vec<SectionRow> = []
+    let gains: Vec<Gain> = []
+    for id in ids {
+        let row = SectionRow { id: id.clone(), name: "", passes: 0, clean: 0, minutes: 0.0, best_clean: "", top: 0.0 }
+        let played: Vec<f64> = []
+        for p in passes {
+            if p.day != day || p.section != id { continue }
+            row.top = if row.passes == 0 { p.score } else { std.f64.max(row.top, p.score) }
+            row.name = if p.name.is_empty() { id.clone() } else { p.name.clone() }
+            row.passes += 1
+            if p.clean { row.clean += 1 }
+            played.push(p.seconds)
+        }
+        row.minutes = applogic.num.round_to(applogic.num.sum(played) / 60.0, 1)
+        let before = best_clean(passes, id, day, false)
+        let now = best_clean(passes, id, day, true)
+        if now > 0.0 {
+            row.best_clean = percent(now)
+            if before == 0.0 || now > before + 1e-6 {
+                let from = if before > 0.0 { percent(before) } else { "" }
+                let how = if before > 0.0 { "$from → " } else { "for the first time, at " }
+                gains.push(Gain { id: id.clone(), name: row.name.clone(), from, to: percent(now), text: "${row.name}: clean $how${percent(now)}" })
+            }
+        }
+        sections.push(row)
+    }
+    Recap {
+        minutes: applogic.num.round_to(applogic.num.sum(seconds) / 60.0, 1), passes: seconds.len(), clean,
+        sections: by_minutes(sections), gains, takes,
+    }
+}
+
+/// Most minutes first, ties in the order played.
+priv fn by_minutes(rows: Vec<SectionRow>) -> Vec<SectionRow> {
+    let order: Vec<u64> = []
+    for i in 0..rows.len() { order.push(i) }
+    order.sort_by { a, b => if rows[a].minutes != rows[b].minutes { applogic.num.by_value(rows[b].minutes, rows[a].minutes) } else { a.cmp(b) } }
+    let out: Vec<SectionRow> = []
+    for i in order { out.push(rows[i].clone()) }
+    out
+}

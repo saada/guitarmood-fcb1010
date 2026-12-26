@@ -1,0 +1,6 @@
+/// The smallest window in Blood, drawn to a PNG: how long a build takes, and that the renderer works.
+Package {
+    name: "screens.first"
+    entry: "screens.first.main"
+    deps: [Dep { name: "ui", allow_ffi: true }]
+}

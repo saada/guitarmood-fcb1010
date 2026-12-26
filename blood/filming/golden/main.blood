@@ -1,0 +1,647 @@
+/// Runs the golden cases (blood/golden/filming/make.py) through the port and prints the mismatches: each function's
+/// count and its first one.
+///
+///     cd blood && blood run filming.golden.main -- golden/filming/cases.jsonl golden/filming/more.jsonl
+namespace filming.golden
+
+@derive(std.Json)
+struct SpecIn { spec: filming.angles.Spec, file: str = "", tmp: str = "", timeout: f64 = 0.0, w: u64 = 0, h: u64 = 0 }
+
+@derive(std.Json)
+struct SpecsIn { specs: Vec<filming.angles.Spec> }
+
+/// The plain inputs, each function reading its own.
+@derive(std.Json)
+struct In {
+    x: f64 = 0.0
+    i: u64 = 0
+    text: str = ""
+    out: str = ""
+    src: str = ""
+    dst: str = ""
+    file: str = ""
+    path: str = ""
+    target: Option<str> = .None
+    grid: Vec<f64> = []
+    a: f64 = 0.0
+    b: f64 = 0.0
+    hook: Vec<f64> = []
+    duration: Option<f64> = .None
+    first: f64 = 0.0
+    start: f64 = 0.0
+    channels: u64 = 0
+    rate: u64 = 0
+    segments: Vec<filming.render.Segment> = []
+    us: Vec<f64> = []
+    phrases: Vec<filming.render.Phrase> = []
+    angles: Vec<filming.render.Cover> = []
+    bounds: Vec<Vec<f64>> = []
+    windows: Vec<Vec<f64>> = []
+    onsets: Vec<f64> = []
+    di: Vec<f64> = []
+    expected: Option<Vec<f64>> = .None
+    clips: Vec<f64> = []
+    levels: Vec<f64> = []
+}
+
+priv fn num(x: f64) -> filming.py.Val { .Num(x) }
+
+priv fn nums(xs: Vec<f64>) -> filming.py.Val {
+    let out: Vec<filming.py.Val> = []
+    for x in xs { out.push(.Num(x)) }
+    .List(out)
+}
+
+priv fn spans(xs: Vec<filming.render.Span>) -> filming.py.Val {
+    let out: Vec<filming.py.Val> = []
+    for s in xs { out.push(nums([s.a, s.b])) }
+    .List(out)
+}
+
+priv fn spans_in(xs: Vec<Vec<f64>>) -> Vec<filming.render.Span> {
+    let out: Vec<filming.render.Span> = []
+    for x in xs { out.push(filming.render.Span { a: x[0], b: x[1] }) }
+    out
+}
+
+priv fn segment(s: filming.render.Segment) -> filming.py.Val {
+    .Obj([filming.py.pair("out", .Num(s.out)), filming.py.pair("src", .Num(s.src)), filming.py.pair("len", .Num(s.len))])
+}
+
+priv fn hook(h: filming.render.Hook) -> filming.py.Val {
+    let known = h.expected is .Some(_)
+    let count: filming.py.Val = if known { .Int((h.expected ?? 0).to_i64()) } else { .Null }
+    let hits: filming.py.Val = if known { .Int(h.hits.to_i64()) } else { .Null }
+    let missed: filming.py.Val = if known { .Int(h.missed().to_i64()) } else { .Null }
+    let share: filming.py.Val = if known { .Num(h.share) } else { .Null }
+    .Obj([
+        filming.py.pair("start", .Num(h.start)), filming.py.pair("end", .Num(h.end)), filming.py.pair("density", .Num(h.density)),
+        filming.py.pair("expected", count), filming.py.pair("hits", hits), filming.py.pair("missed", missed), filming.py.pair("share", share),
+        filming.py.pair("clipped", .Bool(h.clipped)), filming.py.pair("score", .Num(h.score)), filming.py.pair("early", .Bool(h.early)),
+    ])
+}
+
+priv fn plan(p: filming.render.Plan) -> filming.py.Val {
+    .Obj([
+        filming.py.pair("segments", .List([segment(p.hook), segment(p.section)])), filming.py.pair("start", .Num(p.start)),
+        filming.py.pair("end", .Num(p.end)), filming.py.pair("duration", .Num(p.duration)),
+    ])
+}
+
+priv fn of_cues(f: str, x: In) -> filming.py.Val {
+    match f {
+        "cues.names" => filming.py.texts(filming.cues.names()),
+        "cues.words" => {
+            let out: Vec<filming.py.Val> = []
+            for w in filming.cues.words() { out.push(filming.py.texts([w.0.clone(), w.1.clone()])) }
+            .List(out)
+        },
+        "cues.speed" => filming.py.text(filming.cues.speed_cue(x.x)),
+        "cues.chime" => filming.py.texts(filming.cues.chime_args(filming.cues.chimes()[x.i], x.out)),
+        "cues.flac" => filming.py.texts(filming.cues.flac_args(x.src, x.dst, x.x)),
+        "cues.play" => filming.py.texts(filming.cues.play_args(x.target, x.file)),
+        _ => filming.py.text("unknown"),
+    }
+}
+
+priv fn of_angles(f: str, c: std.json.Cursor) -> filming.py.Val fails { std.json.Bad } {
+    match f {
+        "angles.role" => return filming.py.text(filming.angles.role_of(c.decode<filming.angles.Spec>()?)),
+        "angles.relay" => return filming.py.texts(filming.angles.relay_args(c.decode<filming.angles.Spec>()?)),
+        "angles.why" => return filming.py.text(filming.angles.snapshot_why(c.field("text")?.as_str()?)),
+        "angles.problem" => return match filming.angles.problem(c.decode<SpecsIn>()?.specs) { .Some(p) => filming.py.text(p), .None => .Null },
+        _ => {},
+    }
+    let x = c.decode<SpecIn>()?
+    match f {
+        "angles.record" => filming.py.texts(filming.angles.record_args(x.spec, x.file)),
+        "angles.filter" => filming.py.text(filming.angles.vertical_filter(x.spec, x.w, x.h)),
+        "angles.snapshot" => {
+            let out: Vec<filming.py.Val> = []
+            for cmd in filming.angles.snapshot_args(x.spec, x.tmp, x.timeout) { out.push(filming.py.texts(cmd)) }
+            .List(out)
+        },
+        _ => filming.py.text("unknown"),
+    }
+}
+
+priv fn of_render(f: str, x: In) -> filming.py.Val {
+    let out: Vec<filming.py.Val> = []
+    match f {
+        "render.phrases" => spans(filming.render.phrases(x.grid, x.a, x.b)),
+        "render.windows" => spans(filming.render.hook_windows(x.grid, x.a, x.b)),
+        "render.plan" => plan(filming.render.hook_plan(filming.render.Span { a: x.hook[0], b: x.hook[1] }, x.grid, x.duration ?? 0.0, x.first)),
+        "render.out" => nums(filming.render.out_downbeats(x.segments, x.grid)),
+        "render.src" => {
+            for u in x.us { out.push(num(filming.render.src_of(x.segments, u))) }
+            .List(out)
+        },
+        "render.roles" => {
+            for i in 0..x.phrases.len() { out.push(filming.py.text(filming.render.role_for(x.phrases[i], i, x.phrases.len()))) }
+            .List(out)
+        },
+        "render.cuts" => {
+            for c in filming.render.cut_list(x.phrases, x.angles) { out.push(.List([num(c.start), num(c.end), filming.py.text(c.angle)])) }
+            .List(out)
+        },
+        "render.features" => {
+            for p in filming.render.phrase_features(spans_in(x.bounds), x.onsets, x.di, x.rate.to_f64()) {
+                out.push(.Obj([
+                    filming.py.pair("start", num(p.start)), filming.py.pair("end", num(p.end)), filming.py.pair("density", num(p.density)),
+                    filming.py.pair("steady", num(p.steady)), filming.py.pair("level_db", num(p.level_db)),
+                ]))
+            }
+            .List(out)
+        },
+        "render.hooks" => {
+            for h in filming.render.rate_hooks(spans_in(x.windows), x.onsets, x.expected, x.clips, x.levels, x.a) { out.push(hook(h)) }
+            .List(out)
+        },
+        "render.levels" => {
+            for h in filming.render.rate_hooks(spans_in(x.windows), x.onsets, x.expected, x.clips, x.levels, x.a) { out.push(nums([h.start, h.level_db, h.score])) }
+            .List(out)
+        },
+        "render.part" => filming.py.text(filming.render.part_of(x.text)),
+        "render.decode" => filming.py.texts(filming.render.decode_args(x.path, x.start, x.duration, x.channels, x.rate)),
+        "render.index" => filming.py.texts(filming.render.index_args(x.path, x.out)),
+        "render.master" => filming.py.text(filming.render.master_chain(x.x, x.rate)),
+        _ => filming.py.text("unknown"),
+    }
+}
+
+/// What the Short's checks read.
+@derive(std.Json)
+struct Measured {
+    video: Option<filming.qc.Video> = .None
+    sound: Option<str> = .None
+    x: Option<f64> = .None
+    expected: f64 = 0.0
+    events: Option<u64> = .None
+    first: f64 = 0.0
+    hot: u64 = 0
+    intent: Option<f64> = .None
+    source: str = ""
+    gaps: Vec<filming.qc.Stretch> = []
+    parts: Vec<filming.qc.Part> = []
+    tail: Option<f64> = .None
+    after: Option<f64> = .None
+    head: Option<f64> = .None
+    cam: filming.qc.Camera = filming.qc.Camera { name: "" }
+    method: str = ""
+    confidence: Option<f64> = .None
+    drifts: Vec<filming.qc.Drift> = []
+    spans: Vec<filming.qc.Stretch> = []
+    holes: Option<Vec<filming.qc.Hole>> = .None
+    frames: u64 = 0
+    made: filming.qc.Made = filming.qc.Made {}
+    close: Option<f64> = .None
+    has_close: bool = false
+    clicks: Vec<f64> = []
+    jump: Option<filming.qc.Jump> = .None
+    beat_ms: Option<f64> = .None
+    beat_conf: f64 = 0.0
+    tab: Option<filming.qc.Tab> = .None
+    ok: bool = false
+    warnings: u64 = 0
+    problems: Vec<str> = []
+    mask: Vec<bool> = []
+    diff: Vec<f64> = []
+    black: Vec<bool> = []
+    cuts: Vec<filming.qc.Shown> = []
+    fps: f64 = 0.0
+    k: u64 = 0
+    times: Vec<f64> = []
+    windows: Vec<filming.qc.Window> = []
+}
+
+priv fn by_angle(parts: Vec<filming.qc.Part>) -> filming.py.Val {
+    let out: Vec<filming.py.Pair> = []
+    for p in parts {
+        let spans: Vec<filming.py.Val> = []
+        for s in p.spans { spans.push(nums([s.t, s.s])) }
+        out.push(filming.py.pair(p.name, .List(spans)))
+    }
+    .Obj(out)
+}
+
+priv fn of_qc(f: str, m: Measured) -> filming.py.Val {
+    let it = match f {
+        "qc.format" => filming.qc.check_format(m.video, m.sound),
+        "qc.duration" => filming.qc.check_duration(m.x, m.expected),
+        "qc.loudness" => filming.qc.check_loudness(m.x),
+        "qc.peak" => filming.qc.check_true_peak(m.x),
+        "qc.clipping" => filming.qc.check_clipping(m.events, m.first, m.hot),
+        "qc.balance" => filming.qc.check_balance(m.x, m.intent, m.source),
+        "qc.silence" => filming.qc.check_silence(m.gaps, m.parts),
+        "qc.edges" => filming.qc.check_edges(m.tail, m.after, m.head),
+        "qc.sync" => filming.qc.check_sync(m.cam, m.method, m.confidence, m.drifts),
+        "qc.frozen" => filming.qc.check_frozen(m.cam, m.spans),
+        "qc.black" => filming.qc.check_black(m.cam, m.spans),
+        "qc.dropped" => filming.qc.check_dropped(m.cam, m.holes, m.frames),
+        "qc.hook_sound" => filming.qc.check_hook_sound(m.x, m.made),
+        "qc.hook_guitar" => filming.qc.check_hook_guitar(m.x, m.close, m.has_close, m.made),
+        "qc.count_in" => filming.qc.check_count_in(m.clicks, m.made),
+        "qc.seam" => filming.qc.check_loop_seam(m.jump, m.beat_ms, m.beat_conf, m.made),
+        "qc.tab" => filming.qc.check_tab(m.tab),
+        "qc.clock" => return filming.py.text(filming.qc.clock(m.x ?? 0.0)),
+        "qc.summary" => return filming.py.text(filming.qc.summary(m.ok, m.warnings, m.problems)),
+        "qc.spans" => return by_angle(filming.qc.per_angle_spans(m.mask, m.cuts, m.fps, m.k)),
+        "qc.freezes" => return by_angle(filming.qc.frozen_spans(m.diff, m.black, m.cuts, m.fps, m.x ?? 0.0)),
+        "qc.gaps" => {
+            let g = filming.qc.frame_gaps(m.times, m.windows)
+            let out: Vec<filming.py.Val> = []
+            for h in g.holes { out.push(.List([.Num(h.t), .Num(h.s), .Int(h.missing.to_i64())])) }
+            return .List([.List(out), .Int(g.shown.to_i64())])
+        },
+        _ => return filming.py.text("unknown"),
+    }
+    it.to_val()
+}
+
+/// What the check before filming reads.
+@derive(std.Json)
+struct Before {
+    name: str = ""
+    seconds: f64 = 0.0
+    live: bool = false
+    state: str = ""
+    n: i64 = 0
+    plan: bool = false
+    events: Vec<filming.preflight.Drop> = []
+    now: f64 = 0.0
+    load: Option<i64> = .None
+    free: f64 = 0.0
+    kinds: Vec<str> = []
+    spec: filming.angles.Spec = filming.angles.Spec {}
+    shot: filming.preflight.Picture = filming.preflight.Picture {}
+    before: Vec<f64> = []
+    readings: Vec<filming.preflight.Heard> = []
+    names: Vec<str> = []
+    listening: bool = false
+    stats: Option<filming.preflight.Input> = .None
+    strum: Option<f64> = .None
+    on: bool = false
+    clients: u64 = 0
+    levels: Vec<str> = []
+    takes: Vec<filming.preflight.Take> = []
+}
+
+priv fn of_preflight(f: str, b: Before) -> filming.py.Val {
+    let c = match f {
+        "pre.section" => filming.preflight.check_section(b.name, b.seconds),
+        "pre.rig" => filming.preflight.check_rig(b.live, b.state, b.n, b.plan),
+        "pre.drops" => filming.preflight.check_drops(b.events, b.now, b.load),
+        "pre.disk" => filming.preflight.check_disk(b.free, b.seconds, b.kinds),
+        "pre.camera" => filming.preflight.check_camera(b.spec, b.shot, b.before),
+        "pre.no_cameras" => filming.preflight.check_no_cameras(),
+        "pre.tuning" => filming.preflight.check_tuning(b.readings, b.names, b.listening),
+        "pre.di" => filming.preflight.check_di(b.stats, b.strum),
+        "pre.remote" => filming.preflight.check_remote(b.on, b.clients),
+        "pre.verdict" => return filming.preflight.verdict(b.levels),
+        "pre.best" => return match filming.preflight.best_take(b.takes) { .Some(i) => filming.py.text(filming.preflight.take_words(b.takes[i])), .None => .Null },
+        _ => return filming.py.text("unknown"),
+    }
+    c.to_val()
+}
+
+/// A song: its Sections and passes, its Takes, its Backing.
+@derive(std.Json)
+struct Song {
+    id: str
+    title: str
+    sections: Vec<filming.pipeline.Section>
+    passes: Vec<filming.pipeline.Pass>
+    takes: Vec<filming.pipeline.Take>
+    ready: bool
+    job: Option<filming.pipeline.Job>
+    plan: filming.pipeline.Plan
+}
+
+priv fn of_song(s: Song) -> filming.py.Val {
+    let card = filming.pipeline.Card {
+        id: s.id.clone(), gate: filming.pipeline.gate(s.sections, s.passes, s.title), backing_ready: s.ready, backing_job: s.job.clone(),
+        take: filming.pipeline.song_take(s.takes),
+    }
+    filming.pipeline.card_val(card, s.plan)
+}
+
+@derive(std.Json)
+struct Strip { notes: Vec<filming.tab.Note>, segments: Vec<filming.render.Segment>, duration: f64, caption: str, sub: str, w: u64, h: u64, looping: bool, bar: f64 }
+
+@derive(std.Json)
+struct Heard {
+    x: Vec<f64> = []
+    channels: u64 = 1
+    rate: u64 = 1
+    window: f64 = 0.0
+    onsets: Vec<f64> = []
+    segments: Vec<filming.render.Segment> = []
+    pad: f64 = 0.0
+    xfade: f64 = 0.0
+    looping: bool = false
+    first: f64 = 0.0
+    start: f64 = 0.0
+    duration: f64 = 0.0
+    analysis: Option<filming.measure.Analysis> = .None
+    bpm: f64 = 0.0
+    text: str = ""
+}
+
+@derive(std.Json)
+struct Tuned { events: Vec<filming.preflight.Reading> }
+
+@derive(std.Json)
+struct Levels { xs: Vec<Option<f64>> }
+
+priv fn count(n: u64) -> filming.py.Val { .Int(n.to_i64()) }
+
+priv fn stretches(xs: Vec<filming.qc.Stretch>) -> filming.py.Val {
+    let out: Vec<filming.py.Val> = []
+    for s in xs { out.push(nums([s.t, s.s])) }
+    .List(out)
+}
+
+priv fn silent(x: f64) -> filming.py.Val { if std.f64.is_finite(x) { .Num(x) } else { .Null } }
+
+priv fn of_sound(f: str, h: Heard) -> filming.py.Val {
+    let s = filming.measure.Sound { x: h.x.clone(), channels: h.channels, rate: h.rate }
+    match f {
+        "sound.clips" => {
+            let out: Vec<filming.py.Val> = []
+            for r in filming.measure.clip_events(s) { out.push(.List([count(r.from), count(r.n)])) }
+            .List(out)
+        },
+        "sound.silences" => stretches(filming.measure.silent_spans(s)),
+        "sound.dropouts" => stretches(filming.measure.dropouts(s)),
+        "sound.first_loud" => filming.py.opt_num(filming.measure.first_loud(s)),
+        "sound.first_sound" => num(filming.measure.first_sound(s, h.onsets)),
+        "sound.seam" => num(filming.measure.seam_level_db(s, h.window)),
+        "sound.jump" => {
+            let j = filming.measure.loop_jump(s, h.onsets, h.window)
+            .Obj([filming.py.pair("seam_db", num(j.seam_db)), filming.py.pair("downbeats_db", num(j.downbeats_db)), filming.py.pair("excess_db", num(j.excess_db)), filming.py.pair("downbeats", count(j.downbeats))])
+        },
+        "sound.splice" => nums(filming.measure.splice(s, h.segments, h.pad, h.xfade, h.looping)),
+        "sound.bars" => {
+            let b = filming.measure.bar_grid(h.first, h.start, h.duration, h.analysis, h.bpm)
+            .List([nums(b.times), filming.py.text(b.source)])
+        },
+        "sound.loudness" => match filming.measure.read_loudness(h.text) { .Some(l) => .List([silent(l.lufs), silent(l.peak)]), .None => filming.py.text("nothing") },
+        "sound.loudness_args" => filming.py.texts(filming.measure.loudness_args(h.text)),
+        "sound.wav_args" => filming.py.texts(filming.measure.wav_args(h.text, h.rate, h.channels)),
+        _ => filming.py.text("unknown"),
+    }
+}
+
+priv fn of_tuning(t: Tuned) -> filming.py.Val {
+    let heard: Vec<filming.preflight.Strum> = []
+    for e in t.events { filming.preflight.fold_tuning(mut heard, e) }
+    let all: Vec<filming.py.Val> = []
+    for s in heard { all.push(.List([count(s.i), nums(s.cents)])) }
+    let middle: Vec<filming.py.Val> = []
+    for r in filming.preflight.tuning_readings(heard) { middle.push(.List([count(r.i), num(r.cents)])) }
+    .List([.List(all), .List(middle)])
+}
+
+priv fn answer(f: str, c: std.json.Cursor) -> str fails { std.json.Bad } {
+    if f == "render.encode" { return filming.py.dumps(filming.py.texts(filming.render.encode_args(c.decode<filming.render.Encode>()?))) }
+    if f.starts_with("angles.") { return filming.py.dumps(of_angles(f, c)?) }
+    if f == "qc.verdict" {
+        let items: Vec<filming.qc.Item> = []
+        for x in c.decode<Levels>()?.xs { items.push(filming.qc.check_loudness(x)) }
+        return filming.py.dumps(filming.qc.verdict(items))
+    }
+    if f.starts_with("qc.") { return filming.py.dumps(of_qc(f, c.decode<Measured>()?)) }
+    if f == "pre.fold" { return filming.py.dumps(of_tuning(c.decode<Tuned>()?)) }
+    if f.starts_with("pre.") { return filming.py.dumps(of_preflight(f, c.decode<Before>()?)) }
+    if f.starts_with("sound.") { return filming.py.dumps(of_sound(f, c.decode<Heard>()?)) }
+    if f == "pipeline.card" { return filming.py.dumps(of_song(c.decode<Song>()?)) }
+    if f == "tab.script" {
+        let t = c.decode<Strip>()?
+        return filming.py.dumps(filming.py.text(filming.tab.script(t.notes, t.segments, t.duration, t.caption, t.sub, t.w, t.h, t.looping, t.bar)))
+    }
+    let x = c.decode<In>()?
+    match f {
+        "studio.slug" => return filming.py.dumps(filming.py.text(filming.studio.slug(x.text))),
+        "studio.glob" => return filming.py.dumps(filming.py.text(filming.studio.glob_escape(x.text))),
+        "studio.fmt" => return filming.py.dumps(filming.py.text(filming.studio.fmt(x.x))),
+        _ => {},
+    }
+    filming.py.dumps(if f.starts_with("cues.") { of_cues(f, x) } else { of_render(f, x) })
+}
+
+@derive(std.Json)
+struct Shoot { end: str, dropped: Vec<str>, score: Option<f64> = .None, clean: bool, timing: filming.preflight.Timing, best: str, trouble: str, between: Vec<str>, during: Vec<str> }
+
+@derive(std.Json)
+struct Film { takes: u64, script: Vec<Shoot>, trouble: str }
+
+const NOW: str = "2026-01-02T03:04:05"
+
+priv fn told(mut log: Vec<filming.py.Val>, s: filming.session.Session) {
+    log.push(.List([filming.py.text("say"), filming.py.text(s.message), s.status(1002.5)]))
+}
+
+priv fn wrote(mut log: Vec<filming.py.Val>, s: filming.session.Session) { log.push(.List([filming.py.text("file"), filming.py.text(s.record())])) }
+
+/// A switch, and what the rig is asked for. Practice answers for itself while a Take records.
+priv fn pressed(mut log: Vec<filming.py.Val>, mut s: filming.session.Session, action: str, recording: bool, show: bool) {
+    let r = s.press(action, recording, NOW)
+    if r.ask == .Remove { wrote(mut log, s) }
+    if r.ask == .StopTake { log.push(filming.py.texts(["ask", "stop"])) }
+    if r.ask == .DiscardTake { log.push(filming.py.texts(["ask", "discard"])) }
+    if show { log.push(.List([filming.py.text("press"), if r.ask == .PassOn { .Null } else { filming.py.text(r.text) }])) }
+}
+
+/// A whole session, played from a script.
+priv fn of_film(f: Film) -> filming.py.Val {
+    let log: Vec<filming.py.Val> = []
+    let s = filming.session.Session { section: "s1", name: "Night Song “solo”", of: f.takes, pause: 0.0 }
+    pressed(mut log, mut s, "discard", false, true)
+    pressed(mut log, mut s, "record", false, true)
+    s.state = "recording"
+    wrote(mut log, s)
+    if !s.cue(1).is_empty() { log.push(filming.py.texts(["cue", s.cue(1)])) }
+    let k: u64 = 0
+    let paused = false
+    let failed = false
+    while !failed {
+        let e = f.script[k].clone()
+        match s.next(paused) {
+            .Decide => break,
+            .Between { n } => {
+                if !s.cue(n).is_empty() { log.push(filming.py.texts(["cue", s.cue(n)])) }
+                s.between(n, 1000.0)
+                told(mut log, s)
+                for a in e.between { pressed(mut log, mut s, a, false, true) }
+                s.wait_until = .None
+                k += 1
+                paused = true
+            },
+            .Take { n } => {
+                paused = false
+                if e.end == "bad" {
+                    s.not_started(n, "no rig")
+                    told(mut log, s)
+                    failed = true
+                    continue
+                }
+                s.take_started(n, "/t/$k", 40 + k)
+                told(mut log, s)
+                if e.end == "fail" {
+                    s.not_recorded()
+                    told(mut log, s)
+                    failed = true
+                    continue
+                }
+                for a in e.during { pressed(mut log, mut s, a, true, a == "next") }
+                if e.end == "stop" { pressed(mut log, mut s, "practice", true, true) }
+                s.take_done("/t/$k", e.dropped, e.end == "done", if e.end == "done" { "" } else if e.end == "discard" { "discard" } else { "keep" })
+                if s.took() {
+                    if e.trouble.is_empty() { s.scored(e.score, e.clean, e.timing, e.best) } else { s.unscored(e.trouble) }
+                }
+                told(mut log, s)
+                wrote(mut log, s)
+            },
+        }
+    }
+    if s.choose() is .Some(i) {
+        s.kept(i, NOW, f.trouble)
+        wrote(mut log, s)
+        log.push(filming.py.texts(["cue", "kept"]))
+        told(mut log, s)
+    } else {
+        told(mut log, s)
+        wrote(mut log, s)
+    }
+    pressed(mut log, mut s, "record", false, true)
+    log.push(.List([filming.py.text("end"), s.status(1002.5)]))
+    .List(log)
+}
+
+const ROOT: str = "/tmp/blood-filming-golden"
+
+priv fn put_tree(mut out: Vec<filming.py.Pair>, dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let all: Vec<str> = []
+    for e in std.sys.Fs.list("$ROOT$dir")? { all.push(e.name.clone()) }
+    all.sort()
+    for n in all {
+        let path = "$dir/$n"
+        if std.sys.Fs.stat("$ROOT$path")?.kind == .Dir { put_tree(mut out, path)? } else { out.push(filming.py.pair(path[1..path.len()].clone(), filming.py.text(std.sys.Fs.read_text("$ROOT$path")?))) }
+    }
+}
+
+/// What one press in the studio gives back, and history's line.
+priv fn one_op(at: filming.files.Studio, o: filming.py.Val) -> (filming.py.Val, str) needs { std.sys.Fs } fails { filming.files.Refused, std.sys.IoError } {
+    let id = o.text_at("id")
+    let now = o.num_at("now") ?? 0.0
+    let worker = o.truth_at("worker")
+    let extra = match o.at("fields") { .Some(v) => filming.py.fields(v), .None => [] }
+    match o.text_at("op") {
+        "save" => {
+            let e = filming.files.Edit {
+                song: o.text_at("song"), name: o.text_at("name"), first_note: o.num_at("first") ?? 0.0, end: o.num_at("end") ?? 0.0, cue: o.num_at("cue"),
+                remove: o.text_at("remove"), section: id, bpm: o.num_at("bpm") ?? 0.0, sound_given: o.truth_at("sound_given"), sound: o.at("sound"),
+                pitch_given: o.truth_at("pitch_given"), pitch: o.int_at("pitch"),
+            }
+            let s = filming.files.save_section(at, e, o.num_at("duration") ?? 0.0, o.at("suggested"))?
+            (s.val.clone(), s.history.clone())
+        },
+        "sound" => {
+            let s = filming.files.set_section_sound(at, id, o.truth_at("sound_given"), o.at("sound"), o.truth_at("pitch_given"), o.int_at("pitch"))?
+            (s.val.clone(), s.history.clone())
+        },
+        "delete" => (filming.py.Val.Null, filming.files.delete_section(at, id)? ?? ""),
+        "remove" => (filming.py.text(filming.files.section_remove(o.at("raw") ?? .Null)), ""),
+        "queue" => (filming.files.queue_job(at, id, o.text_at("kind"), extra, worker, now)?, ""),
+        "write" => (filming.files.write_job(at, id, extra, now)?, ""),
+        "progress" => (filming.py.Val.Bool(filming.files.progress(at, id, o.num_at("x") ?? 0.0, o.text_at("note"), now)?), ""),
+        "job" => (filming.files.job(at, id, worker) ?? .Null, ""),
+        "jobs" => (filming.py.Val.List(filming.files.jobs(at, worker)), ""),
+        "cancel" => {
+            filming.files.cancel(at, id)?
+            (filming.py.Val.Null, "")
+        },
+        _ => (filming.py.text("unknown"), ""),
+    }
+}
+
+/// The studio's presses in a scratch folder: every answer, and every file it leaves.
+priv fn of_files(v: filming.py.Val) -> filming.py.Val needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists(ROOT)? { std.sys.Fs.remove_tree(ROOT)? }
+    std.sys.Fs.make_dir_all("$ROOT/records")?
+    for f in ["riff-a.flac", "night.MP3", "notes.txt"] { std.sys.Fs.write("$ROOT/records/$f", [])? }
+    let at = filming.files.Studio { records: "$ROOT/records", shorts: "$ROOT/shorts" }
+    let out: Vec<filming.py.Val> = []
+    if v.at("ops") is .Some(l) && l is .List(ops) {
+        for o in ops {
+            let r = one_op(at, o) catch {
+                filming.files.Refused { why } => (filming.py.Val.Obj([filming.py.pair("refused", filming.py.text(why))]), ""),
+                std.sys.IoError { path, .. } => (filming.py.text("can't use $path"), ""),
+            }
+            out.push(.List([r.0.clone(), filming.py.text(r.1)]))
+        }
+    }
+    let tree: Vec<filming.py.Pair> = []
+    put_tree(mut tree, "")?
+    std.sys.Fs.remove_tree(ROOT)?
+    .List([.List(out), .Obj(tree)])
+}
+
+@derive(std.Json)
+struct Put { path: str, text: str, mtime: i64 }
+
+@derive(std.Json)
+struct Link { link: str, target: str }
+
+@derive(std.Json)
+struct Board { files: Vec<Put>, links: Vec<Link>, tags: Vec<filming.board.Tags>, passes: Vec<filming.pipeline.Pass>, plan: filming.pipeline.Plan, alive: bool }
+
+/// The board of a made-up studio in the scratch folder, and what it tells today's plan.
+priv fn of_board(b: Board) -> filming.py.Val needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(ROOT)? { std.sys.Fs.remove_tree(ROOT)? }
+    for f in b.files {
+        std.sys.Fs.make_dir_all(std.path.parent(f.path) ?? ROOT)?
+        std.sys.Fs.write(f.path, std.bytes.of_str(f.text))?
+        let at: std.sys.FileTime = .At(std.time.Timestamp { ns: f.mtime * 1_000_000_000 })
+        std.sys.Fs.set_times(f.path, at, at)?
+    }
+    for l in b.links { std.sys.Fs.symlink(l.target, l.link)? }
+    let at = filming.board.Paths { records: "$ROOT/records", shorts: "$ROOT/shorts" }
+    let kept: Vec<str> = []
+    for t in filming.board.takes(at) { if t.take.kept { kept.push(t.record.clone()) } }
+    let out: filming.py.Val = .List([filming.board.snapshot(at, b.tags, b.passes, b.plan, b.alive), filming.board.hints(filming.board.library(at), b.passes, kept)])
+    if std.sys.Fs.exists(ROOT)? { std.sys.Fs.remove_tree(ROOT)? }
+    out
+}
+
+struct Count { checked: u64 = 0, wrong: u64 = 0 }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let all = Count {}
+    let by: Map<str, u64> = Map.new()
+    let bad: Map<str, u64> = Map.new()
+    let lines: Vec<str> = []
+    for file in std.os.args() { for line in std.sys.Fs.read_text(file)?.lines() { lines.push(line.clone()) } }
+    for line in lines {
+        let c = std.json.Cursor.new(std.bytes.of_str(line))
+        let f = c.field("f")?.as_str()?
+        let want = c.field("want")?.as_str()?
+        let got = if f == "files.studio" {
+            filming.py.dumps(of_files(filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null)?)
+        } else if f.starts_with("media.") {
+            let same = near(filming.py.parse(want) ?? .Null, of_media(f, c.field("in")?)?, if f == "media.balance" { 0.11 } else { 0.0 })
+            if same { want.clone() } else { filming.py.dumps(of_media(f, c.field("in")?)?) }
+        } else if f.starts_with("songs.") || f == "angles.save" || f == "angles.rotate" || f == "py.title" || f == "pipe.short" { filming.py.dumps(of_songs(f, c.field("in")?)?) } else if f == "takes.presses" { filming.py.dumps(of_takes(filming.py.parse(std.text.from_utf8_slice(c.field("in")?.raw()?)?) ?? .Null)) } else if f == "board.snapshot" { filming.py.dumps(of_board(c.field("in")?.decode<Board>()?)?) } else if f == "session.run" { filming.py.dumps(of_film(c.field("in")?.decode<Film>()?)) } else { answer(f, c.field("in")?) catch { std.json.Bad { .. } => "its input couldn't be read" } }
+        all.checked += 1
+        by.insert(f.clone(), (by.lookup(f) ?? 0) + 1)
+        if got != want {
+            all.wrong += 1
+            let n = (bad.lookup(f) ?? 0) + 1
+            if n == 1 { std.sys.Stdio.write_out("MISMATCH $f\n  got  $got\n  want $want\n")? }
+            bad.insert(f, n)
+        }
+    }
+    for f in by.keys_view() { std.sys.Stdio.write_out("$f ${by.lookup(f) ?? 0} checked, ${bad.lookup(f) ?? 0} wrong\n")? }
+    std.sys.Stdio.write_out("${all.checked} checks, ${all.wrong} wrong\n")?
+    if all.wrong == 0 { 0 } else { 1 }
+}

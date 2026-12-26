@@ -1,0 +1,578 @@
+/// The tab on the record's time: one global fit, then bar by bar, then the steadier clocks when the band kept one.
+namespace tabs
+
+const FRAME: f64 = 0.01 // s
+const SIGMA: f64 = 0.03 // s: how far an onset's evidence spreads
+const DRIFT: f64 = 0.06
+const REFINE_WITHIN: f64 = 0.08
+const CLOSE: f64 = 0.04
+const STEADY: f64 = 0.9
+const SLOW: u64 = 6
+const REACH: f64 = 12.0
+const PIECE: u64 = 8
+const BREAK: f64 = 8.0
+
+/// One of the stem's transcribed notes.
+@derive(std.Json)
+pub struct Heard { t: f64, d: f64, midi: i64, amp: f64 }
+
+/// A played bar on the record: how far its notes miss the stem's (ms, middle) and the share found.
+@derive(std.Json)
+pub struct Laid { p: u64, t0: f64, t1: f64, err_ms: Option<f64> = .None, found: Option<f64> = .None, n: u64 }
+
+@derive(std.Json)
+pub struct Alignment {
+    offset: f64
+    scale: f64
+    bars: Vec<Laid>
+    error_ms: Option<f64> = .None
+    found: Option<f64> = .None
+    method: str
+    @std.Json(omit_empty) drums_ms: Option<f64> = .None
+}
+
+/// numpy's `arange`: the step is what's left of it after one addition.
+priv fn arange(start: f64, stop: f64, step: f64) -> Vec<f64> {
+    let n = ((stop - start) / step).ceil().to_u64()
+    let delta = start + step - start
+    let out: Vec<f64> = []
+    for i in 0..n { out.push(start + i.to_f64() * delta) }
+    out
+}
+
+/// The bin a time falls in, within `0..n`.
+priv fn bin(t: f64, n: u64) -> u64 {
+    let k = std.f64.round_ties_even(t / FRAME)
+    if !(k > 0.0) { 0 } else if k >= n.to_f64() { n - 1 } else { k.to_u64() }
+}
+
+/// numpy's `convolve(..., "same")` for an odd kernel no longer than `xs`.
+priv fn convolve_same(xs: Vec<f64>, kernel: Vec<f64>) -> Vec<f64> {
+    let n = xs.len()
+    let r = kernel.len() / 2
+    let out = Vec.filled<f64>(n, 0.0)
+    for i in 0..n {
+        let from = if i >= r { i - r } else { 0 }
+        let to = std.num.min(n - 1, i + r)
+        let s = 0.0
+        for j in from..=to { s += xs[j] * kernel[i + r - j] }
+        out[i] = s
+    }
+    out
+}
+
+/// The record's onsets as 13 rows (12 pitch classes, then any pitch) of FRAME bins, each spread over SIGMA.
+priv fn onset_matrix(rec: Vec<Heard>, length: f64) -> Vec<Vec<f64>> {
+    let n = (length / FRAME).to_u64() + 200
+    let m: Vec<Vec<f64>> = []
+    for _ in 0..13 { m.push(Vec.filled<f64>(n, 0.0)) }
+    for x in rec {
+        let k = std.f64.round_ties_even(x.t / FRAME)
+        if k < 0.0 || k >= n.to_f64() { continue }
+        let w = std.f64.min(1.0, 0.4 + x.amp)
+        let i = k.to_u64()
+        let pc = pitch_class(x.midi)
+        m[pc][i] = std.f64.max(m[pc][i], w)
+        m[12][i] = std.f64.max(m[12][i], w)
+    }
+    let r = (3.0 * SIGMA / FRAME).to_i64()
+    let g: Vec<f64> = []
+    for i in -r..=r {
+        let z = i.to_f64() * FRAME / SIGMA
+        g.push(std.f64.exp(-0.5 * (z * z)))
+    }
+    let out: Vec<Vec<f64>> = []
+    for row in m {
+        let c = convolve_same(row, g)
+        for v in mut c { v = std.f64.min(v, 1.0) }
+        out.push(c)
+    }
+    out
+}
+
+struct Fit { offset: f64, scale: f64 }
+
+/// The offset and tempo scale that put the most attacks on the record's onsets, over the whole song.
+priv fn global_fit(m: Vec<Vec<f64>>, at: Vec<Attack>, total: f64) -> Fit {
+    let n = m[0].len()
+    let size: u64 = 1
+    while size < 2 * n { size *= 2 }
+    let plan = Fft.new(size)
+    // an attack also gets a quarter of the any-pitch row, so that is added to every pitch class once
+    let spec_re: Vec<Vec<f64>> = []
+    let spec_im: Vec<Vec<f64>> = []
+    for pc in 0..12 {
+        let re = Vec.filled<f64>(size, 0.0)
+        let im = Vec.filled<f64>(size, 0.0)
+        for i in 0..n { re[i] = m[pc][i] + 0.25 * m[12][i] }
+        plan.run(mut re, mut im)
+        spec_re.push(move re)
+        spec_im.push(move im)
+    }
+    let best = -1.0
+    let fit = Fit { offset: 0.0, scale: 1.0 }
+    for k in arange(0.90, 1.1001, 0.005) {
+        let sum_re = Vec.filled<f64>(size, 0.0)
+        let sum_im = Vec.filled<f64>(size, 0.0)
+        for pair in 0..6 {
+            // two pitch classes' impulses in one transform
+            let re = Vec.filled<f64>(size, 0.0)
+            let im = Vec.filled<f64>(size, 0.0)
+            let any = false
+            for a in at {
+                let pc = pitch_class(a.midi)
+                if pc / 2 != pair { continue }
+                let i = std.f64.round_ties_even(a.ts * k / FRAME).to_u64()
+                if i >= size { continue }
+                any = true
+                if pc % 2 == 0 { re[i] += 1.0 } else { im[i] += 1.0 }
+            }
+            if !any { continue }
+            plan.run(mut re, mut im)
+            for f in 0..size {
+                let g = (size - f) % size
+                let ar = 0.5 * (re[f] + re[g])
+                let ai = 0.5 * (im[f] - im[g])
+                let br = 0.5 * (im[f] + im[g])
+                let bi = 0.5 * (re[g] - re[f])
+                let sr = spec_re[2 * pair][f]
+                let si = spec_im[2 * pair][f]
+                let tr = spec_re[2 * pair + 1][f]
+                let ti = spec_im[2 * pair + 1][f]
+                sum_re[f] += sr * ar + si * ai + tr * br + ti * bi
+                sum_im[f] += si * ar - sr * ai + ti * br - tr * bi
+            }
+        }
+        plan.run(mut sum_im, mut sum_re)
+        // offsets from 0 to the record's end, then from before its start
+        let before = std.num.min(n, (total * k / FRAME).to_u64() + 1)
+        for j in 0..n + before {
+            let lag = if j < n { j } else { size - before + (j - n) }
+            let v = sum_re[lag] / size.to_f64()
+            if v > best {
+                best = v
+                let signed = if j < n { j.to_f64() } else { -((before - (j - n)).to_f64()) }
+                fit = Fit { offset: signed * FRAME, scale: k }
+            }
+        }
+    }
+    fit
+}
+
+/// The stem's onset times by pitch class, ascending.
+priv fn times_by_class(rec: Vec<Heard>) -> Vec<Vec<f64>> {
+    let out: Vec<Vec<f64>> = []
+    for _ in 0..12 { out.push([]) }
+    for x in rec { out[pitch_class(x.midi)].push(x.t) }
+    for v in mut out { v.sort_by { a, b => by_value(a, b) } }
+    out
+}
+
+/// How far the nearest of `times` is after `t` (s).
+priv fn miss(times: Vec<f64>, t: f64) -> Option<f64> {
+    let j = below(times, t)
+    let before: Option<f64> = if j > 0 { .Some(times[j - 1] - t) } else { .None }
+    if j >= times.len() { return before }
+    let after = times[j] - t
+    if before is .Some(b) && b.abs() <= after.abs() { return .Some(b) }
+    .Some(after)
+}
+
+/// Record time of `q` quarters into a played bar laid from `t0` to `t1`, its tempo changes kept.
+pub fn place(tb: Played, t0: f64, t1: f64, q: f64) -> f64 {
+    let span = tb.s1 - tb.s0
+    t0 + (if span > 0.0 { tab_seconds(tb, q) / span } else { 0.0 }) * (t1 - t0)
+}
+
+priv fn ends_of(starts: Vec<f64>, last: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 1..starts.len() { out.push(starts[i]) }
+    out.push(starts[starts.len() - 1] + last)
+    out
+}
+
+/// Each bar's offset on top of the global fit: Viterbi over bars, where drift costs and evidence pays.
+priv fn bar_starts(m: Vec<Vec<f64>>, tl: Vec<Played>, at: Vec<Attack>, per_bar: Vec<Vec<u64>>, fit: Fit) -> Vec<f64> {
+    let states = arange(-0.6, 0.6001, FRAME)
+    let n = m[0].len()
+    let cost = Vec.filled<f64>(states.len(), 0.0)
+    let back: Vec<Vec<u64>> = []
+    for p in 0..tl.len() {
+        let emit = Vec.filled<f64>(states.len(), 0.0)
+        let count = per_bar[p].len()
+        if count > 0 {
+            for s in 0..states.len() {
+                let sum = 0.0
+                for i in per_bar[p] {
+                    let k = bin(fit.offset + fit.scale * at[i].ts + states[s], n)
+                    sum += m[pitch_class(at[i].midi)][k] + 0.25 * m[12][k]
+                }
+                emit[s] = sum / count.to_f64() * std.num.min(count, 8).to_f64()
+            }
+        }
+        if p == 0 {
+            for s in 0..states.len() { cost[s] = -emit[s] }
+            continue
+        }
+        let next: Vec<f64> = []
+        let from: Vec<u64> = []
+        for to in 0..states.len() {
+            let best = std.f64.INFINITY
+            let arg: u64 = 0
+            for s in 0..states.len() {
+                let v = cost[s] + DRIFT * (states[to] - states[s]).abs() / FRAME
+                if v < best {
+                    best = v
+                    arg = s
+                }
+            }
+            next.push(best - emit[to])
+            from.push(arg)
+        }
+        cost = next
+        back.push(move from)
+    }
+    let g: u64 = 0
+    for s in 1..states.len() { if cost[s] < cost[g] { g = s } }
+    let out = Vec.filled<f64>(tl.len(), 0.0)
+    for r in 0..tl.len() {
+        let p = tl.len() - 1 - r
+        out[p] = fit.offset + fit.scale * tl[p].s0 + states[g]
+        if p > 0 { g = back[p - 1][g] }
+    }
+    out
+}
+
+/// An attack as the steady clocks see it: its bar, seconds into the bar, pitch class and quarter.
+@derive(Copy)
+priv struct Onset { p: u64, t: f64, pc: u64, q: f64 }
+
+/// The share of notes with one of the stem's within CLOSE, for bars laid from `starts`.
+priv fn share_laid(tl: Vec<Played>, notes: Vec<Onset>, rec: Vec<Vec<f64>>, starts: Vec<f64>, last: f64) -> f64 {
+    let ends = ends_of(starts, last)
+    let hit: u64 = 0
+    for n in notes {
+        if miss(rec[n.pc], place(tl[n.p], starts[n.p], ends[n.p], n.q)) is .Some(d) && d.abs() <= CLOSE { hit += 1 }
+    }
+    hit.to_f64() / notes.len().to_f64()
+}
+
+/// Each bar's lean, from the middle miss of the bars `reach` either side (12 notes or more), smoothed as slowly.
+priv fn slow_lean(by_bar: Vec<Vec<f64>>, reach: u64, smooth: u64) -> Vec<f64> {
+    let n = by_bar.len()
+    let lean: Vec<f64> = []
+    for p in 0..n {
+        let ds: Vec<f64> = []
+        for b in (if p > reach { p - reach } else { 0 })..std.num.min(n, p + reach + 1) { for d in by_bar[b] { ds.push(d) } }
+        lean.push(if ds.len() >= 12 { median(ds) } else { 0.0 })
+    }
+    let w = 1.0 / (2 * smooth + 1).to_f64()
+    let out: Vec<f64> = []
+    for p in 0..n {
+        let s = 0.0
+        for j in 0..=2 * smooth { s += lean[std.num.min(n - 1, if p + j > smooth { p + j - smooth } else { 0 })] * w }
+        out.push(s)
+    }
+    out
+}
+
+struct Clock { starts: Vec<f64>, scale: f64 }
+
+/// A record played to a click: the tab's own tempo map, one offset, and a lean no faster than a dozen bars. None
+/// when the band breathes and the bars must follow it.
+priv fn even_clock(tl: Vec<Played>, notes: Vec<Onset>, rec: Vec<Vec<f64>>, starts: Vec<f64>, fit: Fit) -> Option<Clock> {
+    if notes.len() < 40 { return .None }
+    let last = tl[tl.len() - 1]
+    let bent = share_laid(tl, notes, rec, starts, fit.scale * (last.s1 - last.s0))
+    let stride = std.num.max(1, notes.len() / 400)
+    let best = -1.0
+    let o = fit.offset
+    let k = fit.scale
+    for kk in arange(fit.scale - 0.004, fit.scale + 0.0041, 0.0005) {
+        for oo in arange(fit.offset - 0.1, fit.offset + 0.101, 0.01) {
+            let v = 0.0
+            let i: u64 = 0
+            while i < notes.len() {
+                let n = notes[i]
+                if miss(rec[n.pc], oo + kk * (tl[n.p].s0 + n.t)) is .Some(d) { v += std.f64.max(0.0, 1.0 - d.abs() / 0.06) }
+                i += stride
+            }
+            if v > best {
+                best = v
+                o = oo
+                k = kk
+            }
+        }
+    }
+    let by_bar: Vec<Vec<f64>> = []
+    for _ in 0..tl.len() { by_bar.push([]) }
+    for n in notes {
+        if miss(rec[n.pc], o + k * (tl[n.p].s0 + n.t)) is .Some(d) && d.abs() <= 0.08 { by_bar[n.p].push(d) }
+    }
+    let lean = slow_lean(by_bar, SLOW, SLOW)
+    let hit: u64 = 0
+    for n in notes {
+        if miss(rec[n.pc], o + k * (tl[n.p].s0 + n.t) + lean[n.p]) is .Some(d) && d.abs() <= CLOSE { hit += 1 }
+    }
+    if hit.to_f64() / notes.len().to_f64() < STEADY * bent { return .None }
+    let out: Vec<f64> = []
+    for p in 0..tl.len() { out.push(o + k * tl[p].s0 + lean[p]) }
+    .Some(Clock { starts: out, scale: k })
+}
+
+/// numpy's `interp` at one point, `far` outside the ascending `xs`.
+priv fn interp(x: f64, xs: Vec<f64>, ys: Vec<f64>, left: f64, right: f64) -> f64 {
+    let n = xs.len()
+    if x < xs[0] { return left }
+    if x > xs[n - 1] { return right }
+    let j = below(xs, x)
+    if xs[j] == x { return ys[j] }
+    let slope = (ys[j] - ys[j - 1]) / (xs[j] - xs[j - 1])
+    slope * (x - xs[j - 1]) + ys[j - 1]
+}
+
+struct Piece { from: u64, to: u64 }
+
+/// A file whose tempos are each a little off the record's: every few bars at their own steady tempo, each piece
+/// starting where the one before ends. Viterbi over (start, tempo). None unless it beats the bars bent one by one.
+priv fn section_clocks(tl: Vec<Played>, notes: Vec<Onset>, m: Vec<Vec<f64>>, rec: Vec<Vec<f64>>, starts: Vec<f64>, fit: Fit)
+    -> Option<Vec<f64>> {
+    if notes.len() < 40 { return .None }
+    let nb = tl.len()
+    let pieces: Vec<Piece> = []
+    let a: u64 = 0
+    for p in 1..=nb {
+        if p == nb || tl[p].tempo != tl[p - 1].tempo || p - a >= PIECE {
+            pieces.push(Piece { from: a, to: p })
+            a = p
+        }
+    }
+    // evidence over what any place within 2 s would get: a busy stretch isn't a better one
+    let w = (2.0 / FRAME).to_u64()
+    let n = m[0].len()
+    let ev: Vec<Vec<f64>> = []
+    for row in m {
+        let mean = convolve_same(row, Vec.filled<f64>(2 * w + 1, 1.0 / (2 * w + 1).to_f64()))
+        for i in 0..n { mean[i] = row[i] - mean[i] }
+        ev.push(move mean)
+    }
+    let ks = arange(0.95, 1.0501, 0.0025)
+    let step = 0.02
+    let grid = arange(-REACH, REACH + step / 2.0, step)
+    let ng = grid.len()
+    let nk = ks.len()
+    let nom: Vec<f64> = []
+    for x in pieces { nom.push(fit.offset + fit.scale * tl[x.from].s0) }
+    nom.push(fit.offset + fit.scale * tl[nb - 1].s1)
+    // every table below is [tempo][start]
+    let cost: Vec<Vec<f64>> = []
+    let back_start: Vec<Vec<Vec<u64>>> = []
+    let back_tempo: Vec<Vec<Vec<u64>>> = []
+    let g: u64 = 0
+    let c: u64 = 0
+    for j in 0..pieces.len() {
+        let x = pieces[j]
+        let best: Vec<Vec<f64>> = []
+        let pre_start: Vec<Vec<u64>> = []
+        let pre_tempo: Vec<Vec<u64>> = []
+        for ci in 0..nk {
+            let col = Vec.filled<f64>(ng, 0.0)
+            for note in notes {
+                if note.p < x.from || note.p >= x.to { continue }
+                let ts = tl[note.p].s0 - tl[x.from].s0 + note.t
+                for gi in 0..ng {
+                    let f = std.f64.round_ties_even((nom[j] + grid[gi] + ks[ci] * ts) / FRAME)
+                    if f >= 0.0 && f < n.to_f64() { col[gi] += ev[note.pc][f.to_u64()] + 0.25 * ev[12][f.to_u64()] }
+                }
+            }
+            if j > 0 {
+                let stay = Vec.filled<f64>(ng, std.f64.NEG_INFINITY)
+                let tempo = Vec.filled<u64>(ng, 0)
+                for ck in 0..nk {
+                    let turn = 60.0 * (ks[ci] - ks[ck]).abs()
+                    for gi in 0..ng {
+                        let v = cost[ck][gi] - turn
+                        if v > stay[gi] {
+                            stay[gi] = v
+                            tempo[gi] = ck
+                        }
+                    }
+                }
+                let top: u64 = 0
+                for gi in 1..ng { if stay[gi] > stay[top] { top = gi } }
+                let cut = stay[top] - BREAK
+                let from_start: Vec<u64> = []
+                let top_tempo = tempo[top]
+                for gi in 0..ng {
+                    let jump = cut > stay[gi]
+                    from_start.push(if jump { top } else { gi })
+                    if jump { tempo[gi] = top_tempo }
+                    col[gi] += std.f64.max(stay[gi], cut)
+                }
+                pre_start.push(move from_start)
+                pre_tempo.push(move tempo)
+            }
+            best.push(move col)
+        }
+        if j > 0 {
+            back_start.push(move pre_start)
+            back_tempo.push(move pre_tempo)
+        }
+        if j + 1 == pieces.len() {
+            for gi in 0..ng { for ci in 0..nk { if best[ci][gi] > best[c][g] {
+                g = gi
+                c = ci
+            } } }
+        }
+        // the end of this piece is the next one's start
+        let len = tl[x.to - 1].s1 - tl[x.from].s0
+        let ended: Vec<Vec<f64>> = []
+        for ci in 0..nk {
+            let at_end: Vec<f64> = []
+            for v in grid { at_end.push(nom[j] + v + ks[ci] * len - nom[j + 1]) }
+            let col: Vec<f64> = []
+            for v in grid { col.push(interp(v, at_end, best[ci], -1e9, -1e9)) }
+            ended.push(move col)
+        }
+        cost = ended
+    }
+    let out = Vec.filled<f64>(nb, 0.0)
+    for r in 0..pieces.len() {
+        let j = pieces.len() - 1 - r
+        let x = pieces[j]
+        let t0 = nom[j] + grid[g]
+        for p in x.from..x.to { out[p] = t0 + ks[c] * (tl[p].s0 - tl[x.from].s0) }
+        if j > 0 {
+            let pg = back_start[j - 1][c][g]
+            c = back_tempo[j - 1][c][g]
+            let len = tl[x.from - 1].s1 - tl[pieces[j - 1].from].s0
+            let at = std.f64.round_ties_even((nom[j] + grid[pg] - ks[c] * len - nom[j - 1] + REACH) / step)
+            g = if !(at > 0.0) { 0 } else { std.num.min(ng - 1, at.to_u64()) }
+        }
+    }
+    // the grids are coarse: a slow lean onto the notes, as the even clock's
+    let last = (tl[nb - 1].s1 - tl[nb - 1].s0) * fit.scale
+    for _ in 0..2 {
+        let ends = ends_of(out, last)
+        let by_bar: Vec<Vec<f64>> = []
+        for _ in 0..nb { by_bar.push([]) }
+        for x in notes {
+            if miss(rec[x.pc], place(tl[x.p], out[x.p], ends[x.p], x.q)) is .Some(d) && d.abs() <= 0.1 { by_bar[x.p].push(d) }
+        }
+        let lean = slow_lean(by_bar, 3, 2)
+        for p in 0..nb { out[p] += lean[p] }
+    }
+    if !(share_laid(tl, notes, rec, out, last) > share_laid(tl, notes, rec, starts, last)) { return .None }
+    for p in 1..nb { if !(out[p] > out[p - 1]) { return .None } }
+    .Some(out)
+}
+
+/// The tab's played bars on the record's time, from the stem's notes (none: the tab starts at `nudge`, at its own
+/// tempo). A bar line within 40 ms of one of the record's beats snaps to it, unless a steadier clock was found.
+pub fn align(tab: Tab, heard: Vec<Heard>, beats: Vec<f64>, song_len: Option<f64>, nudge: f64) -> Alignment {
+    let tl = timeline(tab)
+    let at = attacks(tab, tl)
+    let nb = tl.len()
+    let total = if nb == 0 { 0.0 } else { tl[nb - 1].s1 }
+    let bars: Vec<Laid> = []
+    if at.is_empty() || heard.is_empty() {
+        for p in 0..nb { bars.push(Laid { p, t0: nudge + tl[p].s0, t1: nudge + tl[p].s1, n: 0 }) }
+        return Alignment { offset: nudge, scale: 1.0, bars, method: "tempo" }
+    }
+    let rec: Vec<Heard> = []
+    let heard_end = 0.0
+    for x in heard { if x.t >= 0.0 {
+        heard_end = std.f64.max(heard_end, x.t + x.d)
+        rec.push(x.clone())
+    } }
+    let long = song_len ?? 0.0
+    if long == 0.0 { long = heard_end + 2.0 }
+    let m = onset_matrix(rec, std.f64.max(long, total * 1.2) + 5.0)
+    let fit = global_fit(m, at, total)
+    let per_bar: Vec<Vec<u64>> = []
+    for _ in 0..nb { per_bar.push([]) }
+    for i in 0..at.len() { per_bar[at[i].p].push(i) }
+    let starts = bar_starts(m, tl, at, per_bar, fit)
+    let by_class = times_by_class(rec)
+    let last = tl[nb - 1].s1 - tl[nb - 1].s0
+
+    // each bar on its own evidence: the middle miss of its notes that found their pitch class close by
+    for _ in 0..4 {
+        let ends = ends_of(starts, fit.scale * last)
+        let moved = starts.clone()
+        for p in 0..nb {
+            let ds: Vec<f64> = []
+            for i in per_bar[p] {
+                let t = place(tl[p], starts[p], ends[p], at[i].q)
+                if miss(by_class[pitch_class(at[i].midi)], t) is .Some(d) && d.abs() <= REFINE_WITHIN { ds.push(d) }
+            }
+            if ds.len() >= 2 { moved[p] = starts[p] + median(ds) }
+        }
+        starts = moved
+    }
+
+    let notes: Vec<Onset> = []
+    for a in at { notes.push(Onset { p: a.p, t: tab_seconds(tl[a.p], a.q), pc: pitch_class(a.midi), q: a.q }) }
+    let method = if beats.is_empty() { "notes" } else { "notes+grid" }
+    let offset = fit.offset
+    let scale = fit.scale
+    let steady = true
+    if even_clock(tl, notes, by_class, starts, fit) is .Some(clock) {
+        method = "notes+clock"
+        starts = clock.starts.clone()
+        offset = starts[0]
+        scale = clock.scale
+    } else if section_clocks(tl, notes, m, by_class, starts, fit) is .Some(chain) {
+        method = "notes+sections"
+        starts = chain.clone()
+        offset = starts[0]
+        scale = (starts[nb - 1] - starts[0]) / std.f64.max(1e-9, tl[nb - 1].s0 - tl[0].s0)
+    } else { steady = false }
+    for s in mut starts { s += nudge }
+    if !steady && !beats.is_empty() {
+        let bt = beats.clone()
+        bt.sort_by { a, b => by_value(a, b) }
+        for s in mut starts { if miss(bt, s) is .Some(d) && d.abs() <= 0.04 { s = nearest(bt, s) } }
+    }
+    let ends = ends_of(starts, scale * last)
+    let errs: Vec<f64> = []
+    let found_all: u64 = 0
+    for p in 0..nb {
+        let e: Vec<f64> = []
+        for i in per_bar[p] {
+            let t = place(tl[p], starts[p], ends[p], at[i].q)
+            if miss(by_class[pitch_class(at[i].midi)], t) is .Some(d) && d.abs() <= 0.12 { e.push(d.abs() * 1000.0) }
+        }
+        let n = per_bar[p].len()
+        found_all += e.len()
+        let bar = Laid { p, t0: round_to(starts[p], 4), t1: round_to(ends[p], 4), n }
+        if !e.is_empty() {
+            let mid = median(e)
+            errs.push(mid)
+            bar.err_ms = .Some(round_to(mid, 1))
+        }
+        if n > 0 { bar.found = .Some(round_to(e.len().to_f64() / n.to_f64(), 3)) }
+        bars.push(move bar)
+    }
+    Alignment { offset: round_to(offset + nudge, 4), scale: round_to(scale, 4), bars,
+        error_ms: if errs.is_empty() { .None } else { .Some(round_to(median(errs), 1)) },
+        found: .Some(round_to(found_all.to_f64() / at.len().to_f64(), 3)), method }
+}
+
+/// The value of the ascending `xs` nearest `x`, the lower of two as near. `xs` isn't empty.
+priv fn nearest(xs: Vec<f64>, x: f64) -> f64 {
+    let j = below(xs, x)
+    if j == 0 { return xs[0] }
+    if j == xs.len() || (xs[j - 1] - x).abs() <= (xs[j] - x).abs() { xs[j - 1] } else { xs[j] }
+}
+
+/// The owner's nudge by ear: every bar `ds` seconds later.
+pub fn shift_alignment(al: Alignment, ds: f64) -> Alignment {
+    let out = al.clone()
+    out.offset = round_to(al.offset + ds, 4)
+    for b in mut out.bars {
+        b.t0 = round_to(b.t0 + ds, 4)
+        b.t1 = round_to(b.t1 + ds, 4)
+    }
+    out
+}

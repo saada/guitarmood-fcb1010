@@ -1,0 +1,201 @@
+/// The session's fixed plugins. A port of the chains in `qtractor_rig.py`, whose comments say why each value is what it is.
+/// Values are written as the session file has them.
+namespace pedal
+
+/// A plugin port's value at load.
+pub struct Port { pub index: u64, pub name: str, pub value: str }
+
+/// How a controller moves its port: a press flips it, a value over 63 switches it on, or it follows the value.
+@derive(Copy, Eq)
+pub enum Mode { Toggle, Latch, Hook }
+
+/// A MIDI controller bound to a port, or to the plugin's own on and off switch when it has none.
+pub struct Control { pub kind: str = "CONTROLLER", pub number: u64, pub port: Option<u64>, pub mode: Mode, pub cubic: bool = false }
+
+/// A generated LV2 plugin.
+pub struct Plugin { pub label: str, pub uri: str, pub active: bool, pub ports: Vec<Port>, pub controls: Vec<Control> }
+
+/// A TONE3000 parameter and the CC that moves it.
+pub struct Mapping { pub target: str, pub cc: u8 }
+
+/// The wah, swept by EXP A.
+priv fn wah() -> Plugin {
+    Plugin {
+        label: "Wah"
+        uri: "http://guitarix.sourceforge.net/plugins/gxautowah#wah"
+        active: false
+        ports: [
+            Port { index: 3, name: "Wah", value: "0.5" },
+        ]
+        controls: [
+            Control { number: 20, port: .None, mode: .Toggle },
+            Control { number: 27, port: .Some(3), mode: .Hook },
+        ]
+    }
+}
+
+/// The octave down.
+priv fn octaver() -> Plugin {
+    Plugin {
+        label: "Octaver"
+        uri: "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
+        active: false
+        ports: [
+            Port { index: 2, name: "DETUNE", value: "-12.0" },
+            Port { index: 6, name: "WET", value: "45.0" },
+            Port { index: 7, name: "DRY", value: "80.0" },
+        ]
+        controls: [
+            Control { number: 21, port: .None, mode: .Toggle },
+        ]
+    }
+}
+
+/// The chorus after the heavy amp.
+priv fn chorus() -> Plugin {
+    Plugin {
+        label: "Chorus"
+        uri: "http://lsp-plug.in/plugins/lv2/chorus_stereo"
+        active: false
+        ports: [
+            Port { index: 13, name: "Rate", value: "0.6" },
+            Port { index: 20, name: "Number of voices", value: "0" },
+            Port { index: 21, name: "Depth", value: "4.0" },
+            Port { index: 25, name: "LFO type 1", value: "0" },
+            Port { index: 28, name: "LFO delay 1", value: "7.0" },
+            Port { index: 31, name: "Inter-channel phase 1", value: "180.0" },
+            Port { index: 45, name: "Dry amount", value: "0.0" },
+            Port { index: 46, name: "Wet amount", value: "1.0" },
+            Port { index: 47, name: "Dry/Wet balance", value: "50.0" },
+        ]
+        controls: [
+            Control { number: 31, port: .None, mode: .Toggle },
+            Control { number: 89, port: .Some(13), mode: .Hook },
+            Control { number: 90, port: .Some(21), mode: .Hook },
+            Control { number: 91, port: .Some(47), mode: .Hook },
+        ]
+    }
+}
+
+/// The Uni-Vibe-style phaser before the heavy amp.
+priv fn vibe() -> Plugin {
+    Plugin {
+        label: "Vibe"
+        uri: "http://lsp-plug.in/plugins/lv2/phaser_stereo"
+        active: false
+        ports: [
+            Port { index: 12, name: "Rate", value: "1.5" },
+            Port { index: 13, name: "Depth", value: "1.0" },
+            Port { index: 20, name: "Number of filters", value: "3" },
+            Port { index: 23, name: "LFO type", value: "1" },
+            Port { index: 27, name: "LFO overlap", value: "60.0" },
+            Port { index: 28, name: "LFO frequency start", value: "150.0" },
+            Port { index: 29, name: "LFO frequency end", value: "2000.0" },
+            Port { index: 32, name: "Inter-filter phase range", value: "0.0" },
+            Port { index: 33, name: "Inter-channel phase", value: "0.0" },
+            Port { index: 34, name: "Feedback on", value: "0" },
+            Port { index: 39, name: "Dry amount", value: "0.0" },
+            Port { index: 40, name: "Wet amount", value: "1.0" },
+            Port { index: 41, name: "Dry/Wet balance", value: "100.0" },
+        ]
+        controls: [
+            Control { number: 92, port: .None, mode: .Toggle },
+            Control { number: 93, port: .Some(12), mode: .Hook },
+            Control { number: 94, port: .Some(13), mode: .Hook },
+            Control { number: 95, port: .Some(41), mode: .Hook },
+        ]
+    }
+}
+
+/// The lead boost.
+priv fn solo() -> Plugin {
+    Plugin {
+        label: "Solo"
+        uri: "http://lsp-plug.in/plugins/lv2/slap_delay_stereo"
+        active: false
+        ports: [
+            Port { index: 15, name: "Dry amount", value: "1.258925" },
+            Port { index: 17, name: "Wet amount", value: "0.0" },
+            Port { index: 22, name: "Delay 1 mode", value: "1" },
+            Port { index: 23, name: "Delay 1 left channel panorama", value: "-100.0" },
+            Port { index: 24, name: "Delay 1 right channel panorama", value: "100.0" },
+            Port { index: 29, name: "Delay 1 time", value: "380.0" },
+            Port { index: 34, name: "Delay 1 low-cut", value: "1" },
+            Port { index: 35, name: "Delay 1 low-cut frequency", value: "250.0" },
+            Port { index: 36, name: "Delay 1 high-cut", value: "1" },
+            Port { index: 37, name: "Delay 1 high-cut frequency", value: "4500.0" },
+            Port { index: 43, name: "Delay 1 feedback", value: "0.3" },
+            Port { index: 44, name: "Delay 1 gain", value: "0.316228" },
+        ]
+        controls: [
+            Control { number: 80, port: .None, mode: .Latch },
+            Control { number: 85, port: .Some(29), mode: .Hook },
+        ]
+    }
+}
+
+/// The bus compressor, off by default.
+priv fn compressor() -> Plugin {
+    Plugin {
+        label: "Compressor"
+        uri: "http://lsp-plug.in/plugins/lv2/compressor_stereo"
+        active: false
+        ports: [
+            Port { index: 29, name: "Attack threshold", value: "0.125893" },
+            Port { index: 30, name: "Attack time", value: "10.0" },
+            Port { index: 32, name: "Release time", value: "120.0" },
+            Port { index: 34, name: "Ratio", value: "3.0" },
+            Port { index: 38, name: "Makeup gain", value: "1.412538" },
+        ]
+        controls: []
+    }
+}
+
+/// EXP B, for every rig.
+priv fn volume() -> Plugin {
+    Plugin {
+        label: "Volume"
+        uri: "http://lsp-plug.in/plugins/lv2/slap_delay_stereo"
+        active: true
+        ports: [
+            Port { index: 15, name: "Dry amount", value: "10.0" },
+            Port { index: 16, name: "Dry mute", value: "0" },
+            Port { index: 17, name: "Wet amount", value: "0.0" },
+            Port { index: 18, name: "Wet mute", value: "1" },
+            Port { index: 19, name: "Dry/Wet balance", value: "100.0" },
+            Port { index: 20, name: "Mono output", value: "0" },
+            Port { index: 21, name: "Output gain", value: "0.1" },
+        ]
+        controls: [
+            Control { kind: "CONTROL14", number: 7, port: .Some(15), mode: .Hook },
+        ]
+    }
+}
+
+/// The bus limiter.
+priv fn limiter() -> Plugin {
+    Plugin {
+        label: "Limiter"
+        uri: "http://gareus.org/oss/lv2/dpl#stereo"
+        active: true
+        ports: [
+            Port { index: 3, name: "Input Gain", value: "0.0" },
+            Port { index: 4, name: "Threshold", value: "-1.0" },
+            Port { index: 5, name: "Release Time", value: "0.01" },
+            Port { index: 6, name: "True Peak", value: "1.0" },
+        ]
+        controls: []
+    }
+}
+
+const TONE3000_MAP: [Mapping; 9] = [
+    Mapping { target: "block1Power", cc: 22 },
+    Mapping { target: "block2Power", cc: 23 },
+    Mapping { target: "block5Power", cc: 24 },
+    Mapping { target: "rightBlock3Power", cc: 24 },
+    Mapping { target: "block6Power", cc: 30 },
+    Mapping { target: "rightBlock4Power", cc: 30 },
+    Mapping { target: "block1Power", cc: 26 },
+    Mapping { target: "block5Power", cc: 26 },
+    Mapping { target: "rightBlock3Power", cc: 26 },
+]

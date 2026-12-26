@@ -1,0 +1,418 @@
+/// How a kept Take becomes its Short (`render.py`): the edit's decisions, and the ffmpeg commands that carry it out.
+/// Times are seconds; "Short time" counts from the Short's first frame.
+namespace filming.render
+
+pub const FPS: f64 = 60.0
+pub const SYNC_MIN_CONF: f64 = 8.0
+const PHRASE_MIN_S: f64 = 3.0
+const PHRASE_MAX_S: f64 = 6.0
+const PHRASE_S: f64 = 4.5
+const MAX_SHOT_S: f64 = 9.0
+const LONGEST_S: f64 = 59.5
+const HOOK_AIM_S: f64 = 1.5
+const HOOK_TOL_S: f64 = 0.06
+const LOOP_MIN_S: f64 = 4.0
+
+@derive(Copy)
+pub struct Span { a: f64, b: f64 }
+
+/// A phrase of the Section and how it's played.
+@derive(std.Json)
+pub struct Phrase { start: f64, end: f64, density: f64 = 0.0, steady: f64 = 0.0, level_db: f64 = 0.0, role: Option<str> = .None }
+
+/// An Angle that can be used, and what it covers in Short time.
+@derive(std.Json)
+pub struct Cover { name: str, role: str, start: f64, end: f64 }
+
+pub struct Cut { start: f64, end: f64, angle: str }
+
+/// A stretch of the Section (`src`) and where the Short plays it (`out`).
+@derive(Copy, std.Json)
+pub struct Segment { out: f64, src: f64, len: f64 }
+
+/// The nearest frame's time.
+pub fn frame(t: f64) -> f64 { std.f64.round_ties_even(t * FPS) / FPS }
+
+priv fn frame6(t: f64) -> f64 { filming.py.round_to(frame(t), 6) }
+
+/// The middle gap between downbeats, 0 with fewer than three.
+pub fn bar_length(downbeats: Vec<f64>) -> f64 {
+    if downbeats.len() > 2 { filming.py.median(filming.py.diffs(filming.py.sorted(downbeats))) } else { 0.0 }
+}
+
+priv fn between(edges: Vec<f64>) -> Vec<Span> {
+    let out: Vec<Span> = []
+    for i in 1..edges.len() { out.push(Span { a: edges[i - 1], b: edges[i] }) }
+    out
+}
+
+/// Phrases that start on downbeats and cover `start` to `end`, each about `PHRASE_S` long.
+pub fn phrases(downbeats: Vec<f64>, start: f64, end: f64) -> Vec<Span> {
+    let bar = bar_length(downbeats)
+    if bar <= 0.0 {
+        let n = std.num.max(1, filming.py.whole((end - start) / PHRASE_S))
+        let step = (end - start) / n.to_f64()
+        let edges: Vec<f64> = []
+        for i in 0..n { edges.push(i.to_f64() * step + start) }
+        edges.push(end)
+        return between(edges)
+    }
+    let bars: u64 = 0
+    let off = 0.0
+    for k in [1u64, 2, 4, 8, 16] {
+        let long = k.to_f64() * bar
+        if PHRASE_MIN_S <= long && long <= PHRASE_MAX_S && (bars == 0 || (long - PHRASE_S).abs() < off) {
+            bars = k
+            off = (long - PHRASE_S).abs()
+        }
+    }
+    if bars == 0 { bars = std.num.max(1, filming.py.whole(PHRASE_S / bar)).to_u64() }
+    let grid = filming.py.sorted(downbeats)
+    let edges: Vec<f64> = [start]
+    let i = filming.py.nearest(grid, start) + bars
+    while i < grid.len() {
+        let t = grid[i]
+        if start + PHRASE_MIN_S - 0.25 <= t && t <= end - PHRASE_MIN_S + 0.25 { edges.push(t) }
+        i += bars
+    }
+    edges.push(end)
+    between(edges)
+}
+
+/// Which Angle phrase `i` of `n` wants.
+pub fn role_for(p: Phrase, i: u64, n: u64) -> str {
+    if i == 0 || i + 1 == n { return "wide" }
+    if p.density >= 6.0 { return "fretboard" }
+    if p.density >= 2.0 { return if p.steady >= 0.6 { "picking" } else { "fretboard" } }
+    "wide"
+}
+
+/// How far down a role's list of Angles `have` comes, 3 when it isn't on it.
+priv fn preference(want: str, have: str) -> u64 {
+    let order: Vec<str> = if want == "fretboard" { ["fretboard", "picking", "wide"] } else if want == "picking" { ["picking", "fretboard", "wide"] } else { ["wide", "fretboard", "picking"] }
+    for i in 0..3u64 { if order[i] == have { return i } }
+    3
+}
+
+/// The edit: one Angle a phrase, neighbors on one Angle joined, no shot over `MAX_SHOT_S` when there's another.
+pub fn cut_list(ps: Vec<Phrase>, angles: Vec<Cover>) -> Vec<Cut> {
+    let out: Vec<Cut> = []
+    if ps.is_empty() || angles.is_empty() { return out }
+    if angles.len() == 1 { return [Cut { start: ps[0].start, end: ps[ps.len() - 1].end, angle: angles[0].name.clone() }] }
+    let tol = 1.0 / FPS
+    for i in 0..ps.len() {
+        let p = ps[i].clone()
+        let role = p.role.clone() ?? role_for(p, i, ps.len())
+        let cover: Vec<u64> = []
+        for k in 0..angles.len() {
+            if angles[k].start <= p.start + tol && angles[k].end >= p.end - tol { cover.push(k) }
+        }
+        if cover.is_empty() {
+            let best: u64 = 0
+            for k in 1..angles.len() { if overlap(angles[k], p) > overlap(angles[best], p) { best = k } }
+            cover.push(best)
+        }
+        cover.sort_by { a, b =>
+            let x = preference(role, angles[a].role)
+            let y = preference(role, angles[b].role)
+            if x != y { x.cmp(y) } else if angles[a].name != angles[b].name { std.text.cmp(angles[a].name, angles[b].name) } else { a.cmp(b) }
+        }
+        let pick = angles[cover[0]].name.clone()
+        let last = out.len()
+        if last > 0 && out[last - 1].angle == pick && p.end - out[last - 1].start > MAX_SHOT_S && cover.len() > 1 {
+            pick = angles[cover[1]].name.clone()
+        }
+        if last > 0 && out[last - 1].angle == pick { out[last - 1].end = p.end } else { out.push(Cut { start: p.start, end: p.end, angle: pick }) }
+    }
+    out
+}
+
+priv fn overlap(a: Cover, p: Phrase) -> f64 { std.f64.min(a.end, p.end) - std.f64.max(a.start, p.start) }
+
+/// Each phrase's density, steadiness and level, from the DI and its onsets.
+pub fn phrase_features(bounds: Vec<Span>, onsets: Vec<f64>, di: Vec<f64>, rate: f64) -> Vec<Phrase> {
+    let out: Vec<Phrase> = []
+    let top = std.f64.NEG_INFINITY
+    for s in bounds {
+        let inside: Vec<f64> = []
+        for t in onsets { if t >= s.a && t < s.b { inside.push(t) } }
+        let gaps = filming.py.diffs(inside)
+        let steady = if gaps.len() >= 3 { std.f64.max(0.0, 1.0 - filming.py.std_dev(gaps) / filming.py.mean(gaps)) } else { 0.0 }
+        let sq: Vec<f64> = []
+        let from = std.num.min((s.a * rate).to_u64(), di.len())
+        for i in from..std.num.min((s.b * rate).to_u64(), di.len()) { sq.push(di[i] * di[i]) }
+        let rms = if sq.is_empty() { 0.0 } else { filming.py.mean(sq).sqrt() }
+        let level = 20.0 * std.f64.log10(rms + 1e-9)
+        top = std.f64.max(top, level)
+        let density = filming.py.round_to(inside.len().to_f64() / std.f64.max(s.b - s.a, 1e-6), 2)
+        out.push(Phrase { start: filming.py.round_to(s.a, 4), end: filming.py.round_to(s.b, 4), density, steady: filming.py.round_to(steady, 2), level_db: level })
+    }
+    for p in mut out { p.level_db = filming.py.np_round(p.level_db - top, 1) }
+    out
+}
+
+/// Cold opens to choose from: whole beats, about `HOOK_AIM_S` long, from beat 1 or 3 of a bar.
+pub fn hook_windows(downbeats: Vec<f64>, start: f64, end: f64) -> Vec<Span> {
+    let bar = bar_length(downbeats)
+    let long = HOOK_AIM_S
+    let starts: Vec<f64> = []
+    if bar > 0.0 {
+        let beat = bar / 4.0
+        let best: u64 = 0
+        for k in 1..33u64 {
+            let s = k.to_f64() * beat
+            let fits = 1.0 - 1e-6 <= s && s <= 2.0 + 1e-6
+            if fits && (best == 0 || (s - HOOK_AIM_S).abs() < (best.to_f64() * beat - HOOK_AIM_S).abs()) { best = k }
+        }
+        if best == 0 { best = std.num.max(1, filming.py.whole(HOOK_AIM_S / beat)).to_u64() }
+        long = best.to_f64() * beat
+        for d in downbeats {
+            starts.push(d)
+            starts.push(d + 2.0 * beat)
+        }
+        starts = filming.py.sorted(starts)
+    } else {
+        let step = start + 0.25 - start
+        let n = std.f64.ceil((end - start) / 0.25)
+        let i = 0.0
+        while i < n {
+            starts.push(start + i * step)
+            i += 1.0
+        }
+    }
+    let out: Vec<Span> = []
+    for a in starts {
+        if a >= start - 1e-6 && a + long <= end + 1e-6 {
+            // without a grid these are numpy's floats, which round their own way
+            if bar > 0.0 { out.push(Span { a: filming.py.round_to(a, 4), b: filming.py.round_to(a + long, 4) }) } else {
+                out.push(Span { a: filming.py.np_round(a, 4), b: filming.py.np_round(a + long, 4) })
+            }
+        }
+    }
+    out
+}
+
+/// A cold open and what the Take played there. The Record's notes are known only with its guitar stem.
+pub struct Hook { start: f64, end: f64, density: f64, expected: Option<u64>, hits: u64, share: f64, clipped: bool, score: f64, level_db: f64, early: bool }
+
+pub fn Hook.missed(h: Hook) -> u64 {
+    match h.expected { .Some(n) => n - h.hits, .None => 0 }
+}
+
+priv fn better(x: Hook, y: Hook) -> Ordering {
+    if x.early != y.early { return if x.early { .Greater } else { .Less } }
+    if x.score != y.score { return filming.py.by_value(y.score, x.score) }
+    if x.missed() != y.missed() { return x.missed().cmp(y.missed()) }
+    if x.level_db != y.level_db { return filming.py.by_value(y.level_db, x.level_db) }
+    filming.py.by_value(x.start, y.start)
+}
+
+/// The cold opens, best first. `levels` is the DI's level in each window, which settles a tie, or empty. One that overlaps a better one comes after all that don't.
+pub fn rate_hooks(windows: Vec<Span>, onsets: Vec<f64>, expected: Option<Vec<f64>>, clips: Vec<f64>, levels: Vec<f64>, start: f64) -> Vec<Hook> {
+    let on = filming.py.sorted(onsets)
+    let want = filming.py.sorted(expected.clone() ?? [])
+    let near: Vec<f64> = []
+    if !on.is_empty() {
+        for e in want {
+            let d = on[filming.py.nearest(on, e)] - e
+            if d.abs() <= 0.15 { near.push(d) }
+        }
+    }
+    let off = if near.is_empty() { 0.0 } else { filming.py.median(near) }
+    let all: Vec<Hook> = []
+    for i in 0..windows.len() {
+        let w = windows[i]
+        let played: u64 = 0
+        for t in on { if t >= w.a && t < w.b { played += 1 } }
+        let clipped = false
+        for c in clips { if w.a <= c && c < w.b { clipped = true } }
+        let notes: u64 = 0
+        let hits: u64 = 0
+        for e in want {
+            if e + off >= w.a && e + off < w.b {
+                notes += 1
+                if !on.is_empty() && (on[filming.py.nearest(on, e + off)] - (e + off)).abs() <= HOOK_TOL_S { hits += 1 }
+            }
+        }
+        let known = expected.is_some()
+        let share = if !known { 1.0 } else if notes > 0 { hits.to_f64() / notes.to_f64() } else if played > 0 { 0.5 } else { 0.0 }
+        let density = filming.py.round_to(played.to_f64() / std.f64.max(w.b - w.a, 1e-6), 2)
+        let score = filming.py.round_to(density * (share * share) * (if clipped { 0.5 } else { 1.0 }), 3)
+        all.push(Hook { start: w.a, end: w.b, density, expected: if known { .Some(notes) } else { .None }, hits, share: filming.py.round_to(share, 3), clipped, score, level_db: if levels.is_empty() { 0.0 } else { filming.py.round_to(levels[i], 1) }, early: w.a < start + 2.0 })
+    }
+    let order: Vec<u64> = []
+    for i in 0..all.len() { order.push(i) }
+    order.sort_by { a, b =>
+        let c = better(all[a], all[b])
+        if c == .Equal { a.cmp(b) } else { c }
+    }
+    let best: Vec<Hook> = []
+    let rest: Vec<Hook> = []
+    for i in order {
+        let h = all[i].clone()
+        let clash = false
+        for x in best { if h.start < x.end && x.start < h.end { clash = true } }
+        if clash { rest.push(h.clone()) } else { best.push(h.clone()) }
+    }
+    for h in rest { best.push(h.clone()) }
+    best
+}
+
+pub struct Plan { hook: Segment, section: Segment, start: f64, end: f64, duration: f64 }
+
+/// The hook cut: the hook, then the Section from the bar its guitar comes in on to the last downbeat that fits.
+pub fn hook_plan(hook: Span, downbeats: Vec<f64>, duration: f64, first_guitar: f64) -> Plan {
+    let h0 = frame6(hook.a)
+    let hl = frame6(frame6(hook.b) - h0)
+    let grid = filming.py.sorted(downbeats)
+    let tol = 1.0 / FPS
+    let a0 = 0.0
+    if first_guitar > 0.3 {
+        for t in grid { if t <= first_guitar + 0.05 && t > tol { a0 = frame6(t) } }
+        if grid.len() > 2 {
+            let beat = bar_length(grid) / 4.0
+            if beat > 0.0 && first_guitar - a0 > 2.0 * beat + 0.05 {
+                a0 = frame6(a0 + std.f64.floor((first_guitar + 0.05 - a0) / beat) * beat)
+            }
+        }
+    }
+    let end = frame6(duration)
+    if grid.len() > 2 {
+        let last: Option<f64> = .None
+        for t in grid {
+            if a0 + LOOP_MIN_S <= t && t <= duration + tol && hl + t - a0 <= LONGEST_S + 1e-6 { last = .Some(frame6(t)) }
+        }
+        if last is .Some(t) { end = std.f64.min(t, frame6(duration)) }
+    }
+    if hl + end - a0 > LONGEST_S { end = frame6(a0 + LONGEST_S - hl) }
+    Plan {
+        hook: Segment { out: 0.0, src: h0, len: hl }, section: Segment { out: hl, src: a0, len: frame6(end - a0) },
+        start: a0, end, duration: frame6(hl + end - a0),
+    }
+}
+
+/// Section time at Short time `u`.
+pub fn src_of(segments: Vec<Segment>, u: f64) -> f64 {
+    for s in segments { if s.out - 1e-9 <= u && u < s.out + s.len - 1e-9 { return s.src + u - s.out } }
+    let s = segments[segments.len() - 1]
+    s.src + u - s.out
+}
+
+/// The Section's downbeats where the Short plays them, joins left out.
+pub fn out_downbeats(segments: Vec<Segment>, downbeats: Vec<f64>) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for s in segments {
+        for g in downbeats { if s.src + 1e-3 < g && g < s.src + s.len - 1e-3 { out.push(filming.py.np_round(s.out + g - s.src, 4)) } }
+    }
+    filming.py.sorted(out)
+}
+
+// ---------------------------------------------------------------- the commands
+
+priv fn words_of(name: str) -> str {
+    let out = " "
+    let gap = false
+    let low = filming.py.lower(name)
+    for i in 0..low.len() {
+        let c = low.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            if gap && out.len() > 1 { out.push(" ") }
+            gap = false
+            out.push(low[i..i + 1])
+        } else { gap = true }
+    }
+    out.push(" ")
+    out
+}
+
+/// Which part of the rig a Take's WAV holds, by its track name: "record", "rig", "di" or "".
+pub fn part_of(stem: str) -> str {
+    let w = words_of(stem)
+    if w.contains(" record print ") { "record" } else if w.contains(" rig print ") { "rig" } else if w.contains(" di ") { "di" } else { "" }
+}
+
+priv fn add(mut out: Vec<str>, more: Vec<str>) { for m in more { out.push(m.clone()) } }
+
+pub fn decode_args(path: str, start: f64, duration: Option<f64>, channels: u64, rate: u64) -> Vec<str> {
+    let out: Vec<str> = ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin"]
+    if start > 0.0 { add(mut out, ["-ss", filming.py.fx(start, 6)]) }
+    add(mut out, ["-i", path.clone()])
+    if duration is .Some(d) { add(mut out, ["-t", filming.py.fx(d, 6)]) }
+    add(mut out, ["-vn", "-map", "0:a:0", "-ac", "$channels", "-ar", "$rate", "-f", "f32le", "-"])
+    out
+}
+
+/// The mastering chain: `gain` dB, then a limiter at four times the rate.
+pub fn master_chain(gain: f64, rate: u64) -> str {
+    let limit = filming.py.fx(std.f64.pow(10.0, -1.5 / 20.0), 5)
+    "volume=${filming.py.fx(gain, 3)}dB,aresample=${rate * 4},alimiter=limit=$limit:level=disabled:attack=2:release=60:asc=1,aresample=$rate"
+}
+
+/// A stream copy into Matroska, whose index seeks to the frame.
+pub fn index_args(path: str, out: str) -> Vec<str> {
+    ["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", path.clone(), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", out.clone()]
+}
+
+/// ffmpeg filters that turn an Angle into the Short's frame.
+pub fn picture(spec: filming.angles.Spec, w: u64, h: u64) -> str {
+    "${filming.angles.vertical_filter(spec, w, h)},setsar=1,scale=out_range=tv,format=yuv420p"
+}
+
+/// A shot of the edit: Short time, the Angle's file, where that file sits in the Take, and the Section time it starts at.
+@derive(std.Json)
+pub struct Shot { start: f64, end: f64, src: f64, path: str, offset: f64, spec: filming.angles.Spec }
+
+@derive(std.Json)
+pub struct Encode {
+    shots: Vec<Shot>
+    take_start: f64
+    duration: f64
+    master: str
+    work: str
+    out_name: str
+    overlay: Option<str> = .None
+    kind: str
+    width: u64
+    height: u64
+}
+
+/// The filter graph: each shot framed at 60 fps, joined, the tab burnt in.
+pub fn graph(e: Encode) -> str {
+    let out = ""
+    let joined = ""
+    for i in 0..e.shots.len() {
+        let s = e.shots[i].clone()
+        let at = e.take_start + s.src - s.offset
+        let shift = filming.py.fx(std.f64.max(at, 0.0) - at, 4)
+        let frames = filming.py.whole((s.end - s.start) * FPS)
+        out.push("[$i:v:0]setpts=PTS+$shift/TB,${picture(s.spec, e.width, e.height)},fps=60:start_time=0,trim=end_frame=$frames,setpts=PTS-STARTPTS[v$i];")
+        joined.push("[v$i]")
+    }
+    out.push("${joined}concat=n=${e.shots.len()}:v=1:a=0")
+    if e.overlay is .Some(file) {
+        out.push(",ass=filename=${file.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")}")
+    }
+    out.push(if e.kind == "vaapi" { ",format=nv12,hwupload[v]" } else { "[v]" })
+    out
+}
+
+/// The whole encode. `overlay` is the tab's path from the Take's folder.
+pub fn encode_args(e: Encode) -> Vec<str> {
+    let gpu = e.kind == "vaapi"
+    let out: Vec<str> = [
+        "nice", "-n", "19", "ionice", "-c3", "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-progress", "${e.work}/progress.txt",
+    ]
+    if gpu { add(mut out, ["-vaapi_device", "/dev/dri/renderD128"]) }
+    for s in e.shots {
+        let at = std.f64.max(e.take_start + s.src - s.offset, 0.0)
+        add(mut out, ["-ss", filming.py.fx(at, 4), "-t", filming.py.fx(s.end - s.start + 0.5, 4), "-i", s.path.clone()])
+    }
+    add(mut out, ["-i", e.master.clone(), "-filter_complex", graph(e), "-map", "[v]", "-map", "${e.shots.len()}:a:0", "-r", "60"])
+    if gpu {
+        let mbps = std.f64.max(1.0, 24.0 * e.width.to_f64() * e.height.to_f64() / 2073600.0)
+        add(mut out, ["-c:v", "h264_vaapi", "-rc_mode", "VBR", "-b:v", "${filming.py.fx(mbps, 2)}M", "-maxrate", "${filming.py.fx(1.5 * mbps, 2)}M", "-g", "120"])
+    } else { add(mut out, ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p"]) }
+    add(mut out, ["-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-t", filming.py.fx(e.duration, 4), "-movflags", "+faststart", "${e.work}/${e.out_name}"])
+    out
+}

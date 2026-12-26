@@ -1,0 +1,94 @@
+/// Runs session.json (golden/make_session.py) through the port and prints every mismatch.
+///
+///     cd blood && blood run pedal.golden_session.main -- pedal/golden/session.json
+namespace pedal.golden_session
+
+@derive(std.Json)
+struct SessionCase { input: pedal.SessionInput, xml: str }
+
+@derive(std.Json)
+struct SweepCase {
+    chorus: pedal.Sweep
+    vibe: pedal.Sweep
+    hz: f64
+    chorus_ccs: Vec<Vec<u8>>
+    clean_ccs: Vec<Vec<u8>>
+    vibe_ccs: Vec<Vec<u8>>
+    hicut: Vec<Vec<Vec<u8>>>
+    plays_hz: f64
+}
+
+@derive(std.Json)
+struct ConfCase { before: str, after: str }
+
+@derive(std.Json)
+struct ScaleCase { name: str, cc: u64 }
+
+@derive(std.Json)
+struct Maps { heavy: Vec<Vec<std.json.Value>>, clean: Vec<Vec<std.json.Value>> }
+
+@derive(std.Json)
+struct StartCase { saved: Vec<pedal.Param>, preset: Option<Vec<pedal.Param>>, tuned: Vec<pedal.Param>, globals: Vec<pedal.Param>, params: Vec<pedal.Param> }
+
+@derive(std.Json)
+struct TailCase { used: Vec<u64>, count: u64, ccs: Vec<Vec<u8>> }
+
+@derive(std.Json)
+struct Golden {
+    shown: Vec<str>
+    tails: Vec<TailCase>
+    starts: Vec<StartCase>
+    sessions: Vec<SessionCase>, sweeps: Vec<SweepCase>, confs: Vec<ConfCase>, scales: Vec<ScaleCase>, maps: Maps }
+
+priv fn pairs(ccs: Vec<pedal.CcValue>) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for c in ccs { out.push([c.cc, c.value]) }
+    out
+}
+
+/// The first line where two texts part, for a mismatch.
+pub fn first_difference(got: str, want: str) -> str {
+    let a = got.lines()
+    let b = want.lines()
+    for i in 0..std.num.min(a.len(), b.len()) { if a[i] != b[i] { return "line ${i + 1}: ${a[i]} not ${b[i]}" } }
+    "${a.len()} lines, not ${b.len()}"
+}
+
+priv fn same_map(got: Vec<pedal.Mapping>, want: Vec<Vec<std.json.Value>>) -> bool {
+    if got.len() != want.len() { return false }
+    for i in 0..got.len() {
+        if want[i][0].as_str() != .Some(got[i].target.clone()) || want[i][1].as_u64() != .Some(got[i].cc.to_u64()) { return false }
+    }
+    true
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, pedal.BadBands } {
+    let golden = std.json.decode<Golden>(std.sys.Fs.read_text(std.os.args()[0])?)?
+    let t = pedal.golden.Tally {}
+    for i in 0..golden.sessions.len() {
+        let input = golden.sessions[i].input.clone()
+        input.guitar = pedal.resolve(input.guitar)?
+        let got = pedal.session_xml(input)?
+        pedal.golden.check(mut t, got == golden.sessions[i].xml, "session $i: ${first_difference(got, golden.sessions[i].xml)}")?
+    }
+    for i in 0..golden.sweeps.len() {
+        let s = golden.sweeps[i]
+        pedal.golden.check(mut t, pairs(pedal.chorus_ccs(s.chorus)) == s.chorus_ccs, "chorus $i")?
+        pedal.golden.check(mut t, pairs(pedal.clean_chorus_ccs(.Some(s.chorus))) == s.clean_ccs, "clean chorus $i")?
+        pedal.golden.check(mut t, pairs(pedal.vibe_ccs(.Some(s.vibe))) == s.vibe_ccs, "vibe $i")?
+        for ch in 0..3u64 { pedal.golden.check(mut t, pairs(pedal.hicut_ccs(ch, s.hz)) == s.hicut[ch], "High Cut $i, channel $ch")? }
+        pedal.golden.check(mut t, pedal.hicut_hz(pedal.hicut_cc(s.hz)) == s.plays_hz, "High Cut $i: Hz")?
+    }
+    for i in 0..golden.confs.len() { pedal.golden.check(mut t, pedal.patched_conf(golden.confs[i].before) == golden.confs[i].after, "Qtractor.conf $i")? }
+    for i in 0..golden.starts.len() {
+        let c = golden.starts[i]
+        let got = pedal.start_params(c.saved, c.preset, c.tuned, c.globals)
+        pedal.golden.check(mut t, got == c.params, "start $i")?
+    }
+    pedal.golden.check(mut t, pedal.show_map(false) == golden.shown[0] && pedal.show_map(true) == golden.shown[1], "map")?
+    for c in golden.tails { pedal.golden.check(mut t, pairs(pedal.tail_ccs(c.used, c.count)) == c.ccs, "${c.count} tails")? }
+    for s in golden.scales { pedal.golden.check(mut t, pedal.scale_cc(s.name) == .Some(s.cc), "scale ${s.name}")? }
+    pedal.golden.check(mut t, same_map(pedal.midi_map(true), golden.maps.heavy) && same_map(pedal.midi_map(false), golden.maps.clean), "MIDI maps")?
+    std.sys.Stdio.write_out("${t.checked} checks, ${t.wrong} wrong\n")?
+    if t.wrong == 0 { 0 } else { 1 }
+}
