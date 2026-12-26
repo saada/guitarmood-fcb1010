@@ -1,0 +1,103 @@
+/// The golden cases of Practice's player (blood/golden/learning/make_player.py): what a start plays, down to mpv's
+/// arguments, the lines over its socket, and how its answers are read. Everything is exact.
+namespace learning.golden
+
+@derive(std.Json)
+struct Later { state: str, guide: Option<f64>, took: bool, lines: Vec<str> }
+
+@derive(std.Json)
+struct Turns { level: i64, words: Vec<str>, levels: Vec<f64> }
+
+@derive(std.Json)
+struct StartCase {
+    section: str
+    state: str
+    grid: str
+    stems: Vec<str>
+    metronome: bool
+    speed: f64
+    gain: f64
+    rate: u64
+    args: Vec<str>
+    quantum: str
+    click: Option<learning.player.Click>
+    first: f64
+    turn: Option<str>
+    find: bool
+    say: Option<str>
+    called: str
+    later: Later
+    turns: Option<Turns> = .None
+}
+
+@derive(std.Json)
+struct Rate { text: str, want: u64 }
+
+@derive(std.Json)
+struct Measured { text: str, want: Option<f64> }
+
+@derive(std.Json)
+struct Answer { lines: Vec<str>, want: str }
+
+@derive(std.Json)
+struct PlayerGolden { rates: Vec<Rate>, measured: Vec<Measured>, answers: Vec<Answer>, ports: Vec<Vec<str>>, output: str, quantum: u64, starts: Vec<StartCase> }
+
+fn run_start(c: StartCase, name: str, out: learning.player.Output, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let state = learning.json.parse(c.state)?
+    let raw = learning.json.parse(c.section)?
+    let s = learning.sections.Section {
+        name: raw.text_at("name") ?? "", record: raw.text_at("record") ?? "", cue: raw.number_at("cue") ?? 0.0, end: raw.number_at("end") ?? 0.0
+        first_note: raw.number_at("first_note"), backing_record: raw.text_at("backing_record")
+    }
+    let g = learning.json.parse(c.grid)?
+    let grid: Option<learning.grid.Grid> = if g.truthy() { .Some(learning.grid.of_json(g)) } else { .None }
+    let stems: Vec<learning.player.Stem> = []
+    for p in c.stems { stems.push(learning.player.Stem { path: p.clone(), level: 0.0 }) }
+    let (record, called) = learning.player.playing(state, s)
+    check(mut t, called == c.called && learning.player.known_gain(state, s, record) == .Some(c.gain), "$name: plays the $called")?
+    let got = learning.player.start(state, s, c.speed, c.gain, grid, learning.player.Found { stems: stems.clone(), clicks: "/clicks", rate: c.rate, metronome: c.metronome })
+    let args: Vec<str> = []
+    for a in got.playback.args(out, "SOCKET", learning.player.STRETCH) { if a != "--input-ipc-server=SOCKET" { args.push(a.clone()) } }
+    check(mut t, args == c.args, "$name: mpv with ${std.json.encode(args)} NOT ${std.json.encode(c.args)}")?
+    check(mut t, out.env == ["PIPEWIRE_QUANTUM=${c.quantum}"], "$name: mpv's environment")?
+    check(mut t, got.click == c.click, "$name: click ${std.json.encode(got.click)} NOT ${std.json.encode(c.click)}")?
+    check(mut t, got.first == c.first && got.find_beat == c.find && got.say == c.say, "$name: first ${got.first}, says ${std.json.encode(got.say)}")?
+    check(mut t, (got.turn == .Some(.Hear)) == (c.turn == .Some("hear")), "$name: whose turn")?
+    let after = learning.json.parse(c.later.state)?
+    let (more, main) = learning.player.mix_of(after, s, record, stems)
+    let p = got.playback.clone()
+    let lines: Vec<str> = []
+    let took = p.remix(c.later.guide, more, main)
+    if took { lines.push(learning.player.line(.Mix(p.graph()))) }
+    if p.set_guide(0.5) { lines.push(learning.player.line(.Mix(p.graph()))) }
+    for a in [learning.player.Ask.Speed(0.65), learning.player.Ask.Pause(false), learning.player.Ask.Position] { lines.push(learning.player.line(a)) }
+    check(mut t, took == c.later.took && lines == c.later.lines, "$name: then says ${std.json.encode(lines)} NOT ${std.json.encode(c.later.lines)}")?
+    if c.turns is .Some(w) {
+        let turn = learning.player.Turn.Hear
+        for i in 0..2u64 {
+            let next = learning.player.other_turn(turn, w.level)
+            check(mut t, next.1 == w.levels[i] && next.2 == w.words[i], "$name: turn $i")?
+            turn = next.0
+        }
+    }
+}
+
+fn run_player_file(text: str, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
+    let golden = std.json.decode<PlayerGolden>(text)?
+    for r in golden.rates { check(mut t, learning.player.rate_of(r.text) == r.want, "the rate in '${r.text}'")? }
+    for m in golden.measured { check(mut t, learning.player.gain_of(m.text) == m.want, "the gain ${std.json.encode(m.want)}")? }
+    for p in golden.ports { check(mut t, learning.player.jack(p[0], 128).args[2] == "--jack-port=${p[1]}", "the port ${p[0]}")? }
+    for a in golden.answers {
+        let got = "nothing"
+        for l in a.lines {
+            match learning.player.reply(l)? {
+                .Event => {},
+                .Answer(v) => { got = v.dumps() },
+                .Refused(why) => { got = why.clone() },
+            }
+        }
+        check(mut t, got == a.want, "mpv's answer: $got NOT ${a.want}")?
+    }
+    let out = learning.player.jack(golden.output, golden.quantum)
+    for i in 0..golden.starts.len() { run_start(golden.starts[i], "start $i", out, mut t)? }
+}

@@ -136,7 +136,7 @@ pub fn other_turn(t: Turn, guide_pct: i64) -> (Turn, f64, str) {
 }
 
 /// A click file to make, unless it's already there.
-@derive(Eq)
+@derive(std.Json, Eq)
 pub struct Click { path: str, cue: f64, first: f64, end: f64, count_in_only: bool, rate: u64, shift: f64 }
 
 /// What's on disk and in the app: the song's stems by name, the played file's sample rate, and whether rigd strikes the
