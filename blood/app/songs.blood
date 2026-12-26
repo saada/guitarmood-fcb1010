@@ -24,7 +24,6 @@ priv fn SongsRoom.act(mut r: SongsRoom, d: screens.film.SongsDo, here: Here) -> 
         .Go { next } => step_to(next, here),
         .Board(x) => match x {
             .ReadBoard => [hands(here, "songs", [])],
-            // covers and tags aren't read here yet: each song shows by its file's name
             .Look { .. } => r.turned(.Do(.Looked), here),
             .EverySeconds { .. } => [],
             .FilmIt { song } => open_film(here, song),

@@ -100,6 +100,13 @@ for f in sorted(shorts.glob("takes/*/*/take.json")):
     t = {"n": was["take"], "section": practice.load_section(shorts / "section.json"), "since": time.mktime(time.strptime(was["recorded"], "%Y-%m-%d %H:%M:%S")),
          "angles": cams, "dropped": list(was["dropped"]), "dir": to, "film": N(take_done=lambda *a: None)}
     practice.Practice._finish(me, t, None)
+    # then its score goes in: the judge's own answer (blood/listen is compared with coach.py elsewhere), written by the Python
+    of = was.get("film")
+    if of:
+        rec = {"n": of["n"], "dir": str(to)}
+        (to / "rig-DI-1.wav").touch()
+        p = N(_state=dict, scorer=lambda *a, **k: of, _passed=lambda *a, **k: "")
+        filming.Session._score(N(p=p, pm=practice, _lock=contextlib.nullcontext(), started=of["session"], section=t["section"], n_takes=3, say=print), rec)
 for f in sorted((shorts / "film").glob("2*.json")):
     r = json.loads(f.read_text())
     keeper = next((t for t in r["takes"] if t["dir"] == r["keeper"]), None)
@@ -120,6 +127,11 @@ def filmed():
     for a, b in pairs:
         # which Take was kept later isn't filming's
         x, y = a.read_bytes(), b.read_bytes().replace(b'"keeper": true', b'"keeper": false')
+        if a.parent.name == "film" and b"trashed" in y:  # settling wrote these later: Blood's list of the Takes it moved to the trash, and when
+            whole = json.loads(y)
+            whole.pop("trashed")
+            whole.pop("settled", None)
+            y = json.dumps(whole, indent=1).encode() + b"\n"
         if x != y:
             bad += 1
             print("  python", x, "\n  blood ", y)
@@ -132,6 +144,8 @@ def main():
     if WORK.exists():
         shutil.rmtree(WORK)
     WORK.mkdir(parents=True)
+    # the other Take may have gone to the trash by itself: all three are needed here
+    subprocess.run([FILM, f"home:{HOME}", "unsettle"], env={"PATH": "/usr/bin", "HOME": str(HOME)}, capture_output=True, timeout=30)
     d = fresh()
     for name, py, bl in cases(d):
         fresh()

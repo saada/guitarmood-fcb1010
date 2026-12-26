@@ -44,6 +44,10 @@ pub enum Act {
     Shipped(Vec<applogic.turns.Shipped>)
     /// History's undo of one entry.
     UndoEntry(str)
+    /// Shows raw RGBA in place of the last picture with this key. -> Pictured
+    Picture { key: str, wide: u64, high: u64, rgba: Vec<u8> }
+    /// The rig stops and the window stays: done for today.
+    Rest
     /// Closes a screen that has no place in the shell: the Section editor, the keys, the band.
     Leave
     /// Somewhere else, as the shell's keys and buttons do it.
@@ -73,6 +77,9 @@ pub enum Heard {
     Fired { key: str }
     /// History put a preset's tone.csv cells back: a "knob" entry's knobs, or a "tone" entry. Only Gear and Tone hear it.
     Undone { kind: str, stem: str, knobs: Vec<str> }
+    Pictured { key: str, image: ui.ImageId }
+    /// SW10 turned the tuner on or off, whatever is on the screen: three times ends the day. Only Filming hears it.
+    TunerSwitch
     /// A line of the router's news. Every screen hears these, shown or not.
     Router(str)
 }

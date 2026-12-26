@@ -158,3 +158,5 @@ The port copies the old behavior unless a line here says otherwise. The old code
 - **A Tone word can put a downshift in twice** (`tone_bridge.py`, `Core.build`; read, not run). `tone3000.py build` writes a preset's file
   through `build_preset`, which leaves out the pitch that rigd plays itself (D124). A word goes through `build_preset_and_tails`, which
   doesn't, so with `downshift` set to `rigd` and the rig tuned below 0 the file it writes has the shift too. The port builds as `build` does.
+- **Three taps of LEAD can end the day** (`rig.py`'s state, `app.Bridge._on_event`; read, not run). On a preset without an `fx` section, LEAD,
+  DELAY and MOD are taken for the tuner's switch, and three taps of that in two seconds arm DONE FOR TODAY. The port counts SW10's own CC only.

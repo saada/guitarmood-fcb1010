@@ -74,3 +74,32 @@ test "each panel opens by its name, and Esc leaves it" {
     let _ = on(mut s, .Mode { mode: "learn" })
     assert s.room is .Some(.Home)
 }
+
+/// Presses SW10 `times` times, half a second apart: does the day's end start counting?
+priv fn day_ends(mut s: Screen, times: u64, line: str) -> bool {
+    let counts = false
+    for i in 0..times {
+        s.here.now += 0.5
+        for w in s.router_said(line) { if w is .After { ms: 5000, .. } { counts = true } }
+    }
+    counts
+}
+
+test "the tuner's switch three times ends the day from every screen, and only when it is the tuner's" {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.rooms.made_up()
+    s.here.desk = .Some(provide { std.sys.Host } { read_desk(Options { board: "golden/applogic/view.json", presets: "golden/applogic/presets.json" })? })
+    let tuner = "event 1,10|cc 0 28 127"
+    for p in ["", "gig", "games", "tone", "gear", "studio", "notes", "film", "takes", "pipeline", "cameras", "vibe", "guitars", "fcb", "search", "pitch", "setlist", "drops", "section", "keys", "band", "phone", "history", "doctor", "setup"] {
+        if p != "" { let _ = s.open_at(p) }
+        assert !day_ends(mut s, 2, tuner)
+        assert day_ends(mut s, 1, tuner)
+        // any other switch keeps the rig on
+        let _ = s.router_said("event 1,2|pc 0 1")
+        assert !s.rooms.filming.arming
+        s.here.now += 5.0
+    }
+    assert !day_ends(mut s, 3, "event 1,8|cc 0 26 127")
+    // in a game SW10 is the game's
+    assert !day_ends(mut s, 3, "event 8,10|games press quit")
+}

@@ -2,13 +2,13 @@
 namespace screens.film
 
 /// The guitar as a camera sees it, in the viewfinder's four corners. `shows` is the camera's role: fretboard, picking or wide.
-/// It's drawn, not filmed: the app puts the camera's last picture here once it has one to give.
-fn viewfinder<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, w: f64, h: f64, shows: str, ok: bool, tone: drawing.Tone) {
+/// It's drawn until there's a picture of the camera's own to show, `image`.
+fn viewfinder<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, key: str, w: f64, h: f64, shows: str, ok: bool, tone: drawing.Tone, image: ui.ImageId = ui.ImageId.none()) {
     let c = t.c
     let st = v.style(ui.Style { clip_children: true })
     v.stack(key, ui.Box { w: kit.pt(w), h: kit.pt(h), style: st }) { mut v =>
         kit.fill(mut v, kit.at(0.0, 0.0, w, h), c.darker, t.ui.radius_s)
-        if ok { guitar(mut v, t, w, h, shows) } else {
+        if ok && !image.is_none() { kit.picture(mut v, t, "shot", kit.at(0.0, 0.0, w, h), image) } else if ok { guitar(mut v, t, w, h, shows) } else {
             kit.text(mut v, "No picture", kit.at(0.0, 0.0, w, h), kit.Ink { px: drawing.fit_px(10, w * 0.86, h, t.ui.label, 9.0, kit.ADVANCE, kit.LINE), color: c.red, bold: true, align: .Center })
         }
         let long = drawing.round(w * 0.16)
@@ -36,6 +36,13 @@ fn guitar<Msg>(mut v: ui.View<Msg>, t: drawing.Theme, w: f64, h: f64, shows: str
     let frets: u64 = if shows == "wide" { 9 } else { 5 }
     for i in 1..frets { kit.fill(mut v, kit.at(w * std.f64.min(1.0, body) * i.to_f64() / frets.to_f64(), h * top, 2.0, h * neck), c.dim) }
     for s in 0..7u64 { kit.fill(mut v, kit.at(0.0, h * (top + neck * (s.to_f64() + 0.5) / 7.0), w * std.f64.min(1.0, body + 0.45), 1.0), c.string(s.to_i64() + 1)) }
+}
+
+/// The newest picture of each camera, by its name.
+pub struct Picture { name: str, image: ui.ImageId }
+fn picture_of(all: Vec<Picture>, name: str) -> ui.ImageId {
+    for x in all { if x.name == name { return x.image } }
+    ui.ImageId.none()
 }
 
 /// How many equal columns of at least `least` fit, and how wide each is.

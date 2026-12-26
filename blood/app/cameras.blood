@@ -5,6 +5,7 @@ pub struct CamerasRoom {
     pub page: Option<filming.cameras.State> = .None
     /// It shows the owner's cameras, not made-up ones.
     live: bool = false
+    shows: Show = Show {}
 }
 
 priv fn CamerasRoom.turned(mut r: CamerasRoom, m: filming.cameras.Msg, here: Here) -> Vec<Act> {
@@ -15,7 +16,10 @@ priv fn CamerasRoom.turned(mut r: CamerasRoom, m: filming.cameras.Msg, here: Her
             match d {
                 .FindCameras => out.push(hands(here, "found", [])),
                 .StartPictures => out.push(pictures(here, x.specs)),
-                .StopPictures => out.push(.Forget { key: "again" }),
+                .StopPictures => {
+                    out.push(.Forget { key: "again" })
+                    for a in r.shows.stop() { out.push(a.clone()) }
+                },
                 .WriteAngles { specs } => out.push(hands(here, "save-angles", [filming.py.dumps(.List(specs.clone()))])),
                 // the next Take reads them from the file
                 .ReloadPractice => {}
@@ -37,12 +41,22 @@ pub fn CamerasRoom.hear(mut r: CamerasRoom, h: Heard, here: Here) -> Vec<Act> {
             return [hands(here, "angles", [])]
         }
         .Shown(false) => return r.turned(.Close, here),
+        .Bytes { key, bytes } if key == r.shows.key() => return r.shows.bytes(bytes),
+        .Pictured { key, image } => {
+            r.shows.pictured(key, image)
+            return []
+        }
         .Fired { key: "again" } => return if r.page is .Some(p) && p.open { [pictures(here, p.specs)] } else { [] },
         _ => {}
     }
     let a = told(h) ?? return []
     match a.verb {
-        "angles" => r.turned(.Open { specs: vals(a.v, "specs") }, here),
+        "angles" => {
+            let out = r.turned(.Open { specs: vals(a.v, "specs") }, here)
+            out.push(hands(here, "preview", [filming.py.dumps(.List(vals(a.v, "specs")))]))
+            out
+        }
+        "preview" => if r.page is .Some(p) && p.open { r.shows.start(a.v) } else { [] },
         "found" => r.turned(.Found { devices: vals(a.v, "devices"), lan: [] }, here),
         "pictures" => {
             let out: Vec<Act> = [.After { key: "again", ms: 3000 }]
@@ -63,6 +77,6 @@ pub fn CamerasRoom.on(mut r: CamerasRoom, move m: filming.cameras.Msg, here: Her
     r.turned(m, here)
 }
 
-pub fn CamerasRoom.draw(r: CamerasRoom, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>) { if r.page is .Some(x) { screens.film.draw_cameras(x, t, mut v) } }
+pub fn CamerasRoom.draw(r: CamerasRoom, t: drawing.Theme, mut v: ui.View<filming.cameras.Msg>) { if r.page is .Some(x) { screens.film.draw_cameras(x, t, mut v, r.shows.pictures) } }
 
 pub fn CamerasRoom.missing(r: CamerasRoom) -> str { if r.page.is_some() { "" } else { "Cameras hasn't opened yet" } }

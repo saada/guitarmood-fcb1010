@@ -53,6 +53,10 @@ pub struct Screen {
     over: Option<Room> = .None
     pub here: Here = Here {}
     owed: Vec<Owed> = []
+    /// Pictures the window hasn't taken yet: the newest of each.
+    pub due: Vec<Due> = []
+    /// Changes when a key, not the bar, picks another mode: the bar's button that was clicked last then loses its focus edge.
+    picked: u64 = 0
     /// What the rig says of itself.
     pub engine: str = ""
     pub detail: str = ""
@@ -72,6 +76,9 @@ pub fn Screen.new(skin: drawing.Skin, w: f64, h: f64, store: str, song: str, fac
 }
 
 fn Screen.theme(s: Screen) -> drawing.Theme { drawing.Theme.new(s.skin, s.w, s.h, s.still) }
+
+/// A picture on its way to the window.
+pub struct Due { room: Room, key: str, wide: u64, high: u64, rgba: Vec<u8> }
 
 /// The bar over the pages: its height, and the look of what's under it.
 fn Screen.bar(s: Screen) -> f64 { drawing.Tokens.new(s.w, s.h).touch + 2.0 * drawing.Tokens.new(s.w, s.h).gap_xs }
@@ -273,6 +280,11 @@ priv fn Screen.act(mut s: Screen, room: Room, acts: Vec<Act>) -> Vec<Work> {
                 for w in s.tell(.Gear, .Board) { out.push(w.clone()) }
             }
             .UndoEntry(id) => for w in s.undo(.Undo { id: id.clone() }) { out.push(w.clone()) },
+            .Picture { key, wide, high, rgba } => {
+                s.due.retain { d => !(d.room == room && d.key == key) }
+                s.due.push(Due { room, key: key.clone(), wide, high, rgba: rgba.clone() })
+            }
+            .Rest => if s.here.rig { out.push(.Runner { ask: .Rig(.Rest) }) },
             .Leave => { s.over = .None }
             .Go(msg) => for w in turn(mut s, .Nav { msg: msg.clone() }) { out.push(w.clone()) },
             .Say(words) => out.push(s.say(words)),
@@ -380,6 +392,7 @@ pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
     let cut = line[6..].split_once("|") ?? return []
     let held = std.mem.replace(mut s.here.desk, .None)
     let mode: Option<str> = .None
+    let tuner = false
     if move held is .Some(d) {
         let was = d.rig.pedal_bank
         if cut.before != "-" {
@@ -392,7 +405,8 @@ pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
             let n: Vec<u64> = []
             for x in w.slice(1, w.len()) { n.push(std.text.parse_u64(x) ?? 0) }
             if w[0] == "pc" && n.len() == 2 { let _ = d.rig.feed(d.board, .Program { ch: n[0], program: n[1] }) }
-            if w[0] == "cc" && n.len() == 3 { let _ = d.rig.feed(d.board, .Control { ch: n[0], cc: n[1], value: n[2] }) }
+            // CC 28 is SW10. Today's code also takes LEAD, DELAY and MOD of a preset without effects for the tuner: those never end the day
+            if w[0] == "cc" && n.len() == 3 && d.rig.feed(d.board, .Control { ch: n[0], cc: n[1], value: n[2] }) is .Tuner(_) && n[1] == 28 { tuner = true }
         }
         if d.rig.pedal_bank != was { mode = .Some(d.rig.mode(applogic.rig.Desk { guitar: d.guitar.clone() }).name()) }
         s.here.desk = .Some(move d)
@@ -401,6 +415,7 @@ pub fn Screen.router_said(mut s: Screen, line: str) -> Vec<Work> {
     let more: Vec<Work> = []
     if s.room is .Some(r) { for w in s.tell(r, .Board) { more.push(w.clone()) } }
     for r in ROOMS { for w in s.tell(r.0, .Router(line.clone())) { more.push(w.clone()) } }
+    if tuner { for w in s.tell(.Filming, .TunerSwitch) { more.push(w.clone()) } }
     if mode is .Some(m) {
         let f = s.nav.facts.clone()
         f.pedal = m.clone()
@@ -493,9 +508,12 @@ priv fn turn(mut s: Screen, move m: Msg) -> Vec<Work> {
             let over = s.over.is_some()
             if !(msg is .Facts { .. }) { s.over = .None }
             if over && (msg is .Back || msg is .Key { key: "Escape" }) { return [] }
+            let mode = s.nav.mode.clone()
+            let by_bar = msg is .PickMode { .. }
             let shown = s.nav.shows(.History)
             let setup = s.nav.page() == "setup"
             for d in shell.nav.on(mut s.nav, msg) { for w in s.did(d) { out.push(w.clone()) } }
+            if s.nav.mode != mode && !by_bar { s.picked += 1 }
             if !shown && s.nav.shows(.History) { out.push(s.ask_history(.Look)) }
             if !setup && s.nav.page() == "setup" { out.push(.Setup { id: s.id(), skip: .None, dismiss: .None }) }
         }
@@ -552,7 +570,7 @@ priv fn modes(s: Screen, t: drawing.Theme, mut v: ui.View<Msg>) {
     v.row("bar", ui.Box { w: .Fill, h: kit.pt(s.bar()), gap: t.ui.gap_xs.to_f32(), align: .Center, pad: kit.pad(t.ui.gap_s, 0.0), style: edge }) { mut v =>
         for m in s.nav.modes() {
             let name = match m { "play" => "Play", "learn" => "Learn", "film" => "Film", "tone" => "Tone", _ => "Gig" }
-            kit.button(mut v, t, m, name, kit.Btn { small: true, on: s.nav.mode == m }, .Mode { mode: m.clone() })
+            kit.button(mut v, t, "$m${s.picked}", name, kit.Btn { small: true, on: s.nav.mode == m }, .Mode { mode: m.clone() })
         }
         if small { return }
         if s.engine != "" {
