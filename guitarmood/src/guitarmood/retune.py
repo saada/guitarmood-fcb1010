@@ -45,6 +45,16 @@ def name(st):
     return "no pitch shift" if not st else f"{st:+d} semitone{'' if abs(st) == 1 else 's'}"
 
 
+def record_note(st, rig_st):
+    """What to say when a Section or song whose record is `st` semitones from the guitar's tuning starts while the rig is at
+    `rig_st`, "" when they agree. Only said: the pitch is the owner's one setting for the whole rig (D124, D138)."""
+    if st == rig_st:
+        return ""
+    if not st:
+        return "The record needs no pitch shift: turn it off with the pitch buttons"
+    return f"The record is {abs(st)} semitone{'' if abs(st) == 1 else 's'} {'up' if st > 0 else 'down'}: set it with the pitch buttons"
+
+
 def current(path=None):
     """The rig-wide tuning in tone.csv's `*` row, in semitones from the guitar's own (0 = none)."""
     v = t3k.tone_sheet(path)["star"].get("pitch_st")

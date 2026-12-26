@@ -8275,3 +8275,25 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **At the rig's own 512 frames** (a cycle of 10.67 ms), the sound: 0 of 819,200 samples differ with one amp, and 0 of 573,440 with three amps, the harmony, the Selector, the tuner, an effects knob, the whammy and a take, with the 11 states and the take files equal. A second Rust run was up to 0.03 from both, from the harmony's first note.
 - **At 512 frames, the timing: not measured yet.** All the times above are from 1,024 frames, twice the rig's cycle, so a worst callback of 7.78 ms there promises nothing at 512. `quiet.sh` and `endure.sh` now take the size from `qtractor_rig.QUANTUMS`. Limits, written before the first run: 0 late cycles, no callback over 7 ms, no whole cycle over 9, 0 heap calls of ours, Rust held to the same and reported beside it. `all.sh` runs all of it, and the CPU of both by turns on the same processors.
 - **Not proven:** a sound card, the live rig with the pedal and GuitarMood, the real systemd unit, any of it by ear.
+
+## D138 — A Section or a GIG song with a saved pitch moved the whole rig's tuning, for good. Now it's only said
+
+- **Question:** the pitch shift is the owner's one setting for the whole rig (D124). Does anything else still move it?
+- **Method:** every caller of `setTuning`, `engine.retune` and `retune.write_star` read. Then the real Practice, router and bridge on a scratch tone.csv at -4 st, with a stand-in for the engine's retune that writes that sheet (`guitarmood/tests/test_record_pitch.py`). No rig, no MIDI.
+- **Result, before:** two D100 paths did. Practice or filming on a Section with a `pitch_st` of -1 took the rig from -4 to -1 and wrote the `*` row, and so did a GIG song. Nothing put it back, so the next start came up at -1 too. 7 of the 10 tests failed, with the Python router's event and with the Blood router's `pitch` line.
+- **The change:** the saved number is what the record is at. When the rig is elsewhere, a note says "The record is 1 semitone down: set it with the pitch buttons". The preset part of the sound loads as before. STUDIO's and NOTES' buttons, which only ever saved the number, now call it the record's tuning.
+- **What still moves the pitch:** the owner's own presses: `[` and `]`, the pitch sheet, the tuner page's pitch buttons, and GIG's "Set pitch … for this record". Besides those, `tone3000.py tune --undo` puts a whole older tone.csv back, its `*` pitch included; it's a command nobody runs by itself, and it isn't changed here.
+- **Not changed:** a guessed tab's frets still fit the Section's saved number and not the rig's pitch when they differ (`notes.py`, D115).
+- **Not measured:** the live rig. The note was read as text, not on the screen.
+
+## D140 — The other Takes were really deleted, without a look at the Short's check. Now they go to the trash, after it passed
+
+*Data:* `d140/kill.csv`. *Code:* `trash.py`, `filming.settle`, `render.delete`, `experiments/d140/kill.py`.
+
+- **Question:** FILM IT keeps the best Take and `settle` clears the others. Can that lose one the owner still needs?
+- **Before:** yes. It called `shutil.rmtree` as soon as `short.mp4` was there and the render's job was done. A Short that its check refused (`qc.json`) still cost the other Takes, for good.
+- **Now:** the others move to the desktop's trash (`gio trash`, or the freedesktop.org rules without gio), and only if the check passed for this very render. Otherwise they stay, the panel says why once, and `settle` looks again every 30 s. One brought back from the trash stays. DELETE in TAKES and on the phone, pressed twice, goes to the trash too, and never further.
+- **Method:** made-up Takes, with a scratch trash (`GUITARMOOD_TRASH`). The new tests ran on the old code first: 11 failed. Then no check, a failed, stale or unreadable one, a gio that refuses, one that says yes and does nothing, no gio, and a real 4 MB disk filled to the last byte. `kill.py` sends SIGKILL to `settle` and its gio at a random moment, 40 times each way, with 30 Takes.
+- **Result:** no Take lost or doubled in 80 kills, 69 of them halfway through. On the full disk both stayed whole, and went once there was room. A move is a rename on the same disk, so it copies nothing.
+- **Known limits:** the trash frees no disk space until it is emptied. Sessions whose Short was never checked keep their Takes until it is.
+- **Not measured:** the owner's own Takes and trash, a power cut, Takes on a second disk (that way of the no-gio code has no test).

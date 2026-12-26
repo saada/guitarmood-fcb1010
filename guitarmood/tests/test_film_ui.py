@@ -58,7 +58,7 @@ def test_nothing_repaints_while_a_take_records_or_takes_rests(seen):
 def test_a_takes_rare_actions_are_a_press_away_and_delete_asks_first(seen):
     assert seen["before_more"] == [] and seen["keeper_step"] == "Check and upload"
     assert seen["delete_first"][-1] == ["remove", "/x/take-4"]
-    assert seen["delete_asks"] == ["Delete for good", "Press Delete again to delete this Take for good (its Short too)"]
+    assert seen["delete_asks"] == ["Move to trash", "Press again: this Take and its Short go to the trash"]
     assert seen["delete_second"] == [["remove", "/x/take-4"]]
     assert ["cancelConfirm"] in seen["delete_back"]
 

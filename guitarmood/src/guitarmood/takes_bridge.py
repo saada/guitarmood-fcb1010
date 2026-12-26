@@ -311,7 +311,7 @@ class Takes(QObject):
     def remove(self, take_dir):
         """Twice: the first press asks."""
         if self._state["confirm"] != take_dir:
-            self._set(confirm=take_dir, message="Press Delete again to delete this Take for good (its Short too)")
+            self._set(confirm=take_dir, message="Press again: this Take and its Short go to the trash")
             return
         if self._state["playing"] == take_dir:
             self.stop()
@@ -320,7 +320,7 @@ class Takes(QObject):
         except (OSError, render.RenderError) as e:
             self._set(confirm="", message=f"Delete: {e}")
             return
-        self._set(confirm="", message="Deleted")
+        self._set(confirm="", message="In the trash: your file manager can put it back")
         self.refresh()
 
     @Slot()

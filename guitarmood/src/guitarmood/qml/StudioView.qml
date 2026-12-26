@@ -660,7 +660,7 @@ Rectangle {
                         color: view.ask.state === "failed" ? Ui.c.red : Ui.c.foreground
                     }
 
-                    // the Section's sound (D100): the preset and pitch shift practice and filming start it on, once
+                    // the Section's sound (D100): the preset practice and filming start it on, once, and the record's tuning (a number: D138)
                     ColumnLayout {
                         id: soundRow
                         objectName: "studioSound"
@@ -678,7 +678,7 @@ Rectangle {
                             text: (soundRow.snd.name ? soundRow.snd.name + " (bank " + soundRow.snd.bank + " SW" + soundRow.snd.switch + ")"
                                                        + (soundRow.sec ? "" : ", suggested. Save the Section to keep it")
                                                      : "No preset, so it plays on whatever is on")
-                                  + (soundRow.sec && soundRow.sec.hasPitch ? ", pitch " + (soundRow.pitch > 0 ? "+" : soundRow.pitch < 0 ? "−" : "")
+                                  + (soundRow.sec && soundRow.sec.hasPitch ? ", record's tuning " + (soundRow.pitch > 0 ? "+" : soundRow.pitch < 0 ? "−" : "")
                                                      + Math.abs(soundRow.pitch) + " semitone" + (Math.abs(soundRow.pitch) === 1 ? "" : "s") : "")
                                   + (soundRow.sug.record_st ? ". The record is " + Math.abs(soundRow.sug.record_st) + " semitone" + (Math.abs(soundRow.sug.record_st) === 1 ? "" : "s") + " down" : "")
                         }
@@ -689,9 +689,9 @@ Rectangle {
                             UiButton { size: "s"; text: "Use what's playing"; onClicked: studio.setSectionSound(view.editId, "playing") }
                             UiButton { size: "s"; text: "Use the suggested one"; visible: !!soundRow.sug.name; onClicked: studio.setSectionSound(view.editId, "suggested") }
                             UiButton { size: "s"; text: "No preset"; enabled: !!soundRow.snd.name; onClicked: studio.setSectionSound(view.editId, "none") }
-                            UiButton { size: "s"; text: "Pitch −"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch - 1) }
-                            UiButton { size: "s"; text: "Pitch +"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch + 1) }
-                            UiButton { size: "s"; text: "Pitch as in the tuning"; enabled: !!soundRow.sec && soundRow.sec.hasPitch; onClicked: studio.clearSectionPitch(view.editId) }
+                            UiButton { size: "s"; text: "Record's tuning −"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch - 1) }
+                            UiButton { size: "s"; text: "Record's tuning +"; onClicked: studio.setSectionPitch(view.editId, soundRow.pitch + 1) }
+                            UiButton { size: "s"; text: "Forget the record's tuning"; enabled: !!soundRow.sec && soundRow.sec.hasPitch; onClicked: studio.clearSectionPitch(view.editId) }
                         }
                     }
                 }

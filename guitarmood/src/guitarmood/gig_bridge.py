@@ -30,6 +30,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 
 from . import gig as g
+from . import retune
 
 PHASES = ("list", "loading", "countin", "playing", "paused", "done")
 RUNNING = ("countin", "playing", "paused")
@@ -181,7 +182,7 @@ class Gig(QObject):
                  songs_loader=None, clock=time.monotonic, parent=None, shift=None, tab_tool=None):
         """live: the live judge (or a FakeLive); highway: GIG's own highway_bridge.Highway; learn_highway: LEARN's,
         let go of the judge while a song plays; act(action, arg): a Practice action (the bridge's shortsAction);
-        sound(sound, pitch_st, name): the song's preset and pitch shift (the router's ("sound", ...)); play_sound(name)
+        sound(sound, None, name): the song's preset (the router's ("sound", ...)); play_sound(name)
         and count_sound(dir, name): the cues (None: silent); store: GIG's dir (gig.gig_dir()); shift(): the rig's
         pitch shift now (the frets fit it, D115); tab_tool(*args): notes.py's tracks / import (notes_bridge.run_tabs)."""
         super().__init__(parent)
@@ -590,10 +591,13 @@ class Gig(QObject):
         self._run = GigRun(self._player, view, speed, self.grids_dir, notify=self._notify)
         self._run_no += 1
         self._phase = "countin"  # from here the judge's practice() is this run (its level is saved under the song)
-        # the song's sound and pitch shift, as a Section's (D100)
+        # the song's preset, as a Section's (D100). Its pitch is only said: the rig's is the owner's (D124, D138)
         snd = g.song_sound(view["song"]) if self.player_factory is None and not self.no_rig else {}
-        if snd.get("sound") or snd.get("pitch_st") is not None:
-            self.sound(snd.get("sound"), snd.get("pitch_st"), view.get("title", ""))
+        if snd.get("sound"):
+            self.sound(snd["sound"], None, view.get("title", ""))
+        st, rig = snd.get("pitch_st"), self.shift()
+        if st is not None and rig is not None and (note := retune.record_note(int(st), rig)):
+            self._status = f"{self._status}. {note}" if self._status else note
         # the highway over the whole song, at the level chosen, on the judge
         if self.hwy is not None:
             built = view.pop("_built", None)
