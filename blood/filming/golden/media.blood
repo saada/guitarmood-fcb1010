@@ -162,7 +162,7 @@ struct ThumbIn { a: Synth, at: Option<f64> = .None, take_start: f64, shots: Vec<
 priv fn of_thumb(c: std.json.Cursor) -> filming.py.Val fails { std.json.Bad } {
     let t = c.decode<ThumbIn>()?
     let at = match t.at { .Some(x) => x, .None => filming.media.loudest(wave(.Some(t.a.clone())), 48000) }
-    match filming.media.thumb(t.shots, t.angles, t.take_start, at, "$ROOT/thumb.jpg") {
+    match filming.media.thumb(t.shots, t.angles, t.take_start, at, "$ROOT/thumb.jpg", 1080, 1920) {
         .Some(h) => .List([.Num(h.time), filming.py.text(h.angle), filming.py.texts(h.args)]),
         .None => .Null,
     }
