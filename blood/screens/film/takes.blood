@@ -214,7 +214,7 @@ pub fn Takes.draw(s: Takes, t: drawing.Theme, mut v: ui.View<TakesMsg>) {
         kit.grid(mut v, "takes", all.len(), n, u.gap_m) { mut v, i => s.card(all[i], t, mut v, wide, all[i].text_at("dir") == first) }
     }, { mut v =>
         v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: u.gap_s.to_f32() }) { mut v =>
-            kit.say(mut v, t, "message", if s.desk.confirm != "" { "Press Delete again: this Take and its Short go to the trash." } else if s.undo && s.desk.message == "Deleted" { "It's in the trash." } else { said(s.desk.message) }, .Body, c.bright, true)
+            kit.say(mut v, t, "message", if s.desk.confirm != "" { "Press Delete again: this Take and its Short go to the trash." } else if s.undo && s.desk.message.starts_with("In the trash") { "It's in the trash." } else { said(s.desk.message) }, .Body, c.bright, true)
             if s.undo { kit.button(mut v, t, "undo", "Put it back", kit.Btn { primary: true }, .Undo) }
             if s.resting > 0 && !s.undo {
                 kit.say(mut v, t, "rest", "Its Short passed the check, so ${if s.resting == 1 { "the other Take is" } else { "the ${s.resting} other Takes are" }} in the trash.", .Body, c.light)

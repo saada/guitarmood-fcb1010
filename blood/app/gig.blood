@@ -160,7 +160,7 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
             r.order(.Speed(x))
         }
         // the preset only: the pitch shift is one setting for the whole rig, and no song moves it (D124)
-        .Sound { sound, .. } => if here.rig && sound != "" { [.Router("sound ${preset_only(sound)}")] } else { [] },
+        .Sound { sound } => if here.rig && sound != "" { [.Router("sound ${preset_only(sound)}")] } else { [] },
         .Attach { level } => r.attach(level, here),
         .Detach => {
             let out = r.judge(.Hold(false), here)
@@ -425,6 +425,7 @@ priv fn GigRoom.pitched(mut r: GigRoom) {
     let held = std.mem.replace(mut r.page, .None)
     if move held is .Some(g) {
         g.rig_pitch = r.rig_pitch
+        g.s.rig_pitch = .Some(r.rig_pitch)
         r.page = .Some(move g)
     }
 }

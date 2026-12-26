@@ -368,7 +368,7 @@ pub fn on(mut s: State, m: Msg) -> Vec<Effect> {
         },
         .PitchSet(why) => {
             if why is .Some(w) { s.message = "Pitch: $w" } else {
-                s.message = if s.shift == 0 { "This Section plays unshifted" } else { "This Section plays pitch ${signed(s.shift)} st" }
+                s.message = if s.shift == 0 { "Kept: the record needs no pitch shift" } else { "Kept: the record is at ${signed(s.shift)} st. The rig's pitch is yours to set" }
                 out.push(.Load)
             }
         },

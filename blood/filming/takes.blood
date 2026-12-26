@@ -292,7 +292,7 @@ pub fn on(mut s: State, m: Msg) -> Vec<Do> {
         .Remove { dir } => {
             if s.confirm != dir {
                 s.confirm = dir.clone()
-                s.say("Press Delete again to delete this Take for good (its Short too)")
+                s.say("Press again: this Take and its Short go to the trash")
                 return []
             }
             let out: Vec<Do> = if s.playing == dir { s.stop() } else { [] }
@@ -305,7 +305,7 @@ pub fn on(mut s: State, m: Msg) -> Vec<Do> {
                 s.say("Delete: $error")
                 return []
             }
-            s.say("Deleted")
+            s.say("In the trash: your file manager can put it back")
             [s.list()]
         },
         .CancelConfirm => {

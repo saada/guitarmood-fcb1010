@@ -693,6 +693,15 @@ priv fn scored(at: Place, from: str, mut s: filming.session.Session) needs { std
 
 // ---------------------------------------------------------------- the Takes that lost
 
+priv fn save_session(file: str, ps: Vec<filming.py.Pair>) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic(file, std.bytes.of_str("${filming.py.pretty(.Obj(ps.clone()))}\n"))? }
+
+/// The Takes a session sent to the trash.
+priv fn sent_away(rec: filming.py.Val) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in list(rec, "trashed") { if x is .Str(d) { out.push(d.clone()) } }
+    out
+}
+
 /// Sessions whose Short has rendered and passed its check: their other Takes go to the trash, but for one kept by hand. Each is named in
 /// the session's file before it moves, so whatever stops this halfway, it's either still in Takes or in the trash with a way back.
 pub fn settle(at: Place, worker: bool) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
@@ -708,18 +717,51 @@ pub fn settle(at: Place, worker: bool) needs { std.sys.Fs, std.sys.Process } fai
             std.sys.Fs.write_atomic(file, std.bytes.of_str("${filming.py.pretty(.Obj(ps.clone()))}\n"))?
             continue
         }
-        if !passed(at, keeper, worker) { continue }
-        let sent: Vec<str> = []
-        for x in list(rec, "trashed") { if x is .Str(d) { sent.push(d.clone()) } }
-        for x in list(rec, "others") {
+        let job = filming.files.job(at.studio(), job_id(keeper), worker) ?? .Null
+        if !std.sys.Fs.exists("$keeper/short.mp4")? || job.text_at("state") != "" && job.text_at("state") != "done" { continue }
+        let stays = if passed(at, keeper, worker) { "" } else { "the Short hasn't passed its check" }
+        let sent = sent_away(rec)
+        // `moving` names the one on its way, so a stop between the move and the note still knows it
+        let m = rec.text_at("moving")
+        if m != "" && !std.sys.Fs.exists(m)? && !sent.any({ d => d == m }) { sent.push(m.clone()) }
+        for x in if stays == "" { list(rec, "others") } else { [] } {
             let .Str(dir) = x else { continue }
             let info = filming.files.read_object("$dir/take.json") catch { filming.files.Broken { .. } => continue }
-            if info.truth_at("keeper") { continue }
-            if !sent.any({ d => d == dir }) { sent.push(dir.clone()) }
-            filming.py.put(mut ps, "trashed", filming.py.texts(sent))
-            std.sys.Fs.write_atomic(file, std.bytes.of_str("${filming.py.pretty(.Obj(ps.clone()))}\n"))?
-            let _ = delete(at, dir, stamp("%Y-%m-%dT%H:%M:%S")?) catch { No { .. } => continue, _ => ? }
+            // kept by hand, or brought back from the trash: it stays
+            if info.truth_at("keeper") || sent.any({ d => d == dir }) { continue }
+            filming.py.put(mut ps, "moving", t(dir))
+            save_session(file, ps)?
+            let went = try {
+                let _ = delete(at, dir, stamp("%Y-%m-%dT%H:%M:%S")?)?
+                true
+            } catch {
+                No { why } => {
+                    if stays == "" { stays = why.clone() }
+                    false
+                }
+                std.sys.IoError { .. } => {
+                    if stays == "" { stays = "the trash can't be used" }
+                    false
+                }
+            }
+            ps.retain { p => p.key != "moving" }
+            if went {
+                sent.push(dir.clone())
+                filming.py.put(mut ps, "trashed", filming.py.texts(sent))
+            }
+            save_session(file, ps)?
         }
+        ps.retain { p => p.key != "moving" }
+        // they stay, the session says why, and the next look tries again (experiments D140)
+        if stays != "" {
+            if rec.text_at("stays") != stays {
+                filming.py.put(mut ps, "stays", t(stays))
+                save_session(file, ps)?
+            }
+            continue
+        }
+        if !sent.is_empty() { filming.py.put(mut ps, "trashed", filming.py.texts(sent)) }
+        ps.retain { p => p.key != "stays" }
         filming.py.put(mut ps, "state", t("settled"))
         filming.py.put(mut ps, "settled", t(stamp("%Y-%m-%dT%H:%M:%S")?))
         std.sys.Fs.write_atomic(file, std.bytes.of_str("${filming.py.pretty(.Obj(ps.clone()))}\n"))?
@@ -764,7 +806,10 @@ priv fn resting(at: Place) -> Option<(str, Vec<str>)> needs { std.sys.Fs } {
     for name in filming.files.names_in("${at.shorts}/film", [".json"]) {
         let rec = filming.files.read_object("${at.shorts}/film/$name") catch { filming.files.Broken { .. } => continue }
         let there: Vec<str> = []
-        for x in list(rec, "trashed") { if x is .Str(d) && !(std.sys.Fs.exists(d) ?? true) && in_trash(at, d) != "" { there.push(d.clone()) } }
+        let sent = sent_away(rec)
+        let moving = rec.text_at("moving")
+        if moving != "" && !sent.any({ d => d == moving }) { sent.push(moving) }
+        for d in sent { if !(std.sys.Fs.exists(d) ?? true) && in_trash(at, d) != "" { there.push(d.clone()) } }
         if !there.is_empty() { out = .Some((name.clone(), there)) }
     }
     out
@@ -1034,7 +1079,7 @@ priv fn last(at: Place) -> filming.py.Val needs { std.sys.Fs } {
         }
     }
     .Obj([p("state", t(state)), p("section", r.at("section") ?? .Null), p("name", r.at("name") ?? .Null), p("of", r.at("of") ?? .Int(3)), p("n", .Null), p("takes", .List(takes)), p("left_s", .Null), p("keeper", keeper.clone()),
-        p("message", t(if keeper is .Null { "No whole Take: nothing kept" } else { "Kept take ${keeper.int_at("n") ?? 0}" })), p("started", r.at("started") ?? .Null), p("live", .Bool(false))])
+        p("message", t(if keeper is .Null { "No whole Take: nothing kept" } else { "Kept take ${keeper.int_at("n") ?? 0}${if was != "settled" && r.text_at("stays") != "" { ". The other Takes stay, because ${r.text_at("stays")}" } else { "" }}" })), p("started", r.at("started") ?? .Null), p("live", .Bool(false))])
 }
 
 /// "home:FOLDER" is that home's own folders, unless its film-place.json says otherwise.

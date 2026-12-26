@@ -465,7 +465,7 @@ pub fn on(mut s: State, m: Msg) -> Vec<Do> {
                 return []
             }
             let preset = match now.at("sound") { .Some(v) => v.text_at("name"), .None => "" }
-            let pitch = match now.int_at("pitch_st") { .Some(p) => ", pitch ${if p >= 0 { "+" } else { "" }}$p", .None => "" }
+            let pitch = match now.int_at("pitch_st") { .Some(p) => "; its record is at ${if p >= 0 { "+" } else { "" }}$p semitones", .None => "" }
             let name = if now.at("name") is .None { section.clone() } else { now.text_at("name") }
             [s.list(), .TellPractice, .Say { text: "\"$name\" starts on ${if preset.is_empty() { "whatever is playing" } else { preset }}$pitch." }]
         },
