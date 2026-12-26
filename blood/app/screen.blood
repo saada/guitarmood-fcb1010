@@ -28,6 +28,8 @@ struct Owed { id: u64, room: Room, key: str, timer: bool }
 pub struct Screen {
     /// The look. This is the one place that says it: every color, and which highway is drawn, follow from it.
     pub skin: drawing.Skin = .Plain
+    /// Why there's no board.
+    pub no_board: str = ""
     pub w: f64
     pub h: f64
     /// The look's lights as pictures, once there is a renderer to hold them.
@@ -778,7 +780,7 @@ pub fn Screen.empty(s: Screen) -> str {
     let page = s.nav.page()
     match if page == "" { s.nav.mode.clone() } else { page } {
         "setup" => "",
-        "play" => if s.board.is_some() { "" } else { "The board needs board= and presets= so far" },
+        "play" => if s.board.is_some() { "" } else if s.no_board != "" { "The board can't be read: ${s.no_board}" } else { "The board needs repo=" },
         "progress" => if s.progress.is_some() { "" } else { "Progress isn't connected to your passes in Blood yet" },
         _ => {
             if s.nav.highway_wide() {

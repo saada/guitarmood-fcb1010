@@ -470,11 +470,12 @@ const RIG_USAGE: str = """
     guitarmood rig host [rigd|qtractor|blood]
     guitarmood rig router [python|blood]
     guitarmood rig status
+    guitarmood rig board       what the window shows of the banks, songs and presets, as JSON
     guitarmood rig send-song|send-guitar PORT     the first song's echo and harmony, or the guitar's match, to a running host
     """
 
 /// Whether `word` is one of these commands.
-pub fn is_rig_command(word: str) -> bool { "build up down host router status send-song send-guitar".split(" ").contains(word) }
+pub fn is_rig_command(word: str) -> bool { "build up down host router status board send-song send-guitar".split(" ").contains(word) }
 
 pub fn rig_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     let ways = UpWays { python: ["uv", "run"] }
@@ -504,6 +505,7 @@ pub fn rig_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
             "host" => r.choose_host(name)?,
             "router" => r.choose_router(name)?,
             "status" => r.status(),
+            "board" => say(std.json.encode(own_desk(r.p)?.board)),
             _ => plainly(.Greet { place: r.clone(), what: args[0].clone(), port: name ?? fail Broken { what: "which port? guitarmood rig ${args[0]} PORT" } })?,
         }
         0

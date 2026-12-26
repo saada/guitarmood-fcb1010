@@ -320,35 +320,41 @@ def real(desk):
     ok("looking writes nothing", [str(f.relative_to(home)) for f in home.rglob("*") if f.is_file() and "/.cache/" not in str(f) and "guitars" in str(f)] == [] and log.exists())
 
 
+def laptop(c):
+    """A made-up laptop in the case's folder: a copy of the repo's rigs/, a home of its own, and a trap for every Python. -> repo, home, tone3000"""
+    import base64
+    import shutil
+    repo, h = c.dir / "repo", c.dir
+    shutil.copytree(BLOOD.parent / "rigs", repo / "rigs")
+    for d in ("rig-host/target/release", "blood"):
+        (repo / d).mkdir(parents=True)
+    (repo / "rig-host/target/release/rigd").write_text("never run: systemd-run is a stand-in")
+    for d in (".config/TONE3000/Presets", ".config/guitarmood/guitars", ".cache/tone3000-rig", "Music/fcb-rig/rigd"):
+        (h / d).mkdir(parents=True)
+    real_home = Path(os.environ.get("HOME_REAL") or Path.home())
+    for f in (real_home / ".cache/tone3000-rig").iterdir():
+        if f.is_file():
+            (h / ".cache/tone3000-rig" / f.name).symlink_to(f)
+    if (real_home / "Music/fcb-rig/packs").exists():
+        (h / "Music/fcb-rig/packs").symlink_to(real_home / "Music/fcb-rig/packs")
+    (h / "Music/fcb-rig/rigd/state.json").symlink_to(h / "state.json")
+    sys.path.insert(0, str(BLOOD.parent))
+    import tone3000
+    saved = next(x["saved"] for x in json.loads((BLOOD / "pedal/golden/rig.json").read_text())["states"])
+    (h / ".config/TONE3000/TONE3000.settings").write_text(f'<PROPERTIES><VALUE name="filterState" val="{tone3000.juce_b64encode(base64.b64decode(saved))}"/></PROPERTIES>')
+    for name in ("python", "python3", "uv", "cargo", "pw-dump"):
+        f = c.dir / "bin" / name
+        f.write_text(f'#!/bin/sh\necho "{name} $*" >> "{c.dir}/trap"\n{"echo []" if name == "pw-dump" else "exit 1"}\n')
+        f.chmod(0o755)
+    return repo, h, tone3000
+
+
 def own(desk):
     """The rig's life with what GuitarMood really runs, on a made-up laptop: a copy of the repo's rigs/ and a home of its own, where
     every Python on the PATH is a trap. Only systemd, the host and aseqsend are stand-ins."""
-    import base64
-    import shutil
     c = life.Case("own")
     try:
-        repo, h = c.dir / "repo", c.dir
-        shutil.copytree(BLOOD.parent / "rigs", repo / "rigs")
-        for d in ("rig-host/target/release", "blood"):
-            (repo / d).mkdir(parents=True)
-        (repo / "rig-host/target/release/rigd").write_text("never run: systemd-run is a stand-in")
-        for d in (".config/TONE3000/Presets", ".config/guitarmood/guitars", ".cache/tone3000-rig", "Music/fcb-rig/rigd"):
-            (h / d).mkdir(parents=True)
-        real_home = Path(os.environ.get("HOME_REAL") or Path.home())
-        for f in (real_home / ".cache/tone3000-rig").iterdir():
-            if f.is_file():
-                (h / ".cache/tone3000-rig" / f.name).symlink_to(f)
-        if (real_home / "Music/fcb-rig/packs").exists():
-            (h / "Music/fcb-rig/packs").symlink_to(real_home / "Music/fcb-rig/packs")
-        (h / "Music/fcb-rig/rigd/state.json").symlink_to(h / "state.json")
-        sys.path.insert(0, str(BLOOD.parent))
-        import tone3000
-        saved = next(x["saved"] for x in json.loads((BLOOD / "pedal/golden/rig.json").read_text())["states"])
-        (h / ".config/TONE3000/TONE3000.settings").write_text(f'<PROPERTIES><VALUE name="filterState" val="{tone3000.juce_b64encode(base64.b64decode(saved))}"/></PROPERTIES>')
-        for name in ("python", "python3", "uv", "cargo", "pw-dump"):
-            f = c.dir / "bin" / name
-            f.write_text(f'#!/bin/sh\necho "{name} $*" >> "{c.dir}/trap"\n{"echo []" if name == "pw-dump" else "exit 1"}\n')
-            f.chmod(0o755)
+        repo, h, tone3000 = laptop(c)
         m = Mood(desk, "own", f"repo={repo}", "python=python3", "stand-ins=", "layout=", case=c)
         ok("the rig is live", m.until("rig live", 20), m.at())
         ok("the pedal's router is up", m.until("pedal true", 8), m.at())
@@ -376,6 +382,81 @@ def own(desk):
         ok("the close button ends it", m.ends(12) == 0)
         time.sleep(0.5)
         ok("nothing is left after close", not left(c), left(c))
+        for w in c.wrong:
+            ok(w, False)
+    finally:
+        c.close()
+
+
+def installed(desk):
+    """`install` in a home of its own, over an old launcher, and then the desktop entry itself is run: the owner's board from the checkout
+    and a made-up preset, the rig, a walk, and nothing left. Only the launcher's own program, systemd and the host are stand-ins."""
+    import shlex
+    import shutil
+    c = life.Case("installed")
+    try:
+        repo, h, _ = laptop(c)
+        plug(c)
+        made = next(f for f in sorted((repo / "rigs").glob("*.json")) if json.loads(f.read_text())["pc"] == 9)
+        made.write_text(json.dumps(json.loads(made.read_text()) | {"reference": "The rhythm tone of Nowhere (The Made Up Band, 1999)"}))
+        (repo / "guitarmood/src/guitarmood").mkdir(parents=True)
+        for f in ("guitarmood.svg", "bank_names.json"):
+            shutil.copy(BLOOD.parent / "guitarmood/src/guitarmood" / f, repo / "guitarmood/src/guitarmood" / f)
+        (repo / "guitarmood/pyproject.toml").write_text("")
+        app = c.dir / "made/guitarmood"
+        app.parent.mkdir()
+        shutil.copy(APP, app)
+        shutil.copy(GUARD, f"{app}-guard")
+        # the names of our own ports: the real ones are the owner's pedal and rig
+        names = f"own='{c.own}' pedal='{c.pedal}' client='{c.rig}' log=1 history={c.dir}/history"
+        f = c.dir / "bin/omarchy-launch-or-focus"
+        f.write_text(f'#!/bin/bash\necho "launch $1" >> "{c.dir}/launched"\neval "exec $2 {names}"\n')
+        f.chmod(0o755)
+        (c.dir / "bin/update-desktop-database").write_text("#!/bin/sh\n")
+        (c.dir / "bin/update-desktop-database").chmod(0o755)
+        entry = h / ".local/share/applications/guitarmood.desktop"
+        entry.parent.mkdir(parents=True)
+        entry.write_text("[Desktop Entry]\nExec=something-old\n")
+        env = clean(WAYLAND_DISPLAY=str(DISPLAY)) | c.env | {"XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_SYS": f"{c.dir}/sys", "RIG_REPO": str(repo)}
+
+        def install(*more):
+            r = subprocess.run([app, "install", *more], env=env, capture_output=True, text=True)
+            return r.returncode == 0, next((x[5:] for x in entry.read_text().splitlines() if x.startswith("Exec=")), ""), r.stderr
+        good, line, said = install()
+        ok("install over an old launcher", good and str(app) in line, said)
+        ok("and again: the same", install()[:2] == (True, line))
+        before = {f: f.read_bytes() for f in repo.rglob("*") if f.is_file()}
+        del env["RIG_REPO"]  # a launcher has none
+        m = Mood.__new__(Mood)
+        m.desk, m.log, m.began = desk, SCRATCH / "installed.log", time.monotonic()
+        m.p = subprocess.Popen(shlex.split(line), env=env, cwd=h, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(m.log, "w"), start_new_session=True)
+        ok("the entry opens the board", m.until("at play | bank ", 8), m.log.read_text()[-600:])
+        ok("the rig is live", m.until("rig live", 25), m.at())
+        ok("the pedal's router is up", m.until("pedal true", 8), m.at())
+        walk = json.loads(subprocess.run([app, "rig", "board"], env=env | {"RIG_REPO": str(repo)}, capture_output=True, text=True).stdout)["songs"]
+        lost = []
+        for s in walk:
+            c.client.event_output(ProgramChangeEvent(channel=15, value=s["bank"] * 10 + s["sw"] - 1), port=c.port)
+            c.client.drain_output()
+            name = next(x["label"] for x in s["switches"] if x["sw"] == s["sw"])
+            if not m.until(f"bank {s['bank']} | plays {name} |", 2) or f"pc 0 {s['pc']}\n" not in (c.dir / "heard").read_text():
+                lost.append((s["bank"], s["sw"], name, m.at()[:80]))
+        ok(f"a walk of all {len(walk)} songs: the rig plays each and the board shows it", len(walk) > 30 and not lost, lost[:3])
+        made_up = next(s for s in walk if s["pc"] == 9)
+        c.client.event_output(ProgramChangeEvent(channel=15, value=made_up["bank"] * 10 + made_up["sw"] - 1), port=c.port)
+        c.client.drain_output()
+        time.sleep(0.6)
+        desk.picture("installed")
+        ok("the made-up preset is on it", "The Made Up Band · 1999" in json.dumps(made_up, ensure_ascii=False), made_up)
+        ok("no Python ran", "python" not in ((c.dir / "trap").read_text() if (c.dir / "trap").exists() else ""))
+        desk.tell("[app_id=guitarmood] kill")
+        ok("the close button ends it", m.ends(12) == 0)
+        time.sleep(0.5)
+        ok("nothing is left", not left(c), left(c))
+        ok("nothing in the checkout has changed", before == {f: f.read_bytes() for f in repo.rglob("*") if f.is_file()})
+        env["RIG_REPO"] = str(repo)
+        good, line, said = install("--python")
+        ok("back to the Python launcher with one command", good and line.endswith(f'/uv run --project {repo}/guitarmood guitarmood"'), (line, said))
         for w in c.wrong:
             ok(w, False)
     finally:
