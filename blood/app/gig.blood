@@ -188,7 +188,7 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
             out.push(.After { key: "settle", ms: applogic.gig_screen.SETTLE_MS.to_u64() })
             out
         }
-        .Cue(name) => if here.rig && r.cues { [plays("${here.repo}/sounds/cues/$name.flac")] } else { [] },
+        .Cue(name) => if here.rig && r.cues { [sounds("${here.repo}/sounds/cues/$name.flac")] } else { [] },
         .MakeSection { song, name, t0, t1, bpm } => [.Run { key: "section", argv: play_part(here, ["section", song.clone(), "$t0", "$t1", "$bpm", name.clone()]), folder: "", limit_ms: 30000 }],
         .OpenSection(id) => [.Run { key: "select", argv: play_part(here, ["select", id.clone()]), folder: "", limit_ms: 10000 }],
         .ReadTab { .. } | .LayTab { .. } => [.NotYet("Adding a tab file")],
@@ -197,7 +197,7 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
 }
 
 /// One short sound, into the interface the rig plays through.
-priv fn plays(file: str) -> Act { .Run { key: "sound", argv: ["pw-play", "--target", OUTPUT.clone(), file.clone()], folder: "", limit_ms: 10000 } }
+priv fn sounds(file: str) -> Act { .Run { key: "sound", argv: ["pw-play", "--target", OUTPUT.clone(), file.clone()], folder: "", limit_ms: 10000 } }
 
 priv fn GigRoom.load(mut r: GigRoom, song: str, here: Here) -> Act {
     r.loads += 1
@@ -531,7 +531,7 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
         .Line { key, text } if key == r.load_key() => r.loaded(text, here),
         .Line { key, text } if key == r.wire() => r.mpv_said(text, here),
         .Line { key, text } if key == r.ear() => if learning.ears.heard(text) is .Some(x) { r.judge(.Ears(x), here) } else { [] },
-        .Line { key: "count sound", text } => if r.page is .Some(g) && g.s.phase is .CountIn { [plays(text)] } else { [] },
+        .Line { key: "count sound", text } => if r.page is .Some(g) && g.s.phase is .CountIn { [sounds(text)] } else { [] },
         .Line { key: "section", text } => {
             r.section = text.clone()
             r.say_to(.SectionReady(text.clone()), here)

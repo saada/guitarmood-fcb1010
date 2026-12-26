@@ -118,7 +118,8 @@ pub fn start_drill(mut state: learning.json.Value, key: str, d: learning.weak_sp
 }
 
 /// What Practice keeps in memory from pass to pass.
-pub struct Memory { clean_run: u64 = 0, clean_at: Option<(str, f64)> = .None, latencies: Vec<f64> = [] }
+/// `mock`: the next whole pass that is played is a mock take.
+pub struct Memory { clean_run: u64 = 0, clean_at: Option<(str, f64)> = .None, latencies: Vec<f64> = [], mock: bool = false }
 
 /// Learns the rig's latency once three confident passes in a row agree. True when it's just been learned.
 pub fn learn_latency(mut m: Memory, mut state: learning.json.Value, result: learning.json.Value) -> bool {

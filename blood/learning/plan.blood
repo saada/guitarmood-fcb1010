@@ -109,7 +109,7 @@ priv fn pct(x: f64) -> str { learning.progress.percent(x) }
 
 priv fn clamp(x: f64) -> f64 { learning.practice.clamp_speed(x) }
 
-priv fn bars_words(b: Option<learning.progress.LoopBars>) -> str {
+pub fn bars_words(b: Option<learning.progress.LoopBars>) -> str {
     let .Some(l) = b else { return "whole" }
     if l.first == l.last { "bar ${l.first + 1}" } else { "bars ${l.first + 1}–${l.last + 1}" }
 }

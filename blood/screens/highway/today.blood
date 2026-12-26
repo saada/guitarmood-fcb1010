@@ -80,7 +80,7 @@ priv fn rows(s: State, r: drawing.Room, look: drawing.Theme, mut v: ui.View<Msg>
     let bar = std.f64.max(4.0, u.dp(6.0))
     let mid = r.hud_h - line - bar - 4.0
     let tone = if pct < 0.0 { c.bright } else if pct >= 90.0 { c.green } else if pct >= 70.0 { c.yellow } else { c.red }
-    kit.text(mut v, "accuracy", kit.at(acc_x, 0.0, acc_w, line), kit.Ink { px: u.label, color: c.dim, bold: true, tracking: u.tracking })
+    kit.text(mut v, "notes right", kit.at(acc_x, 0.0, acc_w, line), kit.Ink { px: u.label, color: c.dim, bold: true, tracking: u.tracking })
     kit.text(mut v, if pct < 0.0 { "— %" } else { "${whole(pct)} %" }, kit.at(acc_x, line + 2.0, acc_w, mid),
         kit.Ink { px: drawing.fit_px(5, acc_w, mid, u.stage, u.label, kit.ADVANCE, kit.LINE), color: tone, bold: true })
     kit.fill(mut v, kit.at(acc_x, r.hud_h - bar, acc_w, bar), c.selection, bar / 2.0)

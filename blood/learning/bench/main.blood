@@ -57,6 +57,7 @@ fn press(words: str) -> learning.practicing.Press {
         "hearfirst" => .HearFirst(arg == "on"),
         "guide" => .Guide(std.num.parse_i64(arg) ?? 0),
         "mix" => .Mix(arg),
+        "cycle" => .Cycle,
         _ => {
             let ends = arg.split("-")
             if ends.len() < 2 { return .Loop(.None) }
@@ -83,7 +84,7 @@ fn practice() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std
             k = 0
         }
         if at < s.speeds.len() { .Speed(s.speeds[at]) } else if at < n { .Press(press(s.presses[at - s.speeds.len()])) } else { .Go }
-    }, { words => std.sys.Stdio.eprintln(words) })?
+    }, { x => if x is .Words(words) { std.sys.Stdio.eprintln(words) } })?
 }
 
 fn replay() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.json.Bad, learning.sections.SectionError, learning.mpv.NoPlayer } {

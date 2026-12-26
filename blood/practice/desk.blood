@@ -1,0 +1,507 @@
+/// `guitarmood practice REPO serve`: Practice and today's plan as one program that stays beside the window. It reads what to do from its
+/// stdin, a line each, and tells what happens on its stdout, a line of JSON each (`Told`). It ends when its stdin does.
+///
+///     play                   LEARN's SW1: stop, resume the plan, start today's plan, or play the loop
+///     go, stop               the loop, whatever the plan
+///     practice ID [I-J]      that Section now, and its bars I to J (from 0) or the whole of it
+///     select ID, next        another Section. The loop goes on with it
+///     speed 0.85, slower, faster
+///     click on|count-in|off, click-sound wood, click-level 3
+///     loop I-J, loop, drill, drill-cycle, trainer on, hear backing, hearfirst on, guide 40, mix drums=50, grid
+///     plan start|next|resume|stop
+///
+/// Nothing here moves the rig's pitch shift: a Section brings its preset only (AGENTS.md, D124).
+namespace practice
+
+/// A plan's time is saved this often while it counts.
+const PLAN_SAVE_S: f64 = 15.0
+const TICK_S: f64 = 0.5
+
+/// One line of what happens. What isn't there didn't change.
+@derive(std.Json)
+pub struct Told {
+    /// Words for the owner.
+    @std.Json(omit_empty) pub say: Option<str> = .None
+    /// Where the song is: the time on the clock that never goes back, the place in the played file, and the speed.
+    @std.Json(omit_empty) pub at: Option<Place> = .None
+    /// The loop started, or it stopped.
+    @std.Json(omit_empty) pub on: Option<bool> = .None
+    @std.Json(omit_empty) pub playing: Option<Loop> = .None
+    /// Headphone cues, by name.
+    @std.Json(omit_empty) pub cues: Option<Vec<str>> = .None
+    /// The Section's preset, as the router's `sound` takes it. Its PITCH is always "-".
+    @std.Json(omit_empty) pub sound: Option<str> = .None
+    /// What the screens show may be another now.
+    @std.Json(omit_empty) pub changed: Option<bool> = .None
+    /// The plan's step is a Take of this Section: that's Film's.
+    @std.Json(omit_empty) pub film: Option<str> = .None
+}
+
+@derive(Copy, std.Json)
+pub struct Place { pub t: f64, pub pos: Option<f64> = .None, pub speed: f64 }
+
+/// The loop that plays. `key` is its Section's, `lag` how late the played file runs against the beat.
+@derive(std.Json)
+pub struct Loop { pub key: str, pub from: f64, pub first: f64, pub to: f64, pub bars: Option<learning.progress.LoopBars> = .None, pub hearing: bool = false, pub lag: f64 = 0.0 }
+
+fn tell(t: Told) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${std.json.encode(t)}\n") ?? () }
+fn say(words: str) needs { std.sys.Stdio } { if words != "" { tell(Told { say: .Some(words.clone()) }) } }
+priv fn changed() needs { std.sys.Stdio } { tell(Told { changed: .Some(true) }) }
+
+/// Stdin's lines, without waiting for them.
+struct Lines { poll: std.sys.Poller, held: std.bytes.Bytes, ready: Vec<str> = [], open: bool = true }
+
+/// The next line that's there within `wait` ns.
+priv fn Lines.next(mut l: Lines, wait: u64) -> Option<str> needs { std.sys.Poll, std.sys.Stdio } {
+    if l.ready.is_empty() && l.open {
+        let events: Vec<std.sys.PollEvent> = Vec.with_capacity(1)
+        let _ = std.sys.Poll.wait(mut l.poll, mut events, .Some(wait)) ?? 0
+        if !events.is_empty() {
+            let n = std.sys.Stdio.read_in_max(mut l.held, 65536) ?? 0
+            if n == 0 { l.open = false }
+            let b = l.held.view_of()
+            let from: u64 = 0
+            for i in 0..b.len() {
+                if b[i] == '\n' {
+                    l.ready.push(std.text.from_utf8_lossy(b[from..i]))
+                    from = i + 1
+                }
+            }
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(b[from..b.len()])
+            l.held = move rest
+        }
+    }
+    if l.ready.is_empty() { .None } else { .Some(l.ready.remove(0) ?? "") }
+}
+
+struct Desk {
+    rig: learning.practicing.Rig
+    speed: f64 = 0.5
+    /// The loop plays, or is about to.
+    on: bool = false
+    memory: learning.practice_state.Memory = learning.practice_state.Memory {}
+    run: Option<learning.plan.Run> = .None
+    /// The plan runs here, and isn't one that waits since the last start.
+    planning: bool = false
+    /// The Section whose preset was asked for last.
+    sounds: str = ""
+    ticked: f64 = 0.0
+    saved: f64 = 0.0
+    wraps: u64 = 0
+    starts: u64 = 0
+    scored: u64 = 0
+    hearing: bool = false
+}
+
+/// What a line leads to in the loop that plays.
+enum Then { Nothing, Stop, Switch { mock: bool }, Press(learning.practicing.Press), Speed(f64) }
+
+priv fn seconds() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1e9 }
+
+priv fn Desk.section(d: Desk) -> Option<learning.sections.Section> needs { std.sys.Fs } { (try learning.sections.load(d.rig.section)).ok() }
+
+/// The Section's own preset, once, as practice starts on it. Its pitch isn't sent: the shift is one setting for the whole rig (D124).
+priv fn Desk.sound(mut d: Desk, s: learning.sections.Section) needs { std.sys.Fs, std.sys.Stdio } {
+    d.sounds = s.key()
+    let words = playing.sound_line(learning.sections.sound(s, d.rig.section))
+    if words != "" { tell(Told { sound: .Some(words) }) }
+}
+
+/// Another Section, or what's saved for this one: the loop goes on with it, or waits for a press.
+priv fn Desk.switched(mut d: Desk, s: learning.sections.Section, mock: bool = false) -> (str, Then) needs { std.sys.Fs, std.sys.Stdio } {
+    let state = learning.practice_state.load(d.rig.section)
+    let words = learning.practicing.label(d.rig.section, state, s)
+    if !d.on { return ("Section $words · SW1 practices it", .Nothing) }
+    d.speed = learning.practicing.saved_speed(state, s.key())
+    if d.sounds != s.key() { d.sound(s) }
+    ("Practice ${learning.progress.percent(d.speed)} · $words", .Switch { mock })
+}
+
+priv fn Desk.start(mut d: Desk, mock: bool = false) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let s = learning.sections.load(d.rig.section) catch { learning.sections.SectionError { message } => return "Practice: $message" }
+    let state = learning.practice_state.load(d.rig.section)
+    d.speed = learning.practicing.saved_speed(state, s.key())
+    d.on = true
+    d.memory.mock = mock
+    d.sound(s)
+    "Practice ${learning.progress.percent(d.speed)} · ${learning.practicing.label(d.rig.section, state, s)}"
+}
+
+priv fn Desk.pick(mut d: Desk, id: str) -> (str, Then) needs { std.sys.Fs, std.sys.Stdio } {
+    let s = learning.sections.select(id, d.rig.section) catch {
+        learning.sections.SectionError { message } => return ("Section: $message", .Nothing)
+        std.sys.IoError { path, kind } => return ("Section: $path: $kind", .Nothing)
+    }
+    d.switched(s)
+}
+
+priv fn Desk.next_section(mut d: Desk) -> (str, Then) needs { std.sys.Fs, std.sys.Stdio } {
+    let all = learning.sections.library(d.rig.section)
+    if all.is_empty() { return ("No Sections saved in ${learning.sections.library_dir(d.rig.section)}", .Nothing) }
+    let now = learning.sections.current_id(d.rig.section)
+    let to: u64 = 0
+    for i in 0..all.len() { if now.is_some() && all[i].id == now { to = (i + 1) % all.len() } }
+    d.pick(all[to].id.clone() ?? "")
+}
+
+/// A coaching control. With the loop off it's only saved.
+priv fn Desk.press(mut d: Desk, p: learning.practicing.Press) -> (str, Then) needs { std.sys.Fs, std.sys.Stdio } {
+    if d.on { return ("", .Press(p.clone())) }
+    if p is .Step(_) { return ("Practice is off: SW1 starts it", .Nothing) }
+    let s = learning.sections.load(d.rig.section) catch { learning.sections.SectionError { message } => return ("Practice: $message", .Nothing) }
+    let speed = learning.practicing.saved_speed(learning.practice_state.load(d.rig.section), s.key())
+    let (words, after) = learning.practicing.pressed(d.rig, s, p, mut speed, mut d.memory) catch { std.sys.IoError { path, kind } => return ("Practice: $path: $kind", .Nothing) }
+    // the drill and the chain start the loop they make
+    if after == .Again && p is .Drill | .Cycle { let _ = d.start() }
+    if p is .Hear(_) && after == .Again { return ("Section ${learning.practicing.label(d.rig.section, learning.practice_state.load(d.rig.section), s)} · SW1 practices it", .Nothing) }
+    (words, .Nothing)
+}
+
+priv fn bars_of(words: str) -> Option<learning.progress.LoopBars> {
+    let at = words.split("-")
+    if at.len() != 2 { return .None }
+    .Some(learning.progress.LoopBars { first: std.num.parse_i64(at[0]) ?? 0, last: std.num.parse_i64(at[1]) ?? -1 })
+}
+
+/// "Practice these bars", from another screen: the Section, its loop, and the loop goes.
+priv fn Desk.practice(mut d: Desk, id: str, bars: str) -> (str, Then) needs { std.sys.Fs, std.sys.Stdio } {
+    let s = learning.sections.select(id, d.rig.section) catch {
+        learning.sections.SectionError { message } => return ("Section: $message", .Nothing)
+        std.sys.IoError { path, kind } => return ("Section: $path: $kind", .Nothing)
+    }
+    let state = learning.practice_state.load(d.rig.section)
+    learning.practice_state.whole(mut state, s.key())
+    if bars_of(bars) is .Some(b) && b.first >= 0 && b.last >= b.first { learning.practice_state.remember(mut state, "loops", s.key(), learning.json.pair_of(b)) }
+    learning.practice_state.save(d.rig.section, state) catch { std.sys.IoError { path, kind } => return ("Practice: $path: $kind", .Nothing) }
+    if d.on { d.switched(s) } else { (d.start(), .Nothing) }
+}
+
+/// One line from the window.
+priv fn Desk.does(mut d: Desk, line: str) -> (str, Then) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    let w = line.trim().split(" ")
+    let arg = if w.len() > 1 { w[1].clone() } else { "" }
+    match w[0] {
+        "play" => {
+            if d.on { return ("", .Stop) }
+            if d.run is .Some(r) {
+                if r.state == "running" && !d.planning { return d.plan("resume") }
+            } else {
+                let said = d.plan("start")
+                if d.run.is_some() { return said }
+            }
+            (d.start(), .Nothing)
+        }
+        "go" => if d.on { ("", .Nothing) } else { (d.start(), .Nothing) },
+        "stop" => ("", if d.on { .Stop } else { .Nothing }),
+        "practice" => d.practice(arg, if w.len() > 2 { w[2].clone() } else { "" }),
+        "select" => d.pick(arg),
+        "next" => if d.run is .Some(r) && r.state == "running" { d.plan("next") } else { d.next_section() },
+        "speed" => {
+            let x = std.num.parse_f64(arg) ?? return ("Practice: $line?", .Nothing)
+            let to = learning.practicing.stepped(x, 0.0)
+            if d.on { return ("Practice ${learning.progress.percent(to)}", .Speed(to)) }
+            let s = d.section() ?? return ("Practice: no Section yet", .Nothing)
+            let state = learning.practice_state.load(d.rig.section)
+            learning.practice_state.remember(mut state, "speeds", s.key(), .Float(to))
+            learning.practice_state.save(d.rig.section, state) ?? ()
+            ("", .Nothing)
+        }
+        "slower" => d.press(.Step(-0.05)),
+        "faster" => d.press(.Step(0.05)),
+        "click" => d.press(.Click(arg)),
+        "click-sound" => d.press(.ClickSound(arg)),
+        "click-level" => d.press(.ClickLevel(std.num.parse_i64(arg) ?? 3)),
+        "loop" => d.press(.Loop(bars_of(arg))),
+        "drill" => d.press(.Drill),
+        "drill-cycle" => d.press(.Cycle),
+        "trainer" => d.press(.Trainer(arg == "on")),
+        "hear" => d.press(.Hear(arg)),
+        "hearfirst" => d.press(.HearFirst(arg == "on")),
+        "guide" => d.press(.Guide(std.num.parse_i64(arg) ?? 0)),
+        "mix" => d.press(.Mix(arg)),
+        "plan" => d.plan(arg),
+        "grid" => {
+            find_bars(d.rig)
+            ("", .Nothing)
+        }
+        "" => ("", .Nothing),
+        _ => ("Practice: $line?", .Nothing),
+    }
+}
+
+/// Finds the bars of the current Section, for the screen that shows them. It takes a while, and nothing plays meanwhile.
+priv fn find_bars(rig: learning.practicing.Rig) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let s = learning.sections.load(rig.section) catch { learning.sections.SectionError { message } => {
+        say("Bars: $message")
+        return
+    } }
+    if learning.grid.cached(s, learning.grid.folder_of(rig.section)).is_some() { return }
+    say("Finding the bars in ${s.name}")
+    let out = std.sys.Process.run_status(learning.practicing.beat_command(rig, s)) catch { std.sys.IoError { path, kind } => {
+        say("Couldn't find the beat: $path: $kind")
+        return
+    } }
+    let said = std.bytes.Bytes.new()
+    said.push_bytes(std.bytes.of_str(out.stdout))
+    let _ = learning.practicing.found_beat(rig, s, out, said, { x => if x is .Words(words) { say(words) } })
+}
+
+// ---- today's plan
+
+priv fn Desk.keep_plan(mut d: Desk) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    d.saved = seconds()
+    let held = std.mem.replace(mut d.run, .None)
+    if move held is .Some(r) {
+        r.saved_at = .Some(listen.seconds_now())
+        learning.plan_file.save(r, d.rig.section) catch { std.sys.IoError { path, kind } => say("Plan: couldn't save it ($path: $kind)") }
+        d.run = .Some(move r)
+    }
+}
+
+priv fn Desk.trainer(d: Desk, on: bool) needs { std.sys.Fs } {
+    let state = learning.practice_state.load(d.rig.section)
+    state.set("trainer", .Bool(on))
+    learning.practice_state.save(d.rig.section, state) ?? ()
+}
+
+priv fn played(r: learning.plan.Run) -> i64 { learning.num.round_int(learning.num.sum(r.acc) / 60.0) }
+
+priv fn Desk.plan(mut d: Desk, what: str) -> (str, Then) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    if what == "start" {
+        let stamp = learning.practicing.wall()
+        let p = learning.today.plan(d.rig.section, stamp[0..10].clone(), hints(d.rig.section)) catch { _ => return ("Plan: the practice log can't be read", .Nothing) }
+        if p.steps.is_empty() { return ("Plan: ${p.note}", .Nothing) }
+        let before = learning.practice_state.load(d.rig.section).truthy_at("trainer")
+        d.run = .Some(learning.plan.Run.new(move p, listen.seconds_now(), stamp, before))
+        d.planning = true
+        d.keep_plan()
+        return d.step()
+    }
+    let .Some(r) = d.run else { return ("No plan running: Today's plan in Learn starts one", .Nothing) }
+    if r.state != "running" { return ("No plan running: Today's plan in Learn starts one", .Nothing) }
+    match what {
+        "resume" => {
+            if d.planning { return ("The plan is running", .Nothing) }
+            d.planning = true
+            d.step()
+        }
+        "next" => d.advance("next"),
+        "stop" => {
+            let n = r.clone()
+            n.finish(listen.seconds_now(), "stopped", learning.practicing.wall())
+            d.planning = false
+            d.memory.mock = false
+            d.trainer(n.trainer_before)
+            let words = "Plan stopped · ${played(n)} min played"
+            d.run = .Some(move n)
+            d.keep_plan()
+            (words, .Nothing)
+        }
+        _ => ("Plan: $what? (start, next, resume or stop)", .Nothing),
+    }
+}
+
+/// The step ends. The next one is set up, or the plan is done and the loop stops.
+priv fn Desk.advance(mut d: Desk, how: str) -> (str, Then) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    let .Some(r) = d.run.clone() else { return ("", .Nothing) }
+    r.advance(listen.seconds_now(), how, learning.practicing.wall())
+    let over = r.state != "running"
+    d.planning = !over
+    d.run = .Some(r.clone())
+    d.keep_plan()
+    if !over {
+        tell(Told { cues: .Some(["next-step"]) })
+        return d.step()
+    }
+    d.memory.mock = false
+    d.trainer(r.trainer_before)
+    ("Today's plan done · ${played(r)} min played", if d.on { .Stop } else { .Nothing })
+}
+
+/// Sets the plan's step up: its Section, loop, speed and trainer. Then it plays.
+priv fn Desk.step(mut d: Desk) -> (str, Then) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    let .Some(r) = d.run.clone() else { return ("", .Nothing) }
+    if !r.live() { return ("", .Nothing) }
+    let at = d.rig.section.clone()
+    let step = r.plan.steps[r.step].clone()
+    r.wraps = 0
+    r.up = false
+    r.take = .None
+    d.run = .Some(r.clone())
+    let head = "Plan ${r.step + 1}/${r.plan.steps.len()} · ${step.title}"
+    if learning.sections.from_library(step.section, at).is_none() { return ("$head: ${step.name} isn't in the library any more (Next step skips it)", .Nothing) }
+    let picked = try { if learning.sections.current_id(at) == .Some(step.section.clone()) { learning.sections.load(at)? } else { learning.sections.select(step.section, at)? } } catch {
+        learning.sections.SectionError { message } => return ("$head: $message", .Nothing)
+        std.sys.IoError { path, kind } => return ("$head: $path: $kind", .Nothing)
+    }
+    let key = picked.key()
+    if step.drill && learning.grid.cached(picked, learning.grid.folder_of(at)) is .Some(g) {
+        if learning.notes_files.of_section(picked, .Some(g.clone()), at).drill is .Some(b) {
+            r.drilled = .Some(learning.progress.LoopBars { first: b.first, last: b.last })
+            d.run = .Some(r.clone())
+            let speed = b.speed
+            let (words, _) = learning.practicing.pressed(d.rig, picked, .Drill, mut speed, mut d.memory) catch { std.sys.IoError { path, kind } => return ("$head: $path: $kind", .Nothing) }
+            let then = d.set(picked, false)
+            return ("$head · $words", then)
+        }
+    }
+    let best: Option<f64> = .None
+    for x in learning.today.passes(at) {
+        if x.section == step.section && x.current && x.clean && x.loop_bars.is_none() { best = .Some(std.f64.max(best ?? x.speed, x.speed)) }
+    }
+    let state = learning.practice_state.load(at)
+    let kept: Option<f64> = if state.get("speeds") is .Some(all) { all.number_at(key) } else { .None }
+    let (speed, take) = learning.plan.resolve_speed(step, best, kept)
+    if take {
+        // a Take at full speed: the cameras are Film's
+        r.take = .Some("started")
+        d.run = .Some(r.clone())
+        tell(Told { film: .Some(step.section.clone()) })
+        return ("$head · film it, then Next step", if d.on { .Stop } else { .Nothing })
+    }
+    let bars: Option<learning.progress.LoopBars> = if step.drill { .None } else { step.loop_bars }
+    if state.get("loops").is_none() { state.set("loops", learning.json.dict()) }
+    if bars is .Some(b) { learning.practice_state.remember(mut state, "loops", key, learning.json.pair_of(b)) } else { learning.practice_state.forget(mut state, "loops", key) }
+    learning.practice_state.remember(mut state, "speeds", key, .Float(speed))
+    state.set("trainer", .Bool(step.trainer))
+    learning.practice_state.save(at, state) catch { std.sys.IoError { path, kind } => return ("$head: $path: $kind", .Nothing) }
+    d.memory.clean_run = 0
+    let then = d.set(picked, step.mock && bars.is_none())
+    let words = "$head · ${picked.name} · ${learning.plan.bars_words(bars)} · ${learning.progress.percent(speed)}${if step.trainer { " · trainer on" } else { "" }}"
+    (if step.passes == .Some(1) { "$words · one pass" } else { "$words · ${learning.num.shortest(step.minutes)} min" }, then)
+}
+
+/// What was just saved plays.
+priv fn Desk.set(mut d: Desk, s: learning.sections.Section, mock: bool) -> Then needs { std.sys.Fs, std.sys.Stdio } {
+    if d.on { return d.switched(s, mock).1 }
+    let _ = d.start(mock)
+    .Nothing
+}
+
+/// The plan's clock. Its time counts while the loop plays, and a step whose time is up moves on when its pass ends.
+priv fn Desk.tick(mut d: Desk, playing: bool, went_round: bool) -> (str, Then) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    if !d.planning { return ("", .Nothing) }
+    let .Some(r) = d.run.clone() else { return ("", .Nothing) }
+    if !r.live() { return ("", .Nothing) }
+    let now = listen.seconds_now()
+    if went_round {
+        r.wraps += 1
+        d.run = .Some(r.clone())
+        if r.due(now) { return d.advance(if r.plan.steps[r.step].passes.is_some() { "passes" } else { "time" }) }
+    }
+    if seconds() - d.ticked < TICK_S { return ("", .Nothing) }
+    d.ticked = seconds()
+    let moved = r.count(playing, now)
+    let step = r.plan.steps[r.step].clone()
+    let words = ""
+    if !step.take && step.passes.is_none() && !r.up && r.elapsed(now) >= step.minutes * 60.0 {
+        r.up = true
+        moved = true
+        words = "Plan: time's up for ${step.title} · it moves on when this pass ends (SW5: now)"
+    }
+    d.run = .Some(move r)
+    if moved || seconds() - d.saved >= PLAN_SAVE_S {
+        d.keep_plan()
+        changed()
+    }
+    (words, .Nothing)
+}
+
+// ---- the loop
+
+/// Between two polls of the loop that plays.
+priv fn Desk.between(mut d: Desk, v: learning.practicing.View, mut l: Lines) -> learning.practicing.Do needs { std.sys.Host } {
+    d.speed = v.speed
+    tell(Told { at: .Some(Place { t: v.at, pos: v.position, speed: v.speed }) })
+    let hearing = v.turn == .Some(.Hear)
+    if v.starts != d.starts || hearing != d.hearing {
+        if v.starts != d.starts { changed() }
+        d.starts = v.starts
+        d.hearing = hearing
+        if d.section() is .Some(s) {
+            let backing = learning.player.playing(learning.practice_state.load(d.rig.section), s).0 != s.record
+            let lag = if learning.grid.cached(s, learning.grid.folder_of(d.rig.section)) is .Some(g) && backing { g.stem_lag } else { 0.0 }
+            tell(Told { playing: .Some(Loop { key: s.key(), from: v.from, first: v.first, to: v.to, bars: v.loop_bars, hearing, lag }) })
+        }
+    }
+    if v.scored != d.scored {
+        d.scored = v.scored
+        changed()
+    }
+    let round = v.wraps != d.wraps
+    d.wraps = v.wraps
+    let (words, then) = d.tick(true, round)
+    if words != "" { say(words) }
+    if then is .Nothing {
+        if l.next(0) is .Some(line) {
+            let (w, t) = d.does(line)
+            if w != "" { say(w) }
+            then = t
+            changed()
+        } else if !l.open { then = .Stop }
+    }
+    match then {
+        .Nothing => .Go,
+        .Stop => .Stop,
+        .Switch { mock } => .Switch { mock },
+        .Press(p) => .Press(p.clone()),
+        .Speed(x) => .Speed(x),
+    }
+}
+
+/// Plays until something stops it.
+priv fn Desk.plays(mut d: Desk, mut l: Lines) needs { std.sys.Host } {
+    d.wraps = 0
+    d.starts = 0
+    d.scored = 0
+    d.hearing = false
+    tell(Told { on: .Some(true) })
+    let rig = d.rig.clone()
+    let m = learning.practice_state.Memory { mock: d.memory.mock }
+    let why = "Practice off"
+    learning.practicing.play(rig, mut m, { v => d.between(v, mut l) }, { x => match x {
+        .Words(words) => say(words),
+        .Cues(names) => tell(Told { cues: .Some(names.clone()) }),
+    } }) catch {
+        learning.sections.SectionError { message } => { why = "Practice: $message" }
+        learning.mpv.NoPlayer { why: w } => { why = w.clone() }
+        std.sys.IoError { path, kind } => { why = "Practice: $path: $kind" }
+    }
+    d.on = false
+    d.sounds = ""
+    // the plan's time stands still, and is kept
+    if d.planning && d.run is .Some(r) {
+        let n = r.clone()
+        let _ = n.count(false, listen.seconds_now())
+        d.run = .Some(move n)
+        d.keep_plan()
+    }
+    say(why)
+    tell(Told { on: .Some(false), changed: .Some(true) })
+}
+
+/// Until stdin closes.
+fn serve(rig: learning.practicing.Rig) needs { std.sys.Host } fails { std.sys.IoError } {
+    let p = std.sys.Poll.open()?
+    std.sys.Poll.register(mut p, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    let l = Lines { poll: move p, held: std.bytes.Bytes.new() }
+    let d = Desk { rig: rig.clone() }
+    if learning.plan_file.load(rig.section, learning.practicing.wall()[0..10]) is .Some(r) {
+        let n = r.clone()
+        if n.state == "running" { n.resume(listen.seconds_now()) }
+        d.run = .Some(move n)
+    }
+    changed()
+    while l.open || !l.ready.is_empty() {
+        if d.on {
+            d.plays(mut l)
+            continue
+        }
+        if l.next(500_000_000) is .Some(line) {
+            let (words, _) = d.does(line)
+            say(words)
+            changed()
+        }
+    }
+}

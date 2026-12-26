@@ -24,6 +24,9 @@ Package {
         Dep { name: "applogic" }
         Dep { name: "learning" }
         Dep { name: "playing" }
+        Dep { name: "practice" }
+        Dep { name: "listen" }
+        Dep { name: "listen.cli" }
         Dep { name: "rigapp" }
         Dep { name: "window", caps: [.Fs, .Env], allow_ffi: true }
         Dep { name: "runner", allow_ffi: true }

@@ -7,9 +7,11 @@ pub const FILM_BANK: u64 = 8
 
 const NO_STEMS: str = "The mixer needs the song's Backing and stems (STUDIO makes them)"
 
+@derive(std.Json)
 pub struct Fader { part: str, label: str, level: i64 }
 
 /// The mixer as it's shown. `ok`: the song has all it needs. `on`: it's heard now. `custom`: not as the Backing was made.
+@derive(std.Json)
 pub struct Mixer { ok: bool, on: bool, why: str, custom: bool, parts: Vec<Fader> }
 
 priv fn label(part: str) -> str {
