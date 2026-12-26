@@ -1,0 +1,6 @@
+Package {
+    name: "filming.hands"
+    caps: [.Fs, .Process, .Clock]
+    test_caps: [.Fs, .Process, .Clock, .Stdio]
+    deps: [Dep { name: "filming" }]
+}
