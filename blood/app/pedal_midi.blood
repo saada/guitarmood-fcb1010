@@ -1,0 +1,288 @@
+/// `rig syx|ports|monitor|pull|send`: the FCB1010 itself, over MIDI (rig.py). Only the universal address map exists here: it's
+/// on the pedal for good, and a layout is software. `send` sends only to a port its own command names; without one it shows
+/// what it would do.
+namespace app
+
+const OWN_CLIENT: str = "GuitarMood pedal"
+const RECEIVE_STEPS: str = """
+    Put the FCB1010 in receive mode first:
+      1. Hold DOWN ~2.5s while powering on (global config)
+      2. TAP UP repeatedly (short presses - holding does nothing) until the
+         green CONFIGURATION LED by the display lights; keep tapping past
+         the MIDI FUNCTION page
+      3. Tap footswitch 7 (SYSEX RCV) - its LED stays lit, waiting
+    """
+const SENT_STEPS: str = """
+    Sent. The footswitch 7 LED should have flashed during transfer, then
+    gone out.
+
+    NOW HOLD DOWN ~2.5s — this SAVES the received settings and exits
+    config mode. Skip it and the upload is lost.
+
+    If the LED never flashed, the data didn't arrive (port or cable).
+    Verify in normal mode with: guitarmood rig monitor (expect ch16 PC 0-4, CC 102-106 = bank)
+
+    Next: calibrate the expression pedals (power off, hold switches 1+5
+    while powering on, follow the heel/toe prompts) — do this AFTER every upload.
+    """
+const DUMP_STEPS: str = """
+    On the FCB1010:
+      1. Hold DOWN ~2.5s while powering on (global config)
+      2. TAP UP repeatedly (short presses - holding does nothing) until the
+         green CONFIGURATION LED by the display lights; keep tapping past
+         the MIDI FUNCTION page
+      3. Tap footswitch 6 (SYSEX SND) - the dump transmits immediately...
+    """
+const PEDAL_USAGE: str = """
+    guitarmood rig syx [FILE]                 the universal address map as a SysEx file, verified
+    guitarmood rig ports                      the MIDI ports, as JSON
+    guitarmood rig monitor [--port NAME] [--json]     what a port says, and the switch it means
+    guitarmood rig pull [--port NAME]         the pedal's own dump into device-backup.syx, and whether it holds the map
+    guitarmood rig send [--port NAME [--yes]]         the map to that port. Without --port nothing is sent
+    """
+
+struct PedalWays { port: Option<str> = .None, json: bool = false, yes: bool = false, file: str = "" }
+
+/// Whether `word` is one of these commands.
+pub fn is_pedal_command(word: str) -> bool { "syx ports monitor pull send".split(" ").contains(word) }
+
+priv fn pedal_ways(args: Vec<str>) -> Option<PedalWays> {
+    let w = PedalWays {}
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a == "--port" && args[0] != "syx" && args[0] != "ports" && i < args.len() && !args[i].is_empty() {
+            w.port = .Some(args[i].clone())
+            i += 1
+        } else if a == "--json" && args[0] == "monitor" { w.json = true } else if a == "--yes" && args[0] == "send" { w.yes = true } else if a == "--universal" && args[0] == "syx" {} else if args[0] == "syx" && !a.starts_with("-") && w.file.is_empty() { w.file = a } else { return .None }
+    }
+    .Some(w)
+}
+
+/// One port, by a part of its name.
+priv fn chosen_port(ports: Vec<router.alsa.Named>, wanted: Option<str>) -> router.alsa.Named fails { Broken } {
+    let names: Vec<str> = []
+    for p in ports { names.push(p.port.clone()) }
+    if wanted is .Some(w) {
+        let hits: Vec<u64> = []
+        for i in 0..names.len() { if names[i].lower().contains(w.lower()) { hits.push(i) } }
+        if hits.len() != 1 { fail Broken { what: "--port '$w' matched ${hits.len()} of: ${if names.is_empty() { "nothing" } else { std.text.join(names, ", ") }}" } }
+        return copy_of(ports[hits[0]])
+    }
+    if ports.len() == 1 { return copy_of(ports[0]) }
+    fail Broken { what: "Multiple MIDI ports — pick one with --port <name>:\n  ${std.text.join(names, "\n  ")}" }
+}
+
+priv fn copy_of(n: router.alsa.Named) -> router.alsa.Named { router.alsa.Named { at: n.at, client: n.client.clone(), port: n.port.clone() } }
+
+/// One MIDI message as bytes, from an event that isn't a program or a control change. Empty when it's none of the pedal's kinds.
+fn other_bytes(raw: Vec<u8>) -> Vec<u8> {
+    if raw.len() < 28 { return [] }
+    let ch = raw[16] & 15
+    match raw[0] {
+        6 => [0x90 | ch, raw[17], raw[18]],
+        7 => [0x80 | ch, raw[17], raw[18]],
+        8 => [0xA0 | ch, raw[17], raw[18]],
+        12 => [0xD0 | ch, raw[24]],
+        13 => {
+            let v = (raw[24].to_u64() | raw[25].to_u64() << 8) + 8192
+            [0xE0 | ch, (v & 127).to_u8(), (v >> 7 & 127).to_u8()]
+        }
+        _ => [],
+    }
+}
+
+/// A program or control change as bytes, and the switch it means.
+priv fn pressed(e: router.Event) -> Option<(Vec<u8>, Option<(u64, u64)>)> {
+    match e {
+        .Pc { ch, program } => .Some(([(0xC0 | ch).to_u8(), program.to_u8()], pedal.address_of(.Pc { ch: ch.to_u8(), program: program.to_u8() }))),
+        .Cc { ch, cc, value } => .Some(([(0xB0 | ch).to_u8(), cc.to_u8(), value.to_u8()], pedal.address_of(.Cc { ch: ch.to_u8(), cc: cc.to_u8(), value: value.to_u8() }))),
+        _ => .None,
+    }
+}
+
+/// A message in words, or as the JSON line the setup guide reads.
+fn message_line(b: Vec<u8>, at: Option<(u64, u64)>, json: bool) -> str {
+    let kind = b[0] & 0xF0
+    let ch = (b[0] & 15).to_u64() + 1
+    if json {
+        let where_ = if at is .Some(a) { ", \"bank\": ${a.0}, \"sw\": ${a.1}" } else { "" }
+        if kind == 0xC0 { return "{\"kind\": \"pc\", \"ch\": $ch, \"num\": ${b[1]}$where_}" }
+        if kind == 0xB0 { return "{\"kind\": \"cc\", \"ch\": $ch, \"num\": ${b[1]}, \"val\": ${b[2]}$where_}" }
+        let all: Vec<str> = []
+        for x in b { all.push("$x") }
+        return "{\"kind\": \"other\", \"bytes\": [${std.text.join(all, ", ")}]}"
+    }
+    let means = if at is .Some(a) { "   = bank ${a.0} SW${a.1}" } else { "" }
+    if kind == 0xC0 { return "ch$ch  Program Change ${b[1]}$means" }
+    if kind == 0xB0 { return "ch$ch  CC ${b[1]} = ${b[2]}$means" }
+    let all: Vec<str> = []
+    for x in b {
+        let h = presets.cli.hex([x])
+        all.push("'0x${if h.starts_with("0") { h[1..].clone() } else { h }}'")
+    }
+    "raw [${std.text.join(all, ", ")}]"
+}
+
+/// A dump on its way: ALSA hands a long message over in parts.
+struct Dump { got: Vec<u8> = [] }
+
+/// Takes a part. The whole message once its last byte is there.
+fn Dump.take(mut d: Dump, part: Vec<u8>) -> Option<Vec<u8>> {
+    for b in part {
+        if b == 0xF0 { d.got.clear() } else if d.got.is_empty() { continue }
+        d.got.push(b)
+        if b == 0xF7 { return .Some(std.mem.take(mut d.got)) }
+    }
+    .None
+}
+
+/// What a dump says of the pedal: nothing when it holds the map, or how it differs.
+fn difference(f: pedal.Fcb) -> str {
+    let wrong: u64 = 0
+    let first = ""
+    for bank in 0..10u64 {
+        for switch in 1..=10u64 {
+            let ms = pedal.messages(f, bank, switch)
+            if ms.len() == 1 && ms[0] == pedal.address(bank, switch) { continue }
+            if wrong == 0 { first = "bank $bank SW$switch sends ${pedal.repr(ms)}" }
+            wrong += 1
+        }
+    }
+    if wrong == 0 { "" } else { "Not the universal map ($wrong of 100 switches differ, e.g. $first)." }
+}
+
+/// Starts to listen to a port. -> nothing: its messages come to `s`.
+priv fn listen_to(s: router.alsa.Seq, wanted: Option<str>) -> str needs { router.alsa.Alsa } fails { router.alsa.AlsaError, Broken } {
+    let ports = s.midi_ports(false)?
+    if ports.is_empty() { fail Broken { what: "No MIDI input ports. Connect FCB1010 MIDI OUT -> interface MIDI IN." } }
+    let from = chosen_port(ports, wanted)?
+    let own = s.input("in")?
+    s.link(from.at, own, true)?
+    from.port.clone()
+}
+
+priv fn listed(s: router.alsa.Seq, write: bool) -> str needs { router.alsa.Alsa } fails { router.alsa.AlsaError } {
+    let out: Vec<str> = []
+    for p in s.midi_ports(write)? { out.push(pyjson.Json.of_text(p.port).to_text(0)) }
+    "[${std.text.join(out, ", ")}]"
+}
+
+priv fn watch_port(s: router.alsa.Seq, w: PedalWays, signals: std.sys.SignalWatcher)
+    needs { std.sys.Stdio, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
+    let name = listen_to(s, w.port)?
+    if !w.json { say("Monitoring $name — press pedals, Ctrl-C to stop.\n") }
+    while std.sys.Signals.try_recv(signals)?.is_none() {
+        let .Some(got) = s.receive(200)? else { continue }
+        match got {
+            .Message(e) => if pressed(e) is .Some(m) { std.sys.Stdio.write_out("${message_line(m.0, m.1, w.json)}\n")? },
+            .Other(raw) => {
+                let b = other_bytes(raw)
+                if !b.is_empty() { std.sys.Stdio.write_out("${message_line(b, .None, w.json)}\n")? }
+            }
+            .Link => {}
+        }
+    }
+}
+
+priv fn pull_dump(s: router.alsa.Seq, w: PedalWays, signals: std.sys.SignalWatcher, to: str)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
+    say("Listening on ${listen_to(s, w.port)?}.")
+    say(DUMP_STEPS.trim_end())
+    let d = Dump {}
+    loop {
+        if std.sys.Signals.try_recv(signals)?.is_some() { fail Broken { what: "\nNothing received." } }
+        let .Some(.Other(raw)) = s.receive(200)? else { continue }
+        // its bytes are libasound's until the next receive
+        let .Some(part) = router.alsa.payload(raw) else { continue }
+        let .Some(whole) = d.take(part) else { continue }
+        say("\nReceived ${whole.len()} bytes (expected 2352).")
+        let .Some(f) = pedal.Fcb.from_sysex(whole) else { fail Broken { what: "Not a valid FCB1010 dump — transfer truncated? Try a different interface." } }
+        std.sys.Fs.write_atomic(to, whole)?
+        say("Saved to device-backup.syx\n")
+        let how = difference(f)
+        say(if how.is_empty() { "Device holds the universal address map: every layout change is software now." } else { "$how `guitarmood rig send --port <name>` puts it there." })
+        return
+    }
+}
+
+/// The map to the port that was named, and to nothing else.
+priv fn send_map(s: router.alsa.Seq, w: PedalWays, data: Vec<u8>)
+    needs { std.sys.Stdio, std.sys.Clock, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
+    let ports = s.midi_ports(true)?
+    if w.port.is_none() {
+        say("Dry run: ${data.len()} bytes, the universal address map, verified. Nothing was sent.")
+        say("To send it, name the pedal's port with --port <name>:")
+        for p in ports { say("  ${p.port}") }
+        if ports.is_empty() { say("  (no MIDI output ports: is the USB MIDI interface plugged in?)") }
+        return
+    }
+    if ports.is_empty() { fail Broken { what: "No MIDI output ports. Is the USB MIDI interface plugged in?" } }
+    let to = chosen_port(ports, w.port)?
+    if !w.yes {
+        say("Sending ${data.len()} bytes (the universal address map) to: ${to.port}")
+        say(RECEIVE_STEPS.trim_end())
+        std.sys.Stdio.write_out("Press Enter to send...")?
+        let line = std.bytes.Bytes.new()
+        if std.sys.Stdio.read_in(mut line)? == 0 { fail Broken { what: "\nNothing was sent." } }
+    }
+    let own = s.output("out")?
+    s.link(own, to.at, true)?
+    s.send_sysex(own, data.clone())?
+    // the cable takes three quarters of a second for it, and a port that closes early cuts it off
+    doze(1000)
+    if w.yes { say("{\"sent\": ${data.len()}, \"port\": ${pyjson.Json.of_text(to.port).to_text(0)}}") } else { say(SENT_STEPS.trim_end()) }
+}
+
+priv fn on_midi(command: str, w: PedalWays, data: Vec<u8>, backup: str)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, router.alsa.Alsa } fails { router.alsa.AlsaError, std.sys.IoError, Broken } {
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    let s = router.alsa.Seq.open(OWN_CLIENT)?
+    defer s.close()
+    match command {
+        "ports" => say("{\"in\": ${listed(s, false)?}, \"out\": ${listed(s, true)?}}"),
+        "monitor" => watch_port(s, w, signals)?,
+        "pull" => pull_dump(s, w, signals, backup)?,
+        _ => send_map(s, w, data)?,
+    }
+}
+
+pub fn pedal_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, router.alsa.Alsa } {
+    let .Some(w) = pedal_ways(args) else {
+        if args.contains("--legacy") { std.sys.Stdio.eprintln("the old per-layout configuration is never sent: the pedal holds the universal address map, and layouts are software") } else { std.sys.Stdio.eprintln(PEDAL_USAGE) }
+        return 2
+    }
+    try {
+        let data = pedal.verify_universal(pedal.universal())?
+        if args[0] == "syx" {
+            let to = if w.file.is_empty() { "${presets.cli.env("HOME")}/Music/fcb-rig/fcb1010-universal.syx" } else { w.file.clone() }
+            let folder = std.path.parent(to) ?? ""
+            if !folder.is_empty() { std.sys.Fs.make_dir_all(folder)? }
+            std.sys.Fs.write_atomic(to, data)?
+            say("Wrote $to (2352 bytes, universal address map, verified)")
+        } else {
+            let backup = if args[0] == "pull" { "${place()?.repo}/device-backup.syx" } else { "" }
+            on_midi(args[0], w, data, backup)?
+        }
+        0
+    } catch {
+        pedal.Wrong { what } => {
+            std.sys.Stdio.eprintln("the address map is wrong, so nothing goes out: $what")
+            1
+        }
+        Broken { what } => {
+            std.sys.Stdio.eprintln(what)
+            1
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            1
+        }
+        router.alsa.AlsaError { call, code } => {
+            std.sys.Stdio.eprintln("ALSA $call failed: $code")
+            1
+        }
+    }
+}
