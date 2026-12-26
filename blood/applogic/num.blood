@@ -51,6 +51,13 @@ pub fn by_value(a: f64, b: f64) -> Ordering {
     if a < b { .Less } else if a > b { .Greater } else { .Equal }
 }
 
+/// `f"{x:.2f}"` of a number that isn't negative.
+pub fn two_decimals(x: f64) -> str {
+    let k = nearest(x, 100.0).to_u64()
+    let part = "${100 + k % 100}"
+    "${k / 100}.${part[1..]}"
+}
+
 /// `f"{x:.3f}"` of a time that isn't negative.
 pub fn three_decimals(x: f64) -> str {
     let k = nearest(x, 1000.0).to_u64()

@@ -377,7 +377,7 @@ def gear_cases(r):
             "Red channel High", "T5. B2", "v-3 t13", "drive 3 drive 9", "presence 2 contour 3 sustain 4 fuzz 5 bias 6 comp 7", "12T6-10", "T12 D12.5", "100% wet", "master10", "mv 0.05", "O4.0", "123 o'clock", "")
     ends = ("", " (full rig)", " (a, b) and more", " — clean", " - bright", "; other", " (G12T-75)", ", V30 1x12")
     labels = sorted({f"{r.choice(makes)}{r.choice((', ', ' ', ' ('))}{r.choice(ways)}{r.choice(ends)}" for _ in range(260)} | set(ways) | set(makes))
-    face = lambda f: {("full_rig" if k == "fullRig" else k): v for k, v in f.items() if k not in ("type",)}  # noqa: E731
+    face = lambda f: {{"fullRig": "full_rig", "type": "kind"}.get(k, k): v for k, v in f.items() if k not in ("look", "image")}  # noqa: E731
     out = []
     for text in labels:
         tone = {"bass": r.choice((5.0, 6.5)), "mid": 5.0, "treble": r.choice((5.0, 0.0, 3.25))}
@@ -457,6 +457,9 @@ def setup_cases(r):
     return {"whole": out[0]["steps"], "homes": [{**c, "steps": [{q: x[q] for q in ("id", "done", "skipped", "detail", "action", "label", "next")} for x in c["steps"]]} for c in out]}
 
 
+LEGACY = {"lead": 26, "delay": 24, "mod": 31}
+
+
 def rig_cases(r):
     """state.RigState on a made-up board: the message, then the whole state after it."""
     Sw, fx = board.Switch, board.fx
@@ -478,7 +481,7 @@ def rig_cases(r):
     row = lambda sws: [{"sw": s.sw, "kind": s.kind, "key": s.key, "label": s.label} for _, s in sorted(sws.items())]  # noqa: E731
     for start, whammy in ((0, False), (1, False), (0, True), (1, False)):
         b = types.SimpleNamespace(banks=banks, start_bank=start, start_pc=11, settings={11: 1, 30: 1}, song_pc=songs, heavy_pc={20: 1}, rigs={},
-                                  fx={pc: {"scenes": lamp[pc], "boost": pc == 11} for pc in blocks}, clean_kind=lambda pc: "acoustic" if pc == 22 else "clean",
+                                  fx={pc: {"scenes": [{"delay": True, "mod": False}] * 2, "legacy": LEGACY} if pc == 12 else {"scenes": lamp[pc], "boost": pc == 11} for pc in blocks}, clean_kind=lambda pc: "acoustic" if pc == 22 else "clean",
                                   switches=lambda bank, pc=None: rows[pc] if songs.get(pc, (None,))[0] == bank else banks[bank].switches,
                                   block_default=lambda pc, t: blocks.get(pc, (None, None))[t == "drive"])
         g = state.RigState(b)
@@ -488,12 +491,14 @@ def rig_cases(r):
             return {"bank": g.bank, "heavy_pc": g.heavy_pc, "clean_pc": g.clean_pc, "harmony_pc": g.harmony_pc, "drive": g.drive, "select": g.select, "scene": g.scene or "", "song_sw": g.song_sw,
                     "daw": g.daw, "fx": g.fx.on, "boost_presses": g.flips.get("boost", 0), "drive_presses": g.flips.get("drive", 0), "blocks_known": g.t3k_known, "tuning": g.tuning,  # noqa: B023
                     "exp_a": g.exp[27], "exp_b": g.exp[7], "volume_db": g.volume_db, "last": g.last, "last_sw": g.last_sw, "synced": g.synced, "presses": g.presses, "pedal_bank": g.pedal_bank,  # noqa: B023
-                    "job_sw": g.job_sw, "whammy": whammy}  # noqa: B023
+                    "job_sw": g.job_sw, "whammy": whammy, "armed": g.whammy["armed"], "bend_st": g.whammy["st"], "dive": g.whammy["dive"], "whammy_raw": g.whammy["raw"],  # noqa: B023
+                    "fx_pc": g.fx.pc, "fx_adopted": g.fx.adopted}  # noqa: B023
         first, steps = json.loads(json.dumps(seen())), []
         for k in range(110):
             if k == 60:
-                g.adopt({"wah": True, "vibe": True, "tuner": k % 2 == 1})
-                steps.append({"op": "adopt", "args": [], "rig": json.loads(json.dumps(seen()))})
+                section = {"preset": 11, "lead": True, "params": {"delay.on": True}} if start else {}
+                g.adopt({"wah": True, "vibe": True, "tuner": k % 2 == 1, "fx": board.fx.adopted(section)})
+                steps.append({"op": "adopt", "args": [11] if section else [], "rig": json.loads(json.dumps(seen()))})
                 continue
             if r.random() < .15:
                 e = ("addr", r.choice((0, 1, 2, 5, 8, 9)), r.randint(1, 10))
@@ -503,13 +508,39 @@ def rig_cases(r):
                 e = ("cc", r.choice((0, 0, 0, 0, 0, 11, 3)), r.choice((7, 20, 21, 22, 23, 24, 25, 26, 27, 28, 31, 92, 80, 81, 81, 105, 106, 107, 116, 110, delay, mod, 50)), r.choice((0, 127, 127, 127, 48, 63, 72, 64)))
                 if e[1] == 11 or r.random() < .1:
                     e = ("cc", 11, r.choice((110, delay, mod)), e[3])
-            act = g.feed(e)
-            steps.append({"op": e[0], "args": list(e[1:]), "action": "" if act is None else f"{act[0]} {int(act[1])}", "boost": g.toggle_on("boost"), "drive": g.toggle_on("drive"), "rig": json.loads(json.dumps(seen()))})
+            extra = {}
+            if r.random() < .25:
+                e = r.choice((("volume",), ("whammy",), ("whammy",), ("pb",), ("fx", "lead"), ("fx", "delay"), ("fx", "mod"), ("said",), ("job",), ("went",)))
+                if e[0] == "volume":
+                    extra = {"db": r.choice((None, 0.0, -6.25)), "raw": r.randint(0, 127)}
+                    e = ("volume", extra["raw"], extra["db"])
+                elif e[0] == "whammy":
+                    extra = {"status": {"mode": whammy, "armed": r.random() < .5, "st": round(r.uniform(-24, 0), 2), "dive": -24.0, "raw": r.randint(0, 127)}}
+                    e = ("whammy", *extra["status"].values())
+                elif e[0] == "pb":
+                    e = ("pb", 0, r.randint(0, 16383))
+                    extra = {"raw": e[2]}
+                elif e[0] == "fx":
+                    extra = {"key": e[1]}
+                elif e[0] == "said":
+                    e, extra = ("shorts", "Take 2 kept"), {"key": "Take 2 kept"}
+                elif e[0] == "job":
+                    g.practice_ctx = {"playing": True}
+                    extra = {"key": r.choice(("play", "slower", "next", "keep"))}
+                    e = ("shorts", "press", extra["key"])
+                    extra["press"] = True
+                else:
+                    extra = {"raw": r.choice((0, 1, 8, 9))}
+                    g.went_to(extra["raw"])
+                    e = ("went",)
+            act = None if e == ("went",) else g.feed(e)
+            steps.append({"op": e[0], "args": [] if extra else list(e[1:]), **extra, "action": "" if act is None else f"{act[0]} {int(act[1])}", "boost": g.toggle_on("boost"), "drive": g.toggle_on("drive"), "rig": json.loads(json.dumps(seen()))})
         out.append({"start_bank": start, "whammy": whammy, "first": first, "steps": steps})
     return {"board": {"start_bank": 0, "start_pc": 11, "cc_delay": delay, "cc_mod": mod, "volume_db": dbs, "travel": travel,
                       "banks": [{"number": n, "title": x.title, "scenes": x.kind == "scenes", **{k: x.presets.get(k) for k in ("heavy", "clean", "harmony")}, "switches": row(x.switches)} for n, x in banks.items()],
                       "songs": [{"pc": pc, "bank": bk, "sw": sw, "switches": row(rows[pc]), "settings": pc in (11, 30)} for pc, (bk, sw) in songs.items()],
-                      "presets": [{"pc": pc, "boost": bo, "drive": dr, "rhythm": lamp[pc][0], "lead": lamp[pc][1], "lead_pedal": pc == 11} for pc, (bo, dr) in blocks.items()] + [{"pc": 22, "acoustic": True}]},
+                      "presets": [{"pc": pc, "boost": bo, "drive": dr, "lead_pedal": pc == 11,
+                                   **({"rhythm": {"delay": True}, "lead": {"delay": True}, "legacy": LEGACY} if pc == 12 else {"rhythm": lamp[pc][0], "lead": lamp[pc][1]})} for pc, (bo, dr) in blocks.items()] + [{"pc": 22, "acoustic": True}]},
             "runs": out}
 
 
@@ -584,13 +615,99 @@ def drop_cases(r):
             "pipewire": [{"msg": m, "want": event(drops.classify_pipewire(m))} for m in pw], "causes": ctxs, "logs": logs}
 
 
+def view_cases(r):
+    """The whole screen (RigState.snapshot) on the repo's own board and presets, at made-up moments."""
+    from guitarmood import covers, turns
+    covers.uri_for = lambda name: f"cover:{name}" if len(name) % 5 else ""
+    shipped = {"hicut.freq": 6000.0, "delay.db": -14.0, "delay.mix": .2, "room.mix": .1}
+    turns.defaults = lambda stem, ttl=2.0: shipped
+    b = board.Board()
+    row = lambda sws: [{"sw": s.sw, "kind": s.kind, "key": s.key, "label": s.label, "detail": s.detail} for _, s in sorted(sws.items())]  # noqa: E731
+    presets = []
+    for pc, rig in b.rigs.items():
+        f = b.fx[pc]
+        old = f.get("legacy")
+        presets.append({"pc": pc, "acoustic": rig.get("scene") == "acoustic", "boost": b.block_default(pc, "boost"), "drive": b.block_default(pc, "drive"),
+                        "rhythm": f["scenes"][0], "lead": f["scenes"][1], "lead_pedal": bool(f.get("boost")), "legacy": old, "boost_label": b.block_label(pc, "boost"),
+                        "drive_label": b.block_label(pc, "drive"), "cover": covers.uri_for(rig["name"]), "reference": rig.get("reference", ""),
+                        "vibe": {k: v for k, v in b.vibe[pc].items()} if pc in b.vibe else None})
+    pm = state.qr.fcb_router
+    params = fx_params = board.fx.params()  # noqa: F841
+    data = {"start_bank": b.start_bank, "start_pc": b.start_pc, "cc_delay": params["delay.on"]["cc"], "cc_mod": params["mod.on"]["cc"],
+            "volume_db": [pm.volume_db(v) for v in range(128)], "travel": [pm.volume_travel(v) for v in range(128)], "presets": presets,
+            "banks": [{"number": n, "title": x.title, "scenes": x.kind == "scenes", **{k: x.presets.get(k) for k in ("heavy", "clean", "harmony", "acoustic")},
+                       "switches": row(x.switches), "subtitle": x.subtitle, "name": x.name, "tagline": x.tagline, "tempo": str(x.song.get("tempo_bpm") or ""),
+                       "scale_note": x.song.get("harmony_scale_note", ""), "scale": x.song.get("harmony_scale", "")} for n, x in b.banks.items()],
+            "songs": [{"pc": pc, "bank": bk, "sw": sw, "switches": row(b.switches(bk, pc)), "settings": pc in b.settings} for pc, (bk, sw) in b.song_pc.items()]}
+    guitars = [json.loads((HERE.parents[2] / f"rigs/guitars/{n}.json").read_text()) for n in ("jp70", "boden-n27")]
+    guitars += [{"id": "made-up", "name": "Sterling Test", "match": {"gain_db": 2.5, "eq_db": [0, 1, 0, 0, -1.5, 0]}, "gate": {"threshold_db": -61.2}, "exp_a": "whammy"}]
+    known = ("id", "name", "match", "gate", "exp_a", "voice", "setting")
+    runs = []
+    for k in range(6):
+        g = state.RigState(b)
+        g.guitar = guitars[k % 3]
+        steps = []
+        for i in range(16):
+            x = r.random()
+            songs = list(b.song_pc)
+            e = ("pc", 0, r.choice(songs + list(b.heavy_pc))) if i % 2 == 0 else \
+                ("cc", 0, 81, r.choice((0, 127))) if x < .15 else ("pc", 1, r.choice([pc for pc, q in b.rigs.items() if q.get("scene") in ("clean", "acoustic")])) if x < .3 else \
+                ("cc", 11, 110, r.choice((0, 127))) if x < .5 else ("cc", 0, r.choice((20, 21, 22, 23, 25, 28, 92, 80, 27, 7)), r.choice((127, 72, 127))) if x < .85 else \
+                ("addr", r.choice((8, 9, 9, 0, 1)), r.randint(1, 5))
+            if i == 9 and k % 2:
+                e = ("adopt",)
+                g.adopt({"wah": True, "vibe": False, "tuner": False})
+            else:
+                g.feed(e)
+            g.practice_ctx = {"playing": r.random() < .5, "plan": r.choice(("", "running", "ready"))}
+            gg = {"phase": r.choice(gig.PHASES if hasattr(gig, "PHASES") else ("list", "playing", "paused", "done")), "speed": 80, "next_speed": 70, "level": 2} if r.random() < .3 else None
+            g.practice_ctx["gig"] = gg
+            words = {"arcade-1": ("GO", "play")}
+            g.games_jobs = {1: "arcade-1", 2: "next"} if r.random() < .2 else None
+            g.games_words = words
+            g.via = r.choice(("pedal", "screen"))
+            s = g.snapshot()
+            cell = lambda c: {q: v for q, v in c.items() if v not in (None, "")}  # noqa: E731
+            step = {"op": e[0], "args": list(e[1:]), "practice": {q: g.practice_ctx[q] for q in ("playing", "plan")}, "gig": gg,
+                    "games": [{"job": "arcade-1", "label": "GO", "detail": "play"}, {"job": "next"}] if g.games_jobs else [], "on_screen": g.via == "screen"}
+            chain = [{**{q: v for q, v in c.items() if q != "gear"}, "gear": {{"fullRig": "full_rig", "type": "kind"}.get(q, q): v for q, v in {"body": "", "ink": "", **c["gear"]}.items() if q not in ("look", "image")}} for c in json.loads(json.dumps(s["chain"]))]
+            for c in chain:
+                for kn in c["gear"]["knobs"]:
+                    if "def" in kn.get("live", {}):
+                        kn["live"]["shipped"] = kn["live"].pop("def")
+            nb = lambda x: x and x["number"]  # noqa: E731
+            step["want"] = {"mode": s["mode"], "foot": [cell(c) for c in s["foot"]["cells"]], "foot_bank": s["foot"]["bank"], "preset_bank": s["foot"]["presetBank"], "switches": [cell(c) for c in s["switches"]],
+                            "facts": s["facts"], "playing": s["playing"], "exp_a": s["expA"], "exp_b": s["expB"], "tuning": s["tuning"], "chain": chain,
+                            "cover": s["cover"], "reference": s["reference"], "presses": s["presses"], "last_sw": s["lastSw"], "last": s["last"], "up": nb(s["up"]), "down": nb(s["down"]),
+                            "bank": s["bank"], "title": s["title"], "synced": s["synced"], "cards": s["banks"] if i == 5 else []}
+            steps.append(step)
+        runs.append({"guitar": {q: v for q, v in g.guitar.items() if q in known}, "whammy": g.whammy_mode, "steps": steps})
+    knobs = []
+    for knob in turns.kb.KNOBS:
+        for v in (0.0, .125, .3333, 7.0, 999.4, 1234.5, 380.0):
+            knobs.append({"knob": knob, "v": v, "say": turns.say(knob, v), "label": turns.LABEL[knob], "how": turns.how(knob)})
+    turned = []
+    for pc, rig in b.rigs.items():
+        for knob in turns.kb.KNOBS:
+            if r.random() < .25 and turns.kb.value(rig, knob) is not None:
+                on = {q: r.random() < .5 for q in ("lead", "delay", "mod")}
+                v, ch = r.choice((-9.0, .4, 300.0, 5000.0)), r.choice((0, 1))
+                msgs = lambda ms: [list(m[1:]) for m in ms]  # noqa: E731
+                turned.append({"pc": pc, "knob": knob, "v": v, "channel": ch, "lead": on["lead"], "delay": on["delay"], "mod": on["mod"],
+                               "cc": msgs(turns.cc_messages(rig, knob, ch, on)), "preview": msgs(turns.preview_messages(rig, knob, v, ch, rigd=True, tails={}, state=on))})
+    slim = lambda rig: {q: v for q, v in rig.items() if q in ("pc", "name", "scene", "left", "right", "fx", "daw", "chorus", "vibe", "tone_params", "instance")}  # noqa: E731
+    return ({"board": data, "runs": runs, "shipped": [{"knob": q, "v": v} for q, v in shipped.items()], "knobs": knobs, "turned": turned}, [slim(q) for q in b.rigs.values()])
+
+
 def build():
     r = random.Random(20260131)
     runs = run_cases(r)
-    return {"gig.json": {"runs": runs, "records": records(r, runs), "views": song_views(r), "words": gig_words()},
+    old = {"gig.json": {"runs": runs, "records": records(r, runs), "views": song_views(r), "words": gig_words()},
             "highway.json": {"tabs": tabs(r), "passes": passes(r), "tunings": tunings()},
             "state.json": state_cases(r), "session.json": session_cases(r), "drops.json": drop_cases(r), "arcade.json": arcade_cases(r),
             "gear.json": gear_cases(r), "setup.json": setup_cases(r), "rig.json": rig_cases(r)}
+    old["view.json"], old["presets.json"] = view_cases(random.Random(1212))
+    return old
 
 
 if __name__ == "__main__":

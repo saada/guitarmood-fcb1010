@@ -1,15 +1,16 @@
 /// How an amp, a cab or a pedal looks on the pedalboard, read from its capture's label: the real thing's colours and
 /// the knob positions the label records. A port of `gear.py`'s label reading. The pedals whose knobs turn live (the
-/// delay, the room, rigd's effects) need knobs.py's ranges, so they wait for that port.
+/// delay, the room, rigd's effects) are in pedals.blood.
 namespace applogic.gear
 
-/// A knob at `value`, 0 to 10, and what's printed under it.
+/// A knob at `value`, 0 to 10, and what's printed under it. `live` is what turning it changes, when it turns.
 @derive(Eq, std.Json)
-pub struct Knob { name: str, value: f64, text: str }
+pub struct Knob { name: str, value: f64, text: str, live: Option<applogic.turns.Live> = .None }
 
-/// A piece of gear. Which fields matter depends on the function that made it.
+/// A piece of gear. `kind` is "jack", "stomp", "wah", "amp" or "cab", and says which fields matter.
 @derive(Eq, std.Json)
 pub struct Face {
+    kind: str
     brand: str = ""
     model: str
     sub: str = ""
@@ -21,6 +22,8 @@ pub struct Face {
     eq: Vec<f64> = []
     full_rig: bool = false
     knobs: Vec<Knob> = []
+    /// A tuner's LED meter.
+    meter: bool = false
 }
 
 /// Names split by "|", any of which marks the look; "=" asks for a whole word.
@@ -269,7 +272,7 @@ pub fn pedal(label: str, role: str) -> Face {
     }
     let knobs = knobs_from_label(label, false)
     while knobs.len() > 4 { let _ = knobs.pop() ?? break }
-    Face { model: model_name(label, l.brand), brand: l.brand, body: l.body, ink: l.ink, knobs }
+    Face { kind: "stomp", model: model_name(label, l.brand), brand: l.brand, body: l.body, ink: l.ink, knobs }
 }
 
 /// The capture's tone stack in TONE3000, shown when the label records no knobs.
@@ -287,7 +290,7 @@ pub fn amp(label: str, tone: Tone) -> Face {
     let bright = std.text.cmp(applogic.text.lower(l.ink), "#888888") is .Greater
     let logo = if l.brand == "Marshall" { "#e9e3cf" } else if bright { l.ink.clone() } else { "#e0e0e0" }
     Face {
-        model: model_name(label, l.brand), sub: sub_name(label), brand: l.brand, body: l.body, panel: l.panel, ink: l.ink, logo,
+        kind: "amp", model: model_name(label, l.brand), sub: sub_name(label), brand: l.brand, body: l.body, panel: l.panel, ink: l.ink, logo,
         full_rig: applogic.text.lower(label).contains("full rig"), knobs,
     }
 }
@@ -299,7 +302,7 @@ pub fn cab(label: str, eq: Vec<f64>, eq_pre: bool) -> Face {
     for g in eq { if g != 0.0 { shaped = true } }
     let two = has_any(applogic.text.lower(label), "2x12|1x12|Twin|AC30|JC-120")
     Face {
-        model: model_name(label, ""), sub: sub_name(label), body: l.body, ink: l.ink, speakers: if two { 2 } else { 4 },
+        kind: "cab", model: model_name(label, ""), sub: sub_name(label), body: l.body, ink: l.ink, speakers: if two { 2 } else { 4 },
         eq: if shaped && !eq_pre { eq.clone() } else { [] },
     }
 }
