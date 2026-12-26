@@ -1,0 +1,9 @@
+bench,run,cycles,late,worst_client_ms,slowest_hundredth_ms,rigd_cpu_percent,load,note
+two clocks,alone1,1873,0,4.17,3.30,67,3.9,
+two clocks,take1,1873,2,3.49,3.56,72,4.5,"one cycle, listed twice, as the player was wired in; the made-up interface had a clock of its own"
+two clocks,alone2,1873,0,3.94,3.04,66,5.5,
+two clocks,take2,1873,0,6.13,5.75,98,6.2,"four busy loops of another program in the last three quarters"
+one clock,alone1,1873,0,4.92,3.79,75,2.8,
+one clock,take1,1873,0,4.25,3.73,71,2.3,
+one clock,alone2,1873,0,5.20,3.71,68,2.1,
+one clock,take2,1873,0,4.03,3.73,71,2.3,

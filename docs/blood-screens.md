@@ -188,8 +188,9 @@ after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s 
   `.Watch` keeps Takes, Film or Tone going for a phone while the window shows something else. Nothing listens before Turn on. Then it's this
   laptop's Wi-Fi address, or `GUITARMOOD_REMOTE_HOST`; every check sets that to 127.0.0.1. The address holds a one-use code: it goes to the
   screen, never to a log. Record and
-  Discard are Film's program with one Take (`guitarmood-film … one SECTION`). In Blood nothing plays a Section and records the rig by itself
-  yet, for Film either, so on the owner's laptop both say so. What may be tried against the page: `remote/side/attack.py`.
+  Discard are Film's program with one Take (`guitarmood-film … one SECTION`). Its sound, and that of FILM IT's Takes, is `guitarmood take`
+  (`app/take.blood`): it plays the Section once, has the host record, and links the three WAVs into the Take. With the rig off both say so.
+  `golden/app/take.sh` records with it and with practice.py and compares. What may be tried against the page: `remote/side/attack.py`.
 - **Vibe** (`app/vibe.blood`, `guitarmood vibe`). Builds are in vibe.py's folder and form, and outlive the window. Connect is
   `guitarmood vibe connect` (`app/connect.blood`): the key goes in on stdin, and the sign-in goes to its own file and nowhere else. It has only
   been run against the stand-in in `golden/app/window.py`, never the real site.

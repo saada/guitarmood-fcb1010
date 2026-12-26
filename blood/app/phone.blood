@@ -247,7 +247,7 @@ fn phone_act(action: str, arg: str, r: Rooms, dirs: Vec<PhoneTake>, here: Here) 
         // Film's program records it, so a phone and a session can't both. The song that plays stops first, as today
         "record" => {
             let current = if r.learn.look is .Some(l) { l.current.clone() } else { "" }
-            let why = r.filming.no_take(current)
+            let why = r.filming.no_take(current, here)
             if why != "" { return no(why) }
             let out: Vec<Act> = if r.learn.on && r.filming.one.state == "" { [.Shorts { action: "stop", arg: "" }] } else { [] }
             out.push(.As(.Filming { m: .Record { section: current } }))

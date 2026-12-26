@@ -239,6 +239,13 @@ pub fn start(state: learning.json.Value, s: learning.sections.Section, speed: f6
     out
 }
 
+/// The count-in for a Take of the whole Section, on its own beats (`practice.py`'s `_count_in`).
+pub fn count_in_of(s: learning.sections.Section, g: learning.grid.Grid, clicks: str, rate: u64) -> Click {
+    let c = Click { path: "", cue: s.cue, first: s.first_note ?? s.cue, end: s.end, count_in_only: true, rate, shift: 0.0 }
+    c.path = std.path.join(clicks, click_name(c, s.record, s.key(), "count-in", g.beats))
+    c
+}
+
 /// What went wrong with a loop, as the owner reads it.
 pub fn no_bars(e: learning.practice.NoSuchBars) -> str { "bars ${e.first + 1}-${e.last + 1}? this Section has ${e.bars}" }
 

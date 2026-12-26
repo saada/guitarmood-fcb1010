@@ -1,112 +1,357 @@
-/// `guitarmood rig take DIR SECONDS [count-in]`: one Take's song and sound (`practice.py`'s `_record`). The Film program calls it with the
-/// Take's folder, whose take.json already names the Section, beside the cameras.
+/// `guitarmood take DIR SECONDS [count-in]`: one Take's sound, as Practice records it (`practice.py`'s `_record`, `_finish` and `_collect`). The
+/// Section plays once from its Cue Point into the headphones and into the Record Print, and the host records the rig, the dry guitar and
+/// the song. Then the three WAVs stand in DIR under the host's own names, hard-linked, and take.json names them. DIR has a take.json already:
+/// Film's program writes it first.
+///
+/// While it records, `film/.recording` says so and is locked. Whoever finds it unlocked finishes that Take (`guitarmood take settle SHORTS`):
+/// the host stops, and what it got goes into its Take.
 namespace app
 
-/// How long the host's files may take to stop growing.
-const FILES_NS: u64 = 3_000_000_000
+/// How it ended, for Film's program: whole, or cut short with a reason on stderr. 1 is a Take that never started.
+const TAKE_WHOLE: u8 = 0
+const TAKE_NEVER: u8 = 1
+const TAKE_CUT: u8 = 4
+/// What the three WAVs take: 2, 1 and 2 channels of 32-bit float at 48 kHz.
+const TAKE_BYTES_S: f64 = 960000.0
+/// Left free on the disk for the end of the files, the cameras' too.
+const TAKE_SPARE: f64 = 200.0e6
+const TAKE_LOOK_NS: u64 = 100_000_000
+const TAKE_DISK_NS: u64 = 3_000_000_000
+/// How long the host may take to begin, and to finish its files.
+const TAKE_BEGINS_NS: u64 = 3_000_000_000
+const TAKE_ENDS_NS: u64 = 3_000_000_000
+/// rigd's head of a WAV.
+const TAKE_HEAD: u64 = 68
 
-/// The song plays once from the cue to the Section's end, into the headphones and the host's Record Print, while the host records.
-/// The host's new WAVs are then in the Take too, as links. 0 when it played to the end, 1 when it couldn't. SIGINT ends it early, with what there is.
-priv fn Place.take(r: Place, dir: str, count_in: bool) needs { std.sys.Host } fails { Broken } {
-    // nothing is linked, recorded or played unless a host is there to record it
-    if r.port().is_none() { fail Broken { what: "${r.host.name()} is not running — `guitarmood rig up`" } }
-    let signals = std.sys.Signals.open([.Int, .Term]) catch { _ => fail Broken { what: "no way to hear when to stop" } }
-    defer signals.close() ?? ()
-    let shorts = "${r.p.home}/Music/fcb-rig/shorts"
-    let socket = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"}/fcb-take.sock"
-    let since: i64 = 0
-    let why = ""
-    try {
-        let info = learning.json.parse(std.sys.Fs.read_text("$dir/take.json")?)?
-        let own = "$dir/.section.json"
-        std.sys.Fs.write(own, std.bytes.of_str(if info.get("section") is .Some(x) { x.dumps() } else { "{}" }))?
-        defer std.sys.Fs.remove(own) ?? ()
-        let s = learning.sections.load(own)?
-        let state = learning.practice_state.load("$shorts/section.json")
-        // a Take is played over the song itself, whatever Practice plays
-        let gain = learning.player.known_gain(state, s, s.record) ?? learning.mpv.measure(s.record, s.cue, s.end)?
-        let what = learning.player.Playback { record: s.record.clone(), cue: s.cue, end: s.end, gain_db: gain, looped: false, paused: true }
-        if count_in { if click_in(s, gain, "$shorts/section.json") is .Some(c) { what.click = .Some(c.clone()) } }
-        let m = learning.mpv.start(what, learning.player.jack(OUTPUT, std.text.parse_u64(r.quantum) ?? 512), socket, learning.player.STRETCH)?
-        let ins = r.host.record_print_in()
-        if !(linked("Practice:out_0", ins.0) && linked("Practice:out_1", ins.1)) { std.sys.Stdio.eprintln("the song isn't reaching the Record Print") }
-        since = std.sys.Clock.wall().ns
-        try {
-            r.mmc(["06", "02"])?
-            m.pause(false)?
-            while m.alive() && std.sys.Signals.try_recv(signals)?.is_none() { std.time.sleep(std.time.millis(20)) }
-        } catch {
-            Broken { what: w } => { why = w.clone() }
-            learning.mpv.NoPlayer { why: w } => { why = w.clone() }
-            _ => { why = "the Take stopped" }
-        }
-        learning.mpv.close(move m, socket)
-    } catch {
-        learning.mpv.NoPlayer { why } => fail Broken { what: why.clone() }
-        learning.sections.SectionError { message } => fail Broken { what: message.clone() }
-        std.sys.IoError { path, kind } => fail Broken { what: "$path: $kind" }
-        _ => fail Broken { what: "$dir/take.json can't be read" }
+/// A WAV of the session, before the Take began.
+struct WasThere { name: str, size: u64 }
+
+priv struct Rolling { dir: str, before: Vec<WasThere> }
+
+priv fn size_at(path: str) -> u64 needs { std.sys.Fs } { if (try std.sys.Fs.stat(path)).ok() is .Some(s) { s.len } else { 0 } }
+
+priv fn wavs_in(dir: str) -> Vec<WasThere> needs { std.sys.Fs } {
+    let out: Vec<WasThere> = []
+    for name in filming.files.names_in(dir, [".wav"]) { out.push(WasThere { size: size_at("$dir/$name"), name: name.clone() }) }
+    out
+}
+
+/// The Take's own WAVs: those that weren't there, or that have grown.
+fn new_wavs(before: Vec<WasThere>, now: Vec<WasThere>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in now { if !before.any({ b => b.name == x.name && b.size == x.size }) { out.push(x.name.clone()) } }
+    out.sort()
+    if out.len() <= 3 { return out }
+    // more were made since, while nobody finished this one: its own are the first
+    let first: i64 = 0
+    for n in out { if first == 0 || number_of(n) < first { first = number_of(n) } }
+    out.retain { n => number_of(n) == first }
+    out
+}
+
+/// 12 in "rig-DI-12.wav".
+priv fn number_of(name: str) -> i64 {
+    let bare = name[0..name.len() - 4].clone()
+    let parts = bare.split("-")
+    (try std.num.parse_i64(parts[parts.len() - 1])).ok() ?? 0
+}
+
+priv fn word_le(b: std.bytes.Bytes, at: u64) -> u64 { b.byte(at).to_u64() | b.byte(at + 1).to_u64() << 8 | b.byte(at + 2).to_u64() << 16 | b.byte(at + 3).to_u64() << 24 }
+
+/// The first bytes of a file.
+priv fn head_of(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    let b = std.bytes.Bytes.new()
+    let got = try std.sys.Fs.read_at(fd, 0, TAKE_HEAD, mut b)
+    std.sys.Fs.close(move fd)?
+    let _ = got?
+    b
+}
+
+/// Whether its head says how long it is. A host that stopped in the middle has left 0 there.
+fn is_whole(head: std.bytes.Bytes, size: u64) -> bool { head.len() >= 8 && size > 44 && word_le(head, 4) + 8 == size }
+
+/// The heads for WAVs of rigd's that were cut off: as many whole frames as every one of them has. None when they aren't rigd's.
+fn mended(heads: Vec<std.bytes.Bytes>, sizes: Vec<u64>) -> Option<Vec<std.bytes.Bytes>> {
+    if heads.is_empty() { return .None }
+    let frames: u64 = 0xffffffff
+    for i in 0..heads.len() {
+        let h = heads[i]
+        if h.len() < TAKE_HEAD || sizes[i] < TAKE_HEAD || word_le(h, 0) != 0x46464952 || word_le(h, 60) != 0x61746164 { return .None }
+        let each = h.byte(32).to_u64()
+        if each == 0 { return .None }
+        frames = std.num.min(frames, (sizes[i] - TAKE_HEAD) / each)
     }
-    // a host that's gone wrote nothing whole
-    r.mmc(["01", "07"])?
-    if why != "" { fail Broken { what: why } }
-    r.gather(dir, since)
+    let out: Vec<std.bytes.Bytes> = []
+    for h in heads {
+        let data = frames * h.byte(32).to_u64()
+        let b = std.bytes.Bytes.new()
+        for i in 0..TAKE_HEAD {
+            let long = if i < 8 { data + TAKE_HEAD - 8 } else { data }
+            b.push_byte(if i >= 4 && i < 8 || i >= 64 { ((long >> (8 * (i % 4))) & 255).to_u8() } else { h.byte(i) })
+        }
+        out.push(b)
+    }
+    .Some(out)
 }
 
-/// The count-in's click file, when the Section's beat is known and steady. Else its own run-in counts you in.
-priv fn click_in(s: learning.sections.Section, gain: f64, path: str) -> Option<str> needs { std.sys.Host } {
-    let grid = learning.grid.cached(s, learning.grid.folder_of(path)) ?? return .None
-    let state = learning.json.dict()
-    state.set("click", .Str("count-in"))
-    try {
-        let found = learning.player.Found { clicks: learning.files.beside(path, "clicks"), rate: learning.mpv.sample_rate(s.record)?, stems: [], metronome: false }
-        let c = learning.player.start(state, s, 1.0, gain, .Some(grid.clone()), found).click ?? return .None
-        learning.mpv.make_click(c, grid)?
-        .Some(c.path.clone())
-    } catch { _ => .None }
-}
-
-/// mpv's port wired to the host's, within 3 s. The host has made that link itself when it says so.
-priv fn linked(from: str, to: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
-    let until = std.sys.Clock.now() + 3_000_000_000
+/// The host's new WAVs, once it has finished them. Those it never finished are mended.
+priv fn finished(dir: str, before: Vec<WasThere>) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let until = std.sys.Clock.now() + TAKE_ENDS_NS
+    let last: Vec<WasThere> = []
     loop {
-        let (code, _, err) = ran(["pw-link", from.clone(), to.clone()])
-        if code == 0 || err.contains("File exists") { return true }
-        if std.sys.Clock.now() > until || code == 127 { return false }
+        let now = wavs_in(dir)
+        let names = new_wavs(before, now)
+        let heads: Vec<std.bytes.Bytes> = []
+        let sizes: Vec<u64> = []
+        let whole = !names.is_empty()
+        for n in names {
+            let h = head_of("$dir/$n")?
+            sizes.push(size_at("$dir/$n"))
+            if !is_whole(h, sizes[sizes.len() - 1]) { whole = false }
+            heads.push(move h)
+        }
+        if whole && new_wavs(last, now).is_empty() { return names }
+        if std.sys.Clock.now() > until {
+            if !whole && mended(heads, sizes) is .Some(good) {
+                for i in 0..names.len() {
+                    let fd = std.sys.Fs.open("$dir/${names[i]}", .ReadWrite)?
+                    let wrote = try std.sys.Fs.write_at(fd, 0, good[i])
+                    std.sys.Fs.close(move fd)?
+                    let _ = wrote?
+                }
+            }
+            return names
+        }
+        last = now
         doze(100)
     }
 }
 
-/// The host's WAVs from this Take, linked into its folder once they stop growing: they cost no second place on the disk.
-priv fn Place.gather(r: Place, dir: str, since: i64) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
-    let until = std.sys.Clock.now() + FILES_NS
-    let last: Vec<(str, u64)> = []
-    loop {
-        let now: Vec<(str, u64)> = []
-        for e in std.sys.Fs.list(r.dir()) ?? [] {
-            if !e.name.ends_with(".wav") { continue }
-            if (try std.sys.Fs.stat("${r.dir()}/${e.name}")).ok() is .Some(s) { if s.modified.ns >= since - 1_000_000_000 { now.push((e.name.clone(), s.len)) } }
-        }
-        now.sort_by { a, b => a.0.cmp(b.0) }
-        let still = !now.is_empty() && now == last
-        last = now
-        if still || std.sys.Clock.now() > until { break }
-        doze(300)
+/// The host's files into the Take, on the same disk without a copy, and into its take.json.
+priv fn gathered(session: str, r: Rolling) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let names = finished(session, r.before)?
+    if !std.sys.Fs.exists("${r.dir}/take.json")? { return } // it went to the trash meanwhile: the session keeps the files
+    for n in names {
+        let to = "${r.dir}/$n"
+        if std.sys.Fs.exists(to)? { continue }
+        let (code, _, _) = ran(["ln", "--", "$session/$n", to.clone()])
+        if code != 0 { let _ = std.sys.Fs.copy_file("$session/$n", to)? }
     }
-    for f in last { if ran(["ln", "${r.dir()}/${f.0}", dir.clone()]).0 != 0 { let _ = ran(["cp", "${r.dir()}/${f.0}", dir.clone()], 60_000_000_000) } }
+    let info = filming.files.read_object("${r.dir}/take.json") catch { filming.files.Broken { .. } => return }
+    let ps = filming.py.fields(info)
+    filming.py.put(mut ps, "audio", filming.py.texts(names))
+    std.sys.Fs.write_atomic("${r.dir}/take.json", std.bytes.of_str("${filming.py.pretty(.Obj(ps))}\n"))?
 }
 
-/// The part of `guitarmood rig` that plays.
+// ---------------------------------------------------------------- the note on the disk
+
+priv fn noted(r: Rolling) -> str {
+    let all: Vec<filming.py.Val> = []
+    for x in r.before { all.push(.Obj([filming.py.pair("name", filming.py.text(x.name)), filming.py.pair("size", .Int(x.size.to_i64()))])) }
+    filming.py.dumps(.Obj([filming.py.pair("dir", filming.py.text(r.dir)), filming.py.pair("before", .List(all))]))
+}
+
+priv fn note_in(text: str) -> Option<Rolling> {
+    let .Some(v) = filming.py.parse(text) else { return .None }
+    if v.text_at("dir") == "" { return .None }
+    let before: Vec<WasThere> = []
+    if v.at("before") is .Some(.List(xs)) { for x in xs { before.push(WasThere { name: x.text_at("name"), size: (x.int_at("size") ?? 0).to_u64() }) } }
+    .Some(Rolling { dir: v.text_at("dir"), before })
+}
+
+priv fn write_note(fd: std.os.Fd, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.truncate(fd, 0)?
+    if text != "" { let _ = std.sys.Fs.write_at(fd, 0, std.bytes.of_str(text))? }
+}
+
+/// The note, locked for as long as this program lives, or none while another Take records.
+priv fn hold_note(shorts: str) -> Option<std.os.Fd> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$shorts/film")?
+    let file = "$shorts/film/.recording"
+    if !std.sys.Fs.exists(file)? { std.sys.Fs.close(std.sys.Fs.open(file, .Append)?)? }
+    let fd = std.sys.Fs.open(file, .ReadWrite)?
+    if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)).is_err() {
+        std.sys.Fs.close(move fd)?
+        return .None
+    }
+    .Some(move fd)
+}
+
+/// Whether the host says it records. Qtractor doesn't say.
+priv fn Place.records(r: Place) -> Option<bool> needs { std.sys.Fs } {
+    if r.host == .Qtractor { return .None }
+    let .Some(v) = filming.py.parse(std.sys.Fs.read_text("${r.dir()}/rigd/state.json") ?? "") else { return .None }
+    .Some(v.truth_at("recording"))
+}
+
+/// Finishes a Take, `ours` or one whose program died: the host stops recording, and the Take gets what there is.
+priv fn finish_left(r: Place, fd: std.os.Fd, shorts: str, ours: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError, Broken } {
+    let .Some(left) = note_in(std.sys.Fs.read_text("$shorts/film/.recording") ?? "") else { return }
+    if r.take_port().is_some() && (ours || (r.records() ?? true)) { r.take_mmc(["01", "07"])? }
+    gathered(r.dir(), left)?
+    write_note(fd, "")?
+}
+
+// ---------------------------------------------------------------- the host
+
+/// The host's MIDI port. GUITARMOOD_TAKE_CLIENT names a test's own host: the sequencer is the whole laptop's.
+priv fn Place.take_port(r: Place) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let own = presets.cli.env("GUITARMOOD_TAKE_CLIENT")
+    port_named(if own == "" { r.host.name() } else { own })
+}
+
+priv fn Place.take_mmc(r: Place, commands: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Clock } fails { Broken } {
+    let port = r.take_port() ?? fail Broken { what: "The rig is off: start it, then record" }
+    send_mmc(port, commands)?
+}
+
+/// The song's two channels into the host's Record Print, once the player has its ports.
+priv fn Place.wire_song(r: Place) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let (left, right) = r.host.record_print_in()
+    let until = std.sys.Clock.now() + 3_000_000_000
+    loop {
+        let good = true
+        for i in 0..2u64 {
+            let (code, _, err) = ran(["pw-link", "Practice:out_$i", if i == 0 { left.clone() } else { right.clone() }])
+            if code != 0 && !err.contains("File exists") { good = false }
+        }
+        if good { return true }
+        if std.sys.Clock.now() > until { return false }
+        doze(100)
+    }
+}
+
+/// The free bytes where the host writes.
+priv fn room_on(folder: str) -> Option<f64> needs { std.sys.Process, std.sys.Env } {
+    let lines = ran(["df", "-B1", "--output=avail", folder.clone()]).1.trim().split("\n")
+    (try std.num.parse_f64(lines[lines.len() - 1].trim())).ok()
+}
+
+// ---------------------------------------------------------------- a Take
+
+/// What the player plays: the Section at full speed and Practice's level, and for Film a count-in on its own beats.
+priv fn what_plays(shorts: str, s: learning.sections.Section, counts: bool) -> learning.player.Playback needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, learning.mpv.NoPlayer } {
+    let file = "$shorts/section.json"
+    let state = learning.practice_state.load(file)
+    let gain = learning.player.known_gain(state, s, s.record) ?? {
+        let g = learning.mpv.measure(s.record, s.cue, s.end)?
+        let now = learning.practice_state.load(file)
+        learning.practice_state.remember(mut now, "gains", learning.player.gain_key(s, s.record), .Float(g))
+        learning.practice_state.save(file, now)?
+        g
+    }
+    let click: Option<str> = .None
+    if counts && learning.grid.cached(s, learning.grid.folder_of(file)) is .Some(g) && (g.steady ?? false) {
+        let c = learning.player.count_in_of(s, g, learning.files.beside(file, "clicks"), learning.mpv.sample_rate(s.record)?)
+        try {
+            learning.mpv.make_click(c, g)?
+            click = .Some(c.path.clone())
+        } catch { _ => std.sys.Stdio.eprintln("no count-in") }
+    }
+    learning.player.Playback { record: s.record.clone(), cue: s.cue, end: s.end, gain_db: gain, looped: false, paused: true, click }
+}
+
+/// The Section take.json carries.
+priv fn section_in(dir: str) -> learning.sections.Section needs { std.sys.Fs } fails { Broken } {
+    let info = filming.files.read_object("$dir/take.json") catch { filming.files.Broken { why } => fail Broken { what: why.clone() } }
+    let x = info.at("section") ?? .Null
+    let s = learning.sections.of(learning.json.parse(filming.py.dumps(x)) catch { _ => fail Broken { what: "the Take has no Section" } }, "$dir/take.json") catch {
+        learning.sections.SectionError { message } => fail Broken { what: message.clone() }
+        _ => ?
+    }
+    s
+}
+
+/// Why it ended before the Section did, or "".
+priv fn rolled(r: Place, mut m: learning.mpv.Mpv, signals: std.sys.SignalWatcher, host: Option<u64>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Signals } fails { std.sys.IoError } {
+    let began = std.sys.Clock.now()
+    let looked = began
+    let heard = r.records().is_none()
+    loop {
+        doze(100)
+        if std.sys.Signals.try_recv(signals)?.is_some() { return "stopped" }
+        if host is .Some(pid) && !std.sys.Fs.exists("/proc/$pid")? { return "The rig stopped: this Take ends there" }
+        if !m.alive() { return "" }
+        let now = std.sys.Clock.now()
+        heard = heard || (r.records() ?? false)
+        if !heard && now - began > TAKE_BEGINS_NS { return "The rig isn't recording" }
+        if now - looked > TAKE_DISK_NS {
+            looked = now
+            if (room_on(r.dir()) ?? TAKE_SPARE) < TAKE_SPARE { return "The disk is almost full: this Take ends there" }
+        }
+    }
+}
+
+priv fn take_one(dir: str, counts: bool) -> str needs { std.sys.Host } fails { std.sys.IoError, Broken, learning.mpv.NoPlayer } {
+    // from the first line on: a program started in the background was told to ignore an interrupt
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
+    defer std.sys.Signals.close(move signals) ?? ()
+    let r = place_of(presets.cli.Places { rigs: "", home: presets.cli.env("HOME") })
+    let shorts = std.path.parent(std.path.parent(std.path.parent(dir) ?? "") ?? "") ?? ""
+    let .Some(note) = hold_note(shorts)? else { fail Broken { what: "A Take is recording already" } }
+    defer std.sys.Fs.close_quiet(move note)
+    finish_left(r, note, shorts, false)?
+    let s = section_in(dir)?
+    if r.take_port().is_none() { fail Broken { what: "The rig is off: start it, then record" } }
+    if r.records() ?? false { fail Broken { what: "The rig is recording something else already" } }
+    if room_on(r.dir()) is .Some(free) && free < (s.end - s.cue) * TAKE_BYTES_S + TAKE_SPARE { fail Broken { what: "The disk is almost full: make room, then record" } }
+    let host = r.pid()
+    let run = presets.cli.env("XDG_RUNTIME_DIR")
+    let socket = "${if run == "" { "/tmp" } else { run }}/fcb-practice-${std.sys.Process.pid()}.sock"
+    let m = learning.mpv.start(what_plays(shorts, s, counts)?, learning.player.jack(practice.OUT, std.num.parse_u64(r.quantum) ?? 512), socket, learning.player.STRETCH)?
+    let why = ""
+    let trouble = ""
+    let began = false
+    try {
+        if !r.wire_song() { std.sys.Stdio.eprintln("The song isn't reaching the Take's own track") }
+        if std.sys.Signals.try_recv(signals)?.is_some() { fail Broken { what: "stopped" } }
+        let left = Rolling { dir: dir.clone(), before: wavs_in(r.dir()) }
+        write_note(note, noted(left))?
+        began = true
+        r.take_mmc(["06", "02"])?
+        m.pause(false)?
+        why = rolled(r, mut m, signals, host)?
+    } catch {
+        Broken { what } => { trouble = what.clone() }
+        learning.mpv.NoPlayer { why: w } => { trouble = w.clone() }
+        std.sys.IoError { path, kind } => { trouble = "$path: $kind" }
+    }
+    learning.mpv.close(move m, socket)
+    // whatever went wrong, the host stops, and what it has is the Take's
+    finish_left(r, note, shorts, true) catch {
+        Broken { what } => { if trouble == "" { trouble = what.clone() } }
+        std.sys.IoError { path, kind } => { if trouble == "" { trouble = "$path: $kind" } }
+    }
+    // once it has begun it's a Take, whatever went wrong. A note that's still there says it isn't finished
+    if trouble != "" && began { return if (room_on(r.dir()) ?? TAKE_SPARE) < TAKE_SPARE { "The disk is full: this Take ends there" } else { trouble } }
+    if trouble != "" { fail Broken { what: trouble } }
+    if why == "The rig isn't recording" { fail Broken { what: why } }
+    why
+}
+
 fn take_command(args: Vec<str>) -> u8 needs { std.sys.Host } {
-    if args.len() < 3 || !args[1].starts_with("/") {
-        std.sys.Stdio.eprintln("guitarmood rig take DIR SECONDS [count-in]     (Film calls it)")
+    if args.len() < 2 {
+        std.sys.Stdio.eprintln("guitarmood take DIR SECONDS [count-in] | settle SHORTS")
         return 2
     }
+    let why = ""
     try {
-        place()?.take(args[1], args.slice(3, args.len()).contains("count-in"))?
-        0
-    } catch { Broken { what } => {
-        std.sys.Stdio.eprintln(what)
-        1
-    } }
+        if args[0] == "settle" {
+            let r = place_of(presets.cli.Places { rigs: "", home: presets.cli.env("HOME") })
+            let .Some(note) = hold_note(args[1])? else { return TAKE_WHOLE }
+            defer std.sys.Fs.close_quiet(move note)
+            finish_left(r, note, args[1], false)?
+            return TAKE_WHOLE
+        }
+        why = take_one(args[0], args.contains("count-in"))?
+        if why != "" { std.sys.Stdio.eprintln(why) }
+        return if why == "" { TAKE_WHOLE } else { TAKE_CUT }
+    } catch {
+        std.sys.IoError { path, kind } => { why = "$path: $kind" }
+        Broken { what } => { why = what.clone() }
+        learning.mpv.NoPlayer { why: w } => { why = w.clone() }
+    }
+    std.sys.Stdio.eprintln(why)
+    TAKE_NEVER
 }

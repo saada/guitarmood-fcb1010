@@ -718,7 +718,7 @@ def phone(desk):
     library(c)
     # Film's own program, with a stand-in for what plays a Section and records the rig: it ends when the case says so
     home, sh = Path(c.env["HOME"]), c.dir / "made-up-rig"
-    sh.write_text(f'#!/bin/sh\ntrap "exit 1" INT  # as `guitarmood rig take` ends\ncp "{takes[0]}/Rig Print-1.wav" "$1/" 2>/dev/null || cp "{takes[1]}/Rig Print-1.wav" "$1/"\necho "$1" >"{c.dir}/rolling"\nwhile [ ! -e "{c.dir}/section-over" ]; do sleep 0.05; done\n')
+    sh.write_text(f'#!/usr/bin/env -S --default-signal=INT bash\ntrap "exit 130" INT\ncp "{takes[0]}/Rig Print-1.wav" "$1/" 2>/dev/null || cp "{takes[1]}/Rig Print-1.wav" "$1/"\necho "$1" >"{c.dir}/rolling"\nwhile [ ! -e "{c.dir}/section-over" ]; do sleep 0.05; done\n')
     sh.chmod(0o755)
     (home / ".config/guitarmood").mkdir(parents=True, exist_ok=True)
     (home / ".config/guitarmood/film-place.json").write_text(json.dumps({"shorts": f"{home}/Music/fcb-rig/shorts", "records": f"{home}/Projects/shorts/records", "cache": f"{home}/.cache/guitarmood",

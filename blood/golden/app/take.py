@@ -1,135 +1,512 @@
-"""`guitarmood rig take` and Film's program around it: one Take's song and sound, with stand-ins for the host, the MIDI and the links, and
-mpv into nothing. Nothing here opens a sound device, a camera or the owner's folders.
-
-    python golden/app/take.py APP SCRATCH      (APP-film beside it; SCRATCH is new; about 25 s)
-"""
-
+"""Inside take.sh's box: `take.py files` or `take.py late`. Every sound, song and Section here is made up."""
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runner/side"))
-import leave  # noqa: E402
+import numpy as np
 
-leave.nothing()
-from gig_world import quiet_mpv  # noqa: E402
-
-APP, AT = (Path(x).resolve() for x in sys.argv[1:3])
-HOME, BIN, RUN, LOG = AT / "home", AT / "bin", AT / "run", AT / "log"
-RIG, SHORTS = HOME / "Music/fcb-rig", HOME / "Music/fcb-rig/shorts"
+sys.path.insert(0, "/repo")
+HOME, BIN = Path("/t/home"), Path("/t/bin")
+SESSION = HOME / "Music/fcb-rig"
+SHORTS = SESSION / "shorts"
+CLIENT = "rigd-take-test"
+OUT = "Scarlett 2i2 3rd Gen Headphones / Line 1-2"  # the name alone: what's behind it plays to nowhere
+ENV = {**os.environ, "GUITARMOOD_TAKE_CLIENT": CLIENT, "RIG_HOST": "blood"}
+CUE, END, RATE = 2.0, 5.0, 48000
 checks = wrong = 0
 
 
-def ok(name, good, detail=""):
+def ok(what, good, more=""):
     global checks, wrong
     checks += 1
-    if not good:
-        wrong += 1
-        print(f"  wrong: {name} {detail}", flush=True)
+    wrong += not good
+    print(f"{'ok   ' if good else 'WRONG'} {what} {more if not good or more else ''}".rstrip(), flush=True)
+    return good
 
 
-def stand_in(name, text):
-    (BIN / name).write_text("#!/bin/bash\n" + text)
-    (BIN / name).chmod(0o755)
+def until(what, limit=8.0):
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        if x := what():
+            return x
+        time.sleep(0.02)
+    return None
 
 
-def log():
-    return LOG.read_text().splitlines() if LOG.exists() else []
+def wav(path):
+    """-> (the head's bytes, the samples a channel each)"""
+    b = Path(path).read_bytes()
+    n = int.from_bytes(b[64:68], "little")
+    ch = int.from_bytes(b[22:24], "little")
+    return b[:68], np.frombuffer(b[68:68 + n - n % (4 * ch)], "<f4").reshape(-1, ch), len(b)
 
 
-def fresh():
-    LOG.unlink(missing_ok=True)
-    for f in RIG.glob("*.wav"):
-        f.unlink()
+def state():
+    try:
+        return json.loads((SESSION / "rigd/state.json").read_text())
+    except (OSError, ValueError):
+        return {}
 
 
-for d in (BIN, RUN, SHORTS / "sections"):
-    d.mkdir(parents=True)
-quiet_mpv(BIN)
-(BIN / "mpv").write_text((BIN / "mpv").read_text().replace("out=()\n", f'out=()\necho "mpv $*" >>{LOG}\n', 1))
-# the host: its MIDI port is there while `up` is, and it writes what it records from 06 02 (record, play) to 07
-stand_in("aconnect", f"[ -e {AT}/up ] && echo \"client 200: 'rigd' [type=user]\"\nexit 0\n")
-stand_in("aseqsend", f"""echo "midi $7" >>{LOG}
-[ "$7" = 02 ] && for n in "Rig Print" DI "Record Print"; do cp {AT}/tone.wav "{RIG}/$n-1.wav"; done
-exit 0
-""")
-stand_in("pw-link", f'echo "link $1 $2" >>{LOG}\n')
-stand_in("pw-dump", "echo []\n")
-subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=440:d=6", "-ar", "48000", str(AT / "tone.wav")], check=True)
-SECTION = {"id": "made-up", "name": "Made Up", "record": str(AT / "tone.wav"), "cue": 1.0, "first_note": 1.2, "end": 3.0}
-(SHORTS / "sections/made-up.json").write_text(json.dumps(SECTION))
-env = {"HOME": str(HOME), "PATH": f"{BIN}:/usr/bin", "XDG_RUNTIME_DIR": str(RUN), "RIG_REPO": str(Path(__file__).resolve().parents[3]), "LANG": "C.UTF-8"}
-old = RIG / "older.wav"
+def running(name):
+    return subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
 
 
-def take_dir(name):
-    d = AT / name
-    d.mkdir()
-    (d / "take.json").write_text(json.dumps({"take": 1, "section": SECTION}))
+def nothing_left(what):
+    until(lambda: not running("mpv") and not state().get("recording") and not running("guitarmood"), 6)
+    ok(f"{what}: no player and no recorder is left", not running("mpv") and not state().get("recording") and not running("guitarmood"),
+       str((running("mpv"), state().get("recording"), running("guitarmood"))) if running("mpv") or state().get("recording") or running("guitarmood") else "")
+
+
+class Rig:
+    def __init__(self, config):
+        self.p = None
+        self.config = config
+
+    def start(self):
+        d = SESSION / "rigd"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "config.json").write_text(json.dumps(self.config))
+        (d / "state.json").unlink(missing_ok=True)
+        self.log = open("/t/rigd.log", "a")
+        self.p = subprocess.Popen([str(BIN / "rigd"), "run", str(d / "config.json")], stdout=self.log, stderr=subprocess.STDOUT)
+        if not until(lambda: CLIENT in subprocess.run(["aconnect", "-l"], capture_output=True, text=True).stdout and state(), 20):
+            sys.exit("rigd didn't start:\n" + Path("/t/rigd.log").read_text()[-2000:])
+        for side in ("l", "r") if not self.config["instances"] else ():  # no amp here: the guitar goes straight into the bus
+            until(lambda: subprocess.run(["pw-link", "guitar:out", f"rigd-bus:in_{side}"], capture_output=True).returncode == 0, 5)
+        time.sleep(0.5)
+
+    def stop(self, sig=signal.SIGINT):
+        self.p.send_signal(sig)
+        self.p.wait(10)
+
+
+def world(loop_s=10):
+    for d in (SHORTS / "sections", HOME / "Projects/shorts/records", HOME / ".config/guitarmood", HOME / ".local/share"):
+        d.mkdir(parents=True, exist_ok=True)
+    rnd = np.random.default_rng(7)
+    t = np.arange(loop_s * RATE) / RATE
+    guitar = (0.2 * np.sin(2 * np.pi * (90 + 40 * t) * t) + 0.02 * rnd.standard_normal(len(t))).astype("<f4")
+    Path("/t/guitar.f32").write_bytes(guitar.tobytes())
+    song = np.stack([0.25 * np.sin(2 * np.pi * (300 + 50 * t) * t), 0.25 * np.sin(2 * np.pi * (500 - 20 * t) * t)], 1) + 0.03 * rnd.standard_normal((len(t), 2))
+    record = HOME / "Projects/shorts/records/paper lanterns.flac"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(RATE), "-ac", "2", "-i", "-", str(record)], input=song.astype("<f4").tobytes(), check=True)
+    s = {"name": "Paper Lanterns: Solo", "record": str(record), "cue": CUE, "end": END}
+    (SHORTS / "sections/lanterns.json").write_text(json.dumps(s))
+    (SHORTS / "section.json").write_text(json.dumps(s))
+    (SHORTS / "angles.json").write_text("[]")
+    # on the clock the rig is on: the owner's player and rig share one interface. With a clock of its own, wiring the player joins two, and
+    # that costs the rig a cycle
+    subprocess.run(["pw-cli", "create-node", "adapter", "{ factory.name=support.null-audio-sink node.name=interface node.description=\"%s\" media.class=Audio/Sink "
+                    "object.linger=true node.group=pipewire.dummy audio.position=[ FL FR ] }" % OUT], check=True, capture_output=True)
+    return guitar
+
+
+def player(cycles):
+    p = subprocess.Popen([str(BIN / "guitar"), "/t/guitar.f32", "/t/heard.f32", str(cycles), CLIENT], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    p.stdout.readline()
+    p.stdin.write("go\n")
+    p.stdin.flush()
+    return p
+
+
+class One:
+    """`guitarmood-film home:HOME one lanterns`, as the window runs it."""
+
+    def __init__(self, **how):
+        self.lines = []
+        self.p = subprocess.Popen([str(BIN / "guitarmood-film"), f"home:{HOME}", "one", "lanterns"], stdout=subprocess.PIPE, text=True, env=ENV, **how)
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for x in self.p.stdout:
+            self.lines.append(json.loads(x))
+
+    def state(self):
+        for x in reversed(self.lines):
+            if "one" in x:
+                return x["one"]["state"]
+            if "error" in x:
+                return "error"
+        return "recording" if self.lines else ""
+
+    def why(self):
+        return next((x["one"]["why"] if "one" in x else x["error"] for x in reversed(self.lines) if "one" in x or "error" in x), "")
+
+    def say(self, word):
+        (SHORTS / "film/.word").write_text(word)
+
+    def rolls(self):
+        return until(lambda: state().get("recording"), 8)
+
+
+def takes():
+    d = SHORTS / "takes/paper-lanterns-solo"
+    return sorted(x for x in d.iterdir() if x.is_dir() and not x.is_symlink()) if d.exists() else []
+
+
+def whole(what, d, least=0.0):
+    """Every WAV of a Take can be opened to its end, the three are as long as each other, and take.json names them."""
+    info = json.loads((d / "take.json").read_text())
+    names = info["audio"]
+    got = [wav(d / n) for n in names]
+    good = len(names) == 3 and all(int.from_bytes(h[4:8], "little") + 8 == 68 + x.size * 4 and x.size for h, x, _ in got) and len({len(x) for _, x, _ in got}) == 1
+    long = len(got[0][1]) / RATE if got else 0
+    return ok(f"{what}: three WAVs, whole and equally long, named in take.json", good and long >= least, f"{names} {long:.2f} s {[(n, x.shape) for (_, x, n) in got]}" if not good or long < least else f"({long:.2f} s)")
+
+
+def by_python():
+    import practice
+    import qtractor_rig
+    import rig_host
+    rig_host.CLIENT = CLIENT
+    qtractor_rig.QUANTUM = 512
+    said = []
+    p = practice.Practice(section=SHORTS / "section.json", notify=said.append, angles=[], cue=lambda: None, cues=lambda *a: None)
+    print("     ", p.press("record"))
+    until(lambda: p.take and p.take["state"] == "pending", 20)
+    print("     ", *said)
+    d = p.take["dir"]
+    p.press("record")
+    until(lambda: (d.parent / "keeper").is_symlink() and os.readlink(d.parent / "keeper") == d.name, 5)  # the last it does; it writes take.json in place
+    p.close()
     return d
 
 
-def rig_take(d, *more):
-    return subprocess.Popen([str(APP), "rig", "take", str(d), "2.0", *more], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def follows(part, all_):
+    """-> (whether every sample of `part` is the loop `all_`'s, in its order, and what was skipped). A busy laptop's audio server leaves out
+    whole blocks of 512 for everyone, which isn't the files' doing (`late` counts that): the sound then goes on elsewhere in the loop, or
+    a block is silent. Anything else, like one sample shifted, is wrong."""
+    twice, k, skips = np.concatenate([all_, all_]), 0, 0
+    while k < len(part):
+        block = part[k:k + 512]
+        at = next((int(i) for i in np.flatnonzero(all_ == block[0]) if np.array_equal(twice[i:i + len(block)], block)), None)
+        if at is None:
+            if np.any(block):
+                return False, f"samples {k} to {k + len(block)} aren't the guitar's"
+            skips, k = skips + 1, k + 512
+            continue
+        n = min(len(part) - k, len(all_))
+        off = np.flatnonzero(twice[at:at + n] != part[k:k + n])
+        if len(off) and off[0] % 512:
+            return False, f"it leaves the guitar at sample {k + off[0]}, inside a block"
+        skips += bool(len(off))
+        k += int(off[0]) if len(off) else n
+    return True, f"({skips} blocks skipped by the busy server)" if skips else ""
 
 
-fresh()
-p = rig_take(take_dir("no-host"))
-out = p.communicate(timeout=20)
-ok("without a host nothing is linked, recorded or played", p.returncode == 1 and log() == [] and "isn't running" in out[1].replace("is not", "isn't"), (p.returncode, out, log()))
+def files():
+    guitar = world()
+    hands = player(48000 * 400 // 512)
+    base = {"plugin": "", "guitar_port": "guitar:out", "out_ports": ["listener:in_l", "listener:in_r"], "seq_client": CLIENT, "record_dir": str(SESSION),
+            "ccs": {"control_channel": 0, "select": 81, "tuner_mute": 29, "harmony": 25, "harmony_state": 116, "volume_msb": 7, "volume_lsb": 39}, "front": [], "instances": [], "bus": []}
+    rig = Rig(base)
+    rig.start()
 
-(AT / "up").touch()
-fresh()
-old.write_bytes(b"RIFF")
-os.utime(old, (time.time() - 60,) * 2)
-d, t = take_dir("whole"), time.monotonic()
-p = rig_take(d)
-out = p.communicate(timeout=30)
-took, said = time.monotonic() - t, log()
-ok("a whole Take", p.returncode == 0, (p.returncode, out))
-ok("mpv waits, is linked to the Record Print, and only then the host records", [x.split()[0] for x in said] == ["mpv", "link", "link", "midi", "midi", "midi", "midi"] and "--pause" in said[0], said)
-ok("both links are the player's", said[1:3] == ["link Practice:out_0 rigd-bus:print_l", "link Practice:out_1 rigd-bus:print_r"], said[1:3])
-ok("record, play, then stop and end", [x.split()[1] for x in said if x.startswith("midi")] == ["06", "02", "01", "07"], said)
-ok("the song itself, once, from the cue to the end, in the headphones", all(x in said[0] for x in ("--start=1.0", "--end=3.0", "--ao=jack", str(AT / "tone.wav"))) and "ab-loop" not in said[0], said[0])
-ok("it takes the Section's length", 2.0 <= took < 7, took)
-files = sorted(f.name for f in d.glob("*.wav"))
-ok("the host's files are in the Take, and an older one isn't", files == ["DI-1.wav", "Record Print-1.wav", "Rig Print-1.wav"], files)
-ok("as links", all((d / f).stat().st_ino == (RIG / f).stat().st_ino for f in files))
-ok("nothing else is left in it", sorted(x.name for x in d.iterdir()) == sorted([*files, "take.json"]), list(d.iterdir()))
+    print("== the same Section by Python and by Blood")
 
-fresh()
-d = take_dir("early")
-p, t = rig_take(d), time.monotonic()
-while sum(x.startswith("midi") for x in log()) < 2 and time.monotonic() - t < 15:
-    time.sleep(0.02)
-time.sleep(0.3)
-p.send_signal(signal.SIGINT)
-out = p.communicate(timeout=15)
-ok("a word ends it early, with what there is", [x.split()[1] for x in log() if x.startswith("midi")] == ["06", "02", "01", "07"] and len(list(d.glob("*.wav"))) == 3, (log(), out))
+    def clean(d):
+        x = np.flatnonzero(np.abs(wav(next(d.glob("*Record_Print*")))[1]).max(1))
+        return follows(wav(next(d.glob("*DI*")))[1][:, 0], guitar) == (True, "") and x[-1] - x[0] >= (END - CUE) * RATE - 2  # the player's own block too
 
-FILM = [f"{APP}-film", f"home:{HOME}"]
-film = lambda *a: subprocess.run([*FILM, *a], env=env, capture_output=True, text=True, timeout=40)  # noqa: E731
-ok("Film knows it can record", json.loads(film("sections").stdout)["rig"] is True)
-fresh()
-p = subprocess.Popen([*FILM, "one", "made-up"], env=env, stdout=subprocess.PIPE, text=True)
-lines, t = [], time.monotonic()
-for line in p.stdout:
-    lines.append(json.loads(line))
-    if lines[-1].get("one", {}).get("state") == "pending":
-        (SHORTS / "film/.word").write_text("stop")
-p.wait(10)
-made = [x.parent for x in SHORTS.glob("takes/*/*/take.json") if not x.parent.is_symlink()]
-info = json.loads((made[0] / "take.json").read_text()) if made else {}
-ok("Practice's own Take, through Film's program: recorded, waits, kept", len(made) == 1 and lines[-1].get("one", {}).get("state") == "kept" and len(info.get("audio", [])) == 3 and info["keeper"], (lines, info))
-ok("without a camera", info.get("angles") == {} and info.get("dropped") == [], info)
-fresh()
-r = film("hear-last", "env", "mpv", "--no-config", "--no-video", "--no-terminal", "--ao=jack")
-said = log()
-ok("SW3's last Take: the guitar with the song", json.loads(r.stdout)["hearing"] == "Made Up" and len(said) == 1 and "Rig Print-1.wav" in said[0] and "--external-file=" in said[0], (r, said))
-ok("no player is left", subprocess.run(["pgrep", "-f", f"mpv.*{AT}"], capture_output=True).returncode == 1)
-print(f"{checks} checks, {wrong} wrong")
-sys.exit(wrong > 0)
+    for _ in range(5):  # until the server skipped no block, or the songs can't be compared
+        a = by_python()
+        if clean(a):
+            break
+    for _ in range(5):
+        one = One()
+        until(lambda: one.state() in ("pending", "error"), 20)
+        if one.state() == "error" or clean(takes()[-1]):
+            break
+        one.say("stop")
+        one.p.wait(5)
+    made = len(takes())
+    ok("the Section ran out, and it waits for its word", one.state() == "pending" and one.why() == "", str(one.lines[-1:]))
+    one.say("stop")
+    one.p.wait(5)
+    b = takes()[-1]
+    if not ok("Blood made a Take of its own", b != a and one.state() == "kept", str(one.lines[-1:])):
+        return  # or Python would be compared with itself
+    pa, pb = json.loads((a / "take.json").read_text()), json.loads((b / "take.json").read_text())
+    ok("take.json has the same fields in the same order", list(pa) == list(pb) and pa["section"] == {k: v for k, v in pb["section"].items() if k in pa["section"]}, f"\n{pa}\n{pb}" if list(pa) != list(pb) else "")
+    plain = lambda n: re.sub(r"\d+", "N", n)  # noqa: E731
+    ok("the same names", [plain(x) for x in pa["audio"]] == [plain(x) for x in pb["audio"]] and len(pa["audio"]) == 3, str((pa["audio"], pb["audio"])))
+    ok("the same folders' form, and the keeper is the last kept", plain(a.name) == plain(b.name) and os.readlink(a.parent / "keeper") == b.name)
+    whole("Python's", a, END - CUE)
+    whole("Blood's", b, END - CUE)
+    ok("no copy: the Take and the session share the files", all((b / n).stat().st_ino == (SESSION / n).stat().st_ino for n in pb["audio"]))
+    A, B = ({plain(n): wav(d / n) for n in i["audio"]} for d, i in ((a, pa), (b, pb)))
+    ok("the same format", all(A[n][0][8:60] == B[n][0][8:60] for n in A))
+    di = "rig-DI-N.wav"
+    for who, X in (("Python's", A), ("Blood's", B)):
+        ok(f"{who} DI is the guitar, bit for bit", *follows(X[di][1][:, 0], guitar))
+    ok("the rig's sound is the same samples as DI here, where no amp is between", all(np.array_equal(X["rig-Rig_Print-N.wav"][1][:, 0], X[di][1][:, 0]) for X in (A, B)))
+    song = [X["rig-Record_Print-N.wav"][1] for X in (A, B)]
+    first = [int(np.flatnonzero(np.abs(x).max(1) > 0)[0]) for x in song]
+    last = [int(np.flatnonzero(np.abs(x).max(1) > 0)[-1]) + 1 for x in song]
+    n = min(last[0] - first[0], last[1] - first[1])
+    d = float(np.abs(song[0][first[0]:first[0] + n] - song[1][first[1]:first[1] + n]).max())
+    ok("the song: the same length and the same samples", abs((last[0] - first[0]) - (last[1] - first[1])) <= 1 and d < 1e-6, f"{last[0] - first[0]} and {last[1] - first[1]} samples, {d:.1e} apart at most")
+    ms = [1000 * x / RATE for x in (*first, *(len(s) - e for s, e in zip(song, last)))]
+    # both look every 100 ms whether the song is over
+    ok("it begins and ends as Python's: recording first, then the song, and a little after it", all(0 < x < 600 for x in ms), "ms before the song: {:.0f} and {:.0f}, after it: {:.0f} and {:.0f}".format(*ms))
+    gains = json.loads((SHORTS / "practice-state.json").read_text())["gains"]
+    ok("one level, measured once and kept", len(gains) == 1, str(gains))
+
+    print("== each app opens the other's Take")
+    import render
+    found = render.audio_files(b)
+    ok("Python finds Blood's three sounds and reads their length", all(found.values()) and all(abs(render.wav_seconds(f) - render.wav_seconds(found["di"])) < 1e-9 for f in found.values()), str(found) if not all(found.values()) else "")
+    mine = json.loads(subprocess.run([str(BIN / "guitarmood-film"), f"home:{HOME}", "list"], capture_output=True, text=True, env=ENV).stdout)["takes"]
+    ok("Blood lists them all, Python's too", len(mine) == made, f"{len(mine)} of {made}")
+
+    print("== a press ends it early")
+    one = One()
+    one.rolls()
+    time.sleep(1)
+    one.say("stop")
+    until(lambda: one.p.poll() is not None, 12)
+    ok("kept", one.state() == "kept", str(one.lines[-1:]))
+    whole("stopped after a second", takes()[-1], 0.9)
+    nothing_left("stopped")
+    early = 0
+    for wait in (0, 0.1, 0.2, 0.3, 0.4, 0.5):  # before the player, while it's wired, as the host begins
+        n = len(takes())
+        one = One()
+        until(lambda: one.lines, 5)
+        time.sleep(wait)
+        one.say("stop")
+        until(lambda: one.p.poll() is not None, 12)
+        if one.state() == "kept":
+            whole(f"stopped {wait} s after the press, a short Take", takes()[-1], 0.05)
+        else:
+            early += ok(f"stopped {wait} s after the press, before it began: no Take, and it's said", "before it began" in one.why() and len(takes()) == n, str(one.lines[-1:]))
+        nothing_left(f"stopped after {wait} s")
+    print(f"      {early} of 6 were stopped before they began")
+
+    print("== two presses of Record")
+    n = len(takes())
+    one = One()
+    one.rolls()
+    two = One()
+    until(lambda: two.p.poll() is not None, 12)
+    ok("the second is refused", two.state() == "error" and "recording already" in two.why(), two.why())
+    ok("and the first records on", one.state() == "recording" and state().get("recording") is True)
+    until(lambda: one.state() == "pending", 10)
+    one.say("redo")
+    until(lambda: one.p.poll() is not None, 5)
+    ok("discarded: it's in the trash, and no Take of either is left", len(takes()) == n and one.state() == "discarded", f"{n} {len(takes())} {one.lines[-1:]}")
+    nothing_left("two presses")
+
+    print("== killed with -9")
+    one = One()
+    one.rolls()
+    time.sleep(1)
+    one.p.kill()
+    nothing_left("the app's program dies")
+    until(lambda: not (SHORTS / "film/.recording").read_text(), 8)
+    whole("and its Take", takes()[-1], 0.9)
+    one = One()
+    one.rolls()
+    time.sleep(1)
+    os.kill(int(running("guitarmood")[0]), 9)
+    until(lambda: one.state() == "pending", 15)
+    ok("the recorder dies: the Take waits for its word, and says why", one.state() == "pending" and "recorder stopped" in one.why(), str(one.lines[-1:]))
+    whole("and its Take", takes()[-1], 0.9)
+    nothing_left("the recorder dies")
+    one.say("stop")
+    one.p.wait(5)
+    one = One()
+    one.rolls()
+    time.sleep(1)
+    one.p.send_signal(signal.SIGSTOP)  # so neither sees the other go
+    rec = int(running("guitarmood")[0])
+    os.kill(rec, 9)
+    one.p.kill()
+    until(lambda: not running("mpv"), 0.8)  # the Section has 2 s to go
+    ok("both die: the player went with them", not running("mpv"))
+    d = takes()[-1]
+    ok("the host still records, and the Take has no sound yet", state().get("recording") is True and json.loads((d / "take.json").read_text())["audio"] == [])
+    subprocess.run([str(BIN / "guitarmood-film"), f"home:{HOME}", "sections"], capture_output=True, env=ENV)
+    nothing_left("the app opens again")
+    whole("and the Take that was left behind", d, 1.0)
+
+    print("== the rig dies in the middle")
+    one = One()
+    one.rolls()
+    time.sleep(2)
+    rig.stop(signal.SIGKILL)
+    until(lambda: one.state() == "pending", 15)
+    ok("the Take ends there, and says why", one.state() == "pending" and "The rig stopped" in one.why(), str(one.lines[-1:]))
+    whole("what it had is a Take", takes()[-1], 1.0)
+    i = json.loads((takes()[-1] / "take.json").read_text())["audio"]
+    x = {plain(n): wav(takes()[-1] / n)[1] for n in i}
+    ok("and its samples are right to the last one", *follows(x[di][:, 0], guitar))
+    ok("no player is left", not running("mpv"))
+    one.say("stop")
+    one.p.wait(5)
+    n = len(takes())
+    one = One()
+    until(lambda: one.p.poll() is not None, 8)
+    ok("with the rig off nothing records, and it says so", one.state() == "error" and "The rig is off" in one.why() and len(takes()) == n, one.why())
+
+    print("== a full disk")
+    rig.start()
+    free = lambda: shutil.disk_usage(SESSION).free  # noqa: E731
+    fill = lambda name, left: subprocess.run(["fallocate", "-l", str(free() - left), str(HOME / name)], check=True)  # noqa: E731
+    one = One()
+    one.rolls()
+    fill("big", 150_000_000)
+    until(lambda: one.state() == "pending", 15)
+    ok("almost full in the middle: it ends while there's room", one.state() == "pending" and "disk is almost full" in one.why(), str(one.lines[-1:]))
+    whole("and is a Take", takes()[-1], 1.0)
+    one.say("stop")
+    one.p.wait(5)
+    n = len(takes())
+    one = One()
+    until(lambda: one.p.poll() is not None, 8)
+    ok("almost full before: refused, no Take", one.state() == "error" and "make room" in one.why() and len(takes()) == n, one.why())
+    (HOME / "big").unlink()
+    one = One()
+    one.rolls()
+    time.sleep(1.2)
+    fill("big", 200_000)
+    until(lambda: one.state() in ("pending", "error"), 15)
+    d = takes()[-1]
+    ok("full at once: it says so", "disk" in one.why(), str(one.lines[-1:]))
+    (HOME / "big").unlink()
+    one.say("stop")
+    until(lambda: one.p.poll() is not None, 12)
+    ok("with room again it's kept", one.state() == "kept", str(one.lines[-1:]))
+    whole("and what fitted is a Take", d, 0.5)
+    x = {plain(n): wav(d / n)[1] for n in json.loads((d / "take.json").read_text())["audio"]}
+    ok("with the right samples", *(follows(x[di][:, 0], guitar) if x else (False, "")))
+    nothing_left("a full disk")
+
+    print("== started where an interrupt is ignored, as from a script")
+    one = One(preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+    one.rolls()
+    time.sleep(0.5)
+    one.say("stop")
+    until(lambda: one.p.poll() is not None, 12)
+    ok("it stops all the same", one.state() == "kept", str(one.lines[-1:]))
+    whole("and is a Take", takes()[-1], 0.4)
+    nothing_left("a script's")
+    rig.stop()
+    hands.stdin.close()
+    hands.kill()
+
+
+# Said before the first run (experiments D146). LATE: cycles in which one of rigd's clients wasn't done in time; WORST: ms from a
+# client's wake-up to its end, endure.sh's own; MORE: ms that a Take may add to the slowest 1 % of the cycles.
+LATE, WORST, MORE = 0, 7.0, 0.5
+EARS = 2.0  # % of a core for both taps; D64 found 0.5 for the Python's
+
+
+def ears(on, tapped):
+    """The doctor's two taps on the sound (app/silence.blood), as GuitarMood keeps them beside the rig. -> their processes"""
+    return [subprocess.Popen([str(BIN / "guitarmood"), "doctor", "tap", w], stdout=open(tapped / f"tap-{w}", "w"), stderr=open(tapped / "tap-err", "a"), start_new_session=True) for w in ("in", "out")] if on else []
+
+
+def ticks(mine):
+    """The processor time that the taps and what they started have had, in hundredths of a second."""
+    n = 0
+    for p in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            f = p.read_text().rsplit(")", 1)[1].split()
+        except OSError:
+            continue
+        if int(f[3]) in mine:
+            n += int(f[11]) + int(f[12])
+    return n
+
+
+def taps():
+    late([("alone1", 0, 0), ("taps1", 1, 0), ("both1", 1, 1), ("both2", 1, 1), ("taps2", 1, 0), ("alone2", 0, 0)])
+
+
+def late(runs=(("alone1", 0, 0), ("take1", 0, 1), ("alone2", 0, 0), ("take2", 0, 1))):
+    """Each run is (its name, with the taps, with a Take)."""
+    sys.path.insert(0, "/repo/blood/rigd/check")
+    import quiet
+    global END
+    long = 25.0
+    END = CUE + long
+    world(30)
+    hands = player(48000 * 400 // 512)
+    c = json.loads(Path("/t/rig/all.json").read_text())
+    c.pop("guitar_ports", None)
+    rig = Rig(c | {"guitar_port": "guitar:out", "out_ports": ["listener:in_l", "listener:in_r"], "seq_client": CLIENT, "record_dir": str(SESSION)})
+    rig.start()
+    time.sleep(6)  # the amps load their presets
+
+    def look(name, listen):
+        d = Path("/t") / name
+        d.mkdir()
+        # two seconds in, so that their wiring is counted too
+        mine = []
+        threading.Timer(2, lambda: mine.extend(ears(listen, d))).start()
+        stat = Path(f"/proc/{rig.p.pid}/stat")
+        (d / "stat-from").write_text(stat.read_text())
+        a = time.time()
+        with open(d / "profile", "w") as f:
+            subprocess.run(["pw-profiler", "-J", "-n", str(int(20 * RATE / 512))], stdout=f, stderr=subprocess.DEVNULL, timeout=60)
+        (d / "stat-to").write_text(stat.read_text())
+        spent = ticks([p.pid for p in mine])
+        heard = []
+        for p in mine:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+        if listen:
+            heard = [[x["db"] for line in (d / f"tap-{w}").read_text().splitlines() if line.endswith("]") for x in json.loads(line)] for w in ("in", "out")]
+        (d / "span").write_text(f"{a} {time.time()}")
+        m = quiet.measure(d)
+        cycles = sorted((max(c["finish"] for c in clients) - clock["nsec"]) / 1e6 for clock, clients in quiet.cycles(d / "profile") if clients)
+        m["slow"] = cycles[int(len(cycles) * 0.99)]
+        m["frames"] = {clock["duration"] for clock, _ in quiet.cycles(d / "profile")}
+        if listen:
+            m["ears"] = spent / (time.time() - a - 2)
+            ok(f"{name}: both taps heard their side for 15 s or more, louder than -40 dBFS", len(heard) == 2 and all(len(h) > 300 and float(np.median(h)) > -40 for h in heard),
+               str([(len(h), round(float(np.median(h)), 1) if h else None) for h in heard]))
+        print(f"      {name}: {m['cycles']} cycles, {m['late']} late, worst client {max(m['worst'].values()):.2f} ms, 99 % of the cycles done in {m['slow']:.2f} of 10.67 ms, rigd takes {m['cpu']:.0f} % of a core, load {os.getloadavg()[0]:.1f}", flush=True)
+        return m
+
+    got = {}
+    for name, listen, takes_one in runs:
+        if not takes_one:
+            got[name] = look(name, listen)
+            continue
+        one = One()
+        one.rolls()
+        got[name] = look(name, listen)
+        still = state().get("recording")
+        until(lambda: one.state() == "pending", 15)
+        ok("the Take recorded all the while", still is True and one.state() == "pending" and one.why() == "", str(one.lines[-1:]))
+        one.say("stop")
+        one.p.wait(5)
+        whole("and it", takes()[-1], long)
+    for k, m in got.items():
+        ok(f"{k}: {LATE} late, no client over {WORST} ms", m["cycles"] > 1800 and m["late"] <= LATE and max(m["worst"].values()) <= WORST)
+    ok("the cycle stays at 512", all(m["frames"] == {512} for m in got.values()), str([m["frames"] for m in got.values()]))
+    slow = lambda kind: max(m["slow"] for k, m in got.items() if k[:-1] == kind)  # noqa: E731
+    for kind in dict.fromkeys(k[:-1] for k in got if not k.startswith("alone")):
+        more = slow(kind) - slow("alone")
+        ok(f"{dict(take='a Take', taps='the taps', both='a Take and the taps')[kind]} add under {MORE} ms to the slowest hundredth", more < MORE, f"{more:+.2f} ms")
+    if used := [m["ears"] for m in got.values() if "ears" in m]:
+        ok(f"the taps take under {EARS} % of a core", max(used) < EARS, " ".join(f"{x:.1f}" for x in used))
+    rig.stop()
+    hands.stdin.close()
+    hands.kill()
+
+
+if __name__ == "__main__":
+    {"files": files, "late": lambda: late(), "taps": taps}[sys.argv[1]]()
+    print(f"{checks} checks, {wrong} wrong")
+    sys.exit(wrong > 0)

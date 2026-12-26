@@ -16,7 +16,8 @@ const HOW: str = """
 @derive(std.Json)
 struct Audio { guitar: Vec<str>, args: Vec<str>, env: Vec<str> = [] }
 
-const OUT: str = "Scarlett 2i2 3rd Gen Headphones / Line 1-2"
+/// The interface the rig plays through, as PipeWire names its JACK ports.
+pub const OUT: str = "Scarlett 2i2 3rd Gen Headphones / Line 1-2"
 const GUITAR: str = "Scarlett 2i2 3rd Gen Input 2 Mic/Inst/Line"
 
 /// PipeWire's name for the guitar's input, "" when it isn't plugged in.

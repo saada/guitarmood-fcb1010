@@ -25,6 +25,7 @@ const USAGE: str = """
     guitarmood doctor slow|relink|open_input|buffer ...   what the window's doctor asks for
     guitarmood rigwork HOME REPO VERB      what the window's rig screens ask for: guitars, sounds, learn, mix
     guitarmood play REPO songs|song|section|select ...   Gig's songs, for the window
+    guitarmood take DIR SECONDS [count-in]   one Take's sound: the Section played once, the rig, the guitar and the song recorded
     guitarmood practice REPO serve|look|road   LEARN's Practice and today's plan, for the window
     guitarmood vibe jobs|log|start|cancel|discard|merge|revert ...   Vibe's builds, for the window
     guitarmood youtube setup-help|auth|status|publish|finish ...   the sign-in, and a Take's Short: `publish` sends nothing without --send
@@ -48,7 +49,6 @@ priv fn new_name(word: str) -> str {
 priv fn rig(args: Vec<str>) -> u8 needs { std.sys.Host, router.alsa.Alsa } {
     if !args.is_empty() && args[0] == "session" { return session(args.slice(1, args.len())) }
     if !args.is_empty() && args[0] == "helper" { return helper_command(args.slice(1, args.len())) }
-    if !args.is_empty() && args[0] == "take" { return take_command(args) }
     if !args.is_empty() && is_rig_command(args[0]) { return rig_command(args) }
     if !args.is_empty() && is_pedal_command(args[0]) { return pedal_command(args) }
     if args.len() < 3 && !args.is_empty() && args[0] == "layout" || args.contains("--songs") || args.contains("--tails") || args.contains("--guitars") { return layout(args) }
@@ -94,6 +94,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         "phone" => remote.app.command(rest),
         "youtube" => youtube_command(rest),
         "practice" => practice.command(rest, std.sys.Fs.resolve("/proc/self/exe") ?? "guitarmood"),
+        "take" => take_command(rest),
         "listen" => listen.cli.command(rest),
         "studio_analysis" => listen.cli.analysis(rest),
         "tone" => provide { window.Libc } { tone_work(rest) },

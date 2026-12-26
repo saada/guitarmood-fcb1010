@@ -8426,3 +8426,18 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Conclusion.** The window checks now wait for the picture; neither the log nor sway's tree says when it's there. Window by window in one run: 3 lost of 18 before, 0 of 17 after, and 0 of 42 in
   a run of its own. The rate moves with the laptop's other work (0 of 31 in one run with the old wait), so only the runs side by side compare.
 - **Not measured.** The owner's own display, Hyprland, and a real mouse.
+
+## D146 — A Take recorded by Blood is the Python's, sample for sample, and stays whole whatever dies, and makes no cycle late
+
+- **Question.** Can Blood record a Take as `practice.py` does, so each app opens the other's? What is left when something dies? Does recording make the audio late?
+- **Said before it ran.** The same names, format and folders; the DI bit for bit, the song's samples the same. No player or recorder left, and no Take lost or without its sound. With three
+  amps at 512: 0 late cycles, no client over 7 ms, and under 0.5 ms more in the slowest hundredth of the cycles than without a Take.
+- **Method.** `blood/golden/app/take.sh`: a box without network, devices or the owner's home, PipeWire on its own, the Blood rigd, a made-up guitar and song, and the real `practice.Practice`
+  beside `guitarmood take` (`blood/app/take.blood`). `take.sh ... late CONFIG_FOLDER` counts cycles with `pw-profiler`.
+- **Result: files.** 61 checks, 0 wrong. The song is 143,999 samples in both, 0 apart; it begins 107 to 128 ms after the recording in both. A press after 0 to 0.5 s, two presses, kill -9 of the
+  app's program, of the recorder and of both, the rig killed, a disk almost full and full: the Take is whole up to there, or there is none and it's said. Builds without the lock, the
+  player's death signal, the mending or the disk watch each fail.
+- **Result: late cycles** (d146/late.csv), at a load of 2.1 to 2.8: 0 of 3,746 cycles with a Take and 0 of 3,746 without, no client over 5.2 ms, and 3.73 ms against 3.79 for the slowest hundredth.
+  **The first run missed the limit**: one cycle was late as the player was wired in, before the host recorded. The made-up interface had a clock of its own, so the wiring joined two; the
+  owner's player and rig share one interface, and now the bench's do. That run also had another program's busy loops beside it, at a load of 4 to 6.
+- **Not measured.** A real interface, the cameras beside it, Qtractor as the host.
