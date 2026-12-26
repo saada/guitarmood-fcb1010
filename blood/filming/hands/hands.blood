@@ -65,7 +65,11 @@ fn wall() -> f64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_f64() / 1.
 priv fn secs() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / 1.0e9 }
 
 /// The local time, as `date` writes it.
-priv fn stamp(form: str) -> str needs { std.sys.Process } fails { std.sys.IoError } { std.sys.Process.run_status(std.sys.argv_command(["date", "+$form"]))?.stdout.trim().clone() }
+priv fn stamp(form: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.argv_command(["date", "+$form"])
+    cmd.stdout = .Capture
+    std.sys.Process.run_status(cmd)?.stdout.trim().clone()
+}
 
 priv fn t(s: str) -> filming.py.Val { filming.py.text(s) }
 priv fn p(k: str, move v: filming.py.Val) -> filming.py.Pair { filming.py.pair(k, move v) }
@@ -241,6 +245,7 @@ pub fn write_meta(dir: str, key: str, value: str) needs { std.sys.Fs } fails { s
 /// The Record's tags, as ffprobe reads them.
 priv fn tags_of(record: str) -> filming.py.Val needs { std.sys.Process } {
     let cmd = std.sys.argv_command(["ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "json", record.clone()])
+    cmd.stdout = .Capture
     cmd.timeout_ns = 30000000000
     let r = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .Null }
     let v = filming.py.parse(r.stdout) ?? .Null

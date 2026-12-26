@@ -48,6 +48,9 @@ def clips(to):
     work.mkdir(exist_ok=True)
     wav(work / "song.wav", song)
     ff("-i", work / "song.wav", "-metadata", "title=Paper Lanterns", "-metadata", "artist=Vesper Lane", work / "lanterns.flac")
+    # the Record without its guitar: something else quiet under it
+    wav(work / "band.wav", plucks(16, 3, 0.25))
+    ff("-i", work / "band.wav", work / "backing.flac")
     heard = np.concatenate([np.zeros(int(0.4 * RATE)), guitar * 0.5 + np.concatenate([lead, part]) * 0.2])
     wav(work / "room.wav", heard)
     for name, color, end in (("fretboard", "testsrc2=s=360x640:r=30", "ts"), ("picking", "smptebars=s=360x640:r=30", "ts"), ("wide", "testsrc=s=640x360:r=30", "mkv")):
@@ -66,6 +69,8 @@ def home(clips_, at, pause=1.0):
         d.mkdir(parents=True, exist_ok=True)
     record = records / "lanterns.flac"
     record.write_bytes((clips_ / "work/lanterns.flac").read_bytes())
+    (records / "backing").mkdir(exist_ok=True)
+    (records / "backing/lanterns.no-guitar.flac").write_bytes((clips_ / "work/backing.flac").read_bytes())
     for i, (sid, name, cue, end) in enumerate((("lanterns-solo", "Paper Lanterns: Solo", CUE, END), ("lanterns-verse", "Paper Lanterns: Verse", 3.0, 11.0))):
         (shorts / f"sections/{sid}.json").write_text(json.dumps({"name": name, "record": str(record), "cue": cue, "first_note": cue + 0.5, "end": end, "order": i, "bpm": 120}, indent=1) + "\n")
     (shorts / "angles.json").write_text(json.dumps([

@@ -28,12 +28,12 @@ def camera(args):
     takes = len([d for d in out.parent.parent.iterdir() if d.is_dir() and not d.is_symlink()])
     ends = 0.4 if f"{name}:{takes}" in lose else 1.0
     with out.open("wb") as f:  # it grows as a recording does, faster than life
-        for i in range(20):
-            if i / 20 >= ends:
+        for i in range(36):
+            if i / 36 >= ends:
                 time.sleep(60)  # the phone went: nothing more comes
-            f.write(data[len(data) * i // 20:len(data) * (i + 1) // 20])
+            f.write(data[len(data) * i // 36:len(data) * (i + 1) // 36])
             f.flush()
-            time.sleep(0.08)
+            time.sleep(0.1)
     time.sleep(60)
     return 0
 
