@@ -1,0 +1,20 @@
+what,way,median,p90,worst,missed,doubled,of,chain ms
+"plucks, no amp: added delay ms",unshifted,0.0,0.12,0.3,0,0,30,3.45
+"plucks, no amp: added delay ms",today -4,2.66,33.41,38.0,0,0,30,3.45
+"plucks, no amp: added delay ms",rigd -4,0.06,0.35,0.7,0,0,30,3.45
+"re-picked, no amp: added delay ms",unshifted,0.0,0.14,0.7,0,0,60,3.4
+"re-picked, no amp: added delay ms",today -4,15.39,28.81,31.3,1,0,60,3.4
+"re-picked, no amp: added delay ms",rigd -4,0.13,0.34,0.7,0,0,60,3.4
+E5 through Train of Thought: off the grid dB,unshifted,-59.9,,,,,,
+E5 through Train of Thought: off the grid dB,today -4,-48.5,,,,,,
+E5 through Train of Thought: off the grid dB,rigd -4,-49.7,,,,,,
+B5 low through Train of Thought: off the grid dB,unshifted,-59.6,,,,,,
+B5 low through Train of Thought: off the grid dB,today -4,-12.6,,,,,,
+B5 low through Train of Thought: off the grid dB,rigd -4,-48.0,,,,,,
+"downshift absent, new rigd minus old, left, peak dBFS (worst: old minus old)",unshifted,-128.2,,-130.5,,,,
+"downshift absent, new rigd minus old, left, peak dBFS (worst: old minus old)",-4 by TONE3000,-129.7,,-128.9,,,,
+"di-ref through Train of Thought: rigd against today, thirds 80 Hz-8 kHz",rigd -4,-0.04,,0.6,,,,
+"di-palm-b through Train of Thought: rigd against today, thirds 80 Hz-8 kHz",rigd -4,0.32,,0.44,,,,
+"As I Am solo through Train of Thought: rigd against today, thirds 80 Hz-8 kHz",rigd -4,0.02,,0.56,,,,
+"ITNOG unison through Train of Thought: rigd against today, thirds 80 Hz-8 kHz",rigd -4,-0.01,,0.64,,,,
+E5 through Train of Thought: off the grid dB,rigd -4 from the saved state,-49.7,,,,,,

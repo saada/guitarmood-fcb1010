@@ -7786,3 +7786,96 @@ any theme (they were 2.8:1 on the owner's).
 
 **Simulated / not measured.** The sync was measured on virtual outputs, not the interface, and its table at 0.5x is a
 middle value between two materials (28 and 50 ms). Nobody has played it on the live rig yet.
+
+## D122 — A downshift whose attacks aren't late: rigd's own shifter, off until asked for
+
+*Data:* `d122/bench.csv` (every engine, -4/-1/-2/-5), `d122/render.csv` (through the rig), `d122/arp.csv`, `d122/cpu.csv`.
+*Code:* `rig-host/src/shift.rs`; `d122/bench.py`, `cand.cpp` (the open-source engines), `render.py`, `arp.py`, `cpu.py`.
+
+**Question.** The owner plays C-standard songs with the rig at -4 and asked for "a better plugin that has near zero
+latency". Is there a free, native one? If not, what can be built?
+
+**What physics allows.** A shifted note can *start* at once: its first instant is the same pick noise. What can't be had at
+once is the pitch. A low B repeats every 16.2 ms and a low B power chord every 32 ms, and nothing can tell partials that
+close apart, or repeat a whole period of them, sooner than that. A spectral shifter pays it as delay on everything (its
+window). A time-domain one pays it as splices in the sustain: read slower, fall behind, jump forward by a whole period. So
+"near zero" can be true of the attack; the ringing part of the note runs up to 45 ms behind and is spliced.
+
+**Survey.** Windows and delays are the makers' or the source code's; "bench" is ours below.
+
+| | License | How | Delay |
+|---|---|---|---|
+| TONE3000 v0.0.14 `PitchShift.cpp` (today; also the MOD SpliceShifter LV2 and RicocheT3K) | MIT | splices, H949 style, re-sync on attacks | 2 ms floor, 30 ms window |
+| gx_detune (guitarix 0.47.0; the whammy, D39) | GPL | phase vocoder | bench 12 ms, nothing over 6 kHz |
+| x42 fat1 | GPL | monophonic autotune, ±2 st | bench 23 ms |
+| Rubber Band 4.0.0 Live / R3 / R2 | GPL or paid | phase vocoder | its docs: Live is "50ms or more" |
+| Signalsmith Stretch 1.4.0 | MIT | phase vocoder, any window | its window |
+| SoundTouch 2.4.1 | LGPL 2.1 | WSOLA | bench 35-48 ms |
+| Faust `ef.transpose` | open library | two crossfaded taps, no search | bench 15 ms on average, up to the window |
+| ERB filter bank: Thuillier (Aalto thesis), terrarium-poly-octave v1.0.0 | MIT (code) | phase scaled per band; exact for octaves only | bench 1.5 ms, body 19 ms |
+| MOD Drop, Capo, Super Whammy | GPL | phase vocoder over several blocks | not built (needs Armadillo) |
+| Rakarrack (rkrlv2) | GPL | Bernsee's STFT | not run |
+| ZynAddSubFX | GPL | no pitch-shift effect in its effects source | — |
+| Pedals: DigiTech Drop, for one | closed | probably splices (TONE3000's docs) | 12-17 ms as quoted by guitarpedalx.com, method not given |
+
+Mertens (HAW Hamburg thesis) reaches the same limits: 43-85 ms for a phase vocoder on polyphonic guitar, over 50 ms in the
+low bands of a filter bank, and 7 to over 20 ms measured on a Kemper.
+
+**Hypothesis.** TONE3000's late attacks are its detector's, not the method's: it ignores attacks while a splice fades
+(30-120 ms), so a pick that lands there waits for the next splice. A splice shifter that always lets an attack through will
+have it on time and keep today's sustain.
+
+**Method.** `shift.rs` keeps TONE3000's splice search and changes three things. An attack overrides any fade (1.5 ms). The
+detector (5 kHz energy, or what a linear predictor can't foresee) hears the whole cycle before the cycle's output is made
+and goes back to where the attack began. The delay line may be 45 ms deep, so a low B power chord's 32 ms period fits.
+Bench: 294 synthetic picks (30 plucks, 60 re-picked, 60 soft and loud, 64 palm mutes, 80 of a fast run) and 327 picks of
+the owner's own playing (two DIs, the As I Am solo, the In the Name of God unison); delay = pick noise out minus in; chords
+measured off the shifted partials. "Today" is the MOD build of TONE3000's engine; the real plugin agrees (below).
+
+**Result, at -4.**
+
+| ms: median / p90 / worst | synthetic picks | over 8 ms, missed | played picks | over 8 ms, missed | off E5 | off low B5 | off E9 | CPU per cycle |
+|---|---|---|---|---|---|---|---|---|
+| **rigd shift.rs** | 0.09 / 0.15 / 0.4 | 0, 0 of 294 | 0.09 / 0.59 / 7.0 | 0, 0 of 327 | -43 dB | -40 | -28 | 45 µs |
+| today, 30 ms | 6.5 / 29.8 / 44.1 | 121, 23 | 20.3 / 33.8 / 43.4 | 214, 5 | -42 | -17 | -17 | 14 |
+| its 20 ms window | 11.5 / 20.3 / 26.1 | 179, 17 | 17.0 / 24.6 / 43.2 | 252, 5 | -10 | -7 | -13 | 14 |
+| ERB filter bank | 1.5 / 2.4 / 5.0 | 0, 122 | 3.2 / 5.2 / 10.4 | 1, 0 (43 doubled) | -19 | -15 | -21 | 3335 |
+| gx_detune | 12.2 / 14.4 / 15.3 | 42, 236 | 11.8 / 13.7 / 43.5 | 315, 4 | -4 | -2 | -3 | 26 |
+| Faust | 15.3 / 24.8 / 27.3 | 212, 30 | 15.5 / 24.8 / 46.9 | 256, 10 | -7 | -10 | -11 | 5 |
+| Signalsmith 30 ms | 30 | all | 30 | 295, 2 | -3 | -2 | -2 | 36 |
+| SoundTouch short | 36 | 273, 17 | 35 | 275, 16 | -3 | -2 | -2 | 25 |
+| Rubber Band Live | 51 (body) | | | | -3 | -3 | -10 | 237 |
+| Signalsmith 60 / 120 ms | 60 / 120 (body) | | | | -7 / -9 | -6 / -12 | -5 / -12 | 64 / 1 |
+| Rubber Band R3 | 119 (body) | | | | -45 | -31 | -19 | 333 |
+
+- Low B held at -4: level spread 0.36 dB, pitch 0.9 cents, both the same as today's. Tone against an ideal shift: 0.26-0.46 dB
+  rms by third octave (today 0.22-0.33), and 0.7-1.2 dB louder (today 0.1-0.6).
+- At -1, -2 and -5 every synthetic pick is within 0.4 ms. Of the 327 played, one per shift is past 8 ms: 8.3, 17.1 and
+  9.0 ms, picks too soft for the detector. A pick it doesn't hear is as late as the ringing note is.
+- The metric flags one double at -4, and a wider version of it flagged 8. Each was plotted: the next real pick, 27-49 ms on.
+- With 256-frame cycles the numbers are the same. CPU p99 is 165 µs of the 10,667 µs cycle (a splice search).
+- **Through the rig** (`rigd render`, the real TONE3000 plugin, no amp): added to the 30 plucks 0.06 ms median, 0.7 worst;
+  today 2.65 and 37.9. Re-picked: 0.13 and 0.7; today 15.4 and 31.3, 1 of 60 missed.
+- **Through Train of Thought's amp:** E5 off the grid -49.7 dB (today -48.5, unshifted -59.9), low B5 -48.0 (today -12.6,
+  unshifted -59.6). Tone within 0.64 dB of today's in every third, level within 0.32.
+- **Worse than today:** a let-ring arpeggio at -4 is 1.0 dB (E9) and 3.8 dB (low B) dirtier, because every new pick
+  re-syncs the notes still ringing under it. Landing 3-5 ms after the attack won back 1.2 dB; the attack was kept.
+- **Off** (`downshift` absent or `tone3000`): no code of it runs. Against the binary before this change the left channel
+  nulls to -128 dBFS peak, as the old binary does against itself. (The right one is TONE3000's own random doubler.)
+- `cargo test`: 33 pass, 6 new. 0 st is bit-exact; pitch within 1 cent at -1 to -12; 40 picks once and within 3 ms at three
+  spacings, five cycle lengths and three shifts; no step on a live change, even one that turns back inside its fade.
+
+**Where it sits.** Per instance, right before TONE3000, where TONE3000's own shifter is, and not once in the shared front
+end: the harmony's voices are tuned to the played scale and must hear the unshifted guitar, and the wah keeps its place.
+The instances run side by side, so a cycle pays it once.
+
+**Using it.** The word `rigd` in `~/Music/fcb-rig/downshift`, then one rig start (`export.py` writes it to rigd's config).
+TUNING -4 then works as before, live. A shift up stays TONE3000's.
+
+**Conclusion.** Hypothesis confirmed: nothing free beats today's, and today's lateness was its detector. rigd's shifter puts
+the attack on time and cleans up low power chords, for a slightly dirtier let-ring arpeggio.
+
+**Simulated / not measured.** All offline: nobody has played or heard it, and it hasn't run on the live rig. "On time" is
+relative to the cycle the rig already has. The detector looks ahead inside the cycle, so much shorter cycles than 256 were only
+unit tested (64). Synthetic chords stand in for played ones in the off-partial numbers. CPU was measured alone at nice 19, not
+beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't meant for.
