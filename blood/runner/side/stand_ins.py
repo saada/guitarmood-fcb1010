@@ -4,7 +4,9 @@
                                     when it's killed, as rigd's unit does
     rigd, tone3000                  a host with a MIDI port and a state file, and the plugin it starts
     pw-top, pw-link, pw-dump, journalctl   what the doctor reads: a table in which rigd is late once a second while `late` is in the folder,
-                                    the rig's links without what `unlinked` names, no mixer, and a journal of one line
+                                    the rig's links without what `unlinked` names, no mixer, a journal of one line,
+                                    and the kernel's and PipeWire's out of the files `kernel` and `pipewire`
+    pw-record                       the silence watch's two taps: see pw_record
     aseqsend                        writes down what it was told to send
     presets, session                write down that they ran
 """
@@ -148,12 +150,57 @@ def pw_top():
 def pw_link(args):
     links = [("Example:capture_1", "rigd-front:in"), ("rigd-bus:out_l", "Example:playback_FL"), ("rigd-bus:out_r", "Example:playback_FR")]
     gone = (DIR / "unlinked").read_text().split() if (DIR / "unlinked").exists() else []
+    made = DIR / "tap-links"
     if args == ["-l"]:
-        for a, b in links:
+        for a, b in links + [x.split(" ") for x in (made.read_text().splitlines() if made.exists() else [])]:
             if b not in gone:
                 print(f"{a}\n  |-> {b}\n{b}\n  |<- {a}")
+    elif args == ["-i"]:
+        for p in sorted(DIR.glob("tap-ports-*")):
+            print(p.read_text(), end="")
+    elif args[1].startswith("guitarmood-silence"):
+        with made.open("a") as f:
+            f.write(" ".join(args) + "\n")
     else:
         note("pw-link " + " ".join(args))
+
+
+def pw_record(args):
+    """A tap on the sound: a tone in the guitar's while `playing` is in the folder, and in the rig's too unless `dead` is. Nothing until it's linked."""
+    import array
+    import math
+    name = re.search(r"node.name = (\S+)", args[args.index("-P") + 1])[1]
+    n = int(args[args.index("--channels") + 1])
+    ports = [f"{name}:input_{x}" for x in (["MONO"] if n == 1 else ["FL", "FR"])]
+    (DIR / f"tap-ports-{name}").write_text("".join(p + "\n" for p in ports))
+    note("pw-record " + " ".join(args))
+    made = DIR / "tap-links"
+    while not (made.exists() and all(p in made.read_text() for p in ports)):
+        time.sleep(0.02)
+    tone = array.array("f", [0.1 * math.sin(k // n * 0.0288) for k in range(1024 * n)]).tobytes()
+    due = time.monotonic()
+    while True:
+        on = (DIR / "playing").exists() and (n == 1 or not (DIR / "dead").exists())
+        sys.stdout.buffer.write(tone if on else bytes(len(tone)))
+        sys.stdout.buffer.flush()
+        due += 1024 / 48000
+        time.sleep(max(0, due - time.monotonic()))
+
+
+def journal(args):
+    """The kernel's or PipeWire's journal: the lines "SECONDS MESSAGE" of the file `kernel` or `pipewire`, from --since on and as they come."""
+    f = DIR / ("kernel" if "_TRANSPORT=kernel" in args else "pipewire")
+    since, about = float(args[args.index("--since") + 1][1:]), re.compile(args[args.index("-g") + 1])
+    note("journal " + f.name)
+    told = 0
+    while True:
+        lines = f.read_text().splitlines() if f.exists() else []
+        for x in lines[told:]:
+            t, m = x.split(" ", 1)
+            if float(t) >= since and about.search(m):
+                print(json.dumps({"MESSAGE": m, "__REALTIME_TIMESTAMP": str(int(float(t) * 1e6))}), flush=True)
+        told = len(lines)
+        time.sleep(0.1)
 
 
 def pitch_kept():
@@ -238,7 +285,9 @@ def main():
     elif name == "pw-dump":
         print("[]")
     elif name == "journalctl":
-        print("a made-up line")
+        journal(args) if "-f" in args else print("a made-up line")
+    elif name == "pw-record":
+        pw_record(args)
     elif name == "systemd-run":
         systemd_run(args)
     else:

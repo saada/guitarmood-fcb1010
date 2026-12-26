@@ -15,6 +15,8 @@ pub enum Act {
     Read { key: str, path: str }
     /// The old file stands until the new one is whole. -> Saved
     Write { key: str, path: str, text: str }
+    /// Adds to the end of a file, and makes it when there is none. -> Saved
+    Append { key: str, path: str, text: str }
     /// -> Saved
     Remove { key: str, path: str }
     /// A program that ends by itself: a Line for each it prints, then Ended. A `limit_ms` of 0 is no limit.
@@ -249,7 +251,10 @@ fn Rooms.hear(mut r: Rooms, room: Room, h: Heard, here: Here) -> Vec<Act> {
         .Section => r.section.hear(h, here),
         .Pitch => r.pitch.hear(h, here),
         .Setlist => r.setlist.hear(h, here),
-        .Dropouts => r.dropouts.hear(h, here),
+        .Dropouts => {
+            if h is .Saved { key: "clear", error: "" } { r.banner.forget() }
+            r.dropouts.hear(h, here)
+        }
         .Phone => {
             let phone = std.mem.replace(mut r.phone, PhoneRoom {})
             let out = phone.hear(h, mut r, here)

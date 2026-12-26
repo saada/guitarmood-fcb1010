@@ -48,8 +48,8 @@ guitarmood/src/guitarmood/calibrate.py|rigapp/calibrate.blood rigapp/match.blood
 guitarmood/src/guitarmood/cameras_bridge.py|filming/cameras.blood|golden/filming/make.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/covers.py|rigapp/covers.blood|golden/rigapp/make.py||the downloads
 guitarmood/src/guitarmood/doctor.py|applogic/doctor.blood|golden/applogic/make.py||reading the system
-guitarmood/src/guitarmood/doctor_bridge.py|learning/doctor_screen.blood|golden/learning/make_doctor.py||its drawing, reading the facts and running the fixes
-guitarmood/src/guitarmood/drops.py|applogic/drops.blood|golden/applogic/make.py||following the journal
+guitarmood/src/guitarmood/doctor_bridge.py|learning/doctor_screen.blood|golden/learning/make_doctor.py||a real laptop's faults
+guitarmood/src/guitarmood/drops.py|applogic/drops.blood|golden/applogic/make.py||a real cut on USB: the journals only had stand-ins
 guitarmood/src/guitarmood/engine.py|rigapp/engine.blood rigapp/work.blood rigapp/listen.blood runner/runner.blood|golden/rigapp/make_work.py||
 guitarmood/src/guitarmood/fcb_setup.py|rigapp/setup.blood|golden/rigapp/make.py||the MIDI port
 guitarmood/src/guitarmood/filming_bridge.py|filming/filmdesk.blood|golden/filming/make.py||its drawing, and doing what it asks
@@ -74,7 +74,7 @@ guitarmood/src/guitarmood/remote.py|remote/request.blood remote/pairing.blood re
 guitarmood/src/guitarmood/retune.py|applogic/retune.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/session.py|applogic/session.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/session_bridge.py|learning/session_screen.blood|golden/learning/make_bridges.py||its drawing, and doing what it asks
-guitarmood/src/guitarmood/silence.py|rigapp/silence.blood|golden/rigapp/make.py||the two recorders
+guitarmood/src/guitarmood/silence.py|rigapp/silence.blood|golden/rigapp/make.py||the two recorders on the running rig: only stand-ins so far
 guitarmood/src/guitarmood/state.py|applogic/state.blood applogic/rig.blood applogic/snapshot.blood applogic/chain.blood applogic/pedals.blood|golden/applogic/make.py||
 guitarmood/src/guitarmood/studio_bridge.py|filming/desk.blood|golden/filming/make.py||its drawing, and doing what it asks
 guitarmood/src/guitarmood/suggest.py|applogic/suggest.blood|golden/applogic/make.py||
