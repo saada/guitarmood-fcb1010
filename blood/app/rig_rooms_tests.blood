@@ -376,38 +376,10 @@ test "a code is segno's, module for module" {
     assert seen > 30 && qr(std.text.repeat("x", 107)).is_empty()
 }
 
-test "the phone page: one code on the screen, what a phone may press, and no way in when it's off" {
-    let h = here(true)
-    h.engine = "live"
-    let learn = LearnRoom {}
-    let r = PhoneRoom {}
-    let _ = r.hear(.Shown(true), learn, h)
-    assert asks(r.on(.Phone { on: true }, h)) == "keep phone1: phone 127.0.0.1 0 /r/guitarmood/src/guitarmood/remote.html"
-    // the first line may come before the start is told
-    let _ = r.hear(.Started { key: "phone1" }, learn, h)
-    let _ = r.hear(line("phone1", "listening 4100"), learn, h)
-    let _ = r.hear(line("phone1", "code 0123456789abcdef0123456789abcdef"), learn, h)
-    assert r.page is .Some(p) && p.on && p.url == "http://127.0.0.1:4100/?c=0123456789abcdef0123456789abcdef" && p.qr.len() == 33
-    let _ = r.hear(line("phone1", "stream 1"), learn, h)
-    assert r.page is .Some(p) && p.clients == 1
-    assert asks(r.hear(line("phone1", "ask 3 {\"action\": \"practice\", \"arg\": \"\"}"), learn, h)) == "tell phone1 answer 3 {\"ok\":true,\"error\":\"\",\"v\":1}; practice play "
-    for x in [("click", "loud"), ("loop", "1-x"), ("mix", "drums=101"), ("mix", "kazoo=5"), ("select", "nobody"), ("pitch", "-1"), ("press", "1:2"), ("quit", "")] {
-        let (acts, error) = phone_act(x.0, x.1, learn, h)
-        assert "${x.0}: ${acts.len()} $error" != "${x.0}: 0 "
-        assert acts.is_empty()
-    }
-    h.engine = "off"
-    assert phone_act("play", "", learn, h).0.is_empty() && phone_act("practice", "", learn, h).1 == "The rig isn't running: open it in GuitarMood to practice"
-    let _ = r.on(.Phone { on: false }, h)
-    assert r.page is .Some(p) && !p.on && p.url == "" && p.qr.is_empty()
-    let _ = r.hear(.Ended { key: "phone1", code: 0, err: "" }, learn, h)
-    assert r.page is .Some(p) && p.error == ""
-}
-
 test "Vibe: a build is asked for with its words, watched, heard against the one before, and installed by the restart that lands on it" {
     let h = here(true)
     let r = VibeRoom {}
-    assert asks(r.hear(.Shown(true), h)) == "run jobs: vibe jobs"
+    assert asks(r.hear(.Shown(true), h)) == "run jobs: vibe jobs; run signed-in: vibe signed-in"
     let done = "{\"error\":\"\",\"id\":\"\",\"press\":\"\",\"jobs\":[{\"id\":\"a\",\"state\":\"done\",\"renders\":[{\"which\":\"before\",\"file\":\"/b.wav\",\"lufs\":-18.0,\"seconds\":8.0},{\"which\":\"after\",\"file\":\"/a.wav\",\"lufs\":-14.0,\"seconds\":8.0}]}],\"log\":[],\"shown\":[\"{\\\"id\\\":\\\"a\\\",\\\"state\\\":\\\"done\\\"}\"]}"
     assert asks(r.hear(line("jobs", done), h)) == "forget look; after look 1000; run log: vibe log a"
     let _ = r.hear(line("log", "{\"error\":\"\",\"id\":\"other\",\"press\":\"\",\"jobs\":[],\"log\":[{\"kind\":\"say\",\"text\":\"late\"}],\"shown\":[]}"), h)
@@ -428,7 +400,44 @@ test "Vibe: a build is asked for with its words, watched, heard against the one 
     assert r.on(.Do(.Install { id: "a" }), h).is_empty()
     let landed = r.hear(line("merge", "{\"error\":\"\",\"id\":\"\",\"press\":\"3,5\",\"jobs\":[],\"log\":[],\"shown\":[]}"), h)
     assert landed.len() == 1 && landed[0] is .Rig(.Restart { press, pull: true }) && press == "3,5"
-    assert asks(r.on(.Do(.Connect { client: "a key" }), h)) == "not yet Connecting TONE3000"
+}
+
+test "TONE3000 connects: the key goes in on stdin alone, the page opens, and it's asked until the owner has typed the code" {
+    let h = here(true)
+    let r = VibeRoom {}
+    let _ = r.hear(.Shown(true), h)
+    let go = r.on(.Do(.Connect { client: "a made-up key" }), h)
+    assert asks(go) == "keep connect1: vibe connect; tell connect1 {\"what\":\"code\",\"client\":\"a made-up key\"}"
+    // a second press waits for the first
+    assert r.on(.Do(.Connect { client: "a made-up key" }), h).is_empty()
+    let code = r.hear(line("connect1", "{\"code\": \"ABCD-1234\", \"uri\": \"https://example.com/device\", \"whole\": \"https://example.com/device?c=1\", \"interval\": 2.0, \"expires\": 5.0}"), h)
+    assert code[0] is .Url(url) && url == "https://example.com/device?c=1" && asks(code) == "other; forget whether; after whether 2000"
+    assert r.page is .Some(x) && x.s.sign_in is .Code { code, .. } && code == "ABCD-1234"
+    assert asks(r.hear(.Fired { key: "whether" }, h)) == "tell connect1 {\"what\":\"whether\",\"client\":\"\"}"
+    assert asks(r.hear(line("connect1", "{\"word\": \"pending\"}"), h)) == "forget whether; after whether 2000"
+    let _ = r.hear(.Fired { key: "whether" }, h)
+    assert r.hear(line("connect1", "{\"word\": \"ok\"}"), h).is_empty()
+    assert r.page is .Some(x) && x.s.sign_in is .In
+    // its end isn't a failure, and a late timer asks nobody
+    assert r.hear(.Ended { key: "connect1", code: 0, err: "" }, h).is_empty() && r.hear(.Fired { key: "whether" }, h).is_empty()
+    assert r.page is .Some(x) && x.s.sign_in is .In
+}
+
+test "TONE3000's no, and a program that dies, are said on the page, and it can be tried again" {
+    let h = here(true)
+    let r = VibeRoom {}
+    let _ = r.hear(.Shown(true), h)
+    let _ = r.on(.Do(.Connect { client: "a made-up key" }), h)
+    let _ = r.hear(line("connect1", "{\"error\": \"${connect_why("ValueError: Unknown client")}\"}"), h)
+    assert r.page is .Some(x) && x.s.sign_in is .Failed { why } && why == "Unknown client"
+    assert asks(r.on(.Do(.Connect { client: "another key" }), h)).starts_with("keep connect2: vibe connect; tell connect2")
+    let _ = r.hear(.Ended { key: "connect2", code: 1, err: "x" }, h)
+    assert r.page is .Some(x) && x.s.sign_in is .Failed { why } && why.contains("Try again")
+    // a third shows its code, and the older ones' words are nobody's now
+    let _ = r.on(.Do(.Connect { client: "another key" }), h)
+    let _ = r.hear(line("connect3", "{\"code\": \"ABCD-1234\", \"uri\": \"https://example.com/device\", \"interval\": 2.0, \"expires\": 60.0}"), h)
+    for old in ["connect1", "connect2"] { assert r.hear(line(old, "{\"word\": \"ok\"}"), h).is_empty() }
+    assert r.page is .Some(x) && x.s.sign_in is .Code { .. }
 }
 
 test "the doctor's watcher: a preset that doesn't load, a full disk, and the tuner's fix" {

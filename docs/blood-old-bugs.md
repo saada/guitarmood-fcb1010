@@ -192,6 +192,9 @@ The missing first click and the slow return after a dropout are the ones to noti
 - **The helper sends the first song's echo and harmony whenever it starts**, also when systemd starts it again beside a rig that has played on
   (read). In Blood a file beside rigd's state, `told`, names the rig that was told: that one hears only the guitar's match and the bar at rest.
 
+- **The phone page shows a folder of the laptop** (`remote.py`, the state's `text`). Without a Section, Practice says "no Section yet
+  (/home/…/section.json)", and the phone gets it whole. **The Blood window leaves the file out**, on the phone and on its own screen.
+
 ## `rig-host`, the Rust rigd
 
 - **It can crash while it stops** (SIGSEGV, seen in tests on a busy laptop, D135). The jack crate (0.14) deactivates a client and

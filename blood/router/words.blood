@@ -54,9 +54,9 @@ pub enum Command {
     Pitch(i64)
     ExpA(bool)
     PresetBank(u64)
-    Played(Vec<Event>)
-    /// A switch pressed on the screen: it does what the pedal's own press does.
+    /// A switch pressed on a screen or a phone: all the pedal's own press does.
     Press(Address)
+    Played(Vec<Event>)
     /// A knob turned on the screen: these go to the rig, and the next stomp starts from there.
     Send(Vec<Event>)
     Games(Vec<Game>)

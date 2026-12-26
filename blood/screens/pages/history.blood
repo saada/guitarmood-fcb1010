@@ -8,7 +8,7 @@ pub fn draw_history(p: history.Panel, t: drawing.Theme, mut v: ui.View<Ask>) {
     let undo = p.undo_title != ""
     let redo = p.redo_title != ""
     kit.page(mut v, t, "History", "", .Close, { mut v =>
-        if p.rows.len() == 0 { kit.say(mut v, t, "none", "Nothing to take back yet. Turn a knob or say a word in Tone and it shows up here.", .Large, c.light) }
+        if p.rows.len() == 0 { kit.nothing(mut v, t, "Nothing to take back yet", "Turn a knob or say a word in Tone, and the change is here to undo.", "Open Tone", .Open { panel: "tone" }) }
         for i in 0..p.rows.len() {
             let r = p.rows[i]
             kit.item(mut v, t, "change", i, false) { mut v =>

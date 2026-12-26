@@ -13,6 +13,7 @@ pub enum FilmingMsg {
     Do(filming.filmdesk.Msg)
     OpenTakes
     OpenCameras
+    OpenStudio
     /// The rig may close, and the renders run.
     DoneForToday
 }
@@ -22,12 +23,14 @@ pub enum FilmingDo {
     Desk(filming.filmdesk.Do)
     OpenTakes { section: str }
     OpenCameras
+    OpenStudio
     DoneForToday
 }
 
 pub fn Filming.on(mut s: Filming, m: FilmingMsg, w: filming.filmdesk.World) -> Vec<FilmingDo> {
     match m {
         .Do(x) => filming.filmdesk.on(mut s.desk, x, w).map { d => FilmingDo.Desk(d.clone()) },
+        .OpenStudio => [.OpenStudio],
         .OpenTakes => [.OpenTakes { section: s.desk.section.clone() }],
         .OpenCameras => [.OpenCameras],
         .DoneForToday => [.DoneForToday],
@@ -102,7 +105,10 @@ pub fn Filming.actions(s: Filming) -> Vec<kit.Choice<FilmingMsg>> {
         if kept && !ready { out.push(kit.Choice { label: "Done for today (SW10 x3)", look: kit.Btn { tone: .Good }, msg: .DoneForToday }) }
         return out
     }
-    if d.section == "" { return out }
+    if d.section == "" {
+        out.push(kit.Choice { label: "Mark a Section in the Studio", look: kit.Btn { primary: true }, msg: .OpenStudio })
+        return out
+    }
     let can = d.verdict().truth_at("can_start") && !d.checks.is_empty() && !d.checking
     out.push(kit.Choice { label: "Start filming (SW1)", look: kit.Btn { tone: .Bad, primary: true, off: !can }, msg: .Do(.Start) })
     out.push(kit.Choice { label: if d.checking { "Checking" } else { "Check again" }, look: kit.Btn { off: d.checking }, msg: .Do(.Check) })

@@ -1,0 +1,78 @@
+/// A Take on the phone: its row, and what the phone plays of it. No path is in a row.
+namespace filming.hands
+
+const PHONE_ROWS: u64 = 30
+/// The phone's copies that are kept: about 1 MB a minute each.
+const COPIES: u64 = 12
+
+/// The folder's own name to the phone, twelve letters.
+pub fn take_id(dir: str) -> str { std.enc.hex_str(std.crypto.sha1(std.bytes.of_str(dir)))[0..12].clone() }
+
+pub struct PhoneMedia { pub kind: str, pub label: str, pub sources: Vec<str> }
+
+/// The finished Short; else its sound alone; else the guitar with the song as heard; else the guitar.
+pub fn media_of(dir: str, short: str, info: filming.py.Val) -> PhoneMedia needs { std.sys.Fs } {
+    if short != "" { return PhoneMedia { kind: "short", label: "the Short", sources: [short.clone()] } }
+    if std.sys.Fs.exists("$dir/preview.wav") ?? false { return PhoneMedia { kind: "mix", label: "the Short's sound", sources: ["$dir/preview.wav"] } }
+    let w = filming.short.wavs(dir, info)
+    if w.rig != "" && w.record != "" { return PhoneMedia { kind: "heard", label: "as heard", sources: [w.rig.clone(), w.record.clone()] } }
+    if w.rig != "" { return PhoneMedia { kind: "guitar", label: "guitar only", sources: [w.rig.clone()] } }
+    PhoneMedia { kind: "", label: "nothing recorded", sources: [] }
+}
+
+priv fn same(row: filming.py.Val, key: str) -> filming.py.Pair { p(key, row.at(key) ?? .Null) }
+
+/// `row` is what `list` says of a Take. `dir` stays on the laptop: the window takes it out.
+fn phone_row(row: filming.py.Val, media: PhoneMedia) -> filming.py.Val {
+    let dir = row.text_at("dir")
+    .Obj([
+        p("dir", t(dir)), p("id", t(take_id(dir))), same(row, "name"), same(row, "section"), same(row, "take"), same(row, "recorded"), same(row, "seconds"), same(row, "keeper"), same(row, "kept"),
+        p("media", t(media.kind)), p("label", t(media.label)), p("short", .Bool(row.text_at("short") != "")), p("youtube", t((row.at("youtube") ?? .Null).text_at("url"))), same(row, "qc"),
+    ])
+}
+
+fn phone_rows(st: filming.files.Studio, worker: bool) -> Vec<filming.py.Val> needs { std.sys.Fs } {
+    let out: Vec<filming.py.Val> = []
+    for v in all(st, "", worker) {
+        if out.len() == PHONE_ROWS { break }
+        let dir = v.text_at("dir")
+        out.push(phone_row(filming.shortview.describe(v), media_of(dir, v.text_at("short"), filming.files.read_json("$dir/take.json") ?? .Null)))
+    }
+    out
+}
+
+/// ffmpeg's arguments for a copy any phone plays; two sources are mixed as they were heard.
+pub fn copy_args(sources: Vec<str>, to: str) -> Vec<str> {
+    let out: Vec<str> = ["chrt", "-i", "0", "nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", "1"]
+    for s in sources {
+        out.push("-i")
+        out.push(s.clone())
+    }
+    if sources.len() == 2 { for a in ["-filter_complex", "amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.9"] { out.push(a.clone()) } }
+    for a in ["-vn", "-c:a", "aac", "-b:a", "160k", "-threads", "1", "-movflags", "+faststart"] { out.push(a.clone()) }
+    out.push(to.clone())
+    out
+}
+
+/// The file the phone plays of a Take, and its type. "" when nothing was recorded. A copy is made once, and the newest are kept.
+fn phone_copy(dir: str, folder: str) -> (str, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { No, filming.files.Broken, std.sys.IoError } {
+    is_take(dir)?
+    let short = "$dir/short.mp4"
+    let m = media_of(dir, if std.sys.Fs.exists(short)? { short } else { "" }, filming.files.read_object("$dir/take.json")?)
+    if m.kind == "" { return ("", "") }
+    if m.kind == "short" { return (m.sources[0].clone(), "video/mp4") }
+    let key = ""
+    for s in m.sources { key = "$key$s|${std.sys.Fs.stat(s)?.len}|${filming.board.modified(s) ?? 0}\n" }
+    let out = "$folder/${std.enc.hex_str(std.crypto.sha1(std.bytes.of_str(key)))[0..16]}.m4a"
+    if std.sys.Fs.exists(out)? { return (out, "audio/mp4") }
+    std.sys.Fs.make_dir_all(folder)?
+    let part = "$out.${std.sys.Clock.now()}.tmp.m4a"
+    defer std.sys.Fs.remove(part) ?? ()
+    wait(copy_args(m.sources, part))?
+    std.sys.Fs.rename(part, out)?
+    let old: Vec<(i64, str)> = []
+    for name in filming.files.names_in(folder, [".m4a"]) { if !name.ends_with(".tmp.m4a") { old.push((filming.board.modified("$folder/$name") ?? 0, "$folder/$name")) } }
+    old.sort_by { a, b => if b.0 < a.0 { .Less } else if b.0 > a.0 { .Greater } else { .Equal } }
+    for i in COPIES..std.num.max(COPIES, old.len()) { if old[i].1 != out { std.sys.Fs.remove(old[i].1) ?? () } }
+    (out, "audio/mp4")
+}

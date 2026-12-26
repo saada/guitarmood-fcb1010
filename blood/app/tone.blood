@@ -71,6 +71,8 @@ pub struct ToneRoom {
     pub page: Option<applogic.tone_screen.State> = .None
     live: bool = false
     shown: bool = false
+    /// A phone has its words open.
+    watched: bool = false
     hold: screens.pages.Hold = screens.pages.Hold {}
     link: ToneLink = ToneLink { name: "tone" }
     /// The job at the worker, and when it was asked for.
@@ -113,7 +115,7 @@ priv fn ToneRoom.next(mut r: ToneRoom, here: Here) -> Vec<Act> {
     let .Some(s) = move held else { return [] }
     let job = s.take_job()
     r.page = .Some(move s)
-    let .Some(j) = job else { return r.link.rest(r.shown) }
+    let .Some(j) = job else { return r.link.rest(r.shown || r.watched) }
     let out: Vec<Act> = []
     if here.rig && !r.recovered {
         // a crash while Before played left it in the preset's file
@@ -181,14 +183,16 @@ priv fn ToneRoom.answer(mut r: ToneRoom, a: ToneSaid, here: Here) -> Vec<Act> {
 }
 
 pub fn ToneRoom.hear(mut r: ToneRoom, h: Heard, here: Here) -> Vec<Act> {
-    if h is .Shown(true) && r.page.is_none() {
+    if h is .Shown(true) | .Watched(true) && r.page.is_none() {
         r.live = true
         r.page = .Some(applogic.tone_screen.State {})
     }
     if !r.live { return [] }
     match h {
-        .Shown(on) => {
-            r.shown = on
+        .Shown(_) | .Watched(_) => {
+            if h is .Shown(yes) { r.shown = yes }
+            if h is .Watched(yes) { r.watched = yes }
+            let on = r.shown || r.watched
             let out = r.tell(r.sound(here), here)
             for a in r.tell(.Shown(on), here) { out.push(a.clone()) }
             for a in r.link.rest(on) { out.push(a.clone()) }

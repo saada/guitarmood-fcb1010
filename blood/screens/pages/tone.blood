@@ -71,7 +71,11 @@ pub fn draw_tone(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View
 priv fn sound(s: applogic.tone_screen.State, t: drawing.Theme, mut v: ui.View<Ask>, w: f64) {
     let u = t.ui
     let name = s.name()
-    kit.big(mut v, t, "name", if name == "" { "No sound yet" } else { name }, w, u.stage * 1.1, t.c.bright)
+    if name == "" {
+        kit.nothing(mut v, t, "No sound yet", if s.live { "Press a switch on the pedal or on the board, and its words are here." } else { "Pick a sound on the board, and its words are here." }, "Pick a sound", .Close)
+        return
+    }
+    kit.big(mut v, t, "name", name, w, u.stage * 1.1, t.c.bright)
     if s.shape.is_empty() { return }
     faders(s, t, mut v, w, drawing.clamp(u.h * 0.36, 150.0, 420.0))
     let ab = s.has_a()

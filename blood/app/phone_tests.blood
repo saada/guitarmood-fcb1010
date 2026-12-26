@@ -1,0 +1,256 @@
+/// The phone page: what a phone may ask is what remote.py lets it ask, and each action is a screen's own press. Everything here is made up.
+namespace app
+
+@derive(std.Json)
+priv struct PyAsk { world: str, action: str, arg: str, error: str, did: Vec<str> }
+
+const TAKE_ONE: str = "/t/one/20260101-100000"
+const TAKE_TWO: str = "/t/one/20260101-110000"
+
+priv fn phone_here(on: bool) -> Here { Here { home: "/h", repo: "/r", config: "/h/.config/guitarmood", rig: on, engine: if on { "live" } else { "off" }, wall_ns: 1000000000000 } }
+
+priv fn spoke(key: str, text: str) -> Heard { .Line { key: key.clone(), text: text.clone() } }
+
+/// The fakes of golden/app/phone_acts.py, as Blood's own rooms.
+priv fn window_of(world: str) -> Rooms {
+    let r = Rooms {}
+    let two: Vec<practice.Choice> = [practice.Choice { id: "one", name: "One" }, practice.Choice { id: "two", name: "Two" }]
+    r.learn.look = .Some(practice.Look { coach: learning.coach.Coach {}, sections: two, current: "one" })
+    let desk = filming.takes.State {}
+    desk.confirm = match world { "asks" => TAKE_ONE.clone(), "short" => TAKE_TWO.clone(), _ => "" }
+    desk.youtube = .Some(filming.takes.Account { signed_in: world != "off", channel: "", client_secret: false, detail: "" })
+    r.takes.page = .Some(screens.film.Takes { desk: move desk })
+    let off = world == "off"
+    let fresh = world == "asks"
+    let words: Vec<applogic.tone_screen.Word> = [applogic.tone_screen.Word { word: "brighter" }, applogic.tone_screen.Word { word: "drier", ok: false, reason: "this sound has no reverb to change" }, applogic.tone_screen.Word { word: "tighter", ok: false }]
+    r.tone.page = .Some(applogic.tone_screen.State { live: !off, why: if off { "The rig is off" } else { "" }, stem: "a", words, shipped: .Some(fresh), based: if fresh { [] } else { ["a"] }, undoable: if fresh { [] } else { ["a"] } })
+    r
+}
+
+/// The phone room, on, with two Takes.
+priv fn phone_on(mut all: Rooms, here: Here) -> PhoneRoom {
+    let r = PhoneRoom {}
+    let _ = r.hear(.Shown(true), mut all, here)
+    let _ = r.on(.Phone { on: true }, here)
+    let _ = r.hear(.Started { key: "phone1" }, mut all, here)
+    let _ = r.hear(spoke("phone1", "listening 4100"), mut all, here)
+    let _ = r.hear(spoke("phone|", "{\"takes\": [{\"dir\": \"$TAKE_ONE\", \"id\": \"da14026a3b9d\", \"name\": \"One\"}, {\"dir\": \"$TAKE_TWO\", \"id\": \"b\"}]}"), mut all, here)
+    r
+}
+
+/// In phone_acts.py's words.
+priv fn word_of(a: Act) -> str {
+    match a {
+        .Shorts { action, arg } => "practice ${if action == "play" || action == "stop" { "practice" } else { action.clone() }} $arg".trim().clone(),
+        .Press { bank, sw } => "press ${bank ?? 99} $sw",
+        .As(.Takes { m }) => match m {
+            .Do(.Keep { dir }) => "keep $dir",
+            .Do(.Remove { dir }) => "remove $dir",
+            .Do(.Upload { dir, anyway }) => "upload $dir${if anyway { " anyway" } else { "" }}",
+            .Do(.CancelUpload) => "cancel upload",
+            _ => "takes ?",
+        },
+        .As(.Tone { m }) => match m { .Say { word } => "tone say $word", .Before => "tone a", .Now => "tone b", .ToneUndo => "tone undo", .Shipped => "tone reset", _ => "tone ?" },
+        .As(_) => "?",
+        _ => "",
+    }
+}
+
+test "a phone gets remote.py's answers, and does what remote.py does" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("golden/app/phone_acts.jsonl")? }
+    let desk = provide { std.sys.Host } { read_desk(Options { board: "golden/applogic/view.json", presets: "golden/applogic/presets.json" })? }
+    let h = phone_here(true)
+    h.desk = .Some(move desk)
+    let seen: u64 = 0
+    for l in text.lines() {
+        let x = std.json.decode<PyAsk>(l)?
+        seen += 1
+        h.rig = x.world != "off"
+        h.engine = if h.rig { "live" } else { "off" }
+        let all = window_of(x.world)
+        let r = phone_on(mut all, h)
+        let ask = "ask 7 {\"action\": ${std.json.encode(x.action)}, \"arg\": ${std.json.encode(x.arg)}}"
+        let did: Vec<str> = []
+        let answer = ""
+        let todo = r.hear(spoke("phone1", ask), mut all, h)
+        // the screens' side: Takes answers an upload, and what came before `Then` is done
+        for round in 0..2 {
+            let next: Vec<Act> = []
+            for a in todo {
+                let w = word_of(a)
+                if w != "" { did.push(w) }
+                if a is .Tell { text, .. } && text.starts_with("answer 7 ") { answer = text[9..text.len()].trim().clone() }
+                if a is .As(.Takes { m: .Do(.Upload { anyway, .. }) }) { all.takes.upload_said = .Some(match x.world { "asks" => if anyway { "" } else { "confirm" }, "short" => "No Short yet: it's still rendering", _ => "" }) }
+                if a is .Then { key } { for n in r.hear(.Fired { key: key.clone() }, mut all, h) { next.push(n.clone()) } }
+            }
+            todo = next
+        }
+        let error = std.json.decode<PhoneAnswer>(answer)?.error
+        // Blood records Takes in Film alone, so these two are refused, and say where
+        if x.action == "record" || x.action == "discard" {
+            assert did.is_empty() && error != ""
+            continue
+        }
+        assert "${x.world} ${x.action} ${x.arg}: $error; ${std.text.join(did, ", ")}" == "${x.world} ${x.action} ${x.arg}: ${x.error}; ${std.text.join(x.did, ", ")}"
+    }
+    assert seen > 200
+}
+
+test "the phone page: one code on the screen, nothing listens before Turn on, and off forgets it all" {
+    let h = phone_here(true)
+    let all = Rooms {}
+    let r = PhoneRoom {}
+    assert r.hear(.Shown(true), mut all, h).is_empty()
+    let go = r.on(.Phone { on: true }, h)
+    assert go.len() == 1 && go[0] is .Keep { argv, .. } && std.text.join(argv, " ") == "guitarmood phone 127.0.0.1 0 /r/guitarmood/src/guitarmood/remote.html"
+    let _ = r.hear(.Started { key: "phone1" }, mut all, h)
+    let _ = r.hear(spoke("phone1", "listening 4100"), mut all, h)
+    let _ = r.hear(spoke("phone1", "code 0123456789abcdef0123456789abcdef"), mut all, h)
+    assert r.page is .Some(p) && p.on && p.laptop_only && p.url == "http://127.0.0.1:4100/?c=0123456789abcdef0123456789abcdef" && p.qr.len() == 33
+    let _ = r.hear(spoke("phone1", "stream 1"), mut all, h)
+    assert r.page is .Some(p) && p.clients == 1
+    let off = r.on(.Phone { on: false }, h)
+    let watched: u64 = 0
+    for a in off { if a is .Watch { on: false, .. } { watched += 1 } }
+    assert watched == 3 && off[off.len() - 1] is .End { .. }
+    assert r.page is .Some(p) && !p.on && p.url == "" && p.qr.is_empty() && r.dirs.is_empty()
+    let _ = r.hear(.Ended { key: "phone1", code: 0, err: "" }, mut all, h)
+    assert r.page is .Some(p) && p.error == ""
+    // an ask that comes after OFF does nothing
+    assert r.hear(spoke("phone1", "ask 3 {\"action\": \"practice\"}"), mut all, h).is_empty()
+}
+
+test "the network address is looked up only at Turn on, and without one the page stays on this laptop" {
+    let h = phone_here(true)
+    h.phone_host = ""
+    let all = Rooms {}
+    for found in [true, false] {
+        let r = PhoneRoom {}
+        assert r.hear(.Shown(true), mut all, h).is_empty()
+        // an answer nobody asked for opens nothing
+        assert r.hear(spoke("address", "192.0.2.1 via 198.51.100.1 dev x src 198.51.100.7 uid 1000"), mut all, h).is_empty()
+        let look = r.on(.Phone { on: true }, h)
+        assert look.len() == 1 && look[0] is .Run { key, argv, .. } && key == "address" && argv[0] == "ip"
+        let go = if found { r.hear(spoke("address", "192.0.2.1 via 198.51.100.1 dev x src 198.51.100.7 uid 1000"), mut all, h) } else { r.hear(.Ended { key: "address", code: 2, err: "" }, mut all, h) }
+        assert go.len() == 1 && go[0] is .Keep { argv, .. } && argv[2] == if found { "198.51.100.7" } else { "127.0.0.1" }
+        // its end says nothing new
+        if found { assert r.hear(.Ended { key: "address", code: 0, err: "" }, mut all, h).is_empty() }
+        let _ = r.hear(.Started { key: "phone1" }, mut all, h)
+        let _ = r.hear(spoke("phone1", "listening 4100"), mut all, h)
+        let _ = r.hear(spoke("phone1", "code 0123456789abcdef0123456789abcdef"), mut all, h)
+        assert r.page is .Some(p) && p.laptop_only == !found && (p.error == "") == found
+    }
+}
+
+test "the phone's state has the Takes, the words, the filming and the songs, and no folder" {
+    let h = phone_here(true)
+    h.theme = .Some(drawing.Theme.new(.Plain, 1200.0, 700.0))
+    let all = window_of("live")
+    all.filming.page = .Some(screens.film.Filming { desk: filming.filmdesk.State {} })
+    let r = phone_on(mut all, h)
+    let _ = r.hear(spoke("songs|", "{\"board\": {\"songs\": [{\"id\": \"one\", \"title\": \"One\", \"record\": \"/secret/one.flac\", \"lane\": \"film\"}]}}"), mut all, h)
+    let out = r.hear(.Fired { key: "again" }, mut all, h)
+    assert out[0] is .Tell { text, .. } && text.starts_with("state {")
+    if out[0] is .Tell { text, .. } {
+        assert !text.contains("/t/") && !text.contains("/secret") && !text.contains("\"dir\"")
+        let v = filming.py.parse(text[6..text.len()].trim()) ?? .Null
+        assert vals(v, "takes").len() == 2 && vals(v, "songs").len() == 1
+        assert v.at("tone") is .Some(t) && vals(t, "words").len() == 3 && t.at("ab") is .Some(ab) && ab.truth_at("ok")
+        assert v.at("film") is .Some(f) && f.at("open") is .Some(.Bool(false))
+        assert v.at("colors") is .Some(c) && c.text_at("background").len() == 7
+    }
+}
+
+test "a Take plays on the phone by its id: a file, nothing recorded, or no reason that names a folder" {
+    let h = phone_here(true)
+    let all = window_of("live")
+    let r = phone_on(mut all, h)
+    let ask = r.hear(spoke("phone1", "media 5 b"), mut all, h)
+    assert ask.len() == 1 && ask[0] is .Run { key, argv, .. } && key == "phone-copy|5" && argv[argv.len() - 1] == TAKE_TWO
+    assert r.hear(spoke("phone1", "media 6 nobody"), mut all, h)[0] is .Tell { text, .. } && text == "media 6 none\n"
+    for x in [("{\"path\": \"/c/a.m4a\", \"type\": \"audio/mp4\"}", "media 5 file audio/mp4 /c/a.m4a\n"), ("{\"path\": \"\", \"type\": \"\"}", "media 5 none\n"), ("{\"error\": \"/t/one: no\"}", "media 5 error \"This Take can't be played on the phone\"\n")] {
+        assert r.hear(spoke("phone-copy|5", x.0), mut all, h)[0] is .Tell { text, .. } && text == x.1
+    }
+}
+
+// ---- through the whole window
+
+/// The programs and the router lines that came of it.
+priv fn works_said(ws: Vec<Work>) -> str {
+    let out: Vec<str> = []
+    for w in ws {
+        match w {
+            .Run { args, .. } => out.push(std.text.join(args.slice(std.num.min(1, args.len()), args.len()), " ")),
+            .Runner { ask } => match ask {
+                .Router(l) => out.push("router $l"),
+                .Tell { id, text } => if !text.starts_with("state ") { out.push("$id ${text.trim()}") },
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    std.text.join(out, "; ")
+}
+
+priv fn window_with_phone() -> Screen needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let s = Screen.new(.Plain, 1200.0, 700.0, "/nowhere", "", shell.nav.Facts { pedal: "play" })
+    s.here.desk = .Some(read_desk(Options { board: "golden/applogic/view.json", presets: "golden/applogic/presets.json" })?)
+    s.here.repo = "/r"
+    s.here.home = "/h"
+    s.here.rig = true
+    s.engine = "live"
+    s.here.engine = "live"
+    s.router_up = true
+    let _ = s.open_at("phone")
+    let _ = s.act(.Phone, s.rooms.phone.on(.Phone { on: true }, s.here))
+    let _ = s.tell(.Phone, .Started { key: "phone1" })
+    let _ = s.tell(.Phone, spoke("phone|", "{\"takes\": [{\"dir\": \"$TAKE_ONE\", \"id\": \"a\"}]}"))
+    s
+}
+
+priv fn by_phone(mut s: Screen, id: u64, action: str, arg: str) -> str { works_said(s.tell(.Phone, spoke("phone1", "ask $id {\"action\": \"$action\", \"arg\": \"$arg\"}"))) }
+
+test "Practice's words reach the phone without the file they name" {
+    assert without_file("Practice: no Section yet (/made/up/section.json)") == "Practice: no Section yet"
+    for x in ["Practice: Riff (slow)", "Practice stopped", "a (/b) c"] { assert without_file(x) == x }
+    let r = LearnRoom {}
+    let _ = r.tells(practice.Told { say: .Some("Practice: no Section yet (/made/up/section.json)") }, Here {})
+    assert r.said == "Practice: no Section yet"
+}
+
+test "a phone's press goes the way of the screen's button, with Takes, Film and Tone off the screen" {
+    let s = provide { std.sys.Host } { window_with_phone()? }
+    let fine = "phone/phone1 answer 1 {\"ok\":true,\"error\":\"\",\"v\":"
+    let place = s.nav.mode.clone()
+    let pressed = by_phone(mut s, 1, "press", "3:2")
+    assert pressed.starts_with("router press 3 2; $fine")
+    // Takes: the button's own program, once, and the answer after it
+    assert by_phone(mut s, 1, "take_keep", "a").starts_with("keep $TAKE_ONE; $fine")
+    let gone = by_phone(mut s, 1, "take_delete", "a")
+    assert gone.starts_with("delete $TAKE_ONE; $fine")
+    // Film has no screen up, opens, checks and says why it can't start
+    let _ = s.tell(.Filming, spoke("sections|", "{\"sections\": [{\"id\": \"one\", \"name\": \"One\", \"record\": \"r\", \"seconds\": 9.0}], \"rig\": true, \"word\": \"/w\"}"))
+    assert by_phone(mut s, 1, "film", "start").contains("Open FILM IT first")
+    assert by_phone(mut s, 1, "film", "open:one").contains("preflight one") && s.rooms.filming.page is .Some(p) && p.desk.open
+    assert by_phone(mut s, 1, "film", "start").contains("\"ok\":false")
+    assert s.nav.mode == place
+    // the rig off: nothing goes out
+    s.engine = "off"
+    s.here.engine = "off"
+    assert by_phone(mut s, 1, "press", "3:2").contains("The rig isn't running") && !by_phone(mut s, 1, "press", "3:2").contains("router")
+}
+
+test "an upload from the phone keeps its question: the check's no is the phone's to answer" {
+    let s = provide { std.sys.Host } { window_with_phone()? }
+    assert by_phone(mut s, 2, "take_upload", "a").contains("Sign in to YouTube")
+    let _ = s.tell(.Takes, spoke("account|", "{\"said\": \"Signed in: Example\"}"))
+    let view = "{\"view\": {\"dir\": \"$TAKE_ONE\", \"short\": \"/s.mp4\", \"qc\": {\"ok\": false, \"problems\": [\"no hook\"]}}}"
+    // the file is read first, and the phone waits for it
+    assert by_phone(mut s, 2, "take_upload", "a") == "upload $TAKE_ONE"
+    assert !works_said(s.tell(.Takes, spoke("upload|$TAKE_ONE", view))).contains("publish")
+    let no = works_said(s.tell(.Phone, .Fired { key: "again" }))
+    assert no.contains("answer 2 {\"ok\":false,\"error\":\"The check found problems: confirm to upload it anyway\"") && s.rooms.takes.page is .Some(p) && p.desk.upload_confirm == ""
+    assert by_phone(mut s, 2, "take_upload_anyway", "a") == "upload-anyway $TAKE_ONE"
+    assert works_said(s.tell(.Takes, spoke("upload-anyway|$TAKE_ONE", view))).contains("publish $TAKE_ONE")
+    assert works_said(s.tell(.Phone, .Fired { key: "again" })).contains("answer 2 {\"ok\":true")
+}

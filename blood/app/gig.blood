@@ -112,6 +112,7 @@ priv fn GigRoom.say_to(mut r: GigRoom, move m: applogic.gig_screen.Msg, here: He
 
 priv fn GigRoom.does(mut r: GigRoom, d: screens.play.GigDo, here: Here) -> Vec<Act> {
     match d {
+        .OpenStudio => [.Go(.Go { mode: "learn", page: "studio" })],
         .Leave => [.Go(.Go { mode: "play", page: "" })],
         .OpenGame(_) => [.Go(.Go { mode: "learn", page: "games" })],
         .OpenPitch => [.Go(.Open { name: "pitch" })],

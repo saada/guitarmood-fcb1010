@@ -118,12 +118,19 @@ priv fn LearnRoom.told(mut r: LearnRoom, text: str, here: Here) -> Vec<Act> {
     r.tells(std.json.decode<practice.Told>(text) catch { _ => return [] }, here)
 }
 
+/// Practice's words without the file they end with, "(/home/...)": the phone page shows them too.
+fn without_file(words: str) -> str {
+    if !words.ends_with(")") { return words.clone() }
+    let at = words.find(" (/") ?? return words.clone()
+    words[..at].clone()
+}
+
 fn LearnRoom.tells(mut r: LearnRoom, t: practice.Told, here: Here) -> Vec<Act> {
     let out: Vec<Act> = []
     if t.say is .Some(words) {
-        r.said = words.clone()
+        r.said = without_file(words)
         r.rewrite()
-        out.push(.Say(screens.learn.say(words)))
+        out.push(.Say(screens.learn.say(r.said)))
     }
     if t.planning is .Some(x) { r.planning = x }
     if t.sound is .Some(line) && here.rig { out.push(.Router("sound ${preset_only(line)}")) }

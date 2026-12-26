@@ -1,0 +1,21 @@
+/// The names and the arguments are remote.py's.
+namespace filming.hands
+
+test "a Take has remote.py's id, and its sound is the Short, its mix, both prints or the guitar" {
+    assert take_id("/t/one/20260101-100000") == "da14026a3b9d"
+    assert std.text.join(copy_args(["/a.wav", "/b.wav"], "/o.m4a"), " ") == "chrt -i 0 nice -n 19 ffmpeg -v error -nostdin -y -threads 1 -i /a.wav -i /b.wav -filter_complex amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.9 -vn -c:a aac -b:a 160k -threads 1 -movflags +faststart /o.m4a"
+    assert !std.text.join(copy_args(["/a.wav"], "/o.m4a"), " ").contains("amix")
+    provide { std.sys.Host } {
+        let d = "/tmp/blood-phone-take-${std.sys.Clock.now()}"
+        std.sys.Fs.make_dir_all(d)?
+        defer std.sys.Fs.remove_tree(d) ?? ()
+        assert media_of(d, "", .Null).kind == ""
+        std.sys.Fs.write("$d/Rig Print-1.wav", std.bytes.of_str("RIFF"))?
+        assert media_of(d, "", .Null).kind == "guitar"
+        std.sys.Fs.write("$d/Record Print-1.wav", std.bytes.of_str("RIFF"))?
+        let x = media_of(d, "", .Null)
+        assert x.kind == "heard" && x.sources == ["$d/Rig Print-1.wav", "$d/Record Print-1.wav"]
+        std.sys.Fs.write("$d/preview.wav", std.bytes.of_str("RIFF"))?
+        assert media_of(d, "", .Null).kind == "mix" && media_of(d, "$d/short.mp4", .Null).kind == "short"
+    }
+}

@@ -88,6 +88,7 @@ priv fn NotesRoom.asked(mut r: NotesRoom, here: Here, mut out: Vec<Act>) {
             }
             // only a way to the rig's one Pitch shift page, where only the owner presses
             .Pitch => out.push(.Go(.Open { name: "pitch" })),
+            .Studio => out.push(.Go(.Go { mode: "learn", page: "studio" })),
             .Do { e } => r.does(e, part, here, mut out),
         }
     }
@@ -210,7 +211,8 @@ pub fn NotesRoom.on(mut r: NotesRoom, move m: screens.songs.NotesMsg, here: Here
         closed = x.closed
         x.closed = false
         if !r.live {
-            if !closed && !x.asks.is_empty() { out.push(.NotYet("That part of Notes")) }
+            for a in x.asks { if a is .Studio { out.push(.Go(.Go { mode: "learn", page: "studio" })) } }
+            if !closed && out.is_empty() && !x.asks.is_empty() { out.push(.NotYet("That part of Notes")) }
             x.asks = []
         }
         r.page = .Some(move x)

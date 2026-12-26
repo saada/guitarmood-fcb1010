@@ -261,6 +261,7 @@ fn window_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, w
     s.here.store = o.store.clone()
     s.here.rig = o.rig
     if o.pedal != "" { s.here.pedal = o.pedal.clone() }
+    s.here.phone_host = std.sys.Env.var("GUITARMOOD_REMOTE_HOST") ?? if o.stand_ins != "" || !o.rig { "127.0.0.1" } else { "" }
     s.here.film = std.sys.Fs.exists("$me-film") ?? false
     let first: Vec<Work> = if o.open != "" { s.open_at(o.open) } else { [] }
     let a = App { s: move s, asks: move first }
