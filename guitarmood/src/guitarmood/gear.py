@@ -11,6 +11,7 @@ Colours are the real pedals' and amps' where the label names one, so a TS9 is gr
 import re
 
 from . import turns
+from .board import fx
 from .turns import kb
 
 # Knob words (as the labels write them) -> the name printed under the knob.
@@ -118,6 +119,20 @@ DAW_LOOKS = {  # DAW stages and TONE3000's own echo / room
     "gate": ("Gate", "Noise Gate", "#2b2d31", "#f2f2f2"),
     "hicut": ("High Cut", "24 dB/oct", "#8c8f94", "#141414"),
 }
+FX_NAMES = {"lead": "Lead", "double": "Double", "mod": "Chorus", "delay": "Delay", "reverb": "Reverb"}
+FX_LOOKS = {  # rigd's effects section (D121): role or mode/type -> (model, sub, body, ink)
+    "lead": ("Lead", "SW8", "#8a6d2b", "#fff4d6"),
+    "double": ("Double", "second guitar", "#4a5a3c", "#eef3e2"),
+    "ce1": ("CE-1-style", "Chorus", "#8f969b", "#1d1d1d"),
+    "ce2": ("CE-2-style", "Chorus", "#4b9ec4", "#f2f2f2"),
+    "tri": ("Tri-chorus", "Chorus", "#3a4f8c", "#eef3ff"),
+    "jc120": ("JC-120-style", "Chorus", "#3a3a3a", "#e8e8e8"),
+    "flanger": ("Flanger", "Flanger", "#6b5fa8", "#f2f0ff"),
+    "digital": ("Digital", "Delay", "#2c5b98", "#eef3ff"),
+    "tape": ("Tape", "Delay", "#5b4632", "#f3e8d6"),
+    "bbd": ("Analog", "Delay", "#8c3b5c", "#ffeef5"),
+    "reverb": ("Reverb", "Reverb", "#3f3f6e", "#e8e8ff"),
+}
 LIFT_IR_DB = -18.9  # a single-impulse echo block at out_db 0, as TONE3000 plays it (rigsim, experiments D41)
 FALLBACK_PEDAL = {"boost": ("#c47f2e", "#1d1d1d"), "drive": ("#a63a3a", "#f2f2f2")}
 
@@ -192,6 +207,8 @@ def describe(block, rig=None, daw_settings=None):
         lift = float(raw.get("out_db", 0.0)) + LIFT_IR_DB  # what it really adds: TONE3000 plays the bare impulse ~19 dB down
         return {"type": "stomp", "brand": "", "model": "Lift", "sub": f"{lift:+.1f} dB", "body": "#8a6d2b", "ink": "#fff4d6",
                 "knobs": [{"name": "Level", "value": min(10.0, 5 + lift), "text": f"{lift:+.1f}dB"}]}
+    if role.startswith("fx-"):
+        return fx_pedal(role[3:], raw, rig)
     block_role = role  # echo2 looks like any delay, but its MIX knob sets its own column (knobs.py)
     if role == "echo2":
         role = "echo"
@@ -234,3 +251,43 @@ def describe(block, rig=None, daw_settings=None):
                     "body": body, "ink": ink, "knobs": []}
         return {"type": "stomp", "brand": "", "model": model, "sub": sub, "body": body, "ink": ink, "knobs": knobs}
     return {"type": "stomp", "brand": "", "model": role.title(), "sub": "", "body": "#555555", "ink": "#f0f0f0", "knobs": []}
+
+
+def fx_pedal(role, raw, rig):
+    """One block of rigd's effects section as a pedal, its knobs live (turns.py): what the scene playing
+    now has. dB are against the dry guitar; -30 dB = 0 on the dial, 0 dB = 10."""
+    scene, lead = raw["scene"], raw["lead"]
+    key = scene["mod.mode"] if role == "mod" else scene["delay.type"] if role == "delay" else role
+    model, sub, body, ink = FX_LOOKS.get(key, (key.title(), FX_NAMES[role], "#555555", "#f0f0f0"))
+    level = lambda v: max(0.0, min(10.0, (v + 30) / 3))  # noqa: E731
+
+    def knob(name, value, text, live=None):
+        k = {"name": name, "value": round(max(0.0, min(10.0, value)), 2), "text": text}
+        v = kb.value(rig, live) if live else None
+        if v is not None:
+            k["live"] = turns.spec(live, v)
+            k["value"] = round(max(0.0, min(10.0, (v - k["live"]["lo"]) * k["live"]["dial"])), 2)
+        return k
+
+    if role == "lead":
+        up, mid = kb.value(rig, "lead.db") or 0.0, rig["fx"].get("lead", {}).get("level", {}).get("mid_db", 0)
+        knobs = [knob("Level", 5 + up / 2, f"{up:+g}dB", "lead.db"), knob("Mids", 5 + mid / 2, f"{mid:+g}dB")]
+    elif role == "double":
+        knobs = [knob("Level", level(scene["double.db"]), f"{scene['double.db']:g}dB", "double.db"),
+                 knob("Time", scene["double.ms"] / 4, f"{scene['double.ms']:g}ms")]
+    elif role == "mod":
+        knobs = [knob("Rate", scene["mod.rate_hz"] * 2, f"{scene['mod.rate_hz']:g}Hz"),
+                 knob("Depth", scene["mod.depth"] * 10, f"{scene['mod.depth']:g}"),
+                 knob("Mix", scene["mod.mix"] * 10, f"{round(scene['mod.mix'] * 100)}%", "mod.mix")]
+    elif role == "delay":
+        ms = fx.times_ms(scene)[0]
+        own = lead and kb.value(rig, "lead.delay") is not None
+        knobs = [knob("Time", ms / 100, f"{ms:g}ms", "delay.time"),
+                 knob("Fdbk", scene["delay.feedback"] * 10, f"{scene['delay.feedback']:.2f}", "delay.feedback"),
+                 knob("Level", level(scene["delay.db"]), f"{scene['delay.db']:g}dB", "lead.delay" if own else "delay.db")]
+    else:
+        ir = rig["fx"]["reverb"].get("ir") or {}
+        knobs = [knob("Level", level(scene["reverb.db"]), f"{scene['reverb.db']:g}dB", "reverb.db")]
+        if ir.get("seconds"):
+            knobs.append(knob("Decay", ir["seconds"] * 2, f"{ir['seconds']:g}s"))
+    return {"type": "stomp", "brand": "", "model": model, "sub": sub, "body": body, "ink": ink, "knobs": knobs}

@@ -62,8 +62,8 @@ def test_off_switch_bypasses_the_cache(cache, light, monkeypatch):
 
 def test_echo_scale_reads_back_exactly(tmp_path, monkeypatch):
     """The persisted value is the rendered one, float for float."""
-    echo = next(b for r in t3k.load_rigs() for b in r["left"] if b.get("type") == "echo" and b.get("delay_ms")
-                and b.get("reverb"))
+    echo = {"type": "echo", "delay_ms": 375, "feedback": 0.3, "cutoff_hz": 6000.0,  # Maiden Heavy's, before D121
+            "reverb": {"tone_id": 88464, "model_id": 745824, "trim_seconds": 0.8, "level_db": -8.0}}
     args = (float(echo["delay_ms"]), float(echo.get("feedback", 0.6)), float(echo.get("cutoff_hz", 2800.0)),
             json.dumps(echo["reverb"], sort_keys=True), float(echo["reverb"].get("level_db", -6.0)))
     monkeypatch.setattr(t3k, "ECHO_SCALE_CACHE", tmp_path / "echo-scale.json")

@@ -133,6 +133,11 @@ def config(out, guitar=None):
                       for c in tails.get(ch, {}).get("convolvers", [])],
             **lv2["instances"][scene],
         })
+    slots = [*lv2["front"], *(p for i in instances for p in i["pre"] + i["post"]), *lv2["bus"]]
+    for name, cc in qr.EFFECT_STATE.items():  # a song change's absolute off (D121), beside the switch that flips it
+        for p in (p for p in slots if p["label"].lower() == name):
+            p["bindings"].append({"port": "activate", "kind": "cc", "channel": 0, "cc": cc, "log": False,
+                                  "invert": False, "hook": False, "latch": True})
     fx = fx_section(t3k.load_rigs())
     return {
         **({"fx": fx} if fx else {}),
@@ -143,7 +148,7 @@ def config(out, guitar=None):
         "seq_client": "rigd",  # the router finds it by name (rig_host.MIDI_DEST)
         "record_dir": str(qr.SESSION_DIR),  # takes land where Qtractor's did (practice.py, render.py)
         "ccs": {"control_channel": 0, "select": t3k.SCENE_SELECT_CC, "tuner_mute": qr.CC_TUNER_MUTE,
-                "harmony": qr.CC_HARMONY, "volume_msb": fcb_router.VOLUME_CC, "volume_lsb": fcb_router.VOLUME_CC + 32},
+                "harmony": qr.CC_HARMONY, "harmony_state": qr.EFFECT_STATE["harmony"], "volume_msb": fcb_router.VOLUME_CC, "volume_lsb": fcb_router.VOLUME_CC + 32},
         "front": lv2["front"],
         "instances": instances,
         "bus": lv2["bus"],

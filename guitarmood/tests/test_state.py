@@ -49,7 +49,8 @@ def test_board_matches_rig(board):
     assert [board.banks[0].switches[sw].label for sw in range(1, 11)] == \
         ["Images and Words", "I&W Clean", "Train of Thought", "ToT Clean", "Octavarium", "Wah", "Chorus", "Lead", "Delay", "Tuner"]
     assert [board.messages(0, sw)[0] for sw in range(1, 6)] == [("pc", 0, pc) for pc in (34, 33, 36, 35, 37)]
-    assert board.banks[0].switches[8].detail == "lead pedal + lift"
+    assert board.banks[0].switches[8].detail == "the solo: louder, mids"
+    assert board.switches(0, 34)[8].detail.endswith("its pedal · delay")  # Images and Words: its TS9 and its delay
     # Maiden, bank 1 (D41): a song bank with LEAD and DELAY pedals and the twin-guitar harmony.
     assert board.banks[1].kind == "songs" and board.banks[1].title == "Maiden"
     assert [board.banks[1].switches[sw].label for sw in range(1, 11)] == \
@@ -57,10 +58,11 @@ def test_board_matches_rig(board):
     assert board.banks[1].switches[7].detail.startswith("a 3rd above ·")
     assert [board.banks[n].title for n in (2, 3, 4)] == ["80s", "80s Clean", "Variety"]
     assert board.banks[2].switches[1].label == "Van Halen I"
-    # The three 80s banks: SW7 is the DAW chorus (not the octaver), SW8/SW9 the preset's boost and delay.
+    # The three 80s banks: SW7 is the song's chorus (not the octaver), SW8 LEAD, SW9 its delay (rigd, D121).
     for bank in (2, 3, 6):
         assert [board.banks[bank].switches[sw].label for sw in (6, 7, 8, 9, 10)] == \
-            ["Wah", "Chorus", "Boost", "Delay", "Tuner"], bank
+            ["Wah", "Chorus", "Lead", "Delay", "Tuner"], bank
+    assert board.switches(6, 27)[7].label == "Phase 90" and board.switches(6, 23)[7].label == "Chorus"  # Eruption's own
     assert [board.banks[3].switches[sw].label for sw in range(1, 6)] == \
         ["Is This Love", "Rule the World", "Every Breath You Take", "Hysteria Clean", "This Charming Man"]
     assert board.banks[4].switches[1].label == "Comfortably Numb"
@@ -76,44 +78,49 @@ def test_board_matches_rig(board):
     assert board.banks[7].title == "Legends" and board.banks[7].kind == "songs"
     assert [board.banks[7].switches[sw].label for sw in range(1, 11)] == \
         ["Pride and Joy", "Voodoo Child", "Bohemian Rhapsody", "Whole Lotta Love", "Back in Black",
-         "Wah", "Vibe", "Boost", "Delay", "Tuner"]
+         "Wah", "Vibe", "Lead", "Delay", "Tuner"]
     assert [board.messages(7, sw)[0] for sw in range(1, 6)] == [("pc", 0, pc) for pc in range(28, 33)]
 
 
-def test_vibe_is_a_daw_toggle_that_survives_song_changes(board):
+def test_a_song_change_turns_the_last_songs_effects_off(board):
+    """D121: a song loads with exactly its own effects. The wah, octaver, vibe and harmony are DAW
+    toggles that used to survive a song change; the burst now sends each one's absolute off."""
+    for bank, sw, tid in ((7, 7, "vibe"), (4, 7, "octaver"), (1, 7, "harmony"), (2, 6, "wah")):
+        st = RigState(board)
+        for ev in board.messages(bank, 1) + board.messages(bank, sw):
+            st.feed(ev)
+        assert st.daw[tid], tid
+        for ev in board.messages(bank, 2):
+            st.feed(ev)
+        assert not any(st.daw.values()), tid
+
+
+def test_the_chorus_follows_the_song(board):
+    """D121: the chorus is rigd's, on or off as each song loads, and SW7 flips it from there."""
     st = RigState(board)
-    for ev in board.messages(7, 2) + board.messages(7, 7):  # Voodoo Child, then SW7 vibe on
+    lit = lambda: by_sw(st.snapshot())[7]["on"]  # noqa: E731
+    for ev in board.messages(3, 1):  # Is This Love: on at load
         st.feed(ev)
-    for ev in board.messages(7, 1):  # Pride and Joy: a PC, the vibe stays on (a Qtractor plugin)
+    assert lit()
+    for ev in st.resolve(board.messages(3, 7, st.heavy_pc)):
+        assert ev == ("cc", 11, 20, 0)  # the first stomp turns it off, as an absolute value
         st.feed(ev)
-    snap = st.snapshot()
-    assert (snap["playing"], by_sw(snap)[7]["label"], by_sw(snap)[7]["on"]) == ("Pride and Joy", "Vibe", True)
-    assert not st.daw["chorus"]
+    assert not lit()
+    for ev in board.messages(3, 3):  # Every Breath You Take: its own chorus, on
+        st.feed(ev)
+    assert lit() and by_sw(st.snapshot())[7]["detail"] == "0.5 Hz"
 
 
-def test_chorus_is_a_daw_toggle_that_survives_song_changes(board):
-    st = RigState(board)
-    for ev in board.messages(3, 1):  # Is This Love
-        st.feed(ev)
-    for ev in board.messages(3, 7):  # SW7 chorus on
-        st.feed(ev)
-    assert board.messages(3, 7) == [("cc", 0, qr.CC_CHORUS, 127)]
-    for ev in board.messages(3, 3):  # Every Breath You Take: a PC, the chorus stays on
-        st.feed(ev)
-    snap = st.snapshot()
-    assert (snap["playing"], by_sw(snap)[7]["label"], by_sw(snap)[7]["on"]) == ("Every Breath You Take", "Chorus", True)
-    # Per-song chorus CCs: Every Breath's 0.5 Hz / 3 ms / 50 % as CC 89-91.
-    assert qr.chorus_ccs(20) == [(89, 3), (90, 19), (91, 64)]
-    assert qr.chorus_ccs(13) == qr.chorus_ccs(-1)  # no `chorus` block: the default
-
-
-def test_maiden_delays_are_the_heavy_presets_echo_blocks(board):
+def test_maiden_lead_and_delay_are_the_effects_sections(board):
     heavy = board.rigs[0]
-    lift, evil = heavy["left"][4], heavy["left"][5]
-    assert (lift["wet_db"], lift["mix"], evil["delay_ms"]) == (-90.0, 1.0, 375)  # slot 5 = the LEAD lift, slot 6 = DELAY
-    assert [b["delay_ms"] for b in heavy["right"][2:4]] == [5, 375], "both guitars lift and echo"
-    assert not lift["enabled"] and not evil["enabled"]
-    assert board.messages(1, 8) == [("cc", 0, 26, 127)] and board.messages(1, 9) == [("cc", 0, 30, 127)]
+    assert not {"echo", "echo2", "ambience"} & {b["role"] for s in ("left", "right") for b in heavy[s]}
+    assert heavy["fx"]["delay"]["time"] == 375 and heavy["fx"]["delay"]["on"] is False
+    assert board.messages(1, 8) == [("fx", "lead")] and board.messages(1, 9) == [("fx", "delay")]
+    st = RigState(board)
+    for ev in board.messages(1, 1):
+        st.feed(ev)
+    assert st.resolve([("fx", "lead")]) == [("cc", 0, 22, 127), ("cc", 11, 110, 127)]  # Gers' GE-7 with the lead scene
+    assert st.resolve([("fx", "delay")]) == [("cc", 11, 40, 127)]
 
 
 def test_maiden_song_sends_its_harmony_key(board):
@@ -128,16 +135,16 @@ def test_maiden_song_sends_its_harmony_key(board):
     assert (st2.snapshot()["playing"], actions2) == ("Maiden Clean", [])
 
 
-def test_t3k_toggles_reset_on_preset_load(board):
-    load = burst(("pc", 0, 0), ("pc", 2, fcb.HARMONY_PARTNERS[0]), ("cc", 0, 80, 63), ("cc", 0, 81, 0))
-    st, _ = replay(board, load + burst(("cc", 0, 26, 127), ("cc", 0, 30, 127), ("cc", 0, 25, 127)))
+def test_toggles_reset_on_preset_load(board):
+    load = burst(*[e for e in board.messages(1, 1)])
+    st, _ = replay(board, load + burst(("cc", 0, 22, 127), ("cc", 11, 110, 127), ("cc", 11, 40, 127), ("cc", 0, 25, 127)))
     sw = by_sw(st.snapshot())
     assert sw[8]["on"] and sw[9]["on"] and sw[7]["on"]  # LEAD and DELAY (off in the preset) on; harmony on
     for line in load:
         st.feed(parse(line))
     sw = by_sw(st.snapshot())
     assert not sw[8]["on"] and not sw[9]["on"], "a preset load puts LEAD and DELAY back to the preset's state"
-    assert sw[7]["on"], "harmony is a DAW plugin: it survives the preset load"
+    assert not sw[7]["on"], "and the harmony off (D121)"
 
 
 def test_tuner_action(board):
@@ -189,15 +196,15 @@ def test_screen_press_equals_pedal_burst(board):
     assert own(3, 1, 3) == [("pc", 0, 18), ("cc", 0, 80, 63), ("cc", 0, 81, 0)]  # 80s Clean: Is This Love
     assert own(5, 1, 3) == [("pc", 0, 13), ("cc", 0, 80, 63), ("cc", 0, 81, 0)]
     assert own(6, 1, 3) == [("pc", 0, 23), ("cc", 0, 80, 63), ("cc", 0, 81, 0)]  # 80s Leads: Who's Crying Now
-    assert board.messages(6, 7) == [("cc", 0, qr.CC_CHORUS, 127)]
+    assert board.messages(6, 7) == [("fx", "mod")]
+    assert board.messages(6, 7, 27) == [("cc", 0, qr.CC_VIBE, 127)]  # Eruption's SW7 is its Phase 90
     assert own(7, 1, 3) == [("pc", 0, 28), ("cc", 0, 80, 63), ("cc", 0, 81, 0)]  # Legends: Pride and Joy
     assert board.messages(7, 7) == [("cc", 0, qr.CC_VIBE, 127)]
-    assert ("cc", 0, qr.CC_CLEAN_CHORUS, 127) in board.messages(1, 2)  # Maiden Clean: its chorus on
-    assert ("cc", 0, qr.CC_CLEAN_CHORUS, 0) in board.messages(1, 3)  # Maiden Acoustic: none
-    assert board.messages(0, 7) == [("cc", 0, qr.CC_CHORUS, 127)]  # Dream Theater: the 80s chorus row
+    assert ("cc", 0, qr.CC_CLEAN_CHORUS, 0) in board.messages(1, 2)  # its chorus is rigd's now (D121)
+    assert board.messages(0, 7) == [("fx", "mod")]  # Dream Theater: the 80s row
 
 
-T3K = ("boost", "drive", "delay", "delay2")
+T3K = ("boost", "drive")
 
 
 def test_every_switch_lights_itself(board):
@@ -212,6 +219,7 @@ def test_every_switch_lights_itself(board):
                 st.feed(ev)
             if sw == 1:
                 st = RigState(board)
+            events = board.messages(bank, sw, st.heavy_pc)  # the song's own effect on that switch (D121)
             for ev in events:
                 st.feed(ev)
             snap = st.snapshot()
@@ -221,6 +229,9 @@ def test_every_switch_lights_itself(board):
                 continue
             if s["key"] in T3K and board.block_default(st.heavy_pc, s["key"]) is None:
                 assert not s["on"] and s["detail"] == "empty slot in this preset", (bank, sw)  # e.g. a clean song's SW8
+                continue
+            if s["key"] in ("delay", "mod") and st.board.fx[st.heavy_pc]["scenes"][0][s["key"]]:
+                assert not s["on"], (bank, sw)  # on at load: one press turns it off
                 continue
             if s["key"] in T3K and board.block_default(st.heavy_pc, s["key"]):
                 assert not s["on"], (bank, sw)  # on in the preset: one press turns it off

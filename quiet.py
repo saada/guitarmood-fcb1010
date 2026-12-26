@@ -34,9 +34,9 @@ def live(every=2.0):
 
 
 def hosting(line):
-    """A `pgrep -a` line is a host the owner plays through, not an offline `rigd render` or its `rigd metronome`."""
+    """A `pgrep -a` line is a host the owner plays through, not an offline `rigd render` or `rigd fx`, or its `rigd metronome`."""
     words = line.split()[1:]
-    return bool(words) and not (len(words) > 1 and words[1] in ("render", "metronome"))
+    return bool(words) and not (len(words) > 1 and words[1] in ("render", "metronome", "fx"))
 
 
 def why(what):

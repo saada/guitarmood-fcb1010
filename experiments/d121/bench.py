@@ -5,7 +5,7 @@ It adds to D117's chain.py: footswitch presses as MIDI (`press=[22]`, through TO
 each preset's chorus and vibe as they load, and the image numbers of one render.
 D117=<scratch dir> PYTHONPATH=. python experiments/d121/<script>. Reads the live files, writes none, and
 stops while the owner's rig runs. Never more than 3 at a time."""
-import copy, json, os, subprocess, sys, time
+import copy, importlib.util, json, os, subprocess, sys, time
 from pathlib import Path
 import numpy as np, soundfile as sf
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "d117"))
@@ -14,6 +14,11 @@ from measure import cut, psd, third, err, width, C, BANDS, bands  # noqa: E402,F
 import rigsim, qtractor_rig as qr, tone3000 as t3k  # noqa: E402
 S, DI = c.S, c.FM / "di-ref.wav"
 STEMS = [f.stem for f in sorted(t3k.RIGS.glob("*.json"))]
+
+
+_spec = importlib.util.spec_from_file_location("rigd_export", c.REPO / "rig-host/export.py")
+EXPORT = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(EXPORT)
+LEAD = "BB:6E:7F"  # SW8 since D121: the lead scene, absolute (fx.py)
 
 
 def bank_ccs(pc):
@@ -53,6 +58,8 @@ def render(stem, tag, di=DI, cells=None, params=None, edit=None, press=(), at=No
     for i, st in enumerate(stages):
         f = w / f"tail{i}.wav"; f.write_bytes(qr.tail_wav(st))
         inst["tails"].append({"file": str(f), "mix": st["mix"], "enabled": True})
+    if "fx" in r and fx:
+        cfg["fx"] = EXPORT.fx_section([r]) | {"start": r["pc"]}
     hz = qr.hicut_hz(qr.hicut_cc(r["daw"]["hicut_hz"]))
     plug(inst, "Clean High Cut" if clean else "High Cut", True, {23: hz})
     ch = qr.CHORUS_DEFAULT | {k: v for k, v in r.get("chorus", {}).items() if k in qr.CHORUS_DEFAULT}
@@ -70,7 +77,7 @@ def render(stem, tag, di=DI, cells=None, params=None, edit=None, press=(), at=No
                         "LV2_PATH": f"{Path.home()}/.lv2:/usr/lib/lv2:/usr/local/lib/lv2"}
     if c.live(): raise SystemExit("LIVE: stopped")
     p = subprocess.Popen(["nice", "-n", "19", os.environ.get("RIGD", str(c.RIGD)), "render", str(w / "config.json"), name, str(di), str(out),
-                          *(f"{f'{at:g}@' if at else ''}B0:{cc:02X}:7F" for cc in press)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                          *((f"{at:g}@" if at else "") + (cc if isinstance(cc, str) else f"B0:{cc:02X}:7F") for cc in press)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     while p.poll() is None:
         time.sleep(0.3)
         if c.live(): p.kill(); p.wait(); out.unlink(missing_ok=True); raise SystemExit("LIVE: render stopped")

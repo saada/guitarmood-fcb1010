@@ -12,6 +12,9 @@ owner and Vibe turn the same knobs the same way. This module makes a turn heard 
   A block the build moved to the DAW tails (D25, an always-on reverb over 1 s) is an empty insert
   in the preset: rigd sets that convolver's mix live instead (CC TAIL_MIX_CC + n on the instance's
   tail channel), with no reload. Under Qtractor it applies at the next start.
+- The effects section's knobs (D121: the delay, reverb, double, chorus and LEAD of a preset with `fx`):
+  its CCs on channel 12, kept in rigd's copy of the preset too (fx.set_messages), with no reload. Under
+  Qtractor there is no effects section: they are kept in tone.csv only.
 - The High Cut's FREQ (D91): a DAW stage after TONE3000, set by its CC (qtractor_rig.hicut_ccs),
   with no reload, on either host.
 
@@ -27,12 +30,14 @@ import threading
 import time
 from pathlib import Path
 
-from .board import qr, t3k
+from .board import fx, qr, t3k
 import history  # noqa: E402 - the repo's, on the path board.py set up
 import knobs as kb  # noqa: E402
 
 # what HISTORY and the toasts call a knob
-LABEL = {"delay.mix": "Delay MIX", "delay.time": "Delay TIME", "delay.feedback": "Delay FDBK",
+LABEL = {"delay.db": "Delay LEVEL", "delay.time": "Delay TIME", "delay.feedback": "Delay FDBK", "reverb.db": "Reverb LEVEL",
+         "double.db": "Double LEVEL", "mod.mix": "Chorus MIX", "lead.db": "Lead LEVEL", "lead.delay": "Lead delay LEVEL",
+         "delay.mix": "Delay MIX",
          "delay2.mix": "Delay 2 MIX", "room.mix": "Room MIX", "hicut.freq": "High Cut FREQ"}
 
 MIX = {"echo": "delay.mix", "echo2": "delay2.mix", "ambience": "room.mix"}  # block role -> its MIX knob
@@ -50,7 +55,7 @@ def spec(knob, v, dial=None):
     col, _, step, _ = kb.KNOBS[knob]
     unit, lo, hi = t3k.TONE_COLUMNS[col][1:4]
     return {"knob": knob, "v": float(v), "lo": lo, "hi": hi, "step": step,
-            "dial": dial if dial is not None else 10 / (hi - lo), "unit": "%" if unit == "0-1" else unit,
+            "dial": dial if dial is not None else 10 / (hi - lo), "unit": "%" if unit == "0-1" else "" if unit.startswith("0-") else unit,
             "how": how(knob)}  # "reload" keeps the value sooner once the wheel stops: it's heard only then
 
 
@@ -201,7 +206,19 @@ def tail_messages(rig, knob, channel, tails=None):
     return out
 
 
-def preview_messages(rig, knob, v, channel, rigd=None, tails=None):
+def is_fx(knob):
+    return t3k.TONE_COLUMNS[kb.column(knob)][5] == t3k.FX
+
+
+def fx_messages(rig, state):
+    """Every effects knob of the preset as it is now, for a change that didn't name one (a word, an A/B)."""
+    if not state or not rig.get("fx") or not qr.rig_host.RIGD:
+        return []
+    return [m for k in kb.KNOBS if is_fx(k) and kb.value(rig, k) is not None
+            for m in fx.set_messages(rig["fx"], t3k.TONE_COLUMNS[kb.column(k)][7], state)]
+
+
+def preview_messages(rig, knob, v, channel, rigd=None, tails=None, state=None):
     """What makes `v` heard while the knob is still turning (D97), with nothing written: the High
     Cut's CCs, or on rigd the tail mix CC of a moved reverb. [] for a block inside TONE3000, whose
     every value is a preset reload: it is heard once, at the release (set_knob). The release still
@@ -209,6 +226,8 @@ def preview_messages(rig, knob, v, channel, rigd=None, tails=None):
     if rig is None or how(knob) is None:
         return []
     v = kb.clamp(knob, v)
+    if is_fx(knob):
+        return fx.preview_messages(rig["fx"], t3k.TONE_COLUMNS[kb.column(knob)][7], v, state) if state and rig.get("fx") else []
     if how(knob) == "cc":
         if knob != "hicut.freq":
             return []
@@ -232,8 +251,11 @@ def preview_messages(rig, knob, v, channel, rigd=None, tails=None):
     return out
 
 
-def cc_messages(rig, knob, channel):
-    """A DAW knob's CCs for instance `channel` (MIDI ch 1, like the FCB's): the High Cut's."""
+def cc_messages(rig, knob, channel, state=None):
+    """A knob's CCs: the High Cut's for instance `channel` (MIDI ch 1, like the FCB's), or the effects
+    section's (`state`: fx.Pedal.on, which scene plays)."""
+    if is_fx(knob):
+        return fx.set_messages(rig["fx"], t3k.TONE_COLUMNS[kb.column(knob)][7], state) if state and rig.get("fx") else []
     if knob != "hicut.freq":
         return []
     return [("cc", 0, cc, v) for cc, v in qr.hicut_ccs(channel, rig["pc"], {rig["pc"]: kb.value(rig, knob)})]

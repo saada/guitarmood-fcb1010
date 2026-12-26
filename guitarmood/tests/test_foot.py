@@ -49,7 +49,7 @@ def test_the_fixture_pedal_goes_to_bank_9_and_the_screen_follows(board):
     assert c[3]["last"] and not c[1]["last"]  # SW3 was the last press: its cell flashes
     assert st.last == f"Bank {PRACTICE} SW3: faster"
     # the top row is still the preset's bank's (what the router plays there): the same labels as PLAY
-    assert [c[sw]["label"] for sw in range(6, 11)] == [board.banks[6].switches[sw].label for sw in range(6, 11)]
+    assert [c[sw]["label"] for sw in range(6, 11)] == [board.switches(6, st.heavy_pc)[sw].label for sw in range(6, 11)]
     st.feed(("addr", 6, 2))  # any preset bank: back to PLAY
     assert st.mode == PLAY and cells(st.snapshot())[2]["kind"] in ("song", "scene")
 

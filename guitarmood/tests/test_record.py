@@ -22,8 +22,8 @@ def test_every_preset_has_a_valid_record(path):
     assert list(rig)[-1] == "record", "record is the last top-level key"
     assert record["chain"], "the chain is never empty"
     assert t3k.validate_record(record) == []
-    if rig.get("right") is None:
-        assert "right" not in record, "a mono preset has one lane"
+    # `record["right"]` may stay on a preset with one amp: the record's second player, whose copy of the
+    # same amp D121 took off the right side (Pyromania, Is This Love)
 
 
 def good():

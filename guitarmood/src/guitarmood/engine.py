@@ -38,7 +38,7 @@ router_mod = qr.fcb_router
 TONE3000_LOG = Path(os.environ.get("TONE3000_LOG", "~/.config/TONE3000/TONE3000.log")).expanduser()  # as health.LOG
 
 HELPER_UNIT = "qtractor-rig-helper"
-DAW_LABELS = {"Wah": "wah", "Octaver": "octaver", "Harmony In": "harmony", "Chorus": "chorus", "Vibe": "vibe", "Tuner Mute": "tuner"}
+DAW_LABELS = {"Wah": "wah", "Octaver": "octaver", "Harmony In": "harmony", "Vibe": "vibe", "Tuner Mute": "tuner"}
 
 
 def save_session():
@@ -62,8 +62,9 @@ def running_session():
 def read_daw_toggles():
     """Which DAW plugins are on: rigd's state file, or ask the running Qtractor to save and read it."""
     if qr.rig_host.RIGD:
-        plugins = (qr.rigd_state() or {}).get("plugins", {})
-        return {DAW_LABELS[k]: bool(v) for k, v in plugins.items() if k in DAW_LABELS}
+        state = qr.rigd_state() or {}
+        return {DAW_LABELS[k]: bool(v) for k, v in state.get("plugins", {}).items() if k in DAW_LABELS} | \
+            {"fx": router_mod.fx_mod.adopted(state.get("fx"))}  # the effects section's preset and scene (D121)
     if (root := save_session()) is None:
         return {}
     out = {}
@@ -97,6 +98,7 @@ class Engine:
         self.fcb = None  # the aseqdump process (display-only and replay modes)
         self.router = None  # the in-process FCB router (when GuitarMood owns the rig)
         self.gig = None  # GIG's pedal hook (gig_bridge.Gig.pedal, D110): each router made gets it
+        self.played = []  # what the rig got without the router (an adopted rig's state), for the router
         self.preset_bank = None  # the bank of the preset picked on screen / found at start, for the router
         self.games = None  # the mini-games' {sw: job} while their page is up (D111), for the router
         self.translator = None
@@ -165,6 +167,7 @@ class Engine:
             self.status("starting", "Joining the running rig…")
             daw = read_daw_toggles()
             self.tuning = daw.get("tuner", False)
+            self.played = daw.get("fx") or []  # the router starts from there
             self.on_adopt(daw)
             self.port = qr.qtractor_port()
             return self.status("live", "Joined the running rig")
@@ -179,6 +182,8 @@ class Engine:
         first = next((pc for pc in sorted(self.settings)), None)
         if first is not None and self.port:
             qr.send_song(self.port, first, self.settings)  # the session starts on the first scene bank
+        if first is not None:
+            self.played = [("pc", 0, first)]
         self.status("live", f"{qr.rig_host.NAME} up · quantum {qr.QUANTUM}")
 
     def build_presets(self):
@@ -235,6 +240,8 @@ class Engine:
             self.router.gig = self.gig
             if self.preset_bank is not None:  # the start-up preset was found before the router existed
                 self.router.inject(("preset_bank", self.preset_bank))
+            if self.played:
+                self.router.inject(("played", self.played))
             if self.games is not None:  # the mini-games' page was up before the router existed (D111)
                 self.router.inject(("games", self.games))
             try:
@@ -314,6 +321,8 @@ class Engine:
             events = [e for e in events if e != arm]
             self.router.inject(("arm",))
         if events:
+            if self.router:
+                self.router.inject(("played", list(events)))
             self.actions.put(("send", events))
 
     def _act_loop(self):
@@ -436,30 +445,31 @@ class Engine:
         self.on_status({"retunedLive": time.monotonic()})
 
     # ---------------------------------------------------------------- knobs (D90, D91, D92)
-    def set_knob(self, stem, knob, value, pc, channel, toggles, name=""):
+    def set_knob(self, stem, knob, value, pc, channel, toggles, name="", fx=None):
         """A knob turned on the pedalboard (turns.py): the playing preset's setting, live.
         toggles: the CCs of the TONE3000 switches flipped since the preset loaded (pressed again
-        after a reload, which resets them). name: the preset's, for HISTORY."""
+        after a reload, which resets them). name: the preset's, for HISTORY. fx: which of its effects
+        play (fx.Pedal.on), None if unknown."""
         self._turn_seq = getattr(self, "_turn_seq", {})
         self._turn_seq[knob] = self._turn_seq.get(knob, 0) + 1
         self.actions.put(("knob", {"stem": stem, "knob": knob, "knobs": [knob], "value": value, "pc": pc,
-                                   "channel": channel, "toggles": list(toggles), "seq": self._turn_seq[knob],
+                                   "channel": channel, "toggles": list(toggles), "fx": fx, "seq": self._turn_seq[knob],
                                    "mode": "turn", "name": name}))
 
-    def reset_knobs(self, stem, knobs, pc, channel, toggles, name=""):
+    def reset_knobs(self, stem, knobs, pc, channel, toggles, name="", fx=None):
         """Knobs back as shipped (turns.reset_knobs, D92), heard like a turn. Turns of them still
         queued are dropped: the reset comes after them."""
         self._turn_seq = getattr(self, "_turn_seq", {})
         for k in knobs:
             self._turn_seq[k] = self._turn_seq.get(k, 0) + 1
         self.actions.put(("knob", {"stem": stem, "knob": knobs[0], "knobs": list(knobs), "value": None, "pc": pc,
-                                   "channel": channel, "toggles": list(toggles), "mode": "reset", "name": name}))
+                                   "channel": channel, "toggles": list(toggles), "fx": fx, "mode": "reset", "name": name}))
 
-    def apply_knobs(self, stem, knobs, pc, channel, toggles):
+    def apply_knobs(self, stem, knobs, pc, channel, toggles, fx=None):
         """Knobs whose tone.csv cells an undo put back: the live preset patched and, if it's the one
         playing (pc not None), heard. Nothing is written to tone.csv or HISTORY."""
         self.actions.put(("knob", {"stem": stem, "knob": knobs[0], "knobs": list(knobs), "value": None, "pc": pc,
-                                   "channel": channel, "toggles": list(toggles), "mode": "apply"}))
+                                   "channel": channel, "toggles": list(toggles), "fx": fx, "mode": "apply"}))
 
     def preview_knob(self, knob, events):
         """A knob still turning (D97): its MIDI, heard now, nothing written. Only the newest of a
@@ -532,8 +542,11 @@ class Engine:
         notes = []
         for k in names:
             if turns.how(k) == "cc":
-                for ev in turns.cc_messages(rig, k, arg["channel"]):
-                    send(ev)
+                state = arg.get("fx") if qr.rig_host.RIGD else None
+                if turns.is_fx(k) and not state:
+                    notes.append("the effects play in rigd: it applies when rigd next starts")
+                if msgs := turns.cc_messages(rig, k, arg["channel"], state):  # one burst
+                    subprocess.run(["aseqsend", "-p", port, *[b for ev in msgs for b in midi_hex(ev)]], check=True)
         inside = [k for k in names if turns.how(k) == "reload" and len(moved.get(k, [])) < len(turns.kb.targets(rig, k))]
         if inside:  # a block plays inside TONE3000: one reload for all of them
             log = TONE3000_LOG
@@ -548,6 +561,9 @@ class Engine:
                         loaded = b"Loaded preset:" in fh.read()
             for cc in arg["toggles"]:
                 send(("cc", 0, cc, 127))
+            if arg.get("fx") and qr.rig_host.RIGD:  # the reload put the effects back to the rhythm scene
+                for ev in router_mod.fx_mod.restore_messages(arg["fx"]):
+                    send(ev)
             if not loaded:
                 notes.append(f"TONE3000 logged no reload in {wait:g} s")
         for k in names:

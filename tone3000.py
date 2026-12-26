@@ -102,9 +102,10 @@ OVERSAMPLING = False
 OVERSAMPLING_FACTOR = 0.0  # choice index: 0 = 2x, 1 = 4x
 
 # Block slots are positional (TONE3000 maps CCs to "Block N"), so every preset
-# uses the same layout:  1 boost | 2 drive | 3 amp/stack | 4 cab | 5 echo | 6+ ambience.
-# Stereo (dual-rig) presets split after slot 2; the right chain is
-# R1 amp/stack | R2 cab | R3 echo | R4 ambience.
+# uses the same layout:  1 boost | 2 drive | 3 amp/stack | 4 cab. Stereo (dual-rig) presets split
+# after slot 2; the right chain is R1 amp/stack | R2 cab. "Block N" counts real blocks, never inserts
+# (D121): see `_pad`. Delay, reverb, chorus, double and the lead lift are rigd's (`fx`); a preset
+# without `fx` still has 5 echo | 6+ ambience (R3, R4) here.
 MIDI_MAP = [  # (targetId, CC) — must match rig.py; one CC may drive several targets
     ("gateEnabled", 20),       # SW6
     ("spreadEnabled", 21),     # SW7  stereo spread / chorus
@@ -739,13 +740,15 @@ def synth_tone(model_id, title, description, gear="pedal"):
 # load and missing ones fall back to the plugin default, so they're spelled out here.
 # The first block is what the rig has always used: until v0.0.9 the builder copied them
 # from the first factory preset (Bogner Fullstack), which is why outputBalance, spreadOffset
-# and align* aren't plugin defaults. Frozen so a new plugin's factory set can't move the sound.
+# and align* weren't plugin defaults. Frozen so a new plugin's factory set can't move the sound.
+# D121 took the factory image out: no 1.44 ms offset between the two sides (it combed the mono sum by
+# up to 20 dB) and a level balance (0.56 played the right 2.9 dB louder). Width is rigd's `fx` double.
 BASE_PARAMS = {
-    "inputLevel": 0.5, "outputLevel": 0.5299999713897705, "outputBalance": 0.5600000023841858,
+    "inputLevel": 0.5, "outputLevel": 0.5299999713897705, "outputBalance": 0.5,
     "toneBass": 5.0, "toneMid": 5.0, "toneTreble": 5.0, "gateThreshold": -70.0, "gateEnabled": 1.0,
     "toneEqEnabled": 1.0, "spreadEnabled": 0.0, "spreadOffset": 0.8100000023841858, "spreadWobble": 0.25,
     "spreadWobbleEnabled": 1.0, "spreadCrossover": 0.5, "spreadCrossoverEnabled": 1.0,
-    "spreadDiffuseEnabled": 1.0, "alignEnabled": 1.0, "alignOffset": 0.5299999713897705, "alignWobble": 0.25,
+    "spreadDiffuseEnabled": 1.0, "alignEnabled": 0.0, "alignOffset": 0.5, "alignWobble": 0.25,
     "alignWobbleEnabled": 0.0, "alignCrossover": 0.5, "alignCrossoverEnabled": 0.0, "alignDiffuseEnabled": 0.0,
     "chainPanLeft": 0.0, "chainPanRight": 1.0, "chainPanLinked": 1.0, "chainInvertLeft": 0.0,
     "chainInvertRight": 0.0,
@@ -821,6 +824,7 @@ CAPTURE = ("nam", "ir")
 END = "end"  # a chain's end block: its cab, or its amp when the cab slot is empty (full rigs)
 VERB = "verb"  # every always-on reverb of a preset: ambience IRs and the reverb of an echo on at load
 DAW = "daw"  # a setting of the DAW stages after TONE3000 (qtractor_rig), not of the preset: rig["daw"][field]
+FX = "fx"  # a value of the preset's effects in rigd (its `fx` object, fx.py): "delay.db", "lead.level.db"
 
 # column: (rule, unit, lo, hi, chains, role, block types, field). chains "L" = left/mono chain,
 # "R" = right chain, "LR" = both. A param column has role None and its TONE3000 param id as field.
@@ -859,6 +863,16 @@ TONE_COLUMNS = {
     # The High Cut at the end of every instance (qtractor_rig.HICUT, experiments D91): a 24 dB/oct
     # low-pass after the delays and reverbs, sent as a CC after the preset's Program Change.
     "hicut_hz": ("set", "Hz", 2000, 20000, "", DAW, (), "hicut_hz"),
+    # rigd's effects section (fx.py, experiments D120/D121): one value of the preset's `fx` object. dB are
+    # against the dry guitar: the delay's first repeat, the reverb. lead_*: the lead scene's own (SW8).
+    "delay_ms": ("set", "ms", 20, 2700, "", FX, (), "delay.time"),
+    "delay_fb": ("set", "0-0.95", 0, 0.95, "", FX, (), "delay.feedback"),
+    "delay_db": ("set", "dB", -60, 6, "", FX, (), "delay.db"),
+    "reverb_db": ("set", "dB", -60, 6, "", FX, (), "reverb.db"),
+    "double_db": ("set", "dB", -60, 6, "", FX, (), "double.db"),
+    "mod_mix": ("set", "0-1", 0, 1, "", FX, (), "mod.mix"),
+    "lead_db": ("set", "dB", -24, 12, "", FX, (), "lead.level.db"),
+    "lead_delay_db": ("set", "dB", -60, 6, "", FX, (), "lead.delay.db"),
 }
 DAW_DEFAULTS = {"hicut_hz": 7000.0}  # the `*` row csv --init writes (experiments D91)
 FIELD_DEFAULTS = {"out_db": 0.0, "verb_db": 0.0, "in_db": 0.0, "tight_db": 0.0, "enabled": True, "mix": 1.0, "delay_ms": 0,
@@ -889,6 +903,28 @@ def end_block(chain):
         if hit := [b for b in chain if b.get("role") == role and b.get("type") in CAPTURE]:
             return hit[-1]
     return None
+
+
+def fx_block(rig, field):
+    """(the `fx` block an FX column's field lives in, its key), or None when the preset hasn't that block.
+    "delay.db" -> rig["fx"]["delay"], "db"; "lead.level.db" -> rig["fx"]["lead"]["level"], "db"."""
+    *path, key = field.split(".")
+    at = rig.get("fx") or {}
+    for name in path:
+        at = at.get(name)
+        if not isinstance(at, dict):
+            return None
+    return at, key
+
+
+def fx_value(rig, field):
+    """What an FX column's field plays: the preset's own value, else what rigd assumes (fx.scenes)."""
+    if fx_block(rig, field) is None:
+        return None
+    import fx
+    rhythm, lead = fx.scenes(rig["fx"])
+    v = (lead if field.startswith("lead.") else rhythm)[field.removeprefix("lead.")]
+    return fx.times_ms(rhythm)[0] if field == "delay.time" else float(v)
 
 
 def tone_targets(rig, col):
@@ -1176,6 +1212,17 @@ def apply_tone(rig, sheet):
             if default is not None:
                 rig.setdefault("daw", {})[field] = float(default)
             continue
+        if role == FX:
+            hit = fx_block(rig, field)
+            if hit is None:
+                if cell is not None:
+                    errors.append(f"{where}, column {col}: this preset's fx has no {field.rsplit('.', 1)[0]} block")
+            elif default is not None and field == "delay.time":
+                import fx
+                fx.set_time(hit[0], default)
+            elif default is not None:
+                hit[0][hit[1]] = default
+            continue
         if role is None:
             if default is not None:
                 params[field] = float(default)
@@ -1183,6 +1230,12 @@ def apply_tone(rig, sheet):
                     params["pitchEnabled"] = 1.0 if default else 0.0
             continue
         targets = tone_targets(rig, col)
+        if col == "verb_db" and (rev := (rig.get("fx") or {}).get("reverb")):  # "wetter", "drier": the fx reverb, both scenes
+            rig["_verb_db"] = db = round((cell or 0) + offset, 6)
+            for r in (rev, rig["fx"].get("lead", {}).get("reverb", {})):
+                if "db" in r and db:
+                    r["db"] = round(max(-60.0, min(6.0, r["db"] + db)), 3)
+            continue
         if cell is not None and not targets:
             errors.append(f"{where}, column {col}: this preset has no {role} block to set")
             continue
@@ -1231,12 +1284,15 @@ def tone_settings(rig):
         if role == DAW:
             out[col] = rig.get("daw", {}).get(field)
             continue
+        if role == FX:
+            out[col] = fx_value(rig, field)
+            continue
         if role is None:
             out[col] = params[field]
             continue
         vals = [block_value(b, field) for b in tone_targets(rig, col)]
         if col in ("out_db", "verb_db"):
-            vals = [rig.get(f"_{col}", 0)] if vals else []
+            vals = [rig.get(f"_{col}", 0)] if vals or (col == "verb_db" and "reverb" in rig.get("fx", {})) else []
         vals = [int(v) if isinstance(v, bool) else v for v in vals]
         out[col] = None if not vals else vals[0] if all(v == vals[0] for v in vals) else vals
     return out
@@ -1746,6 +1802,12 @@ def validate(rig):
         for i, spec in enumerate(rig.get(side, []), 1):
             if spec.get("type") == "echo" and not spec.get("delay_ms") and not spec.get("reverb"):
                 errs.append(f"{side}[{i}] echo needs delay_ms and/or reverb")
+    if "fx" in rig:
+        import fx
+        errs += fx.validate(rig["fx"])
+        wet = [b.get("label") or b["role"] for s in ("left", "right") for b in rig.get(s, []) if b.get("role") in TAIL_ROLES]
+        if wet:
+            errs.append(f"fx: rigd plays the effects, so {', '.join(wet)} in TONE3000 would double them")
     if unknown := sorted(set(rig.get("params", {})) - set(BASE_PARAMS)):
         errs.append(f"unknown params {unknown} (TONE3000 ignores them)")
     if len(rig.get("left", [])) > 12 or len(rig.get("right", [])) > 12:
@@ -1793,7 +1855,7 @@ SCENE_KINDS = ("heavy", "clean", "acoustic", "harmony")  # harmony presets are g
 # idle. A long echo/reverb/ambience block after its lane's last amp (IR blocks are linear and
 # time-invariant, so it commutes with the IRs after it), that no footswitch toggles and that
 # has no EQ or gain of its own is therefore taken out of the preset (its slot becomes an empty
-# insert, so slot numbers and CC maps stay put) and convolved in the DAW instead, right after
+# insert, or a block that is off when something follows it: `_pad`) and convolved in the DAW instead, right after
 # that TONE3000, by x42 zeroconvolv (zita-convolver), which computes the late partitions on its
 # own SCHED_FIFO threads. qtractor_rig.py builds one convolver per distinct stage and switches
 # them per preset with absolute CCs that follow the preset's Program Change (rig.extras()).
@@ -1966,10 +2028,20 @@ def build_preset_and_tails(rig):
     return root, stages
 
 
+def _pad():
+    """An empty slot that still counts as a block: a dry impulse, off. TONE3000 skips a block that's off."""
+    return build_block({"type": "echo", "delay_ms": 5, "feedback": 0.0, "wet_db": -90.0, "enabled": False, "label": "Empty slot"})
+
+
 def _build_preset_and_tails(rig):
     left = [build_block(b) for b in rig["left"]]
     right = [build_block(b) for b in rig.get("right", [])]
     left, right, stages = daw_tail_plan(rig, left, right)
+    # TONE3000 numbers a chain's blocks without its inserts (D121): "Block 5" is the fifth real block, so an
+    # insert in the middle moves every footswitch after it to the wrong block. An empty slot that something
+    # follows is therefore a real block, switched off.
+    left, right = ([_pad() if n.get("type") == "insert" and any(m.get("type") != "insert" for m in chain[i + 1:]) else n
+                    for i, n in enumerate(chain)] for chain in (left, right))
     split = rig.get("split_after")
     left += [block("insert") for _ in range(max(0, 5 - len(left)))]
     right += [block("insert") for _ in range(max(0, 5 - len(right)))]
@@ -2249,11 +2321,19 @@ def cli_docs(args):
                 out.append(f"| {slot_names[side]}{i} | {spec.get('role', '')} | {what} | {state} |")
         if r.get("split_after"):
             out += ["", f"Slots L1–L{r['split_after']} feed both rigs; left and right are panned apart."]
+        if "fx" in r:
+            import fx
+            rhythm, lead = fx.scenes(r["fx"])
+            out += ["", "*Effects (rigd, `fx`; dB against the dry guitar):*", "", f"- Rhythm: {fx.describe(rhythm)}", f"- LEAD (SW8): {fx.describe(lead)}"]
+            if off := [w for w in ("delay", "mod") if w in r["fx"] and not rhythm[f"{w}.on"]]:
+                out += ["- Off at load, on a switch: " + "; ".join(fx.describe({**rhythm, "level.db": 0, "level.mid_db": 0, "double.on": False, "reverb.on": False, "mod.on": w == "mod", "delay.on": w == "delay"}) for w in off)]
+            if note := r["fx"].get("note"):
+                out += [f"- Why: {note}"]
         if c := r.get("chorus"):
             out += ["", f"*Chorus (DAW, SW7 in the 80s banks):* {c.get('rate_hz', 0.6)} Hz, {c.get('depth_ms', 4.0)} ms, "
                         f"{c.get('mix', 0.5):.0%} wet" + (f" — {c['note']}" if c.get("note") else "")]
         if v := r.get("vibe"):
-            out += ["", f"*Vibe (DAW, SW7 in the LEGENDS bank):* {v.get('rate_hz', 1.5)} Hz, depth {v.get('depth', 1.0)}, "
+            out += ["", f"*Vibe (DAW, SW7):* {v.get('rate_hz', 1.5)} Hz, depth {v.get('depth', 1.0)}, "
                         f"{v.get('mix', 1.0):.0%} wet" + (f" — {v['note']}" if v.get("note") else "")]
         if r.get("notes"):
             out += ["", f"*Notes:* {r['notes']}"]
@@ -2261,13 +2341,15 @@ def cli_docs(args):
             out += ["", "*Sources:* " + " · ".join(f"<{u}>" for u in r["sources"])]
     out += ["", "## Footswitches", "", "| FCB1010 | CC | TONE3000 |", "|---|---|---|",
             "| SW1–5 (song banks 01–06) | PC | presets above |",
-            "| SW6 | 20 | wah (DAW) / noise gate (standalone) |", "| SW7 | 21 | octaver (DAW) / stereo spread (standalone); 80s banks: CC 31 = chorus (DAW); LEGENDS: CC 92 = vibe (DAW) |",
-            "| SW8 | 26 | LEAD: slot 1 boost + slot 5 / R3 echo together |", "| SW9 | 23 | slot 2: drive |",
+            "| SW6 | 20 | wah (DAW) / noise gate (standalone) |",
+            "| SW7 | ch 12 CC 20 | the song's chorus (rigd); Variety and Modern: CC 21 = octaver (DAW); Maiden: CC 25 = harmony; LEGENDS and Van Halen: CC 92 = vibe / Phase 90 (DAW) |",
+            "| SW8 | ch 12 CC 110 | LEAD: the lead scene (rigd), with slot 1's lead pedal (CC 22) where the song has one |",
+            "| SW9 | ch 12 CC 40 | the song's delay (rigd); Variety and Modern: CC 23 = slot 2, drive |",
             "| SW10 | 28 | TUNER: mutes the rig and opens the tuner (DAW helper) |",
             "| EXP A | 27 | wah sweep (DAW) / treble (standalone) |", "| EXP B | 7 | volume (DAW stage before the limiter, not a preset param) |", "",
             "## Album banks: LEAD and DELAY pedals (Dream Theater, Maiden; experiments D41)", "",
-            "One distorted preset per album (Maiden: per era), rhythm at load. SW8 LEAD (CC 26) = slot 1's lead pedal",
-            "+ slot 5 / R3's lift; SW9 DELAY (CC 30) = slot 6 / R4's solo delay. Maiden's SW7 is HARMONY (CC 25): its heavy",
+            "One distorted preset per album (Maiden: per era), rhythm at load. SW8 LEAD = slot 1's lead pedal and the",
+            "lead scene; SW9 DELAY = the preset's delay. Maiden's SW7 is HARMONY (CC 25): its heavy",
             "song also loads the generated partner preset on ch 3, a diatonic third above in the song's key (the DAW helper",
             "sets the scale and the solo echo time after its PC).", "",
             "| Bank | Heavy | Clean | Acoustic | Harmony (ch 3) | Song | Scale | Solo echo |",

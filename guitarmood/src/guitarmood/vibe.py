@@ -58,10 +58,10 @@ entries in experiments/README.md (D32, D35, D38, D41 show the method) before you
 3. Write rigs/NN-<slug>.json: the next PCs after the last rigs/*.json file, no gaps (the generated
    Maiden Harmony moves to after the last file; `test_pcs_run_without_gaps` checks). Fill `reference`,
    `rig`, `sources`, `notes`, `voicing` (the record's pickup, rigs/README.md "Voicing"), `record`
-   (last key) and the slots in the fixed order (boost, drive, amp, cab, echo, ambience). Add the
+   (last key) and the slots in the fixed order (boost, drive, amp, cab), and `fx` (delay, reverb,
+   chorus, double and the `lead` scene: rigs/README.md "The effects"; never an echo or ambience block). Add the
    preset(s) to rigs/albums/index.json (artist, album, year, type) so the cover shows.
-   For an album preset: rhythm at load, LEAD = CC 26 (slot 1 + slot 5 / R3) and DELAY = CC 30 (slot 6 /
-   R4), exactly as rigs/34-images-and-words.json and rigs/36-train-of-thought.json do.
+   For an album preset: rhythm at load, LEAD = slot 1's lead pedal (off) + `fx.lead`, DELAY = `fx.delay`, exactly as rigs/34-images-and-words.json and rigs/36-train-of-thought.json do.
 4. Place it on the board in rig.py: a song or album goes on an empty SW1-SW5 of the bank that fits it
    best (or a new bank); a new bank takes the next free bank number (an FCB1010 has 0-9) with a
    BANK_NAMES title, its toggles row (BANK_TOGGLES, like the album banks' LEAD/DELAY row when it holds
@@ -181,8 +181,8 @@ vocabulary): every number lives in rigs/tone.csv, and rigs/vocab.csv turns words
 2. Change it. Prefer the vocabulary: `uv run tone3000.py tune "<its stem>" <word> [xN] --no-sim` (see
    rigs/vocab.csv; `tune --undo` steps back). Where the words are about a pedal on the board (the delay
    or room too loud, too dark, too much fizz on top), turn its knob the way the owner would on
-   GuitarMood's pedalboard: `uv run knobs.py "<its stem>"` lists them (delay.mix, delay.time,
-   delay.feedback, delay2.mix, room.mix, hicut.freq: the High Cut, a 24 dB/oct low-pass at the end of
+   GuitarMood's pedalboard: `uv run knobs.py "<its stem>"` lists them (delay.db, delay.time,
+   delay.feedback, reverb.db, double.db, mod.mix, lead.db, lead.delay, hicut.freq: the High Cut, a 24 dB/oct low-pass at the end of
    every board, D91), `uv run knobs.py "<its stem>" hicut.freq=6000` turns one. Where neither fits, edit
    the preset's own row in rigs/tone.csv by the rules in rigs/README.md. Touch only this preset's row, unless the owner asked for a group
    (an @tag such as all the cleans): then say so. If what they asked is a general move with no word

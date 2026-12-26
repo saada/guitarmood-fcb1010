@@ -62,10 +62,21 @@ def test_the_chain_draws_every_block_and_both_sides():
     assert drive["on"] is True and drive["gear"]["model"] == "TS9"  # the tight push, always on
     lead = next(c for c in chain if c["role"] == "boost")
     assert lead["on"] is False and lead["sw"] == 8 and lead["gear"]["model"].startswith("TS808")  # the LEAD pedal
-    lift = next(c for c in chain if c["role"] == "echo" and not c.get("side"))
-    assert lift["sw"] == 8 and lift["gear"]["model"] == "Lift" and lift["gear"]["sub"] == "+3.0 dB"  # stomps with it
-    delay = next(c for c in chain if c["role"] == "echo2" and not c.get("side"))
-    assert delay["sw"] == 9 and delay["gear"]["model"] == "Delay"
+    fx = {c["role"]: c for c in chain if c["role"].startswith("fx-")}  # rigd's effects section (D121)
+    assert list(fx) == ["fx-lead", "fx-double", "fx-delay", "fx-reverb"]
+    assert fx["fx-lead"]["sw"] == 8 and fx["fx-lead"]["on"] is False  # stomps with it
+    assert fx["fx-delay"]["sw"] == 9 and fx["fx-delay"]["detail"] == "462 ms" and not fx["fx-delay"]["on"]
+    assert fx["fx-double"]["on"] and fx["fx-reverb"]["on"]
+    live = {k["live"]["knob"] for c in fx.values() for k in c["gear"]["knobs"] if "live" in k}
+    assert live == {"lead.db", "double.db", "delay.db", "delay.time", "delay.feedback", "reverb.db"}
+    for ev in st.resolve([("fx", "lead")]):
+        st.feed(ev)
+    led = {c["role"]: c for c in st.chain()}
+    assert led["boost"]["on"] and led["fx-lead"]["on"] and led["fx-delay"]["on"] and not led["fx-double"]["on"]
+    assert "lead.delay" in {k["live"]["knob"] for k in led["fx-delay"]["gear"]["knobs"] if "live" in k}
+    for ev in st.resolve([("fx", "lead")]):
+        st.feed(ev)
+    chain = st.chain()
     snap = st.snapshot()
     assert snap["chain"] == chain and "record" in snap
 
@@ -80,8 +91,8 @@ def test_every_gear_a_switch_toggles_carries_that_switch():
     by_role = {c["role"]: c["sw"] for c in st.chain() if not c.get("side")}
     bank = board.banks[st.bank]
     sw_of = {s.key: sw for sw, s in bank.switches.items() if s.kind == "toggle"}
-    assert by_role["wah"] == sw_of["wah"] and by_role["chorus"] == sw_of["chorus"]
-    assert by_role["boost"] == sw_of["boost"] and by_role["echo"] == sw_of["delay"]
+    assert by_role["wah"] == sw_of["wah"] and by_role["vibe"] == 7  # its Phase 90
+    assert by_role["fx-lead"] == sw_of["lead"] and by_role["fx-delay"] == sw_of["delay"]
     assert by_role["amp"] == 0 and by_role["guitar"] == 0  # not switchable
     assert st.snapshot()["lastSw"] == st.last_sw
 

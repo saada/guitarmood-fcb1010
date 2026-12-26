@@ -3,7 +3,8 @@
 //! Each figure is the thread's own CPU time, and the wall clock beside it (other work on the
 //! machine shows there). Every row plays the same thing three times: `own max` is the dearest cycle
 //! when each cycle counts at its cheapest pass, so what's left is the section's own worst, without
-//! the interrupts and neighbors that a single pass's max catches. With a CONFIG, its reverbs are used; without, a 2.0 s stereo room of noise.
+//! the interrupts and neighbors that a single pass's max catches. With a CONFIG, its
+//! reverbs are used and its dearest presets follow; without, a 2.0 s stereo room of noise.
 
 use std::path::Path;
 use std::time::Instant;
@@ -11,6 +12,7 @@ use std::time::Instant;
 use anyhow::Result;
 use serde_json::{json, Value};
 
+use super::params::CC_LEAD;
 use super::Fx;
 use crate::rig::Config;
 
@@ -149,5 +151,29 @@ pub fn run(cfg: Option<&Path>) -> Result<()> {
     let presets = Value::from(presets);
     let change = |fx: &mut Fx, i: usize| if i % 94 == 0 { fx.midi(&[0xC0, (i / 94 % 4) as u8]) };
     print("all, a new preset every second", cost(&|| build(presets.clone(), 2, 4), change)?);
+    // The config's own presets, both scenes with their delay and modulation on: the three dearest.
+    if let Some(mut c) = user {
+        let list = c.fx.as_ref().and_then(|f| f["presets"].as_array()).cloned().unwrap_or_default();
+        let every = irs.as_ref().and_then(|i| i.as_array()).cloned().unwrap_or_default();
+        let mut got = vec![];
+        for p in &list {
+            for lead in [0u8, 127] {
+                let f = c.fx.as_mut().expect("it has presets");
+                f["start"] = p["pc"].clone();
+                f["presets"] = json!([p]); // and only its own room, or each pass loads them all
+                f["irs"] = every.iter().filter(|r| r["name"] == p["reverb"]["ir"]).cloned().collect();
+                let on = |fx: &mut Fx, i: usize| if i == 0 {
+                    for m in [[CC_LEAD, lead], [40, 127], [20, if p.get("mod").is_some() { 127 } else { 0 }]] {
+                        fx.midi(&[0xB0 | super::CHANNEL, m[0], m[1]]);
+                    }
+                };
+                got.push((format!("{} {}", p["name"].as_str().unwrap_or("?"), if lead > 0 { "(lead)" } else { "" }),
+                          cost(&|| Ok(Fx::new(&c, BLOCK)?.expect("it has an fx")), on)?));
+            }
+        }
+        got.sort_by(|a, b| b.1[0].total_cmp(&a.1[0]));
+        println!("the dearest of this config's {} presets, delay and modulation switched on:", list.len());
+        got.into_iter().take(3).for_each(|(name, c)| print(&name, c));
+    }
     Ok(())
 }
