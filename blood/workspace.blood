@@ -10,6 +10,7 @@ Workspace {
         "presets",
         "presets/golden",
         "pedal",
+        "rigapp",
         "learning",
         "learning/golden",
         "applogic",

@@ -1,0 +1,5 @@
+Package {
+    name: "rigapp"
+    entry: "rigapp.golden.main"
+    deps: [Dep { name: "applogic" }, Dep { name: "pedal" }, Dep { name: "presets" }]
+}

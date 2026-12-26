@@ -1,0 +1,141 @@
+/// The silence watch: the rig gone quiet while the guitar plays (`silence.py`). The two recorders that measure the levels
+/// and the links between them stay outside; the caller hands in what they heard.
+namespace rigapp.silence
+
+const STEP: f64 = 0.05
+const PLAYING_DB: f64 = -40.0
+const SOUND_DB: f64 = -70.0
+const CUT_S: f64 = 0.5
+/// A recorder with no block for this long is silent.
+const STALE_S: f64 = 0.25
+/// A silence still going after this long is logged without waiting for its end.
+const LONGEST_S: f64 = 60.0
+const RECENT_S: f64 = 10.0
+
+/// The level of one 50 ms block.
+@derive(Copy, Eq, std.Json)
+pub struct Level { pub t: f64, pub db: f64 }
+
+@derive(Copy, Eq, std.Json)
+pub struct Stretch { pub start: f64, pub end: f64 }
+
+@derive(Eq, std.Json)
+pub struct Link { pub from: str, pub to: str }
+
+/// The links in what `pw-link -l` prints.
+pub fn links(text: str) -> Vec<Link> {
+    let out: Vec<Link> = []
+    let from = ""
+    for line in text.lines() {
+        if !line.starts_with(" ") {
+            from = line.trim().clone()
+            continue
+        }
+        let at = line.find("|->") ?? line.len()
+        if at < line.len() && !from.is_empty() { out.push(Link { from: from.clone(), to: line[at + 3..line.len()].trim().clone() }) }
+    }
+    out
+}
+
+/// The loudest sound block beside the moment `t`, or silence when there's none.
+priv fn sound_at(sound: Vec<Level>, t: f64) -> f64 {
+    let k = 0u64
+    let end = sound.len()
+    while k < end {
+        let mid = (k + end) / 2
+        if sound[mid].t < t { k = mid + 1 } else { end = mid }
+    }
+    let loudest = -200.0
+    let any = false
+    for j in (if k > 0 { k - 1 } else { 0 })..std.num.min(k + 1, sound.len()) {
+        if (sound[j].t - t).abs() <= STALE_S {
+            loudest = if any { std.f64.max(loudest, sound[j].db) } else { sound[j].db }
+            any = true
+        }
+    }
+    loudest
+}
+
+/// The stretches between `from` and `to` where the guitar plays and nothing sounds for at least `cut_s`.
+pub fn find_silences(guitar: Vec<Level>, sound: Vec<Level>, from: f64, to: f64, cut_s: f64) -> Vec<Stretch> {
+    let out: Vec<Stretch> = []
+    let start: Option<f64> = .None
+    let t = from
+    for g in guitar {
+        if g.t < from || g.t > to { continue }
+        t = g.t
+        let bad = g.db >= PLAYING_DB && sound_at(sound, t) < SOUND_DB
+        if bad {
+            if start.is_none() { start = .Some(t) }
+        } else if start is .Some(s) {
+            if t - s >= cut_s { out.push(Stretch { start: s, end: t }) }
+            start = .None
+        }
+    }
+    if start is .Some(s) { if t + STEP - s >= cut_s { out.push(Stretch { start: s, end: t + STEP }) } }
+    out
+}
+
+/// Whether the rig is silent under a playing guitar as of `now`: its newest half second of playing had no sound beside it.
+pub fn dead_now(guitar: Vec<Level>, sound: Vec<Level>, now: f64, excused_at: Vec<f64>) -> bool {
+    let settled = now - STALE_S - STEP
+    let played: Vec<f64> = []
+    for g in guitar {
+        if now - RECENT_S <= g.t && g.t <= settled && g.db >= PLAYING_DB && !excused_at.any({ e => (g.t - e).abs() <= 0.6 }) { played.push(g.t) }
+    }
+    let need = 10u64
+    if played.len() < need { return false }
+    let newest = played[played.len() - need..played.len()].to_vec()
+    !sound.any({ s => s.db >= SOUND_DB && newest.any({ p => (s.t - p).abs() <= STALE_S }) })
+}
+
+/// The watch between two looks: what the recorders gave that isn't settled yet, and when a silence was the owner's own.
+pub struct Watch { pub guitar: Vec<Level> = [], pub sound: Vec<Level> = [], pub excused_at: Vec<f64> = [] }
+
+/// How old a level must be before a look at `now` takes it, from the guitar and from the sound.
+pub fn settled(now: f64) -> (f64, f64) {
+    let upto = now - STALE_S - 0.05
+    (upto, upto + STALE_S)
+}
+
+/// Notes that the owner makes the silence at `now` (the tuner's mute, the volume pedal down).
+pub fn Watch.excuse(mut w: Watch, now: f64) {
+    let kept: Vec<f64> = [t for t in w.excused_at if now - t < 10.0]
+    kept.push(now)
+    w.excused_at = move kept
+}
+
+/// One look over the settled levels. Gives the silences that ended, or that have gone on for a minute.
+pub fn Watch.check(mut w: Watch, now: f64, guitar: Vec<Level>, sound: Vec<Level>, excused: bool) -> Vec<Stretch> {
+    let upto = settled(now).0
+    w.guitar.append_copy(guitar)
+    w.sound.append_copy(sound)
+    if w.guitar.is_empty() { return [] }
+    let found = find_silences(w.guitar, w.sound, w.guitar[0].t, upto, 0.0)
+    let open: Option<Stretch> = .None
+    if !found.is_empty() {
+        let last = found[found.len() - 1]
+        if last.end >= w.guitar[w.guitar.len() - 1].t && last.end - last.start < LONGEST_S {
+            open = .Some(last)
+            found.truncate(found.len() - 1)
+        }
+    }
+    let own = w.excused_at.clone()
+    let out: Vec<Stretch> = [f for f in found if f.end - f.start >= CUT_S && !excused && !own.any({ t => f.start - 0.6 <= t && t <= f.end + 0.6 })]
+    if open is .Some(o) {
+        w.guitar = [g for g in w.guitar if g.t >= o.start]
+        w.sound = [s for s in w.sound if s.t >= o.start - STALE_S]
+    } else {
+        w.guitar = []
+        w.sound = [s for s in w.sound if s.t >= upto - STALE_S]
+    }
+    out
+}
+
+/// The drop log's event for a silence found at `now`, when the clock on the wall says `wall`.
+pub fn silence_event(s: Stretch, now: f64, wall: f64) -> applogic.drops.Event {
+    applogic.drops.Event {
+        kind: "silence", key: "silence", t: wall - (now - s.start)
+        title: "The rig went silent for ${applogic.num.one_decimal(s.end - s.start, false)} s while you played"
+    }
+}
