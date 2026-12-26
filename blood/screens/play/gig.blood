@@ -201,6 +201,9 @@ priv fn Gig.chosen(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64) {
     kit.buttons(mut v, t, "tools", tools, w)
 }
 
+/// Two lines of words and their padding.
+priv fn card_h(t: drawing.Theme) -> f64 { (t.ui.body_large + t.ui.label) * kit.LINE + 3.0 * t.ui.gap_s }
+
 priv fn Gig.others(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
     let c = t.c
     let s = g.s
@@ -209,7 +212,7 @@ priv fn Gig.others(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
         let x = s.songs[i]
         let key = applogic.gig.record_key(x.id, s.level, s.speed, if x.tab == "file" { "file" } else { "auto" })
         let has = if s.records.records.lookup(key) is .Some(r) { r.stars } else { 0 }
-        kit.card(mut v, t, "song", i, x.id == s.song, x.title, kit.pt(t.ui.touch * 1.35), .Do(.Select(x.id.clone()))) { mut v =>
+        kit.card(mut v, t, "song", i, x.id == s.song, x.title, kit.pt(card_h(t)), .Do(.Select(x.id.clone()))) { mut v =>
             v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                 kit.say(mut v, t, "title", x.title, .Large, c.bright, true)
                 kit.say(mut v, t, "artist", x.artist, .Label, c.light)
@@ -223,7 +226,7 @@ priv fn Gig.others(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
     for i in 0..3u64 {
         let best: i64 = 0
         for b in g.bests { if b.key == all[i].id() { best = b.score } }
-        let high = t.ui.touch * 1.35
+        let high = card_h(t)
         kit.card(mut v, t, "game", i, false, all[i].name(), kit.pt(high), .Game(all[i])) { mut v =>
             art(mut v, t, all[i], high * 1.1, high - 2.0 * t.ui.gap_s)
             v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
@@ -251,11 +254,11 @@ priv fn Gig.song(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
         }
         kit.place(mut v, "cheer", kit.at(0.0, 0.0, u.w, hud_h * 1.6), true) { mut v =>
             // under the numbers, never over a note
-            kit.shine(mut v, "mult", 0, u.gap_l + u.headline * 0.7, hud_h / 2.0, u.headline * 2.4, hud_h * 0.8, g.lights.hot, drawing.flash(g.now - g.mult_at, 0.6, t.m.on))
-            kit.shine(mut v, "mile", 0, u.w * 0.3, hud_h / 2.0, u.w * 0.3, hud_h * 0.8, g.lights.warm, drawing.flash(g.now - g.mile_at, 0.9, t.m.on))
+            kit.shine(mut v, "mult", 0, u.gap_l + u.headline * 0.7, hud_h / 2.0, u.headline * 2.4, hud_h * 0.8, g.lights.hot, 0.45 * drawing.flash(g.now - g.mult_at, 0.6, t.m.on))
+            kit.shine(mut v, "mile", 0, u.w * 0.3, hud_h / 2.0, u.w * 0.3, hud_h * 0.8, g.lights.warm, 0.4 * drawing.flash(g.now - g.mile_at, 0.9, t.m.on))
         }
         kit.place(mut v, "numbers", kit.at(u.gap_l, 0.0, u.w - 2.0 * u.gap_l, hud_h), false) { mut v => g.numbers(t, mut v, u.w - 2.0 * u.gap_l, hud_h) }
-        let _ = kit.sparks(mut v, t, "sparks", u.w, hud_h * 1.6, [kit.Burst { n: 500 + g.miles, x: u.gap_l + u.headline * 2.0, y: hud_h / 2.0, age: g.now - g.mile_at, count: 24, reach: hud_h * 3.0, hue: c.yellow }])
+        let _ = kit.sparks(mut v, t, "sparks", u.w, hud_h * 1.6, [kit.Burst { n: 500 + g.miles, x: u.w * 0.5, y: hud_h, age: g.now - g.mile_at, count: 24, reach: hud_h * 3.0, hue: c.yellow }])
         let low = u.touch + u.gap_s
         kit.place(mut v, "foot", kit.at(0.0, u.h - low, u.w, low), false) { mut v => g.foot(t, mut v) }
         if s.phase is .CountIn {
