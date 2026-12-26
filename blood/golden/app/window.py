@@ -817,6 +817,7 @@ def guitar(desk):
     sys.path[:0] = [str(BLOOD.parent), str(BLOOD / "golden/rigapp")]
     import make_match as made
     c = life.Case("guitar")
+    plug(c)
     try:
         repo = files.copy(c.dir)
         take = made.take([35, 40, 45, 50, 55, 59, 64] * 3, 0.08, 0.6)

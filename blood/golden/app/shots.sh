@@ -7,7 +7,7 @@ cd "$(dirname "$(realpath "$0")")"
 type -t tool >/dev/null || tool() { local out=$1; shift; "$BLOOD" "$@" >"$out" 2>&1; }
 [ $# = 2 ] || { (cd ../.. && tool "$1/build" build app.main -o "$1/app") || { cat "$1/build"; exit 1; }
     (cd ../.. && tool "$1/build" build filming.hands.main -o "$1/app-film") || { cat "$1/build"; exit 1; }
-    mkdir "$1/empty"; [ "$("$1/app-film" "home:$1/empty" list 2>&1)" = '{"takes": []}' ] || { echo "app-film: $("$1/app-film" "home:$1/empty" list 2>&1)"; exit 1; }
+    mkdir "$1/empty"; [ "$("$1/app-film" "home:$1/empty" list 2>&1)" = '{"takes":[],"resting":0}' ] || { echo "app-film: $("$1/app-film" "home:$1/empty" list 2>&1)"; exit 1; }
     set -- "$1/app" "$1"; }
 app=$(realpath "$1") dir=$(realpath "$2") here=$PWD
 song=$here/../../screens/highway/demo.json

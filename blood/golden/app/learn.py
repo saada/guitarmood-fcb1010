@@ -64,6 +64,7 @@ def scored(shorts):
 
 def pedal(desk):
     c = life.Case("pedal")
+    window.plug(c)
     ears = None
     try:
         shorts = world(c.dir)
@@ -180,6 +181,7 @@ def main():
     was = window.session()
     with Desk() as desk:
         c = life.Case("learn")
+        window.plug(c)
         ears = None
         try:
             shorts = world(c.dir)

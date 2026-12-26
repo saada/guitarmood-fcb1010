@@ -20,6 +20,7 @@ APP, REPO = str(window.APP), window.BLOOD.parent
 def main():
     with Desk() as desk:
         c = life.Case("gig")
+        window.plug(c)
         c.env["RIG_QUANTUM"] = "128"
         ears = None
         try:
@@ -67,7 +68,7 @@ def main():
             time.sleep(3)
             desk.picture("no-tab")
             # a real tab, by its path: the button, the box, Read it
-            desk.click(223, 446)
+            desk.click(117, 438)
             time.sleep(0.5)
             desk.picture("add-a-tab")
             desk.click(200, 486)
