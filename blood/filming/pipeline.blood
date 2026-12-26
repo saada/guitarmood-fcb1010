@@ -63,8 +63,8 @@ priv fn pct(x: f64) -> str { "${filming.py.whole(x * 100.0)} %" }
 
 /// A Section's name without its song's title in front.
 pub fn short_name(name: str, title: str) -> str {
-    if title.is_empty() || name.len() <= title.len() || !std.text.lower(name).starts_with(std.text.lower(title)) { return name.clone() }
-    let rest = name[title.len()..name.len()].clone()
+    if title.is_empty() || filming.py.chars(name) <= filming.py.chars(title) || !filming.py.lower(name).starts_with(filming.py.lower(title)) { return name.clone() }
+    let rest = filming.py.after(name, filming.py.chars(title))
     let i: u64 = 0
     while i < rest.len() {
         let c = rest.byte(i)
@@ -223,7 +223,7 @@ priv fn after_filming(c: Card, t: Take) -> Vec<filming.py.Pair> {
         }
         if q.ok { return action("preview", "UPLOAD (PRIVATE)", "Checked. Upload it as a private Short, then make it public in the app.", true, seen) }
         let found: Vec<str> = if q.problems.is_empty() { ["the check failed"] } else { q.problems.clone() }
-        return action("preview", "FIX: ${filming.py.first_chars(std.text.upper(found[0]), 48)}", "The check found: ${std.text.join(found, "; ")}.", true, seen)
+        return action("preview", "FIX: ${filming.py.first_chars(filming.py.upper(found[0]), 48)}", "The check found: ${std.text.join(found, "; ")}.", true, seen)
     }
     if !c.backing_ready { return backing_step(c) }
     let told = said(t.job, "The Short")
@@ -255,7 +255,7 @@ pub fn next_action(c: Card, plan: Plan) -> filming.py.Val {
             }
         }
         let speed = practice_speed(r)
-        let out = action("practise", "PRACTICE ${std.text.upper(r.short)} AT ${pct(speed)}", "${r.words}. $through", true, [("song", c.id.clone()), ("section", r.id.clone())])
+        let out = action("practise", "PRACTICE ${filming.py.upper(r.short)} AT ${pct(speed)}", "${r.words}. $through", true, [("song", c.id.clone()), ("section", r.id.clone())])
         out.push(filming.py.pair("speed", .Num(speed)))
         return .Obj(out)
     }

@@ -312,7 +312,7 @@ pub fn out_downbeats(segments: Vec<Segment>, downbeats: Vec<f64>) -> Vec<f64> {
 priv fn words_of(name: str) -> str {
     let out = " "
     let gap = false
-    let low = std.text.lower(name)
+    let low = filming.py.lower(name)
     for i in 0..low.len() {
         let c = low.byte(i)
         if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {

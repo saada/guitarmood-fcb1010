@@ -831,6 +831,7 @@ def make_media():
         case("media.balance", {"a": g, "b": b, "shift": shift}, list(qc.measure_balance(master, back)))
     make_clips()
     make_thumbs()
+    make_songs()
 
 
 def make_clips():
@@ -877,6 +878,73 @@ def make_clips():
         case("media.scan_args", {"path": "/t/a.mp4", "cuts": [{"a": a, "b": b, "angle": c} for a, b, c in cuts], "shots": shots}, ran(qc.scan_video, "/t/a.mp4", cuts, shots or None)[0])
     subprocess.Popen = real
     sh.rmtree(ROOT, ignore_errors=True)
+
+
+def make_songs():
+    """angles.json, songs added to the library, a song's preset, and words whose capitals change length."""
+    import shutil as sh
+
+    import rig
+    f = Path(ROOT) / "shorts/angles.json"
+    bases = [{"name": "Wide ", "kind": "srt", "port": 9000}, {"name": "neck", "kind": "v4l2", "device": "/dev/video0"}, {"kind": "srt", "name": "é"}]
+    for _ in range(70):
+        specs = []
+        for b in R.sample(bases, R.choice([1, 2, 2, 2])):
+            s = dict(b)
+            for _ in range(R.choice([0, 1, 2, 3])):
+                key, vals = R.choice([("rotate", ["90", 90, 90.0, "x", 45, None, "", " 180 ", 0, True, []]), ("port", ["9001", 80, None, "abc", 9002.5, 70000, True]), ("fps", [60, "30", "fast"]), ("latency_ms", ["100", 80, "slow", ""]),
+                                      ("name", ["wide", "a b", 5, None, "-x", "NECK", "o'neil"]), ("kind", ["usb", None]), ("audio", ["hw:é", ""]), ("role", ["wide", 3]), ("extra", [{"a": [1, "ß"]}])])
+                s[key] = R.choice(vals)
+            specs.append(s)
+        try:
+            got = [angles.save(f, specs), f.read_text()]
+        except (ValueError, TypeError) as e:
+            got = str(e)
+        case("angles.save", {"specs": specs}, got)
+    for v in ("90", 90, " 270", 0, "", None, "0", 180.0):
+        spec = {"name": "a", "kind": "srt", "rotate": v}
+        case("angles.rotate", {"specs": [spec]}, angles.vertical_filter(spec))
+    for t in ("ß", "straße ßig", "ŉ", "ﬁne ﬁsh", "İzmir gece", "ΐ", "aİb"):
+        case("py.title", {"text": t}, [t.title(), t.capitalize()])
+    # a name that is only "İzmir" makes title_from raise IndexError (its lowercase is longer): not a case
+    for name, title in (("İzmir gece intro", "İzmir gece"), ("Straße solo", "straße"), ("iİ – x", "iİ")):
+        case("pipe.short", {"text": name, "title": title}, [pipeline.short_name(name, title), pipeline.title_from(title.lower().replace(" ", "-"), [name])])
+    # songs added: the same file again, another song with the same name, a file that isn't sound
+    recs, seen, ops = Path(ROOT) / "records", {}, []
+    sh.rmtree(ROOT, ignore_errors=True)
+    old = studio.RECORDS, studio.meta, studio.queue_backing, studio.song
+    studio.RECORDS, studio.meta, studio.song = recs, lambda p: {"title": seen["title"]}, lambda i: {"id": i}
+    studio.queue_backing = lambda i, spawn=None: seen.update(queued=True)
+    want = []
+    for name, size, title in (("a.FLAC", 10, "Night Song"), ("a.FLAC", 10, "Night Song"), ("b.flac", 11, "Night song!"), ("c.flac", 12, "Night Song"), ("b.flac", 11, "Night Song"), ("d.txt", 3, "x"), ("***.mp3", 4, "***"), ("ready.mp3", 5, "ready")):
+        src = Path(ROOT) / "in" / name
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("x" * size)
+        if name.startswith("ready"):
+            (recs / "backing").mkdir()
+            for k in ("no-guitar", "no-guitar-no-vocals"):
+                (recs / f"backing/ready.{k}.flac").touch()
+        seen.update(title=title, queued=False)
+        ops.append({"name": name, "size": size, "title": title})
+        try:
+            want.append([studio.add_song(src)["id"], seen["queued"]])
+        except studio.StudioError as e:
+            want.append(str(e))
+    case("songs.add", {"songs": ops}, [want, tree()])
+    studio.RECORDS, studio.meta, studio.queue_backing, studio.song = old
+    sh.rmtree(ROOT, ignore_errors=True)
+    board = [{"bank": b, "switch": s, "pc": p, "name": n, "clean": p in rig.CLEAN_SONGS} for b, s, p, n in rig.SONGS]
+    index = json.loads((HERE.parents[2] / "rigs/albums/index.json").read_text())
+    albums = [{"name": k, "artist": v.get("artist") or "", "album": v.get("album") or ""} for k, v in index.items() if isinstance(v, dict)]
+    rows = [{k: r[k] for k in ("song", "artist", "preset", "bank", "switch", "pc", "record_st")} for r in rig.recipes()]
+    asks = [("nothing", "nobody", "")]
+    for r in R.sample(rows, 8):
+        asks += [(R.choice(["The ", ""]) + r["song"].upper() + R.choice([" (Remastered 2015)", " - Live", " [x]", ""]), R.choice(["", r["artist"], "Someone"]), "")]
+    for a in R.sample(albums, 12):
+        asks += [("zz top secret", a["artist"] + R.choice(["", " - Topic"]), R.choice([a["album"], a["album"] + " (Deluxe)", "no such", ""]))]
+    case("songs.suggest", {"recipes": rows, "albums": albums, "board": board, "asks": [list(a) for a in asks]}, [rig.suggest_sound(*a) for a in asks])
+    odd = ["The The", "a - b - c", "x-y", "x -y", "(a) b (c", "[q] The  end", "a ( b\n) c", "- a", "a -", "Ünder (x) [y] - z", "the"]
+    case("songs.plain", {"texts": odd}, [rig._norm(t) for t in odd])
 
 
 def make_thumbs():
