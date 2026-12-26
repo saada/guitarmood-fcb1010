@@ -1,0 +1,270 @@
+/// The studio's files (`studio.py`): a song's Sections, one JSON each, and the queue of Backings and renders. Byte for
+/// byte what the Python writes.
+namespace filming.files
+
+/// Where the songs are, and the folder that holds sections/, takes/ and backing-queue/.
+pub struct Studio { records: str, shorts: str }
+
+pub struct Refused { why: str }
+
+/// A saved Section, and the line history keeps of the change.
+pub struct Saved { id: str, val: filming.py.Val, history: str }
+
+pub fn read_json(path: str) -> Option<filming.py.Val> needs { std.sys.Fs } {
+    let told = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => return .None }
+    filming.py.parse(told)
+}
+
+/// The files in a folder with these endings, by name; none when there's no folder.
+pub fn names_in(dir: str, endings: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let all = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return out }
+    for e in all {
+        let low = std.text.lower(e.name)
+        for x in endings { if low.ends_with(x) && low.len() > x.len() { out.push(e.name.clone()) } }
+    }
+    out.sort()
+    out
+}
+
+pub fn stem(name: str) -> str {
+    let i = name.len()
+    while i > 1 {
+        i -= 1
+        if name.byte(i) == '.' { return name[0..i].clone() }
+    }
+    name.clone()
+}
+
+pub fn audio() -> Vec<str> { [".mp3", ".flac", ".wav", ".m4a", ".ogg", ".opus", ".aac", ".aiff"] }
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind == .File
+}
+
+/// A song's own file.
+pub fn record_path(at: Studio, song: str) -> str needs { std.sys.Fs } fails { Refused } {
+    for n in names_in(at.records, audio()) { if stem(n) == song && is_file("${at.records}/$n") { return "${at.records}/$n" } }
+    fail Refused { why: "no song ${filming.py.quoted(song)} in ${at.records}" }
+}
+
+/// The Backing of a song with "guitar" or "guitar+vocals" removed.
+pub fn backing_path(at: Studio, song: str, remove: str) -> str {
+    "${at.records}/backing/$song.${if remove == "guitar" { "no-guitar" } else { "no-guitar-no-vocals" }}.flac"
+}
+
+/// A preset as a Section keeps it, or none.
+pub fn section_sound(sound: Option<filming.py.Val>) -> Option<filming.py.Val> {
+    let .Some(s) = sound else { return .None }
+    let .Some(bank) = s.int_at("bank") else { return .None }
+    let .Some(switch) = s.int_at("switch") else { return .None }
+    let out: Vec<filming.py.Pair> = [filming.py.pair("bank", .Int(bank)), filming.py.pair("switch", .Int(switch))]
+    if s.int_at("pc") is .Some(pc) { out.push(filming.py.pair("pc", .Int(pc))) }
+    if s.truth_at("name") { out.push(filming.py.pair("name", filming.py.text(s.text_at("name")))) }
+    .Some(.Obj(out))
+}
+
+/// What saving a Section changes. A sound or pitch that isn't `given` stays as the Section had it.
+pub struct Edit {
+    song: str
+    name: str
+    first_note: f64
+    end: f64
+    cue: Option<f64> = .None
+    remove: str = "guitar"
+    section: str = ""
+    bpm: f64 = 0.0
+    sound_given: bool = false
+    sound: Option<filming.py.Val> = .None
+    pitch_given: bool = false
+    pitch: Option<i64> = .None
+}
+
+priv fn sections(at: Studio) -> str { "${at.shorts}/sections" }
+
+priv fn with_id(ps: Vec<filming.py.Pair>, id: str) -> filming.py.Val {
+    let out = ps.clone()
+    filming.py.put(mut out, "id", filming.py.text(id))
+    .Obj(out)
+}
+
+priv fn save(path: str, ps: Vec<filming.py.Pair>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str("${filming.py.pretty(.Obj(ps.clone()))}\n"))?
+}
+
+priv fn one_space(name: str) -> str {
+    let words: Vec<str> = []
+    for w in name.replace("\t", " ").replace("\n", " ").split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    std.text.join(words, " ")
+}
+
+/// Saves a Section, a new one or `e.section`. `duration` is the song's length (0 unknown), `suggested` the preset a new
+/// Section starts on.
+pub fn save_section(at: Studio, e: Edit, duration: f64, suggested: Option<filming.py.Val>) -> Saved needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let name = one_space(e.name)
+    if name.is_empty() { fail Refused { why: "the Section needs a name" } }
+    if e.remove != "guitar" && e.remove != "guitar+vocals" { fail Refused { why: "the Backing removes guitar or guitar+vocals, not ${filming.py.quoted(e.remove)}" } }
+    let record = record_path(at, e.song)?
+    let lead = if e.bpm != 0.0 { 2.0 * 4.0 * 60.0 / e.bpm } else { 4.0 }
+    let cue = e.cue ?? std.f64.max(0.0, e.first_note - lead)
+    if !(0.0 <= cue && cue <= e.first_note && e.first_note < e.end) {
+        fail Refused { why: "the cue (${filming.studio.fmt(cue)}) and first note (${filming.studio.fmt(e.first_note)}) must come before the end (${filming.studio.fmt(e.end)})" }
+    }
+    if duration != 0.0 && e.end > duration + 0.05 {
+        fail Refused { why: "the end (${filming.studio.fmt(e.end)}) is past the song's end (${filming.studio.fmt(duration)})" }
+    }
+    std.sys.Fs.make_dir_all(sections(at))?
+    let have: Vec<str> = []
+    for n in names_in(sections(at), [".json"]) { have.push(stem(n)) }
+    let id = e.section.clone()
+    let old: filming.py.Val = .Null
+    let order: i64 = 0
+    if !id.is_empty() && have.contains(id) {
+        old = read_json("${sections(at)}/$id.json") ?? .Null
+        order = old.int_at("order") ?? 999
+    } else {
+        let short = filming.studio.slug(name)
+        let base = if short.starts_with(e.song) { short } else { filming.studio.slug("${e.song}-$name") }
+        id = base.clone()
+        let n: u64 = 2
+        while have.contains(id) {
+            id = "$base-$n"
+            n += 1
+        }
+        for h in have { if read_json("${sections(at)}/$h.json") is .Some(v) { order = std.num.max(order, v.int_at("order") ?? 0) } }
+        order += 1
+    }
+    let remove: Vec<str> = e.remove.split("+")
+    let s: Vec<filming.py.Pair> = [
+        filming.py.pair("name", filming.py.text(name)), filming.py.pair("record", filming.py.text(record)), filming.py.pair("cue", .Num(filming.py.round_to(cue, 2))),
+        filming.py.pair("first_note", .Num(filming.py.round_to(e.first_note, 2))), filming.py.pair("end", .Num(filming.py.round_to(e.end, 2))),
+        filming.py.pair("backing_record", filming.py.text(backing_path(at, e.song, e.remove))),
+        filming.py.pair("backing", .Obj([filming.py.pair("remove", filming.py.texts(remove))])), filming.py.pair("order", .Int(order)),
+    ]
+    if e.bpm != 0.0 { s.push(filming.py.pair("bpm", .Num(filming.py.round_to(e.bpm, 1)))) }
+    let known = !filming.py.fields(old).is_empty()
+    let sound = if e.sound_given { e.sound.clone() } else if known { old.at("sound") } else { suggested.clone() }
+    if section_sound(sound) is .Some(v) { s.push(filming.py.pair("sound", v.clone())) }
+    let pitch = if e.pitch_given { e.pitch } else { old.int_at("pitch_st") }
+    if pitch is .Some(p) { s.push(filming.py.pair("pitch_st", .Int(std.num.clamp(p, -12, 12)))) }
+    let path = "${sections(at)}/$id.json"
+    let history = "${if std.sys.Fs.exists(path)? { "Edited" } else { "New" }} Section “$name”"
+    save(path, s)?
+    Saved { val: with_id(s, id), id, history }
+}
+
+/// Changes only a saved Section's preset or pitch.
+pub fn set_section_sound(at: Studio, id: str, sound_given: bool, sound: Option<filming.py.Val>, pitch_given: bool, pitch: Option<i64>) -> Saved needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let path = "${sections(at)}/$id.json"
+    if !std.sys.Fs.exists(path)? { fail Refused { why: "no Section ${filming.py.quoted(id)} ([Errno 2] No such file or directory: ${filming.py.quoted(path)})" } }
+    let .Some(old) = read_json(path) else { fail Refused { why: "no Section ${filming.py.quoted(id)} (it can't be read)" } }
+    let s = filming.py.fields(old)
+    if sound_given {
+        s = filming.py.without(s, "sound")
+        if section_sound(sound) is .Some(v) { s.push(filming.py.pair("sound", v.clone())) }
+    }
+    if pitch_given {
+        s = filming.py.without(s, "pitch_st")
+        if pitch is .Some(p) { s.push(filming.py.pair("pitch_st", .Int(std.num.clamp(p, -12, 12)))) }
+    }
+    let now: filming.py.Val = .Obj(s.clone())
+    let preset = match now.at("sound") { .Some(v) => v.text_at("name"), .None => "" }
+    let what = if preset.is_empty() { "no preset" } else { preset }
+    let shift = match now.int_at("pitch_st") { .Some(p) => ", pitch ${if p >= 0 { "+" } else { "" }}$p", .None => "" }
+    let name = if now.at("name") is .None { id.clone() } else { now.text_at("name") }
+    save(path, s)?
+    Saved { id: id.clone(), val: with_id(s, id), history: "Section “$name” plays on $what$shift" }
+}
+
+/// Removes a Section. -> history's line, or none when it wasn't there.
+pub fn delete_section(at: Studio, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${sections(at)}/$id.json"
+    if !std.sys.Fs.exists(path)? { return .None }
+    let name = id.clone()
+    if read_json(path) is .Some(v) { if v.at("name") is .Some(_) { name = v.text_at("name") } }
+    std.sys.Fs.remove(path)?
+    .Some("Deleted Section “$name”")
+}
+
+/// What a saved Section's Backing leaves out: "guitar" or "guitar+vocals".
+pub fn section_remove(s: filming.py.Val) -> str {
+    let names: Vec<str> = []
+    if s.at("backing") is .Some(b) && b.at("remove") is .Some(l) && l is .List(xs) { for x in xs { if x is .Str(t) { names.push(t.clone()) } } }
+    let r = std.text.join(names, "+")
+    if r == "guitar" || r == "guitar+vocals" { return r }
+    if s.text_at("backing_record").ends_with("no-guitar-no-vocals.flac") { "guitar+vocals" } else { "guitar" }
+}
+
+// ---------------------------------------------------------------- the queue
+
+priv fn job_path(at: Studio, id: str) -> str { "${at.shorts}/backing-queue/$id.json" }
+
+priv fn active(state: str) -> bool { state == "waiting" || state == "running" || state == "paused" }
+
+/// A queued job. One whose worker died waits again.
+pub fn job(at: Studio, id: str, worker: bool) -> Option<filming.py.Val> needs { std.sys.Fs } {
+    let .Some(v) = read_json(job_path(at, id)) else { return .None }
+    let j = filming.py.fields(v)
+    let has_kind = false
+    for p in j { if p.key == "kind" { has_kind = true } }
+    if !has_kind { j.push(filming.py.pair("kind", filming.py.text("backing"))) }
+    let state = v.text_at("state")
+    if (state == "running" || state == "paused") && !worker { filming.py.put(mut j, "state", filming.py.text("waiting")) }
+    .Some(.Obj(j))
+}
+
+/// Every job, oldest first.
+pub fn jobs(at: Studio, worker: bool) -> Vec<filming.py.Val> needs { std.sys.Fs } {
+    let out: Vec<filming.py.Val> = []
+    for n in names_in("${at.shorts}/backing-queue", [".json"]) {
+        let .Some(j) = job(at, stem(n), worker) else { continue }
+        let queued = j.num_at("queued") ?? 0.0
+        let i = out.len()
+        while i > 0 && (out[i - 1].num_at("queued") ?? 0.0) > queued { i -= 1 }
+        let next: Vec<filming.py.Val> = []
+        for k in 0..=out.len() {
+            if k == i { next.push(j.clone()) }
+            if k < out.len() { next.push(out[k].clone()) }
+        }
+        out = next
+    }
+    out
+}
+
+/// Changes a job's fields and stamps it; a job that isn't there is made.
+pub fn write_job(at: Studio, id: str, fields: Vec<filming.py.Pair>, now: f64) -> filming.py.Val needs { std.sys.Fs } fails { std.sys.IoError } {
+    let j = filming.py.fields(read_json(job_path(at, id)) ?? .Null)
+    for f in fields { filming.py.put(mut j, f.key, f.val.clone()) }
+    filming.py.put(mut j, "updated", .Num(now))
+    std.sys.Fs.make_dir_all("${at.shorts}/backing-queue")?
+    let v: filming.py.Val = .Obj(j)
+    std.sys.Fs.write_atomic(job_path(at, id), std.bytes.of_str(filming.py.pretty(v)))?
+    v
+}
+
+/// Queues a job. One that's waiting or running stays as it is; a finished or failed one starts over.
+pub fn queue_job(at: Studio, id: str, kind: str, extra: Vec<filming.py.Pair>, worker: bool, now: f64) -> filming.py.Val needs { std.sys.Fs } fails { std.sys.IoError } {
+    if job(at, id, worker) is .Some(j) { if active(j.text_at("state")) { return j } }
+    cancel(at, id)?
+    let f: Vec<filming.py.Pair> = [filming.py.pair("id", filming.py.text(id)), filming.py.pair("kind", filming.py.text(kind))]
+    for x in extra { f.push(x.clone()) }
+    f.push(filming.py.pair("queued", .Num(now)))
+    f.push(filming.py.pair("state", filming.py.text("waiting")))
+    f.push(filming.py.pair("progress", .Num(0.0)))
+    f.push(filming.py.pair("error", filming.py.text("")))
+    f.push(filming.py.pair("note", filming.py.text("")))
+    write_job(at, id, f, now)?
+}
+
+pub fn cancel(at: Studio, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(job_path(at, id))? { std.sys.Fs.remove(job_path(at, id))? }
+}
+
+/// How far a job is. False when it was cancelled.
+pub fn progress(at: Studio, id: str, done: f64, note: str, now: f64) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(job_path(at, id))? { return false }
+    let state = if note.starts_with("paused") { "paused" } else { "running" }
+    write_job(at, id, [filming.py.pair("progress", .Num(filming.py.round_to(done, 3))), filming.py.pair("note", filming.py.text(note)), filming.py.pair("state", filming.py.text(state))], now)?
+    true
+}

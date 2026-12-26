@@ -1,0 +1,183 @@
+/// The structural checks on a preset: tone3000.py's `validate` and `validate_record`, and `record_line`.
+namespace presets
+
+const RECORD_KINDS: str = "pedal, wah, preamp, amp, power, cab, rack, fx, studio"
+const RECORD_SURE: str = "documented, reported, inferred"
+
+/// The names in an object that aren't among `known`, sorted.
+priv fn extra(j: Json, obj: u64, known: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in j.keys(obj) { if !known.split(" ").contains(k) { out.push(k.clone()) } }
+    out.sort()
+    out
+}
+
+priv fn listed(names: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for n in names { parts.push(quoted(n)) }
+    "[${std.text.join(parts, ", ")}]"
+}
+
+priv fn shown(j: Json, v: Option<u64>) -> str { match v { .Some(x) => j.py(x), .None => "None" } }
+
+priv fn is_text(j: Json, obj: u64, key: str) -> bool { if j.get(obj, key) is .Some(v) { j.is_str(v) } else { false } }
+
+/// Mistakes in a preset's `record`: its shape, its kinds, how sure each item is, and names too long for a chip.
+pub fn validate_record(j: Json, record: u64) -> Vec<str> {
+    if !j.is_obj(record) { return ["record must be an object"] }
+    let errs: Vec<str> = []
+    for k in extra(j, record, "guitar chain right note") { errs.push("record: unknown key ${quoted(k)}") }
+    if !is_text(j, record, "note") { errs.push("record.note must be a string (\"\" for none)") }
+    let lanes: Vec<u64> = [record]
+    if j.get(record, "right") is .Some(r) {
+        if !j.is_obj(r) {
+            errs.push("record.right must be an object")
+            return errs
+        }
+        for k in extra(j, r, "guitar chain") { errs.push("record.right: unknown key ${quoted(k)}") }
+        lanes.push(r)
+    }
+    for n in 0..lanes.len() {
+        let place = if n == 0 { "record" } else { "record.right" }
+        if !is_text(j, lanes[n], "guitar") { errs.push("$place.guitar must be a string (\"\" if unknown)") }
+        let items: Vec<u64> = []
+        if j.get(lanes[n], "chain") is .Some(c) { if j.is_list(c) { items = j.kids(c) } }
+        if items.is_empty() { errs.push("$place.chain must be a non-empty list") }
+        for i in 0..items.len() { check_item(j, items[i], "$place.chain[$i]", mut errs) }
+    }
+    errs
+}
+
+priv fn check_item(j: Json, item: u64, at: str, mut errs: Vec<str>) {
+    if !j.is_obj(item) {
+        errs.push("$at must be an object")
+        return
+    }
+    let more = extra(j, item, "kind name detail sure")
+    if !more.is_empty() { errs.push("$at: unknown keys ${listed(more)}") }
+    if !(is_text(j, item, "kind") && RECORD_KINDS.split(", ").contains(j.text(item, "kind"))) {
+        errs.push("$at.kind ${shown(j, j.get(item, "kind"))}: one of $RECORD_KINDS")
+    }
+    if !(is_text(j, item, "sure") && RECORD_SURE.split(", ").contains(j.text(item, "sure"))) {
+        errs.push("$at.sure ${shown(j, j.get(item, "sure"))}: one of $RECORD_SURE")
+    }
+    if !is_text(j, item, "name") || j.text(item, "name").trim().is_empty() { errs.push("$at.name must be a non-empty string") }
+    else { check_length(j.text(item, "name"), 32, "$at.name", mut errs) }
+    if j.has(item, "detail") && !is_text(j, item, "detail") { errs.push("$at.detail must be a string") }
+    else { check_length(j.text(item, "detail"), 28, "$at.detail", mut errs) }
+}
+
+priv fn check_length(s: str, most: u64, at: str, mut errs: Vec<str>) {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    if n > most { errs.push("$at is $n chars (max $most): ${quoted(s)}") }
+}
+
+/// A `record` as one line of prose: the guitar, then the chain, what isn't documented marked.
+pub fn record_line(j: Json, record: u64) -> str {
+    let out = record_lane(j, record)
+    if j.truthy(record, "right") { out.push("; right: ${record_lane(j, j.get(record, "right") ?? 0)}") }
+    if j.truthy(record, "note") { out.push(". ${j.text(record, "note")}") }
+    out
+}
+
+priv fn record_lane(j: Json, lane: u64) -> str {
+    let parts: Vec<str> = []
+    if j.truthy(lane, "guitar") { parts.push(j.text(lane, "guitar")) }
+    for x in chain_of(j, lane, "chain") {
+        let s = j.text(x, "name")
+        if j.truthy(x, "detail") { s.push(" (${j.text(x, "detail")})") }
+        if j.text(x, "sure") != "documented" { s.push(" [${j.text(x, "sure")}]") }
+        parts.push(s)
+    }
+    std.text.join(parts, " → ")
+}
+
+/// Mistakes in a preset, so footswitch slots line up across presets. `has_file` says whether a local file is there.
+pub fn validate(mut j: Json, rig: u64, home: str, has_file: str -> bool) -> Vec<str> {
+    let errs: Vec<str> = []
+    if j.get(rig, "record") is .Some(r) { errs = validate_record(j, r) }
+    for side in ["left", "right"] {
+        let chain = chain_of(j, rig, side)
+        for i in 0..chain.len() {
+            let b = chain[i]
+            let role = j.text(b, "role")
+            let kind = j.text(b, "type")
+            let at = "$side[${i + 1}]"
+            let slot = if side == "left" { left_slot(role) } else { right_slot(role) }
+            if slot != 0 && slot != i + 1 { errs.push("$at role $role must be slot $slot") }
+            if !(kind == "nam" || kind == "ir" || kind == "echo" || kind == "insert") {
+                errs.push("$at unknown type ${if is_text(j, b, "type") { kind.clone() } else { shown(j, j.get(b, "type")) }}")
+            }
+            if (kind == "nam" || kind == "ir") && !(j.truthy(b, "tone_id") && j.truthy(b, "model_id") || j.truthy(b, "file")) {
+                errs.push("$at needs tone_id and model_id (or a local file)")
+            }
+            if j.truthy(b, "file") {
+                let file = j.text(b, "file")
+                if !has_file(file) { errs.push("$at local file missing: ${if file.starts_with("~/") { "$home${file[1..]}" } else { file.clone() }}") }
+            }
+        }
+    }
+    let scene = j.text(rig, "scene")
+    if j.truthy(rig, "right") && !j.truthy(rig, "split_after") { errs.push("right chain needs split_after (1-based left slot)") }
+    if j.has(rig, "scene") && !"heavy clean acoustic harmony".split(" ").contains(scene) {
+        errs.push("scene must be one of ('heavy', 'clean', 'acoustic', 'harmony')")
+    }
+    let whole = false
+    if j.get(rig, "bank") is .Some(b) { whole = j.cells[b].kind is .Int | .Bool }
+    if j.truthy(rig, "scene") && !whole { errs.push("scene presets need their FCB bank number") }
+    if j.has(rig, "instance") && (j.text(rig, "instance") != "clean" || j.truthy(rig, "scene")) {
+        errs.push("instance: only \"clean\", on a song preset (not a scene preset)")
+    }
+    check_limits(j, rig, "chorus", "rate_hz=0.01..20.0 depth_ms=0.1..20.0 mix=0.0..1.0", mut errs)
+    check_limits(j, rig, "vibe", "rate_hz=0.01..20.0 depth=0.0..10.0 mix=0.0..1.0", mut errs)
+    let wet: Vec<str> = []
+    for side in ["left", "right"] {
+        let chain = chain_of(j, rig, side)
+        for i in 0..chain.len() {
+            let b = chain[i]
+            let role = j.text(b, "role")
+            if role == "echo" || role == "echo2" || role == "ambience" { wet.push(if j.truthy(b, "label") { j.text(b, "label") } else { role }) }
+            if j.text(b, "type") == "echo" && !j.truthy(b, "delay_ms") && !j.truthy(b, "reverb") { errs.push("$side[${i + 1}] echo needs delay_ms and/or reverb") }
+        }
+    }
+    if j.get(rig, "fx") is .Some(fx) {
+        for e in validate_fx(mut j, fx) { errs.push(e.clone()) }
+        if !wet.is_empty() { errs.push("fx: rigd plays the effects, so ${std.text.join(wet, ", ")} in TONE3000 would double them") }
+    }
+    if j.get(rig, "params") is .Some(p) {
+        let known: Vec<str> = []
+        for pair in BASE_PARAMS.split(" ") { known.push(pair.split("=")[0].clone()) }
+        let more = extra(j, p, std.text.join(known, " "))
+        if !more.is_empty() { errs.push("unknown params ${listed(more)} (TONE3000 ignores them)") }
+    }
+    if chain_of(j, rig, "left").len() > 12 || chain_of(j, rig, "right").len() > 12 { errs.push("max 12 blocks per chain") }
+    errs
+}
+
+/// The settings of the session's chorus or vibe, each in its plugin's range.
+priv fn check_limits(j: Json, rig: u64, block: str, limits: str, mut errs: Vec<str>) {
+    let .Some(b) = j.get(rig, block) else { return }
+    let names: Vec<str> = []
+    let ranges: Vec<str> = []
+    for pair in limits.split(" ") {
+        let kv = pair.split("=")
+        names.push(kv[0].clone())
+        ranges.push(kv[1].clone())
+    }
+    let keys = j.keys(b)
+    let vals = j.kids(b)
+    for i in 0..keys.len() {
+        let at: Option<u64> = .None
+        for k in 0..names.len() { if names[k] == keys[i] { at = .Some(k) } }
+        let .Some(k) = at else {
+            if keys[i] != "note" && keys[i] != "sources" { errs.push("$block.${keys[i]}: unknown (known: ${std.text.join(names, ", ")}, note, sources)") }
+            continue
+        }
+        let ends = ranges[k].split("..")
+        let v = j.n(vals[i]).f()
+        if !(j.is_num(vals[i]) && limit(ends[0]).f() <= v && v <= limit(ends[1]).f()) {
+            errs.push("$block.${keys[i]} = ${j.py(vals[i])}: must be a number in ${ranges[k]}")
+        }
+    }
+}

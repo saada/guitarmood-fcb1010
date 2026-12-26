@@ -1,0 +1,5 @@
+/// The screens drawn with Blood's `ui`. Apart from ../workspace.blood, whose tests would stop on `ui` (docs/blood-screens.md).
+Workspace {
+    members: ["first"]
+    toolchain: "0.0.23"
+}

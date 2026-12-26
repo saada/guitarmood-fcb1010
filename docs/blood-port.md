@@ -5,13 +5,13 @@ because fast compiles matter to them. This file has the facts, the gaps, and the
 
 **Status, 25 December 2026:** Blood 0.0.23 runs on this laptop. The first module, `live_levels`, is ported and gives
 every golden answer. Nothing in the live app uses it: the Python is still in place and wired up. rigd's
-effects are ported too, all but the reverb, behind a switch that is off by default (step 3, D129): the same bits,
-11 % less CPU, and an edit plays after 0.6 s instead of 8.
+effects are ported too, all of them, behind a switch that is off by default (step 3, D129, D130): the same bits, the reverb within
+-120 dBFS, less CPU, and an edit plays after about 0.6 s instead of 8. Not yet played on the live rig.
 
 Facts with a link were read in Blood's repository (branch `dev` at `d20adcf9`) or its v0.0.23 release. What we measured
-ourselves is in experiments D125, D126, D128 and D129.
+ourselves is in experiments D125, D126 and D128 to D131.
 
-**Waiting for the owner:** the reverb's limit (see "rigd's effects").
+**Waiting for the owner:** a trial on the live rig (see "rigd's effects").
 
 ## The compiler
 
@@ -192,7 +192,7 @@ That file is the only new Python this plan adds, and it goes in step 9.
 | **0. Compiler** | The pinned toolchain, `workspace.blood`, and an empty package with a test | **Done** (D125) |
 | **1. `live_levels`** | The first module, and the bridge from Python to Blood | **The port is done:** 6,060 checks, 0 wrong. The bridge isn't started |
 | **2. Realtime trial** | A small Blood audio client on `libjack`. Nothing ships | Same samples as rigd's cut filter. Zero allocations after warm-up, no dropouts in 10 minutes, and the callback's worst time beside Rust's. **If it fails, steps 3 and 6 wait** and the rest goes on. **Offline half:** failed its first limits (D125); against Rust, passes at 64 and 128 frames, 1024 not judged (D126) |
-| **3. rigd's audio math** | `fx/dsp`, `pitch`, `detect`, `shift`, then the effects, one per PR, in one library that today's rigd loads at start | A made-up guitar signal through both: same onsets and pitches, samples within -120 dBFS, and no more CPU. **Started:** all effects but the reverb are bit-exact and cost less CPU (D129) |
+| **3. rigd's audio math** | `fx/dsp`, `pitch`, `detect`, `shift`, then the effects, one per PR, in one library that today's rigd loads at start | A made-up guitar signal through both: same onsets and pitches, samples within -120 dBFS, and no more CPU. **Started:** all effects are ported, bit-exact but for the reverb (-138.5 dBFS), and cost less CPU (D129, D130) |
 | **4. Rig files** | `knobs`, `guitars`, `history`, `whammy`, then `fx`, `rig` and `tone3000` together, then `qtractor_rig` and `export` | Every generated file (presets, `RIGS.md`, `rig.qtr`, rigd's config, the pedal's SysEx), byte for byte, built in a scratch folder |
 | **5. Pedal router** | `fcb_router`, as its own program | The 20,807 recorded lines in `experiments/lang_bench/data/router.trace`: same messages, and no slower. First check that the trace still matches today's layout |
 | **6. The rest of rigd** | `midi`, `recorder`, `metronome`, `ears`, then `lv2`, `clap`, `rig` and `main`. **Rust is gone** | Both hosts render the same guitar file through every preset; then a long soak. The last Rust build stays selectable in `rig_host` until the owner has played a week without trouble |
@@ -243,7 +243,7 @@ around short calls. Both hit Rust too. Still to run: a real `libjack` client wit
 
 ## rigd's effects
 
-[`blood/rigfx/`](../blood/rigfx/rigfx.blood) holds the level and mids, the double, the seven modulations and the delay. rigd opens it
+[`blood/rigfx/`](../blood/rigfx/rigfx.blood) holds the level and mids, the double, the seven modulations, the delay and the reverb. rigd opens it
 at start when `RIGD_FX_LIB` names it, and otherwise plays its own Rust effects, as it does today. Off by default.
 
 ```
@@ -252,15 +252,28 @@ RIGD_FX_LIB=/tmp/librigfx.so rigd fx render CONFIG IN.wav OUT.wav
 ```
 
 - An edit plays after 0.6 s, against 8.2 s for the same edit in Rust (D129).
-- Same bits as main's rigd in 29 renders, at 0.89 times its CPU for all effects together.
+- Same bits as main's rigd without the reverb, and within -138.5 dBFS with it. Less CPU for all effects together.
+- Passes a paced realtime run at 1024 and 128 frames, with no heap calls after warm-up (D130).
 - rigd calls it twice per block, never per sample or per effect: each call costs about 40 cycles (D128).
 - After a trap, a missing library or a wrong version, rigd plays its Rust effects and logs it. So the Rust effects stay until we
   trust the library without them.
 - Change `ABI` in both `rigfx.blood` and `rig-host/src/fx/library.rs` when an entry or the parameter order changes.
 - Rebuilding is safe while rigd runs: the compiler writes a new file, and rigd keeps the one it opened.
 
-**To decide:** the reverb. It can't have RustFFT's exact bits without copying that crate's order of operations. Suggestion: write a
-Blood FFT and accept -120 dBFS, the limit step 3 already names.
+**A trial on the live rig.** This needs the branch in the checkout that GuitarMood runs from. Close GuitarMood first, so the rig is
+down. rigd's unit takes its environment from the user's systemd, so nothing in the app changes (read from the code, not tried).
+
+On:
+```
+cd blood && ~/.local/opt/blood-0.0.23/blood build rigfx --release --emit cdylib -o ~/.local/lib/librigfx.so
+systemctl --user set-environment RIGD_FX_LIB=$HOME/.local/lib/librigfx.so
+```
+Start GuitarMood as always. `journalctl --user -u rigd` says "effects: all from Blood", or why not.
+
+If an effect hangs, rigd ends itself after 1 s and comes back with its Rust effects, about 6 s in all (D131). It then stays with
+Rust until the library is built anew or `~/Music/fcb-rig/rigd/fx-lib-in-use` is deleted.
+
+Off: close GuitarMood, `systemctl --user unset-environment RIGD_FX_LIB`, start it again. A reboot turns it off too.
 
 ## The first module: `live_levels`
 

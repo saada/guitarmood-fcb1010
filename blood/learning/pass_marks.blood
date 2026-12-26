@@ -1,0 +1,247 @@
+/// Marks on the tab and the free notes after each pass. A port of `pass_marks.py`, whose module doc says what each
+/// mark means and which readings are rough.
+namespace learning.pass_marks
+
+const TIME_OK_MS: f64 = 25.0
+const NEAR: f64 = 0.05
+const STEADY_MS: f64 = 25.0
+const STEADY_HITS: u64 = 3
+
+/// One scored pass: a column per fact, a row per note the scorer expected. Columns after `t` may be short or empty.
+@derive(std.Json)
+pub struct Record {
+    pass: str = ""
+    t: Vec<f64> = []
+    bar: Vec<Option<i64>> = []
+    beat: Vec<Option<f64>> = []
+    midi: Vec<Option<i64>> = []
+    /// How late the note was, or none when it was missed.
+    ms: Vec<Option<f64>> = []
+    /// Whether its pitch read right, or none when it couldn't be read.
+    ok: Vec<Option<bool>> = []
+    played: Vec<Option<i64>> = []
+    score: Option<f64> = .None
+    clean: Option<bool> = .None
+    speed: Option<f64> = .None
+    pitch_ok: Option<f64> = .None
+}
+
+@derive(Copy)
+pub struct TabNote { t: f64, midi: Option<i64> }
+
+@derive(Copy, Eq)
+pub enum Mark { Hit, Early, Late, Wrong, Missed }
+
+pub fn Mark.name(m: Mark) -> str {
+    match m { .Hit => "hit", .Early => "early", .Late => "late", .Wrong => "wrong", .Missed => "missed" }
+}
+
+@derive(Copy)
+pub struct Counts { hit: u64 = 0, early: u64 = 0, late: u64 = 0, wrong: u64 = 0, missed: u64 = 0 }
+
+pub fn Counts.total(c: Counts) -> u64 { c.hit + c.early + c.late + c.wrong + c.missed }
+
+/// Missed, early or late. Wrong is counted beside it: the pitch reading is rough.
+pub fn Counts.bad(c: Counts) -> u64 { c.missed + c.early + c.late }
+
+priv fn count(mut c: Counts, m: Mark) {
+    match m {
+        .Hit => { c.hit += 1 },
+        .Early => { c.early += 1 },
+        .Late => { c.late += 1 },
+        .Wrong => { c.wrong += 1 },
+        .Missed => { c.missed += 1 },
+    }
+}
+
+@derive(Copy)
+pub struct BarMarks { bar: i64, counts: Counts, share: f64 }
+
+@derive(Copy)
+pub struct Summary { counts: Counts, right: Option<f64>, abs_ms: Option<f64> }
+
+pub fn mark(ms: Option<f64>, ok: Option<bool>) -> Mark {
+    let .Some(late) = ms else { return .Missed }
+    if ok == .Some(false) { .Wrong } else if late < -TIME_OK_MS { .Early } else if late > TIME_OK_MS { .Late } else { .Hit }
+}
+
+/// The mark of each expected note.
+pub fn marks(r: Record) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    for k in 0..r.ms.len() { out.push(mark(r.ms[k], if k < r.ok.len() { r.ok[k] } else { .None })) }
+    out
+}
+
+priv fn bar_at(r: Record, k: u64) -> Option<i64> { if k < r.bar.len() { r.bar[k] } else { .None } }
+
+priv fn beat_at(r: Record, k: u64) -> Option<f64> { if k < r.beat.len() { r.beat[k] } else { .None } }
+
+/// A mark per tab note: the nearest expected note's within 50 ms, or none.
+pub fn tab_marks(tab: Vec<TabNote>, r: Record) -> Vec<Option<Mark>> {
+    let of = marks(r)
+    let order: Vec<u64> = []
+    for k in 0..r.t.len() { order.push(k) }
+    order.sort_by { a, b => if r.t[a] == r.t[b] { a.cmp(b) } else { learning.num.compare(r.t[a], r.t[b]) } }
+    let times: Vec<f64> = []
+    for k in order { times.push(r.t[k]) }
+    let out: Vec<Option<Mark>> = []
+    for x in tab {
+        let i = learning.num.below(times, x.t)
+        let best: Option<u64> = .None
+        let gap = NEAR
+        if i > 0 && (times[i - 1] - x.t).abs() <= NEAR {
+            best = .Some(i - 1)
+            gap = (times[i - 1] - x.t).abs()
+        }
+        if i < times.len() {
+            let after = (times[i] - x.t).abs()
+            if after < gap || (best.is_none() && after <= NEAR) { best = .Some(i) }
+        }
+        out.push(if best is .Some(j) { .Some(of[order[j]]) } else { .None })
+    }
+    out
+}
+
+/// The marks counted per bar, in the order the bars come. Notes with no bar are left out.
+pub fn bars(r: Record) -> Vec<BarMarks> {
+    let of = marks(r)
+    let out: Vec<BarMarks> = []
+    for k in 0..std.num.min(r.bar.len(), of.len()) {
+        if r.bar[k] is .Some(bar) {
+            let i = out.find_index({ b => b.bar == bar }) ?? out.len()
+            if i == out.len() { out.push(BarMarks { bar, counts: Counts {}, share: 0.0 }) }
+            let c = out[i].counts
+            count(mut c, of[k])
+            out[i].counts = c
+        }
+    }
+    for b in mut out { b.share = learning.num.round_to(b.counts.bad().to_f64() / b.counts.total().to_f64(), 3) }
+    out
+}
+
+pub fn note_name(midi: i64) -> str {
+    let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+    names[((midi % 12 + 12) % 12).to_u64()].clone()
+}
+
+priv fn in_words(n: u64) -> str {
+    let words = ["two", "three", "four", "five", "six", "seven", "eight", "nine"]
+    if 2 <= n && n <= 9 { words[n - 2].clone() } else { "$n" }
+}
+
+/// "Bar 12, beat 3", or the song time when there's no beat grid.
+priv fn place(r: Record, k: u64) -> str {
+    let .Some(bar) = bar_at(r, k) else { return "At ${learning.num.fixed(r.t[k], 1)} s" }
+    if beat_at(r, k) is .Some(beat) { "Bar ${bar + 1}, beat ${beat.to_i64()}" } else { "Bar ${bar + 1}" }
+}
+
+/// The bar with the most misses, the first of equals.
+priv fn most_missed(r: Record, of: Vec<Mark>, per: Vec<BarMarks>) -> Option<str> {
+    let worst: Option<BarMarks> = .None
+    for b in per {
+        let beats = if worst is .Some(w) {
+            b.counts.missed > w.counts.missed || (b.counts.missed == w.counts.missed && b.bar < w.bar)
+        } else { b.counts.missed > 0 }
+        if beats { worst = .Some(b) }
+    }
+    let .Some(b) = worst else { return .None }
+    let first: Option<f64> = .None
+    for k in 0..r.t.len() {
+        if bar_at(r, k) == .Some(b.bar) && of[k] == .Missed && beat_at(r, k) is .Some(beat) {
+            first = .Some(std.f64.min(beat, first ?? beat))
+        }
+    }
+    let from = if first is .Some(beat) { ", from beat ${beat.to_i64()}" } else { "" }
+    let total = b.counts.total()
+    let what = if total == 1 { "the note" } else { "${in_words(b.counts.missed)} of $total notes" }
+    .Some("Bar ${b.bar + 1}: you missed $what$from. Loop it slower until it's all there.")
+}
+
+/// The bar played most steadily late or early.
+priv fn dragged(r: Record, per: Vec<BarMarks>) -> Option<str> {
+    let bar: i64 = 0
+    let by = 0.0
+    let n: u64 = 0
+    for b in per {
+        let hits: Vec<f64> = []
+        for k in 0..r.t.len() {
+            if bar_at(r, k) == .Some(b.bar) && r.ms[k] is .Some(ms) { hits.push(ms) }
+        }
+        if hits.len() >= STEADY_HITS {
+            let mean = learning.num.mean(hits)
+            let further = mean.abs() > by.abs() || (mean.abs() == by.abs() && b.bar > bar)
+            if mean.abs() >= STEADY_MS && (n == 0 || further) {
+                bar = b.bar
+                by = mean
+                n = hits.len()
+            }
+        }
+    }
+    if n == 0 { return .None }
+    let about = learning.num.round_int(by.abs() / 5.0) * 5
+    .Some(if by > 0.0 {
+        "Bar ${bar + 1}: ${in_words(n)} notes late, about $about ms: you drag here; lean on the click."
+    } else {
+        "Bar ${bar + 1}: ${in_words(n)} notes early, about $about ms: you rush here; let the click lead."
+    })
+}
+
+/// The first wrong note: what it read as, and what the tab has there.
+priv fn first_wrong(r: Record, of: Vec<Mark>, tab: Vec<TabNote>) -> Option<str> {
+    let k = of.find_index({ m => m == .Wrong }) ?? of.len()
+    if k == of.len() { return .None }
+    let want: Option<i64> = .None
+    let gap = NEAR
+    for x in tab {
+        let d = (x.t - r.t[k]).abs()
+        if x.midi.is_some() && (d < gap || (want.is_none() && d <= NEAR)) {
+            want = x.midi
+            gap = d
+        }
+    }
+    if want.is_none() && k < r.midi.len() { want = r.midi[k] }
+    let got: Option<i64> = if k < r.played.len() { r.played[k] } else { .None }
+    if got is .Some(g) && want is .Some(w) && note_name(g) != note_name(w) {
+        return .Some("${place(r, k)}: it sounded like ${note_name(g)}, the tab has ${note_name(w)} (pitch reads are rough).")
+    }
+    .Some("${place(r, k)}: a wrong note, by the pitch read (rough).")
+}
+
+priv fn hits_of(r: Record) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for m in r.ms { if m is .Some(ms) { out.push(ms.abs()) } }
+    out
+}
+
+/// Up to three plain lines on what to fix, most useful first. `tab` may be empty.
+pub fn feedback(r: Record, tab: Vec<TabNote>) -> Vec<str> {
+    let lines: Vec<str> = []
+    if r.t.is_empty() { return lines }
+    let of = marks(r)
+    let per = bars(r)
+    if most_missed(r, of, per) is .Some(line) { lines.push(line.clone()) }
+    if dragged(r, per) is .Some(line) { lines.push(line.clone()) }
+    if first_wrong(r, of, tab) is .Some(line) { lines.push(line.clone()) }
+    if !lines.is_empty() { return lines }
+    let hits = hits_of(r)
+    if hits.is_empty() { return lines }
+    if hits.len() == r.ms.len() {
+        let off = learning.num.round_int(learning.num.mean(hits))
+        lines.push("Every note there, $off ms off on average. Two more like it and speed it up.")
+    } else {
+        lines.push("${hits.len()} of ${r.ms.len()} notes, none of it bunched in one bar.")
+    }
+    lines
+}
+
+/// The pass's marks counted, the share of notes right and the mean timing error.
+pub fn summary(r: Record) -> Summary {
+    let c = Counts {}
+    for m in marks(r) { count(mut c, m) }
+    let hits = hits_of(r)
+    Summary {
+        counts: c
+        right: if r.ms.is_empty() { .None } else { .Some(learning.num.round_to(c.hit.to_f64() / r.ms.len().to_f64(), 3)) }
+        abs_ms: if hits.is_empty() { .None } else { .Some(learning.num.round_to(learning.num.mean(hits), 1)) }
+    }
+}

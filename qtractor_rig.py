@@ -882,8 +882,8 @@ def start_router(work):
             work.put(None)
         threading.Thread(target=feed, daemon=True).start()
         return None
-    router = fcb_router.Router(on_events=lambda addr, events: work.put(events),
-                               on_status=lambda s: print(f"router: {s}", flush=True))
+    router = fcb_router.router_class()(on_events=lambda addr, events: work.put(events),
+                                         on_status=lambda s: print(f"router: {s}", flush=True))
 
     def run():
         try:
@@ -1081,10 +1081,15 @@ def build_rigd():
         sys.exit("no rigd binary: install Rust (rustup) and run `cargo build --release` in rig-host/")
 
 
+# rigd ends itself when an audio callback is stuck (rig-host/src/watch.rs, experiments D131), and comes back at most twice in
+# five minutes. on-abnormal: killed by a signal, not a config or an audio server that it can't start with.
+RIGD_RESTART = ["-p", "Restart=on-abnormal", "-p", "RestartSec=1", "-p", "StartLimitIntervalSec=300", "-p", "StartLimitBurst=3"]
+
+
 def up_rigd(helper):
     build()
     build_rigd()
-    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=rigd",
+    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=rigd", *RIGD_RESTART,
                     f"--setenv=PIPEWIRE_QUANTUM={QUANTUM}/48000", str(RIGD_BIN), "run", str(RIGD_DIR / "config.json")],
                    check=True)
     for i in range(120):  # TONE3000 loads its models: a few seconds

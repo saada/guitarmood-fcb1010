@@ -1,0 +1,673 @@
+/// TODAY'S PLAN: about 20 minutes of practice built from the owner's own data. A port of `plan.py`, whose module doc
+/// says what each step is for. Pure: the caller gives the day, the time and the passes.
+namespace learning.plan
+
+const SPEED_START: f64 = 0.50
+const MIN_PASSES: i64 = 4
+const BACKOFF: f64 = 0.10
+const COMFORT: f64 = 0.10
+const LATELY: i64 = 3
+const TARGET: f64 = 20.0
+const LADDER_MIN: f64 = 5.0
+const DAYS_OFF: i64 = 3
+const EASE: f64 = 0.20
+const EASE_MIN: f64 = 3.0
+const LOAD_RATIO: f64 = 1.5
+const LOAD_MIN_MIN: f64 = 60.0
+const DAY_RATIO: f64 = 2.0
+const DAY_MIN_MIN: f64 = 45.0
+const SLACK_S: i64 = 20
+
+@derive(std.Json)
+pub struct Section { id: str, name: str, seconds: Option<f64> = .None }
+
+/// What `weak_spots` says of the main Section: its drill, or how many more passes it needs.
+@derive(std.Json)
+pub struct Weak { drill: Option<Drill> = .None, need: Option<i64> = .None, passes: u64 = 0 }
+
+@derive(Copy, std.Json)
+pub struct Drill { loop_bars: learning.progress.LoopBars, speed: f64, clean_at: Option<f64> = .None, played_at: Option<f64> = .None }
+
+/// The track pipeline's hints: how close each Section's song is to its gate, and the Sections already filmed.
+@derive(std.Json)
+pub struct Hints { priority: Map<str, f64> = Map.new(), filmed: Vec<str> = [] }
+
+/// One step, as it's saved.
+@derive(std.Json, Eq)
+pub struct Step {
+    i: u64 = 0
+    kind: str
+    title: str
+    section: str
+    name: str
+    loop_bars: Option<learning.progress.LoopBars> = .None
+    speed: f64
+    trainer: bool = false
+    minutes: f64
+    why: str
+    passes: Option<u64> = .None
+    take: bool = false
+    optional: bool = false
+    drill: bool = false
+    speed_from: str = ""
+    guard: bool = false
+    mock: bool = false
+    what: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct GuardLine { kind: str, tone: str, text: str }
+
+@derive(std.Json, Eq)
+pub struct Plan {
+    day: str
+    kind: str
+    main: Option<str> = .None
+    main_name: str = ""
+    steps: Vec<Step> = []
+    minutes: f64 = 0.0
+    guards: Vec<GuardLine> = []
+    note: str
+}
+
+/// What the passes say of one Section.
+priv struct Known {
+    last_day: str
+    last_t: str
+    slowest: f64
+    best_clean: Option<f64>
+    best: Option<(f64, f64)>
+    current: u64
+}
+
+priv fn known(passes: Vec<learning.progress.Pass>, id: str) -> Option<Known> {
+    let k = Known { last_day: "", last_t: "", slowest: 0.0, best_clean: .None, best: .None, current: 0 }
+    let whole: Option<f64> = .None
+    let loops: Option<f64> = .None
+    for p in passes {
+        if p.section != id { continue }
+        if p.day > k.last_day { k.last_day = p.day.clone() }
+        if p.t > k.last_t { k.last_t = p.t.clone() }
+        if p.loop_bars.is_some() {
+            loops = .Some(std.f64.min(p.speed, loops ?? p.speed))
+            continue
+        }
+        whole = .Some(std.f64.min(p.speed, whole ?? p.speed))
+        if !p.current { continue }
+        k.current += 1
+        if p.clean { k.best_clean = .Some(std.f64.max(p.speed, k.best_clean ?? p.speed)) }
+        let score = p.score ?? 0.0
+        let better = if k.best is .Some(b) { score > b.0 || (score == b.0 && p.speed > b.1) } else { true }
+        if better { k.best = .Some((score, p.speed)) }
+    }
+    if k.last_t.is_empty() { return .None }
+    k.slowest = whole ?? (loops ?? 0.0)
+    .Some(k)
+}
+
+priv fn pct(x: f64) -> str { learning.progress.percent(x) }
+
+priv fn clamp(x: f64) -> f64 { learning.practice.clamp_speed(x) }
+
+priv fn bars_words(b: Option<learning.progress.LoopBars>) -> str {
+    let .Some(l) = b else { return "whole" }
+    if l.first == l.last { "bar ${l.first + 1}" } else { "bars ${l.first + 1}–${l.last + 1}" }
+}
+
+/// The Section being worked on, as an index: the one practiced last, else the current one, else the first. A filmed
+/// song's isn't picked while another was played, and on the same day the song closest to its gate wins.
+priv fn pick_main(sections: Vec<Section>, st: Vec<Option<Known>>, current: Option<str>, hints: Hints) -> u64 {
+    let played: Vec<u64> = []
+    let open: Vec<u64> = []
+    let played_open: Vec<u64> = []
+    for i in 0..sections.len() {
+        let filmed = hints.filmed.contains(sections[i].id)
+        if st[i].is_some() { played.push(i) }
+        if !filmed { open.push(i) }
+        if st[i].is_some() && !filmed { played_open.push(i) }
+    }
+    if !played_open.is_empty() { played = played_open.clone() }
+    let ranked = hints.priority.len() > 0
+    if !played.is_empty() {
+        let day = ""
+        for i in played { if st[i] is .Some(k) && k.last_day > day { day = k.last_day.clone() } }
+        let best = played[0]
+        let gate = -1.0
+        let time = ""
+        for i in played {
+            if st[i] is .Some(k) && (!ranked || k.last_day == day) {
+                let p = if ranked { hints.priority.lookup(sections[i].id) ?? 0.0 } else { 0.0 }
+                if p > gate || (p == gate && k.last_t > time) {
+                    best = i
+                    gate = p
+                    time = k.last_t.clone()
+                }
+            }
+        }
+        return best
+    }
+    let now: Option<u64> = .None
+    if current is .Some(id) {
+        for i in 0..sections.len() { if now.is_none() && sections[i].id == id { now = .Some(i) } }
+    }
+    if now is .Some(i) && !hints.filmed.contains(sections[i].id) { return i }
+    if open.is_empty() { for i in 0..sections.len() { open.push(i) } }
+    if ranked {
+        let best = open[0]
+        for i in open {
+            if (hints.priority.lookup(sections[i].id) ?? 0.0) > (hints.priority.lookup(sections[best].id) ?? 0.0) { best = i }
+        }
+        return best
+    }
+    now ?? open[0]
+}
+
+/// One pass of the whole Section at this speed, in minutes.
+priv fn pass_minutes(s: Section, speed: f64) -> f64 {
+    let whole = s.seconds ?? 60.0
+    std.f64.max(0.1, if whole == 0.0 { 60.0 } else { whole }) / std.f64.max(0.5, speed) / 60.0
+}
+
+/// A step's target, up to the half minute and never under one pass.
+priv fn target_minutes(s: Section, speed: f64, at_least: f64) -> f64 {
+    std.f64.ceil(std.f64.max(at_least, pass_minutes(s, speed)) * 2.0 - 1e-9) / 2.0
+}
+
+priv fn step(kind: str, title: str, s: Section, speed: f64, at_least: f64, speed_from: str, why: str) -> Step {
+    Step {
+        kind: kind.clone(), title: title.clone(), section: s.id.clone(), name: s.name.clone(), speed: clamp(speed)
+        minutes: target_minutes(s, speed, at_least), why: why.clone(), speed_from: speed_from.clone()
+    }
+}
+
+/// Numbers the steps, says what each plays, and adds up the minutes.
+priv fn done(move p: Plan, clean: bool) -> Plan {
+    let total = 0.0
+    for i in 0..p.steps.len() {
+        let at = pct(p.steps[i].speed)
+        if p.steps[i].kind == "perform" {
+            at = if clean { "best clean ($at)" } else { "where the ladder ends" }
+            p.steps[i].mock = true
+        } else if p.steps[i].kind == "ladder" { at = "from $at" }
+        let trainer = if p.steps[i].trainer { " · trainer" } else { "" }
+        p.steps[i].what = "${p.steps[i].name} · ${bars_words(p.steps[i].loop_bars)} · $at$trainer"
+        p.steps[i].i = i
+        total += p.steps[i].minutes
+    }
+    p.minutes = learning.num.round_to(total, 1)
+    p
+}
+
+/// No passes yet: slow whole passes, the trainer from 50 %, one performance.
+priv fn first_plan(day: str, main: Section) -> Plan {
+    let slow = std.f64.max(8.0, MIN_PASSES.to_f64() * pass_minutes(main, SPEED_START))
+    let first = step("first", "FIRST PASSES", main, SPEED_START, slow, "fixed",
+        "Play along slowly: every pass is scored, and after $MIN_PASSES your weak spots rank.")
+    let perform = step("perform", "MOCK TAKE", main, SPEED_START, 0.5, "perform",
+        "One attempt at the speed the ladder reaches, under the Take's rule: trainer off, the REC light on, the score logged as a take.")
+    perform.passes = .Some(1)
+    let rest = std.f64.max(LADDER_MIN, TARGET - first.minutes - perform.minutes)
+    let ladder = step("ladder", "SPEED LADDER", main, SPEED_START, rest, "best_clean",
+        "The trainer: 3 clean passes in a row and it adds 5 %.")
+    ladder.trainer = true
+    let steps: Vec<Step> = []
+    steps.push(move first)
+    steps.push(move ladder)
+    steps.push(move perform)
+    done(Plan {
+        day: day.clone(), kind: "new", main: .Some(main.id.clone()), main_name: main.name.clone(), steps
+        note: "Your first session. GET STARTED (? or F1) has the rest: a Take, the phone."
+    }, false)
+}
+
+/// Something already clean, another Section before the main one, else the easiest by score, else the main one.
+priv fn warm_up(sections: Vec<Section>, st: Vec<Option<Known>>, main: u64, slowest: f64) -> (u64, f64, str) {
+    let clean: Option<u64> = .None
+    let time = ""
+    let easiest: Option<u64> = .None
+    let top: (f64, f64) = (0.0, 0.0)
+    for i in 0..sections.len() {
+        if st[i] is .Some(k) {
+            if k.best_clean.is_some() && i != main && k.last_t > time {
+                clean = .Some(i)
+                time = k.last_t.clone()
+            }
+            if k.best is .Some(b) {
+                let level = b.0 == top.0 && b.1 == top.1
+                if easiest.is_none() || b.0 > top.0 || (b.0 == top.0 && b.1 > top.1) || (level && easiest == .Some(main)) {
+                    easiest = .Some(i)
+                    top = (b.0, b.1)
+                }
+            }
+        }
+    }
+    if clean.is_none() && st[main] is .Some(k) && k.best_clean.is_some() { clean = .Some(main) }
+    if clean is .Some(w) && st[w] is .Some(k) && k.best_clean is .Some(best) {
+        return (w, clamp(best - COMFORT), "Clean at ${pct(best)} before: 10 % under it, to settle in.")
+    }
+    if easiest is .Some(w) && st[w] is .Some(k) {
+        let low = std.f64.min(top.1, k.slowest)
+        let under = if low == top.1 { "that" } else { "the slowest you played it (${pct(low)})" }
+        return (w, clamp(low - COMFORT),
+            "Nothing clean yet; your best score is here (${learning.num.fixed(top.0, 0)} at ${pct(top.1)}): 10 % under $under, to settle in.")
+    }
+    (main, clamp(slowest - COMFORT), "10 % under the slowest you've played it (${pct(slowest)}), to settle in.")
+}
+
+/// The main Section's weak spots drilled once they rank, else whole passes so they can.
+priv fn weak_step(main: Section, k: Known, weak: Option<Weak>) -> Step {
+    let need = MIN_PASSES
+    if weak is .Some(w) {
+        if w.drill is .Some(d) {
+            let speed = if d.clean_at.is_some() { "at ${pct(d.speed)}, where they came out clean before" } else if d.played_at is .Some(p) {
+                "10 % under your slowest there (${pct(p)})"
+            } else { "at ${pct(d.speed)}" }
+            let words = bars_words(.Some(d.loop_bars))
+            let s = step("weak", "WEAK SPOTS", main, d.speed, 6.0, "drill",
+                "Your most-missed $words across your last ${w.passes} passes (D71), $speed; the trainer speeds it up.")
+            s.loop_bars = .Some(d.loop_bars)
+            s.trainer = true
+            s.drill = true
+            return s
+        }
+        if w.need is .Some(n) && n > 0 { need = n }
+    }
+    let speed = k.best_clean ?? k.slowest
+    let least = std.f64.min(10.0, std.f64.max(6.0, need.to_f64() * pass_minutes(main, speed)))
+    step("find", "FIND WEAK SPOTS", main, speed, least, "fixed",
+        "Weak spots rank once $MIN_PASSES scored passes cover a bar (${MIN_PASSES - need} so far): whole passes at ${pct(speed)}, a speed you've played, so they compare.")
+}
+
+priv fn perform_step(main: Section, speed: f64, clean: bool) -> Step {
+    let take = speed >= 1.0
+    let why = if !clean {
+        "One attempt at the speed the ladder reaches (no clean speed yet), under the Take's rule: trainer off, the REC light on, the score logged as a take. At full speed it's filmed: SW4 keeps it, SW5 discards it."
+    } else {
+        let rest = if take { "At full speed it's filmed, a real Take: SW4 keeps it, SW5 discards it." } else {
+            "A Take films at full speed only, so this one is scored, not filmed."
+        }
+        "One attempt at your best clean speed, under the Take's rule: trainer off, the REC light on, the score logged as a take. $rest"
+    }
+    let s = step("perform", "MOCK TAKE", main, speed, 0.5, "perform", why)
+    s.passes = .Some(1)
+    s.take = take
+    s
+}
+
+/// The Section played longest ago when it's due, else one never played.
+priv fn review_step(sections: Vec<Section>, st: Vec<Option<Known>>, used: Vec<u64>, day: str, hints: Hints) -> Option<Step> fails { std.Malformed, std.Overflow } {
+    let today = learning.days.of_iso(day)?
+    let stale: Option<u64> = .None
+    let oldest = ""
+    let fresh: Option<u64> = .None
+    for i in 0..sections.len() {
+        if used.contains(i) { continue }
+        if st[i] is .Some(k) {
+            let due = today - learning.days.of_iso(k.last_day)? >= LATELY || (hints.filmed.contains(sections[i].id) && k.last_day < day)
+            if due && (stale.is_none() || k.last_day < oldest) {
+                stale = .Some(i)
+                oldest = k.last_day.clone()
+            }
+        } else if fresh.is_none() { fresh = .Some(i) }
+    }
+    let out: Option<Step> = .None
+    if stale is .Some(i) && st[i] is .Some(k) {
+        let ago = today - learning.days.of_iso(k.last_day)?
+        let days = if ago == 1 { "day" } else { "days" }
+        let why = if hints.filmed.contains(sections[i].id) { "Filmed, last played $ago $days ago: a pass or two so it stays ready." } else {
+            "Last played $ago days ago: a pass or two so it doesn't fade."
+        }
+        let speed = if k.best_clean is .Some(b) { clamp(b - COMFORT) } else { clamp(k.slowest - BACKOFF) }
+        let s = step("review", "REVIEW", sections[i], speed, 3.0, "fixed", why)
+        s.optional = true
+        out = .Some(move s)
+    } else if fresh is .Some(i) {
+        let s = step("review", "REVIEW", sections[i], SPEED_START, 3.0, "fixed", "Not played yet: a first slow pass, so it's started.")
+        s.optional = true
+        out = .Some(move s)
+    }
+    out
+}
+
+/// Today's plan. `sections` is the library in order, `passes` oldest first. The same inputs give the same plan.
+pub fn build(day: str, sections: Vec<Section>, passes: Vec<learning.progress.Pass>, current: Option<str>, weak: Option<Weak>, hints: Hints) -> Plan fails { std.Malformed, std.Overflow } {
+    if sections.is_empty() {
+        return Plan {
+            day: day.clone(), kind: "setup"
+            note: "No Section yet. GET STARTED (? or F1) walks you to your first: a song in STUDIO, a Section marked."
+        }
+    }
+    let st: Vec<Option<Known>> = []
+    for s in sections { st.push(known(passes, s.id)) }
+    let m = pick_main(sections, st, current, hints)
+    let main: view Section = sections[m]
+    let .Some(k) = st[m] else { return first_plan(day, main) }
+    let steps: Vec<Step> = []
+    let w = warm_up(sections, st, m, k.slowest)
+    if days_off(passes, day)? is .Some(off) && off >= DAYS_OFF {
+        let s = step("easein", "EASE BACK IN", sections[w.0], clamp(w.1 - (EASE - COMFORT)), EASE_MIN, "fixed",
+            "$off days since your last pass: easy playing first, a notch under the warm-up's speed, the trainer off. Stop if anything aches; NEXT (SW5) skips it.")
+        s.optional = true
+        s.guard = true
+        steps.push(move s)
+    }
+    steps.push(step("warmup", "WARM-UP", sections[w.0], w.1, 3.0, "fixed", w.2))
+    steps.push(weak_step(main, k, weak))
+    let climb = k.best_clean ?? clamp(k.slowest - BACKOFF)
+    let why = if k.best_clean.is_some() {
+        "From your best clean speed (${pct(climb)}): 3 clean passes in a row and the trainer adds 5 %."
+    } else {
+        "Never clean yet: 10 % under the slowest you've played it (${pct(k.slowest)}); 3 clean passes in a row and the trainer adds 5 %."
+    }
+    let perform = perform_step(main, climb, k.best_clean.is_some())
+    let review = review_step(sections, st, [m, w.0], day, hints)?
+    let rest = perform.minutes
+    for s in steps { rest += s.minutes }
+    if review is .Some(r) { rest += r.minutes }
+    let ladder = step("ladder", "SPEED LADDER", main, climb, std.f64.max(LADDER_MIN, TARGET - rest), "best_clean", why)
+    ladder.trainer = true
+    steps.push(move ladder)
+    steps.push(move perform)
+    if review is .Some(r) { steps.push(r.clone()) }
+    done(Plan {
+        day: day.clone(), kind: "plan", main: .Some(main.id.clone()), main_name: main.name.clone(), steps, guards: guard_lines(passes, day)?
+        note: if k.current > 0 { "" } else {
+            "Your passes so far were scored under an older rule: they count as played, not as clean or best (D72)."
+        }
+    }, k.best_clean.is_some())
+}
+
+/// Whole days since the last pass before today: 0 when today has one too, none with no pass before today.
+pub fn days_off(passes: Vec<learning.progress.Pass>, today: str) -> Option<i64> fails { std.Malformed, std.Overflow } {
+    let last = ""
+    let played = false
+    for p in passes {
+        if p.day < today && p.day > last { last = p.day.clone() }
+        if p.day == today { played = true }
+    }
+    if last.is_empty() { return .None }
+    .Some(if played { 0 } else { learning.days.of_iso(today)? - learning.days.of_iso(last)? })
+}
+
+priv fn hours(m: f64) -> str {
+    if m >= 90.0 { "${learning.num.fixed(m / 60.0, 1)} h" } else { "${learning.num.round_int(m)} min" }
+}
+
+/// Minutes over the days `newest` to `oldest` back from today.
+priv fn minutes_back(by: Map<i64, f64>, today: i64, newest: i64, oldest: i64) -> f64 {
+    let xs: Vec<f64> = []
+    for back in newest..=oldest { xs.push(by.lookup(today - back) ?? 0.0) }
+    learning.num.sum(xs)
+}
+
+/// The guards in plain words: back from days off, a jump in the week's minutes, a jump in today's.
+pub fn guard_lines(passes: Vec<learning.progress.Pass>, day: str) -> Vec<GuardLine> fails { std.Malformed, std.Overflow } {
+    let out: Vec<GuardLine> = []
+    if days_off(passes, day)? is .Some(off) && off >= DAYS_OFF {
+        out.push(GuardLine { kind: "rest", tone: "info", text: "Back after $off days off: EASE BACK IN comes first, easy and optional (NEXT skips it)." })
+    }
+    if passes.is_empty() { return out }
+    let today = learning.days.of_iso(day)?
+    let by: Map<i64, f64> = Map.new()
+    let first = today
+    for p in passes {
+        let d = learning.days.of_iso(p.day)?
+        by.insert(d, (by.lookup(d) ?? 0.0) + p.seconds / 60.0)
+        first = std.num.min(first, d)
+    }
+    let week = minutes_back(by, today, 0, 6)
+    let usual_week = minutes_back(by, today, 7, 27) / 3.0
+    if today - first >= 21 && week >= LOAD_MIN_MIN && (usual_week <= 0.0 || week / usual_week >= LOAD_RATIO) {
+        let than = if usual_week > 0.0 {
+            let ratio = learning.num.fixed(learning.num.round_to(week / usual_week, 2), 1)
+            "${ratio}x your usual ${hours(learning.num.round_to(usual_week, 1))} a week"
+        } else { "with no practice in the weeks before" }
+        out.push(GuardLine {
+            kind: "load", tone: "warn"
+            text: "Practice jumped: ${hours(learning.num.round_to(week, 1))} in the last 7 days, $than. Sudden jumps are when hands and tendons complain: keep to the plan's time, and stop if anything aches."
+        })
+    }
+    let before: Vec<f64> = []
+    for back in 1..=28i64 { if by.lookup(today - back) is .Some(m) && m > 0.0 { before.push(m) } }
+    if before.len() < 3 { return out }
+    let usual = learning.num.median(before)
+    let now = by.lookup(today) ?? 0.0
+    if now >= DAY_MIN_MIN && now >= DAY_RATIO * usual {
+        let ratio = learning.num.fixed(learning.num.round_to(now / usual, 2), 1)
+        out.push(GuardLine {
+            kind: "day", tone: "warn"
+            text: "${hours(learning.num.round_to(now, 1))} played today, ${ratio}x your usual day (${hours(learning.num.round_to(usual, 1))}). A break now keeps tomorrow's practice possible."
+        })
+    }
+    out
+}
+
+/// A step's speed when it starts, from today's best clean speed and where the Section was left, and whether it's a Take.
+pub fn resolve_speed(s: Step, best_clean: Option<f64>, saved: Option<f64>) -> (f64, bool) {
+    let speed = s.speed
+    if s.speed_from == "best_clean" && best_clean is .Some(b) { speed = std.f64.max(speed, b) }
+    if s.speed_from == "perform" { speed = best_clean ?? (saved ?? speed) }
+    speed = clamp(speed)
+    (speed, s.speed_from == "perform" && speed >= 1.0)
+}
+
+/// How a step ended: "time", "passes", "take", "next" or "stop".
+@derive(std.Json, Eq)
+pub struct Ended { step: u64, how: str, at: str, played: f64 }
+
+/// A plan being played. Times are epoch seconds; the stamps are local time, from the caller.
+@derive(std.Json, Eq)
+pub struct Run {
+    plan: Plan
+    step: u64 = 0
+    acc: Vec<f64>
+    since: Option<f64> = .None
+    saved_at: Option<f64> = .None
+    wraps: u64 = 0
+    started: str
+    ended: Option<str> = .None
+    state: str = "running"
+    log: Vec<Ended> = []
+    /// "started" once the step's Take is rolling.
+    take: Option<str> = .None
+    /// The step's time is up, and it moves on when the pass ends.
+    up: bool = false
+    /// The bars the drill looped.
+    drilled: Option<learning.progress.LoopBars> = .None
+    /// Whether the trainer was on before the plan, to put it back.
+    trainer_before: bool = false
+}
+
+pub fn Run.new(move plan: Plan, now: f64, stamp: str, trainer_before: bool) -> Run {
+    let acc = Vec.filled<f64>(plan.steps.len(), 0.0)
+    Run { plan, acc, saved_at: .Some(now), started: stamp.clone(), trainer_before }
+}
+
+pub fn Run.live(r: Run) -> bool { r.state == "running" && r.step < r.plan.steps.len() }
+
+/// Seconds the current step has been played.
+pub fn Run.elapsed(r: Run, now: f64) -> f64 {
+    if !r.live() { return 0.0 }
+    r.acc[r.step] + (if r.since is .Some(s) { std.f64.max(0.0, now - s) } else { 0.0 })
+}
+
+pub fn Run.left(r: Run, now: f64) -> f64 {
+    if r.live() { std.f64.max(0.0, r.plan.steps[r.step].minutes * 60.0 - r.elapsed(now)) } else { 0.0 }
+}
+
+/// Time counts while Practice plays. True when that just started or stopped.
+pub fn Run.count(mut r: Run, playing: bool, now: f64) -> bool {
+    if !r.live() || playing == r.since.is_some() { return false }
+    if r.since is .Some(s) {
+        r.acc[r.step] += std.f64.max(0.0, now - s)
+        r.since = .None
+    } else { r.since = .Some(now) }
+    true
+}
+
+/// Whether the step moves on after a pass: its passes are done, or its time is up. A Take waits to be kept.
+pub fn Run.due(r: Run, now: f64) -> bool {
+    if !r.live() || r.plan.steps[r.step].take { return false }
+    if r.plan.steps[r.step].passes is .Some(n) { return r.wraps >= n }
+    r.elapsed(now) >= r.plan.steps[r.step].minutes * 60.0
+}
+
+priv fn log_step(mut r: Run, how: str, stamp: str) {
+    r.log.push(Ended { step: r.step, how: how.clone(), at: stamp.clone(), played: learning.num.round_to(r.acc[r.step], 1) })
+}
+
+/// Ends the current step. The next one counts at once when this one was playing.
+pub fn Run.advance(mut r: Run, now: f64, how: str, stamp: str) {
+    if !r.live() { return }
+    let playing = r.since.is_some()
+    let _ = r.count(false, now)
+    log_step(mut r, how, stamp)
+    r.step += 1
+    r.wraps = 0
+    r.take = .None
+    r.up = false
+    if r.step >= r.plan.steps.len() {
+        r.state = "done"
+        r.ended = .Some(stamp.clone())
+    } else if playing { r.since = .Some(now) }
+}
+
+pub fn Run.finish(mut r: Run, now: f64, state: str, stamp: str) {
+    if r.state != "running" { return }
+    let _ = r.count(false, now)
+    if r.live() { log_step(mut r, "stop", stamp) }
+    r.state = state.clone()
+    r.ended = .Some(stamp.clone())
+}
+
+/// A run read back after a restart: the time up to its last save stays, and it isn't counting.
+pub fn Run.resume(mut r: Run, now: f64) {
+    if r.since is .Some(s) && r.live() {
+        let saved = r.saved_at ?? now
+        r.acc[r.step] += std.f64.max(0.0, std.f64.min(now, if saved == 0.0 { now } else { saved }) - s)
+    }
+    r.since = .None
+}
+
+/// Each step's state for the card: done, skipped, stopped, now, next or todo.
+pub fn Run.step_states(r: Run) -> Vec<str> {
+    let running = r.state == "running"
+    let out: Vec<str> = []
+    for i in 0..r.plan.steps.len() {
+        let word = if !running { "skipped" } else if i == r.step { "now" } else if i == r.step + 1 { "next" } else { "todo" }
+        for e in r.log {
+            if e.step == i { word = if e.how == "stop" { "stopped" } else if e.how == "next" && e.played < 60.0 { "skipped" } else { "done" } }
+        }
+        out.push(word)
+    }
+    out
+}
+
+@derive(Copy, std.Json)
+pub struct Misses { miss: Option<f64> = .None, passes: u64 = 0 }
+
+/// The drilled bars' misses before the plan and during it.
+@derive(Copy, std.Json)
+pub struct Drilled { loop_bars: learning.progress.LoopBars, before: Misses, today: Misses }
+
+@derive(std.Json, Eq)
+pub struct Recap {
+    minutes: f64
+    passes: u64
+    scored_minutes: f64
+    best_before: Option<f64>
+    best_now: Option<f64>
+    lines: Vec<str>
+    bests: Vec<str>
+}
+
+/// A local stamp some seconds later.
+priv fn later(stamp: str, by: i64) -> str fails { std.Malformed, std.Overflow } {
+    if stamp.len() < 19 { fail std.Malformed { at: stamp.len() } }
+    let hour = std.num.parse_i64(stamp[11..13])?
+    let minute = std.num.parse_i64(stamp[14..16])?
+    let clock = (hour * 60 + minute) * 60 + std.num.parse_i64(stamp[17..19])?
+    let day = learning.days.of_iso(stamp)?
+    let t = clock + by
+    let two: fn(i64) -> str = { n => if n < 10 { "0$n" } else { "$n" } }
+    "${learning.days.iso(day + t / 86400)}T${two(t / 3600 % 24)}:${two(t / 60 % 60)}:${two(t % 60)}"
+}
+
+priv fn es(n: u64) -> str { if n == 1 { "" } else { "es" } }
+
+/// The drilled bars, compared only when both sides have enough passes.
+priv fn drilled_line(d: Drilled) -> str {
+    let l = d.loop_bars
+    let bars = if l.first == l.last { "Bar ${l.first + 1}" } else { "Bars ${l.first + 1}–${l.last + 1}" }
+    let enough = MIN_PASSES.to_u64()
+    let n = d.today.passes
+    if n < enough { return "$bars: $n pass${es(n)} over them today, too few to compare (weak spots need $MIN_PASSES)" }
+    let now = d.today.miss ?? 0.0
+    let missed = learning.num.round_int(100.0 * now)
+    if d.before.passes < enough { return "$bars: $missed % of notes missed today; too few passes before today to compare" }
+    let was = d.before.miss ?? 0.0
+    let change = 100.0 * (now - was)
+    let word = if change.abs() < 5.0 { "about the same" } else if change < 0.0 { "down" } else { "up" }
+    "$bars: ${learning.num.round_int(100.0 * was)} % of notes missed before today, $missed % today over $n passes ($word). Misses per bar repeat between sessions (D71); their timing and pitch are rough, so they're not compared."
+}
+
+/// The end-of-plan summary in plain words.
+pub fn recap(r: Run, passes: Vec<learning.progress.Pass>, drilled: Option<Drilled>) -> Recap fails { std.Malformed, std.Overflow } {
+    let end: Option<str> = .None
+    if r.ended is .Some(e) { end = .Some(later(e, SLACK_S)?) }
+    let name = if r.plan.main_name.is_empty() { "the main Section" } else { r.plan.main_name.clone() }
+    let count: u64 = 0
+    let seconds: Vec<f64> = []
+    let bests: Vec<str> = []
+    let before: Vec<(f64, f64)> = []
+    let clean_before: Option<f64> = .None
+    let clean_now: Option<f64> = .None
+    let top: Option<(f64, f64)> = .None
+    for p in passes {
+        let ours = r.plan.main == .Some(p.section.clone()) && p.current && p.loop_bars.is_none()
+        let score = p.score ?? 0.0
+        let early = p.t < r.started
+        let inside = !early && (if end is .Some(e) { p.t <= e } else { true })
+        if inside {
+            count += 1
+            seconds.push(p.seconds)
+            if !p.best.is_empty() && !bests.contains(p.best) { bests.push(p.best.clone()) }
+        }
+        if ours && early {
+            before.push((score, p.speed))
+            if p.clean { clean_before = .Some(std.f64.max(p.speed, clean_before ?? p.speed)) }
+        }
+        if ours && (early || inside) && p.clean { clean_now = .Some(std.f64.max(p.speed, clean_now ?? p.speed)) }
+        if ours && inside {
+            let better = if top is .Some(t) { score > t.0 || (score == t.0 && p.speed > t.1) } else { true }
+            if better { top = .Some((score, p.speed)) }
+        }
+    }
+    let played = learning.num.sum(r.acc) / 60.0
+    let lines: Vec<str> = []
+    lines.push("${learning.num.fixed(played, 0)} min played · $count pass${es(count)} scored")
+    if clean_now is .Some(now) {
+        if clean_before is .Some(was) {
+            lines.push(if now > was { "Best clean speed, $name: ${pct(was)} → ${pct(now)}" } else {
+                "Best clean speed, $name: still ${pct(was)} (no faster clean pass today)"
+            })
+        } else { lines.push("Best clean speed, $name: first clean pass, at ${pct(now)}") }
+    } else {
+        let best = if top is .Some(t) { "; top score today ${learning.num.shortest(t.0)} at ${pct(t.1)}" } else { "" }
+        lines.push("$name: no clean pass yet$best (clean = 93 % of notes hit and 75 % of them within 25 ms)")
+        if top is .Some(t) {
+            let was: Option<f64> = .None
+            for b in before { if (b.1 - t.1).abs() < 1e-6 { was = .Some(std.f64.max(b.0, was ?? b.0)) } }
+            if was is .Some(w) {
+                lines.push("Before today at ${pct(t.1)}: best ${learning.num.shortest(w)}. One session's top score swings with the day as much as with practice.")
+            }
+        }
+    }
+    if drilled is .Some(d) { lines.push(drilled_line(d)) }
+    lines.push("One session is one point: a good or bad day moves these as much as practice does.")
+    let from = if bests.len() > 3 { bests.len() - 3 } else { 0 }
+    Recap {
+        minutes: learning.num.round_to(played, 1), passes: count, scored_minutes: learning.num.round_to(learning.num.sum(seconds) / 60.0, 1)
+        best_before: clean_before, best_now: clean_now, lines, bests: bests.slice(from, bests.len())
+    }
+}

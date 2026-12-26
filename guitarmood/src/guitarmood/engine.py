@@ -236,7 +236,7 @@ class Engine:
         """Own the FCB router in-process (the helper unit is stopped). If it can't start, say
         so loudly and keep retrying: without it the pedal does not reach the rig."""
         while not self.stopping.is_set():
-            self.router = router_mod.Router(on_events=self._routed, on_status=self.on_status)
+            self.router = router_mod.router_class()(on_events=self._routed, on_status=self.on_status)
             self.router.gig = self.gig
             if self.preset_bank is not None:  # the start-up preset was found before the router existed
                 self.router.inject(("preset_bank", self.preset_bank))

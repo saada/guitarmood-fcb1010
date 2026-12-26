@@ -1,0 +1,145 @@
+/// Practice's rules that need no player: times, speeds, gain, bars and loops, the count-in and the stem mix.
+/// Ported from `practice.py` and `practice_coach.py`, which say where the numbers come from.
+namespace learning.practice
+
+const LEVEL_LUFS: f64 = -16.0
+const PEAK_CEILING_DB: f64 = -1.0
+const COUNT_IN: u64 = 4
+
+pub struct NotATime { text: str }
+pub struct NoSuchBars { first: i64, last: i64, bars: u64 }
+
+/// Where a Section starts and loops back, and its first note when that's marked.
+@derive(Copy)
+pub struct Span { cue: f64, end: f64, first_note: Option<f64> }
+
+priv fn digits(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    !s.is_empty()
+}
+
+priv fn number(s: str) -> Option<f64> {
+    let dot = s.find(".") ?? s.len()
+    if !digits(s[0..dot]) || (dot < s.len() && !digits(s[dot + 1..s.len()])) { return .None }
+    (try std.num.parse_f64(s)).ok()
+}
+
+/// "321.5", "5:21" or "5:21.5" in seconds.
+pub fn seconds(text: str) -> f64 fails { NotATime } {
+    let parts = text.split(":")
+    if parts.len() == 1 && number(parts[0]) is .Some(s) { return s }
+    if parts.len() == 2 && number(parts[0]) is .Some(m) && number(parts[1]) is .Some(s) { return m * 60.0 + s }
+    fail NotATime { text: text.clone() }
+}
+
+/// The folder name of a Section. Letters outside ASCII count as breaks.
+pub fn slug(name: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let gap = false
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let low = if 'A' <= c && c <= 'Z' { c + 32 } else { c }
+        if ('a' <= low && low <= 'z') || ('0' <= low && low <= '9') {
+            if gap && out.len() > 0 { out.push_byte('-') }
+            gap = false
+            out.push_byte(low)
+        } else { gap = true }
+    }
+    if out.is_empty() { "section" } else { out.to_str() ?? "section" }
+}
+
+pub fn clamp_speed(x: f64) -> f64 { learning.num.round_to(std.f64.min(1.0, std.f64.max(0.5, x)), 2) }
+
+/// The spoken speed's cue at the nearest 5 %.
+pub fn speed_cue(speed: f64) -> str { "speed-${learning.num.round_int(speed * 20.0) * 5}" }
+
+/// dB that brings a Record to the headphones' level without its peak passing the ceiling.
+pub fn gain_for(lufs: f64, peak: f64) -> f64 { learning.num.round_to(std.f64.min(LEVEL_LUFS - lufs, PEAK_CEILING_DB - peak), 1) }
+
+/// The bar starts from the first note on. Bar 0 holds it.
+pub fn bars(downbeats: Vec<f64>, s: Span) -> Vec<f64> {
+    let first = s.first_note ?? s.cue
+    let start = first - 0.05
+    for b in downbeats { if b <= s.end && b <= first + 0.05 { start = b - 0.001 } }
+    let out: Vec<f64> = []
+    for b in downbeats { if b <= s.end && b >= start { out.push(b) } }
+    out
+}
+
+/// Bars `first` to `last` as times: play from the first, the bar starts at the second, loop back at the third.
+pub fn loop_range(downbeats: Vec<f64>, s: Span, first: i64, last: i64) -> (f64, f64, f64) fails { NoSuchBars } {
+    let bs = bars(downbeats, s)
+    if first < 0 || last < first || last >= bs.len().to_i64() { fail NoSuchBars { first, last, bars: bs.len() } }
+    let i = first.to_u64()
+    let j = last.to_u64()
+    let bar = if bs.len() > 1 { bs[1] - bs[0] } else { 2.0 }
+    let from = if i == 0 { s.cue } else { std.f64.max(s.cue, bs[i] - bar) }
+    let to = if j + 1 < bs.len() { bs[j + 1] } else { s.end }
+    (learning.num.round_to(from, 3), learning.num.round_to(bs[i], 3), learning.num.round_to(to, 3))
+}
+
+/// The count-in's times, counted back from the beat the first note lands on at the tempo of the part, and that
+/// beat. None when there are too few beats to tell the tempo.
+pub fn count_in(beats: Vec<f64>, cue: f64, first: f64) -> Option<(Vec<f64>, f64)> {
+    let after: Vec<f64> = []
+    for b in beats { if b >= first - 0.12 && after.len() < 9 { after.push(b) } }
+    if after.len() < 3 { return .None }
+    let gaps: Vec<f64> = []
+    for i in 1..after.len() { gaps.push(after[i] - after[i - 1]) }
+    let period = learning.num.median(gaps)
+    let anchor = if (after[0] - first).abs() <= 0.35 * period { after[0] } else { first }
+    let times: Vec<f64> = []
+    for back in 0..COUNT_IN {
+        let t = anchor - (COUNT_IN - back).to_f64() * period
+        if t >= cue - 0.01 { times.push(learning.num.round_to(t, 4)) }
+    }
+    .Some((times, anchor))
+}
+
+/// mpv's filter graph: the main file, the click at its own level, the guide guitar, then the mixer's stems.
+pub fn mix_graph(click: bool, gain_db: f64, guide: Option<f64>, main: f64, stems: Vec<f64>) -> str {
+    let parts: Vec<str> = []
+    let ins = "[aid1]"
+    let n: u64 = 1
+    let input: u64 = 2
+    if main != 1.0 {
+        parts.push("[aid1]volume=${learning.num.fixed(main, 3)}[m]")
+        ins = "[m]"
+    }
+    if click {
+        parts.push("[aid$input]volume=${learning.num.fixed(-gain_db, 1)}dB[c]")
+        ins.push("[c]")
+        input += 1
+        n += 1
+    }
+    if guide is .Some(g) {
+        parts.push("[aid$input]volume=${learning.num.fixed(std.f64.max(0.0, std.f64.min(1.0, g)), 3)}[g]")
+        ins.push("[g]")
+        input += 1
+        n += 1
+    }
+    for i in 0..stems.len() {
+        parts.push("[aid$input]volume=${learning.num.fixed(stems[i], 3)}[s$i]")
+        ins.push("[s$i]")
+        input += 1
+        n += 1
+    }
+    parts.push("${ins}amix=inputs=$n:normalize=0[ao]")
+    std.text.join(parts, ";")
+}
+
+/// The mixer's levels, percent.
+@derive(Copy)
+pub struct Levels { guitar: i64, drums: i64, bass: i64, vocals: i64 }
+
+/// What each file plays at: the Backing at the band's level, and each stem adding its difference.
+@derive(Copy)
+pub struct Mix { backing: f64, guitar: f64, drums: f64, vocals: f64 }
+
+pub fn mix_of(l: Levels, backing_has_vocals: bool) -> Mix {
+    let rest = l.bass.to_f64() / 100.0
+    Mix {
+        backing: rest, guitar: l.guitar.to_f64() / 100.0, drums: l.drums.to_f64() / 100.0 - rest
+        vocals: l.vocals.to_f64() / 100.0 - (if backing_has_vocals { rest } else { 0.0 })
+    }
+}

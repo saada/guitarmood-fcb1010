@@ -1,0 +1,165 @@
+/// The songs themselves (`studio.py`): what a file's tags say, adding one to the library, and the preset a song starts on.
+namespace filming.songs
+
+pub fn tags_args(path: str) -> Vec<str> { ["ffprobe", "-v", "error", "-show_entries", "format=duration:format_tags=title,artist,album", "-of", "json", path.clone()] }
+
+/// ffprobe's JSON as {title, artist, album, duration}: the title is the file's name when it has none.
+pub fn read_tags(told: str, path: str) -> filming.py.Val fails { filming.files.Refused } {
+    let name = std.path.file_name(path) ?? path
+    let fmt: Option<filming.py.Val> = match filming.py.parse(told) { .Some(j) => j.at("format"), .None => .None }
+    let .Some(f) = fmt else { fail filming.files.Refused { why: "not an audio file ffprobe can read: $name" } }
+    let title = ""
+    let artist = ""
+    let album = ""
+    if f.at("tags") is .Some(t) {
+        for p in filming.py.fields(t) {
+            match std.text.lower(p.key) {
+                "title" => title = t.text_at(p.key),
+                "artist" => artist = t.text_at(p.key),
+                "album" => album = t.text_at(p.key),
+                _ => {},
+            }
+        }
+    }
+    let long = std.num.parse_f64(f.text_at("duration")) ?? 0.0
+    .Obj([
+        filming.py.pair("title", filming.py.text(if title.is_empty() { filming.files.stem(name) } else { title })), filming.py.pair("artist", filming.py.text(artist)),
+        filming.py.pair("album", filming.py.text(album)), filming.py.pair("duration", .Num(filming.py.round_to(long, 2))),
+    ])
+}
+
+pub fn tags(path: str) -> filming.py.Val needs { std.sys.Process } fails { filming.files.Refused, std.sys.IoError } {
+    let cmd = std.sys.argv_command(tags_args(path))
+    cmd.stdout = .Capture
+    read_tags(std.sys.Process.run_status(cmd)?.stdout, path)?
+}
+
+priv fn size(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
+    if st.kind == .File { .Some(st.len) } else { .None }
+}
+
+priv fn ending(path: str) -> str {
+    let name = std.path.file_name(path) ?? ""
+    std.text.lower(name[filming.files.stem(name).len()..name.len()])
+}
+
+/// Copies a file into the library, named by its title. The same file again is the same song. -> its id, and whether its
+/// Backings are still to be made.
+pub fn add_song(at: filming.files.Studio, src: str, title: str) -> (str, bool) needs { std.sys.Fs } fails { filming.files.Refused, std.sys.IoError } {
+    let end = ending(src)
+    let bytes = size(src)
+    if bytes is .None || !filming.files.audio().contains(end) { fail filming.files.Refused { why: "not an audio file: $src" } }
+    let base = filming.studio.slug(title)
+    let id = base.clone()
+    std.sys.Fs.make_dir_all(at.records)?
+    let n: u64 = 2
+    while std.sys.Fs.exists("${at.records}/$id$end")? && size("${at.records}/$id$end") != bytes {
+        id = "$base-$n"
+        n += 1
+    }
+    let dest = "${at.records}/$id$end"
+    if !std.sys.Fs.exists(dest)? {
+        let part = "${at.records}/.$id$end.part"
+        std.sys.Fs.copy_file(src, part)?
+        std.sys.Fs.rename(part, dest)?
+    }
+    let ready = size(filming.files.backing_path(at, id, "guitar")) is .Some(_) && size(filming.files.backing_path(at, id, "guitar+vocals")) is .Some(_)
+    (id, !ready)
+}
+
+// ---------------------------------------------------------------- the preset a song starts on
+
+/// A preset on the board.
+@derive(std.Json)
+pub struct Slot { bank: i64, switch: i64, pc: i64, name: str, clean: bool = false }
+
+/// A row of songs.csv.
+@derive(std.Json)
+pub struct Recipe { song: str, artist: str = "", bank: i64, switch: i64, pc: i64, preset: str, record_st: i64 = 0 }
+
+/// A preset made after an album.
+@derive(std.Json)
+pub struct Album { name: str, artist: str = "", album: str = "" }
+
+/// A title for matching: lower case, without "(Remastered 2015)", "- Live", punctuation or a leading "the".
+pub fn plain(told: str) -> str {
+    let low = std.text.lower(told)
+    let i: u64 = 0
+    let kept = ""
+    let from: u64 = 0
+    while i < low.len() {
+        let c = low.byte(i)
+        if c == '(' || c == '[' {
+            let end = i + 1
+            while end < low.len() && low.byte(end) != ')' && low.byte(end) != ']' && low.byte(end) != '\n' { end += 1 }
+            if end < low.len() && low.byte(end) != '\n' {
+                kept.push(low[from..i].trim_end())
+                i = end + 1
+                from = i
+                continue
+            }
+        }
+        i += 1
+    }
+    kept.push(low[from..low.len()])
+    let words: Vec<str> = []
+    let word = ""
+    let dash = false
+    for k in 0..kept.len() {
+        let c = kept.byte(k)
+        if c == '-' && k > 0 && k + 1 < kept.len() && blank(kept.byte(k - 1)) && blank(kept.byte(k + 1)) { dash = true }
+        if dash { break }
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { word.push(kept[k..k + 1]) } else if !word.is_empty() {
+            words.push(word)
+            word = ""
+        }
+    }
+    if !word.is_empty() { words.push(word) }
+    if words.len() > 1 && words[0] == "the" { words = words.slice(1, words.len()).clone() }
+    std.text.join(words, " ")
+}
+
+priv fn blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+priv fn sound(s: Slot, why: str, record_st: i64) -> filming.py.Val {
+    .Obj([
+        filming.py.pair("bank", .Int(s.bank)), filming.py.pair("switch", .Int(s.switch)), filming.py.pair("pc", .Int(s.pc)), filming.py.pair("name", filming.py.text(s.name)),
+        filming.py.pair("why", filming.py.text(why)), filming.py.pair("record_st", .Int(record_st)),
+    ])
+}
+
+/// A song's preset on the board: its songs.csv row, else its album's, else its artist's only one.
+pub fn suggest_sound(title: str, artist: str, album: str, recipes: Vec<Recipe>, albums: Vec<Album>, board: Vec<Slot>) -> Option<filming.py.Val> {
+    let who = plain(artist.replace(" - Topic", ""))
+    let rows = recipes.filter { r => plain(r.song) == plain(title) }
+    if !who.is_empty() {
+        let theirs = rows.filter { r => r.artist.is_empty() || plain(r.artist) == who }
+        if !theirs.is_empty() { rows = theirs }
+    }
+    if !rows.is_empty() {
+        let r = rows[0].clone()
+        return .Some(sound(Slot { bank: r.bank, switch: r.switch, pc: r.pc, name: r.preset.clone() }, "songs.csv: ${r.song}", r.record_st))
+    }
+    let mine: Vec<Slot> = []
+    let from: Vec<Slot> = []
+    for a in albums {
+        if who.is_empty() || plain(a.artist) != who { continue }
+        let on: Option<Slot> = .None
+        for s in board { if s.name == a.name { on = .Some(s.clone()) } }
+        let .Some(s) = on else { continue }
+        mine.push(s.clone())
+        if !album.is_empty() && plain(a.album) == plain(album) { from.push(s.clone()) }
+    }
+    if !from.is_empty() {
+        let pick = from[0].clone()
+        for s in from {
+            if !s.clean {
+                pick = s.clone()
+                break
+            }
+        }
+        return .Some(sound(pick, "the album: $album", 0))
+    }
+    if mine.len() == 1 { .Some(sound(mine[0], "the artist: $artist", 0)) } else { .None }
+}

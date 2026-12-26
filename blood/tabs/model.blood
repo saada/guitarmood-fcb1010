@@ -1,0 +1,432 @@
+/// Real tabs: a Guitar Pro or MusicXML file laid on the record's clock. A port of `tabs.py`, whose module doc says
+/// what it does and why (experiments D107, D124, D127). `blood/golden/tabs/` holds the answers both must give.
+namespace tabs
+
+pub const VERSION: u64 = 1
+pub const FRETS: i64 = 24
+
+/// The owner's seven-string, string 1 (high E) first.
+pub fn owner() -> Vec<i64> { [64, 59, 55, 50, 45, 40, 35] }
+pub fn standard() -> Vec<i64> { [64, 59, 55, 50, 45, 40] }
+
+/// A note on a string (1 is the high one). `midi` is known once the tab is kept.
+@derive(std.Json)
+pub struct Note { s: i64, f: i64, tie: bool, techs: Vec<str>, bend: f64, midi: Option<i64> = .None }
+
+/// One rhythm event: `q` quarters from the bar's start, `dur` quarters long, with its written value, dots and
+/// tuplet ([n, m]: n in the time of m). `voice` is written only for a second voice's own beats.
+@derive(std.Json)
+pub struct Beat {
+    q: f64
+    dur: f64
+    value: i64
+    dots: i64
+    tup: Option<Vec<i64>> = .None
+    rest: bool
+    grace: bool
+    techs: Vec<str>
+    notes: Vec<Note>
+    @std.Json(omit_empty) tempo: Option<f64> = .None
+    @std.Json(omit_empty) voice: Option<i64> = .None
+}
+
+@derive(std.Json)
+pub struct MasterBar { ts: Vec<i64>, open: bool, close: i64, alt: Vec<i64>, marker: str }
+
+@derive(std.Json)
+pub struct Track { name: str, tuning: Vec<i64>, capo: i64, percussion: bool, bars: Vec<Vec<Beat>> }
+
+/// A whole file, every track.
+@derive(std.Json)
+pub struct Score { title: str, artist: str, tempo: f64, bars: Vec<MasterBar>, tracks: Vec<Track> }
+
+@derive(std.Json)
+pub struct Tempo { q: f64, bpm: f64 }
+
+/// A written bar of the kept track. `tempos` is the band's, whichever track the file wrote it on.
+@derive(std.Json)
+pub struct Bar { ts: Vec<i64>, open: bool, close: i64, alt: Vec<i64>, marker: str, beats: Vec<Beat>, tempos: Vec<Tempo> }
+
+@derive(std.Json)
+pub struct TrackSummary {
+    index: u64
+    name: str
+    strings: u64
+    tuning: Vec<i64>
+    tuning_name: str
+    capo: i64
+    notes: u64
+    percussion: bool
+    guitar: bool
+}
+
+/// The song's tab as kept: one track, and what the file's tracks were.
+@derive(std.Json)
+pub struct Tab {
+    version: u64
+    source: str
+    file: str
+    title: str
+    artist: str
+    tempo: f64
+    tracks: Vec<TrackSummary>
+    track: u64
+    track_name: str
+    filled: Vec<str>
+    tuning: Vec<i64>
+    capo: i64
+    bars: Vec<Bar>
+}
+
+/// A played bar on the tab's own clock: seconds `s0` to `s1`, its first tempo, and its tempo changes.
+@derive(std.Json)
+pub struct Played { bar: u64, n: u64, q0: f64, len: f64, s0: f64, s1: f64, tempo: f64, pts: Vec<Tempo> }
+
+/// A note attack in play order, ties merged into it.
+@derive(std.Json)
+pub struct Attack {
+    p: u64
+    bar: u64
+    beat: u64
+    q: f64
+    s: i64
+    f: i64
+    midi: i64
+    dur_q: f64
+    ts: f64
+    techs: Vec<str>
+    bend: f64
+    grace: bool
+}
+
+pub enum Error { NoTrack { track: i64, of: u64 }, NoNotes, NotATab(str) }
+
+// ---- Python's numbers
+
+/// Python's `round(x, digits)`: the decimal nearest to `x` itself, a true tie to even.
+pub fn round_to(x: f64, digits: u64) -> f64 {
+    let scale: f64 = 1.0
+    for _ in 0..digits { scale = scale * 10.0 }
+    let p = x * scale
+    if !(p.abs() < 4.0e15) { return x }
+    let below = p.floor()
+    // the product's own rounding error settles which side of the half `x` is on
+    let past = (p - below - 0.5) + std.f64.fma(x, scale, -p)
+    let up = past > 0.0 || past == 0.0 && (below / 2.0).floor() * 2.0 != below
+    let r = (if up { below + 1.0 } else { below }) / scale
+    if r == 0.0 { std.f64.copysign(0.0, x) } else { r }
+}
+
+pub fn by_value(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// The middle value, or the mean of the middle two. `xs` isn't empty.
+pub fn median(xs: Vec<f64>) -> f64 {
+    let s = xs.clone()
+    s.sort_by { a, b => by_value(a, b) }
+    let h = s.len() / 2
+    if s.len() % 2 == 1 { s[h] } else { (s[h - 1] + s[h]) / 2.0 }
+}
+
+/// How many of the ascending `xs` are below `x` (bisect_left).
+pub fn below(xs: Vec<f64>, x: f64) -> u64 {
+    loop (lo: u64 = 0, hi: u64 = xs.len()) {
+        if lo >= hi { break lo }
+        let mid = lo + (hi - lo) / 2
+        if xs[mid] < x { continue(mid + 1, hi) } else { continue(lo, mid) }
+    }
+}
+
+/// `m` modulo 12, never negative.
+pub fn pitch_class(m: i64) -> u64 { (((m % 12) + 12) % 12).to_u64() }
+
+/// Sets the tempo at `q`, keeping the list ascending.
+priv fn set_tempo(mut at: Vec<Tempo>, q: f64, bpm: f64) {
+    for i in 0..at.len() { if at[i].q == q {
+        at[i].bpm = bpm
+        return
+    } }
+    at.push(Tempo { q, bpm })
+    at.sort_by { a, b => by_value(a.q, b.q) }
+}
+
+// ---- which track
+
+priv fn is_word(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c >= 128 }
+
+pub fn lower(s: str) -> str {
+    let out: Vec<u8> = []
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    std.text.from_utf8(out) ?? ""
+}
+
+/// A name that says keyboards, bass, voice or drums: never the guitar part.
+pub fn is_other(name: str) -> bool {
+    let s = lower(name)
+    let whole = ["key", "keys", "keyboard", "keyboards", "piano", "organ", "strings", "bass", "voice", "choir", "drum",
+        "drums", "continuum", "lap steel", "lapsteel"]
+    for i in 0..s.len() {
+        if !is_word(s.byte(i)) || i > 0 && is_word(s.byte(i - 1)) { continue }
+        for w in ["synth", "voc"] { if starts_at(s, i, w) { return true } }
+        for w in whole {
+            let end = i + w.len()
+            if starts_at(s, i, w) && (end == s.len() || !is_word(s.byte(end))) { return true }
+        }
+    }
+    false
+}
+
+pub fn starts_at(s: str, at: u64, w: str) -> bool {
+    if at + w.len() > s.len() { return false }
+    for i in 0..w.len() { if s.byte(at + i) != w.byte(i) { return false } }
+    true
+}
+
+pub fn summary(score: Score) -> Vec<TrackSummary> {
+    let out: Vec<TrackSummary> = []
+    for i in 0..score.tracks.len() {
+        let t = score.tracks[i]
+        let notes: u64 = 0
+        for bar in t.bars { for b in bar { notes += b.notes.len() } }
+        let lowest: i64 = 1000
+        for m in t.tuning { lowest = std.num.min(lowest, m) }
+        let n = t.tuning.len()
+        out.push(TrackSummary { index: i, name: t.name.clone(), strings: n, tuning: t.tuning.clone(),
+            tuning_name: tuning_name(t.tuning), capo: t.capo, notes, percussion: t.percussion,
+            guitar: !t.percussion && n >= 6 && n <= 8 && lowest < 52 })
+    }
+    out
+}
+
+/// The track to keep: the one asked for, else the one named like the last kept, else the guitar with the most notes.
+pub fn pick_track(score: Score, track: Option<i64>, prefer_name: str) -> u64 fails { Error } {
+    let ts = summary(score)
+    if track is .Some(k) {
+        if k < 0 || k.to_u64() >= ts.len() { fail .NoTrack { track: k, of: ts.len() } }
+        return k.to_u64()
+    }
+    if !prefer_name.is_empty() { for t in ts { if t.name == prefer_name && t.notes > 0 { return t.index } } }
+    let any_guitar = false
+    for t in ts { any_guitar = any_guitar || t.guitar && t.notes > 0 }
+    let best: Option<u64> = .None
+    let best_key: u64 = 0
+    for t in ts {
+        if t.notes == 0 || t.percussion || any_guitar && !t.guitar { continue }
+        let name = lower(t.name)
+        let key = t.notes + (if name.contains("guit") || name.contains("gtr") { 1_000_000_000_000 } else { 0 })
+        if best.is_none() || key > best_key {
+            best = .Some(t.index)
+            best_key = key
+        }
+    }
+    let .Some(k) = best else { fail .NoNotes }
+    k
+}
+
+/// Hammer-on or pull-off, and a slide's direction, from the next note on the same string.
+pub fn techniques(mut bars: Vec<Bar>) {
+    let next: Map<i64, i64> = Map.new()
+    for bi in 0..bars.len() {
+        let bar = bars.len() - 1 - bi
+        for ki in 0..bars[bar].beats.len() {
+            let k = bars[bar].beats.len() - 1 - ki
+            for ni in 0..bars[bar].beats[k].notes.len() {
+                let n = bars[bar].beats[k].notes.len() - 1 - ni
+                let s = bars[bar].beats[k].notes[n].s
+                let f = bars[bar].beats[k].notes[n].f
+                let down = if next.lookup(s) is .Some(after) { after < f } else { false }
+                next.insert(s, f)
+                swap_tech(mut bars[bar].beats[k].notes[n].techs, "hp", if down { "p" } else { "h" })
+                swap_tech(mut bars[bar].beats[k].notes[n].techs, "sl", if down { "\\" } else { "/" })
+            }
+        }
+    }
+}
+
+/// Takes the first `old` out and puts `new` at the end.
+priv fn swap_tech(mut techs: Vec<str>, old: str, new: str) {
+    if !techs.contains(old) { return }
+    let out: Vec<str> = []
+    let gone = false
+    for t in techs { if !gone && t == old { gone = true } else { out.push(t.clone()) } }
+    out.push(new.clone())
+    techs = out
+}
+
+priv fn plays(t: Track, bar: u64) -> bool {
+    if bar >= t.bars.len() { return false }
+    for b in t.bars[bar] { if !b.notes.is_empty() { return true } }
+    false
+}
+
+/// For each written bar, the other guitar that plays where the kept one rests the whole bar. The guitar that plays
+/// most of a run of such bars takes them all; keyboards and basses never do.
+pub fn fills(score: Score, track: u64) -> Vec<Option<u64>> {
+    let n = score.bars.len()
+    let out = Vec.filled<Option<u64>>(n, .None)
+    let t = score.tracks[track]
+    if t.percussion || is_other(t.name) { return out }
+    let others: Vec<u64> = []
+    for i in 0..score.tracks.len() {
+        let o = score.tracks[i]
+        if i != track && !o.percussion && o.tuning == t.tuning && o.capo == t.capo && !is_other(o.name) { others.push(i) }
+    }
+    let k: u64 = 0
+    while k < n {
+        if plays(t, k) {
+            k += 1
+            continue
+        }
+        let end = k
+        while end < n && !plays(t, end) { end += 1 }
+        let best: Option<u64> = .None
+        let most: u64 = 0
+        for i in others {
+            let count: u64 = 0
+            for b in k..end { if plays(score.tracks[i], b) { count += 1 } }
+            if best.is_none() || count > most {
+                best = .Some(i)
+                most = count
+            }
+        }
+        if best is .Some(i) { for b in k..end { if plays(score.tracks[i], b) { out[b] = .Some(i) } } }
+        k = end
+    }
+    out
+}
+
+/// The tab as the song keeps it: one track, its silent bars from another guitar (`fills`), every note's pitch.
+pub fn keep(score: Score, track: u64, file: str) -> Tab {
+    let t = score.tracks[track]
+    let fill = fills(score, track)
+    let tuning: Vec<i64> = []
+    for m in t.tuning { tuning.push(m + t.capo) }
+    let bars: Vec<Bar> = []
+    let filled: Vec<str> = []
+    for k in 0..score.bars.len() {
+        let mb = score.bars[k]
+        let source = fill[k] ?? track
+        if fill[k].is_some() && !filled.contains(score.tracks[source].name) { filled.push(score.tracks[source].name.clone()) }
+        let beats = if k < score.tracks[source].bars.len() { score.tracks[source].bars[k].clone() } else { [] }
+        for b in mut beats { for n in mut b.notes {
+            n.midi = if n.s >= 1 && n.s.to_u64() <= tuning.len() { .Some(tuning[n.s.to_u64() - 1] + n.f) } else { .None }
+        } }
+        let tempos: Vec<Tempo> = []
+        for x in score.tracks { if k < x.bars.len() { for b in x.bars[k] {
+            if b.tempo is .Some(bpm) && bpm != 0.0 { set_tempo(mut tempos, round_to(b.q, 6), bpm) }
+        } } }
+        bars.push(Bar { ts: mb.ts.clone(), open: mb.open, close: mb.close, alt: mb.alt.clone(), marker: mb.marker.clone(),
+            beats, tempos })
+    }
+    techniques(mut bars)
+    filled.sort()
+    Tab { version: VERSION, source: "file", file: file.clone(), title: score.title.clone(), artist: score.artist.clone(),
+        tempo: score.tempo, tracks: summary(score), track, track_name: t.name.clone(), filled, tuning, capo: t.capo, bars }
+}
+
+// ---- repeats and the tab's own clock
+
+/// The written bars in the order they're played: repeats and alternate endings unrolled. Codas aren't followed.
+pub fn play_order(bars: Vec<Bar>, limit: u64) -> Vec<u64> {
+    let order: Vec<u64> = []
+    let closes = Vec.filled<i64>(bars.len(), 0)
+    let i: u64 = 0
+    let start: u64 = 0
+    let pass: i64 = 1
+    while i < bars.len() && order.len() < limit {
+        let b = bars[i]
+        if b.open && i != start {
+            start = i
+            pass = 1
+        }
+        if !b.alt.is_empty() && !b.alt.contains(pass) {
+            i += 1
+            continue
+        }
+        order.push(i)
+        if b.close != 0 {
+            if closes[i] < b.close - 1 {
+                closes[i] += 1
+                pass += 1
+                i = start
+                continue
+            }
+            closes[i] = 0
+            start = i + 1
+            pass = 1
+        }
+        i += 1
+    }
+    order
+}
+
+pub fn bar_quarters(ts: Vec<i64>) -> f64 { ts[0].to_f64() * 4.0 / ts[1].to_f64() }
+
+/// The played bars on the tab's own clock.
+pub fn timeline(tab: Tab) -> Vec<Played> {
+    let out: Vec<Played> = []
+    let tempo = if tab.tempo == 0.0 { 120.0 } else { tab.tempo }
+    let q0 = 0.0
+    let s = 0.0
+    for k in play_order(tab.bars, 4000) {
+        let bar = tab.bars[k]
+        let events = bar.tempos.clone()
+        for b in bar.beats { if b.tempo is .Some(bpm) && bpm != 0.0 { set_tempo(mut events, round_to(b.q, 6), bpm) } }
+        let first = if !events.is_empty() && events[0].q <= 1e-6 { events[0].bpm } else { tempo }
+        let len = bar_quarters(bar.ts)
+        let pts: Vec<Tempo> = [Tempo { q: 0.0, bpm: first }]
+        for e in events { if e.q > 1e-6 { pts.push(e.clone()) } }
+        let secs = 0.0
+        for j in 0..pts.len() {
+            let next = if j + 1 < pts.len() { pts[j + 1].q } else { len }
+            secs += (next - pts[j].q) * 60.0 / pts[j].bpm
+        }
+        tempo = pts[pts.len() - 1].bpm
+        out.push(Played { bar: k, n: k + 1, q0, len, s0: s, s1: s + secs, tempo: first, pts })
+        q0 += len
+        s += secs
+    }
+    out
+}
+
+/// Seconds into a played bar at `q` quarters from its start, its tempo changes followed.
+pub fn tab_seconds(tb: Played, q: f64) -> f64 {
+    let s = 0.0
+    for j in 0..tb.pts.len() {
+        let end = if j + 1 < tb.pts.len() { tb.pts[j + 1].q } else if q > tb.len { q } else { tb.len }
+        if q <= end { return s + (q - tb.pts[j].q) * 60.0 / tb.pts[j].bpm }
+        s += (end - tb.pts[j].q) * 60.0 / tb.pts[j].bpm
+    }
+    s
+}
+
+/// Every note attack in play order, ties merged into their first note, dead notes left out.
+pub fn attacks(tab: Tab, tl: Vec<Played>) -> Vec<Attack> {
+    let out: Vec<Attack> = []
+    let open: Map<i64, u64> = Map.new() // string -> the attack a tie would extend
+    for p in 0..tl.len() {
+        let beats = tab.bars[tl[p].bar].beats
+        for k in 0..beats.len() {
+            let b = beats[k]
+            for n in b.notes {
+                let .Some(midi) = n.midi else { continue }
+                if n.tie && open.lookup(n.s) is .Some(i) {
+                    out[i].dur_q += b.dur
+                    continue
+                }
+                if n.techs.contains("x") {
+                    let _ = open.remove(n.s)
+                    continue
+                }
+                let techs = n.techs.clone()
+                for t in b.techs { techs.push(t.clone()) }
+                open.insert(n.s, out.len())
+                out.push(Attack { p, bar: tl[p].bar, beat: k, q: b.q, s: n.s, f: n.f, midi, dur_q: b.dur,
+                    ts: tl[p].s0 + tab_seconds(tl[p], b.q), techs, bend: n.bend, grace: b.grace })
+            }
+        }
+    }
+    out
+}

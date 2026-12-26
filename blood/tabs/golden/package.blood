@@ -1,0 +1,5 @@
+Package {
+    name: "tabs.golden"
+    entry: "tabs.golden.main"
+    deps: [Dep { name: "tabs" }]
+}

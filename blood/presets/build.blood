@@ -1,0 +1,480 @@
+/// A preset's bytes from its resolved JSON: tone3000.py's `build_preset` and the IRs it renders, for a preset whose
+/// captures the caller already has. Long echo and ambience IRs that no footswitch works move out of the preset, to be
+/// played after TONE3000 (tails.blood).
+namespace presets
+
+/// A capture in hand: its tone's catalog record as JSON text, and the model file's bytes.
+pub struct Capture { tone: i64, model: i64, record: str, data: Vec<u8> }
+
+/// A local `file` block's file: its path as the preset writes it, and its bytes.
+pub struct LocalFile { path: str, data: Vec<u8> }
+
+/// Everything a build reads besides the preset. `tails` false keeps every IR in the preset (T3K_DAW_TAILS=0);
+/// `rigd_downshifts` leaves a downshift to rigd.
+pub struct Shop { captures: Vec<Capture>, files: Vec<LocalFile>, board: Board, tails: bool = true, rigd_downshifts: bool = false }
+
+pub struct NoBuild { why: str }
+
+const TAIL_MAX_S: f64 = 2.0
+const RATE: u64 = 48000
+
+pub struct Wav { channels: Vec<Vec<f64>>, rate: u64 }
+
+/// PCM of 16, 24 or 32 bits, or 32-bit float.
+pub fn wav_read(b: [u8]) -> Wav fails { NoBuild } {
+    let pos: u64 = 12
+    let format: u64 = 0
+    let n: u64 = 0
+    let rate: u64 = 0
+    let bits: u64 = 0
+    while pos + 8 <= b.len() {
+        let size = le(b, pos + 4, 4)
+        let at = pos + 8
+        if b[pos..pos + 4].eq(b"fmt ") && at + 16 <= b.len() {
+            format = le(b, at, 2)
+            n = le(b, at + 2, 2)
+            rate = le(b, at + 4, 4)
+            bits = le(b, at + 14, 2)
+        } else if b[pos..pos + 4].eq(b"data") {
+            if n == 0 || bits < 16 { break }
+            let width = bits / 8
+            let frames = std.num.min(size, b.len() - at) / (width * n)
+            let channels: Vec<Vec<f64>> = []
+            for c in 0..n {
+                let xs = Vec.with_capacity<f64>(frames)
+                for i in 0..frames {
+                    let raw = le(b, at + (i * n + c) * width, width).to_u32()
+                    let shift: u32 = 32 - 8 * width.to_u32()
+                    xs.push(if format == 3 { std.f32.from_bits(raw).to_f64() } else { (raw << shift).to_i32().to_f64() / 2147483648.0 })
+                }
+                channels.push(xs)
+            }
+            return Wav { channels, rate }
+        }
+        pos = at + size + size % 2
+    }
+    fail NoBuild { why: "an IR that isn't a WAV" }
+}
+
+/// Mono 24-bit WAV at 48 kHz with an even number of frames: TONE3000 plays an odd data chunk as silence.
+pub fn wav_write(x: Vec<f64>) -> Vec<u8> {
+    let frames = x.len() + x.len() % 2
+    let out = Vec.with_capacity<u8>(44 + frames * 3)
+    push_all(mut out, b"RIFF")
+    push_le(mut out, 36 + frames * 3, 4)
+    push_all(mut out, b"WAVEfmt ")
+    push_le(mut out, 16, 4)
+    push_le(mut out, 1, 2)
+    push_le(mut out, 1, 2)
+    push_le(mut out, RATE, 4)
+    push_le(mut out, RATE * 3, 4)
+    push_le(mut out, 3, 2)
+    push_le(mut out, 24, 2)
+    push_all(mut out, b"data")
+    push_le(mut out, frames * 3, 4)
+    for i in 0..frames {
+        let v = if i < x.len() { (x[i] * 8388607.0).round_ties_even() } else { 0.0 }
+        push_le(mut out, std.f64.clamp(v, -8388608.0, 8388607.0).to_i32().to_u32().to_u64(), 3)
+    }
+    out
+}
+
+/// TONE3000 plays an IR that isn't 48 kHz, or whose data chunk is odd, as silence.
+priv fn wav_loads(b: [u8]) -> bool fails { NoBuild } {
+    le(b, chunk(b, b"fmt ")? + 12, 4) == RATE && le(b, chunk(b, b"data")? + 4, 4) % 2 == 0
+}
+
+priv fn chunk(b: [u8], name: [u8]) -> u64 fails { NoBuild } {
+    for i in 0..b.len() { if i + 16 <= b.len() && b[i..i + 4].eq(name) { return i } }
+    fail NoBuild { why: "an IR that isn't a WAV" }
+}
+
+/// Linear interpolation to 48 kHz.
+priv fn resample(x: Vec<f64>, rate: u64) -> Vec<f64> {
+    if rate == RATE { return x.clone() }
+    let n = ((x.len() * RATE).to_f64() / rate.to_f64()).to_u64()
+    let out = Vec.with_capacity<f64>(n)
+    for i in 0..n {
+        let t = (i * rate).to_f64() / RATE.to_f64()
+        let k = t.to_u64()
+        let f = t - k.to_f64()
+        let next = if k + 1 < x.len() { x[k + 1] } else { 0.0 }
+        out.push(x[k] * (1.0 - f) + next * f)
+    }
+    out
+}
+
+/// The first channel at 48 kHz, cut to `seconds`, its last tenth faded out.
+pub fn trimmed_ir(raw: [u8], seconds: f64) -> Vec<u8> fails { NoBuild } {
+    let w = wav_read(raw)?
+    let first = w.channels[0].clone()
+    let x = resample(first.slice(0, std.num.min(first.len(), (seconds * w.rate.to_f64()).to_u64())), w.rate)
+    let fade = std.num.max(1, x.len() / 10)
+    for i in 0..std.num.min(fade, x.len()) {
+        x[x.len() - fade + i] *= 0.5 * (1.0 + (std.f64.PI * i.to_f64() / fade.to_f64()).cos())
+    }
+    wav_write(x)
+}
+
+priv fn peak_of(x: Vec<f64>) -> f64 {
+    let p = 0.0
+    for v in x { p = std.f64.max(p, v.abs()) }
+    p
+}
+
+priv fn scale_all(mut x: Vec<f64>, by: f64, over: f64) { for i in 0..x.len() { x[i] = x[i] / over * by } }
+
+/// The wet IR of a bucket-brigade delay: each repeat goes through the low-pass again. `reverb` is summed in at `level`
+/// dB under the echo's peak; no delay is the reverb alone. `wet` puts a dry impulse in front, the echo that many dB under.
+pub fn analog_echo(ms: u64, feedback: f64, cutoff: f64, reverb: Option<Vec<f64>>, level: f64, wet: Option<f64>) -> Vec<u8> {
+    if ms == 0 {
+        let rev = reverb.clone() ?? []
+        scale_all(mut rev, 0.9, peak_of(rev))
+        return wav_write(rev)
+    }
+    let d = RATE * ms / 1000
+    let h = Vec.filled<f64>(d * 9 + RATE / 10, 0.0)
+    let a = (-2.0 * std.f64.PI * cutoff / RATE.to_f64()).exp()
+    let pulse = Vec.filled<f64>(RATE / 20 + 1, 0.0)
+    pulse[0] = 1.0
+    for k in 1..=8u64 {
+        for pass in 0..2u64 {
+            let prev = 0.0
+            for i in 0..pulse.len() {
+                prev = (1.0 - a) * pulse[i] + a * prev
+                pulse[i] = if pass == 1 && k > 1 { prev * feedback } else { prev }
+            }
+        }
+        for i in 0..pulse.len() { h[k * d + i] += pulse[i] }
+    }
+    let peak = peak_of(h)
+    let end: u64 = 0
+    for i in 0..h.len() { if h[i].abs() > peak * 1e-3 { end = i } }
+    h = h.slice(0, std.num.min(h.len(), end + RATE / 50))
+    for i in 0..h.len() { h[i] /= peak }
+    if reverb is .Some(rev) {
+        let g = std.f64.pow(10.0, level / 20.0) / peak_of(rev)
+        while h.len() < rev.len() { h.push(0.0) }
+        for i in 0..rev.len() { h[i] += rev[i] * g }
+    }
+    let top = peak_of(h)
+    if wet is .Some(db) {
+        let g = std.f64.pow(10.0, db / 20.0) / top
+        for i in 0..h.len() { h[i] *= g }
+        h[0] += 1.0
+        scale_all(mut h, 0.9, peak_of(h))
+        return wav_write(h)
+    }
+    scale_all(mut h, 0.9, top)
+    // TONE3000 drops the silence before the first repeat, so one sample just over its threshold holds the place
+    if reverb.is_none() { h[0] = std.f64.pow(10.0, -79.0 / 20.0) }
+    wav_write(h)
+}
+
+priv fn capture_of(j: Json, spec: u64, catalog: Vec<Capture>) -> Option<u64> {
+    let tone = j.number(spec, "tone_id", .I(0)).f().to_i64()
+    let model = j.number(spec, "model_id", .I(0)).f().to_i64()
+    for i in 0..catalog.len() { if catalog[i].tone == tone && catalog[i].model == model { return .Some(i) } }
+    .None
+}
+
+/// The reverb an echo block names: its first channel, at most two seconds.
+priv fn reverb_tail(j: Json, spec: u64, catalog: Vec<Capture>) -> Vec<f64> fails { NoBuild } {
+    let .Some(c) = capture_of(j, spec, catalog) else { fail NoBuild { why: "a reverb's capture isn't in hand" } }
+    let seconds = std.f64.min(j.number(spec, "trim_seconds", .F(3.0)).f(), TAIL_MAX_S)
+    wav_read(trimmed_ir(catalog[c].data, seconds)?)?.channels[0].clone()
+}
+
+/// How loud an echo block's repeats play, against the echo's own peak, once TONE3000 has normalised echo and reverb.
+pub fn echo_scale(j: Json, b: u64, level: f64, catalog: Vec<Capture>) -> Option<f64> {
+    let .Some(spec) = j.get(b, "reverb") else { return .None }
+    let ms = j.number(b, "delay_ms", .I(0)).f().to_u64()
+    let dry = analog_echo(ms, j.number(b, "feedback", .F(0.5)).f(), j.number(b, "cutoff_hz", .F(3500.0)).f(), .None, 0.0, .None)
+    let h = (try { wav_read(dry)? } catch { NoBuild { .. } => return .None }).channels[0].clone()
+    let rev = try { reverb_tail(j, spec, catalog)? } catch { NoBuild { .. } => return .None }
+    for i in 0..h.len() { h[i] /= 0.9 }
+    let g = std.f64.pow(10.0, level / 20.0) / peak_of(rev)
+    while h.len() < rev.len() { h.push(0.0) }
+    for i in 0..rev.len() { h[i] += rev[i] * g }
+    let squares: Vec<N> = []
+    for v in h { squares.push(.F(v * v)) }
+    .Some(std.f64.min(1.0 / peak_of(h), 1.0 / (0.9 * sum(squares).f().sqrt())))
+}
+
+priv fn gain_of(db: f64) -> f64 { std.f64.max(0.0, std.f64.min(1.0, 0.5 + db / 48.0)) }
+
+/// What every block starts with; an empty slot is only this.
+priv fn plain_block(kind: str, on: bool, mix: f64, id: str) -> Node {
+    let n = Node.new("ChainBlock")
+    n.set("id", .Str(id.clone()))
+    n.set("type", .Str(kind.clone()))
+    n.set("enabled", .Bool(on))
+    n.set("normalize", .Bool(true))
+    n.set("slimSize", .Double(if kind == "nam" { 1.0 } else { 0.0 }))
+    n.set("inputGain", .Double(0.5))
+    n.set("outputGain", .Double(0.5))
+    n.set("mix", .Double(mix))
+    n
+}
+
+/// Puts a capture in a block: its tone's record with this one model, the EQ, the file.
+priv fn load_block(mut n: Node, mut j: Json, tone: u64, model: i64, gains: Vec<f64>, pre: bool, data: Vec<u8>) fails { NoBuild } {
+    let record = j.shallow(tone)
+    let found: Option<u64> = .None
+    for m in j.kids(j.get(tone, "models") ?? 0) { if found.is_none() && j.number(m, "id", .I(-1)).f().to_i64() == model { found = .Some(m) } }
+    let .Some(m) = found else { fail NoBuild { why: "a tone's record hasn't its model" } }
+    let kept = j.obj()
+    let keys = j.keys(m)
+    let vals = j.kids(m)
+    for i in 0..keys.len() { if keys[i] != "storage_name" { j.set(kept, keys[i], vals[i]) } }
+    let models = j.list([kept])
+    j.set(record, "models", models)
+    n.set("toneId", .Int(j.number(tone, "id", .I(0)).f().to_i32()))
+    n.set("toneJson", .Str(j.dumps(record, Style { indent: 2 })))
+    n.set("activeModelId", .Int(model.to_i32()))
+    let eq = Node.new("Eq")
+    eq.set("enabled", .Bool(true))
+    eq.set("pre", .Bool(pre))
+    let kinds: [str; 6] = ["lowshelf", "bell", "bell", "bell", "bell", "highshelf"]
+    let hz: [f64; 6] = [100.0, 250.0, 650.0, 1600.0, 3500.0, 8000.0]
+    let q: [f64; 6] = [0.7099999785423279, 1.0, 1.0, 1.0, 1.399999976158142, 0.7099999785423279]
+    for i in 0..std.num.min(6, gains.len()) {
+        let band = Node.new("Band")
+        band.set("type", .Str(kinds[i].clone()))
+        band.set("freqHz", .Double(hz[i]))
+        band.set("gainDb", .Double(gains[i]))
+        band.set("q", .Double(q[i]))
+        eq.children.push(band)
+    }
+    let file = Node.new("CachedModel")
+    file.set("modelId", .Int(model.to_i32()))
+    file.set("data", .Bin(data.clone()))
+    let cache = Node.new("ModelCache")
+    cache.children.push(file)
+    n.children = [eq, cache]
+}
+
+/// The made-up catalog record of a generated IR.
+priv fn synth_tone(mut j: Json, model: i64, title: str, what: str) -> u64 {
+    let user = j.obj()
+    j.set_str(user, "username", "fcb1010-rig")
+    let m = j.obj()
+    j.set_num(m, "id", .I(model))
+    j.set_str(m, "name", title)
+    j.set_str(m, "model_url", "")
+    let none = j.null()
+    j.set(m, "architecture_version", none)
+    let t = j.obj()
+    j.set_num(t, "id", .I(900000001 + model % 1000))
+    j.set_str(t, "title", title)
+    j.set_str(t, "description", what)
+    j.set_str(t, "gear", "pedal")
+    j.set_str(t, "format", "ir")
+    let empty = j.list([])
+    j.set(t, "images", empty)
+    j.set_bool(t, "is_public", false)
+    j.set(t, "links", empty)
+    j.set_str(t, "license", "t3k")
+    j.set(t, "user", user)
+    j.set(t, "makes", empty)
+    j.set(t, "tags", empty)
+    let models = j.list([m])
+    j.set(t, "models", models)
+    t
+}
+
+/// One chain block from its JSON.
+priv fn build_block(mut j: Json, spec: u64, shop: Shop, id: str) -> Node fails { NoBuild } {
+    let kind = j.text(spec, "type")
+    let on = !j.has(spec, "enabled") || j.truthy(spec, "enabled")
+    let mix = j.number(spec, "mix", .F(1.0)).f()
+    if kind == "insert" { return plain_block("insert", true, 1.0, id) }
+    if kind == "echo" { return echo_block(mut j, spec, on, mix, shop.captures, id)? }
+    let data: Vec<u8> = []
+    let tone: u64 = 0
+    let model: i64 = 0
+    if j.truthy(spec, "file") {
+        let path = j.text(spec, "file")
+        let at: Option<u64> = .None
+        for i in 0..shop.files.len() { if shop.files[i].path == path { at = .Some(i) } }
+        let .Some(f) = at else { fail NoBuild { why: "$path: local file missing" } }
+        data = shop.files[f].data.clone()
+        model = 2000000000 + (std.hash.crc32(data) % 100000000).to_i64()
+        tone = local_tone(mut j, spec, model, path, data)?
+    } else {
+        let .Some(c) = capture_of(j, spec, shop.captures) else { fail NoBuild { why: "a block's capture isn't in hand" } }
+        data = shop.captures[c].data.clone()
+        model = shop.captures[c].model
+        tone = j.parse(shop.captures[c].record) catch { _ => fail NoBuild { why: "a tone's record isn't JSON" } }
+    }
+    if kind == "ir" && (j.truthy(spec, "trim_seconds") || !wav_loads(data)?) {
+        let seconds = if j.truthy(spec, "trim_seconds") { j.number(spec, "trim_seconds", .F(60.0)).f() } else { 60.0 }
+        if j.text(spec, "role") == "ambience" { seconds = std.f64.min(seconds, TAIL_MAX_S) }
+        data = trimmed_ir(data, seconds)?
+    }
+    let gains = Vec.filled<f64>(6, 0.0)
+    if j.truthy(spec, "eq") {
+        gains.clear()
+        for g in j.kids(j.get(spec, "eq") ?? 0) { gains.push(j.n(g).f()) }
+    }
+    let pre = j.truthy(spec, "eq_pre")
+    if j.truthy(spec, "tight_db") {
+        gains[0] = std.f64.max(-24.0, std.f64.min(24.0, gains[0] + j.number(spec, "tight_db", .I(0)).f()))
+        pre = true
+    }
+    let n = plain_block(kind, on, mix, id)
+    load_block(mut n, mut j, tone, model, gains, pre, data)?
+    if kind == "nam" && j.has(spec, "slim") { n.set("slimSize", .Double(j.number(spec, "slim", .I(1)).f())) }
+    if j.truthy(spec, "out_db") { n.set("outputGain", .Double(gain_of(j.number(spec, "out_db", .I(0)).f()))) }
+    if j.truthy(spec, "in_db") { n.set("inputGain", .Double(gain_of(j.number(spec, "in_db", .I(0)).f()))) }
+    n
+}
+
+/// A local file's made-up catalog record.
+priv fn local_tone(mut j: Json, spec: u64, model: i64, path: str, data: [u8]) -> u64 fails { NoBuild } {
+    let parts = path.split("/")
+    let file = parts[parts.len() - 1].clone()
+    let title = if j.truthy(spec, "label") { j.text(spec, "label") } else { stem_of(file) }
+    let t = synth_tone(mut j, model, title, "local file $file")
+    j.set_str(t, "gear", if j.has(spec, "role") { j.text(spec, "role") } else { "amp" })
+    j.set_num(t, "id", .I(900100000 + model % 100000))
+    j.set_str(t, "format", j.text(spec, "type"))
+    let none = j.null()
+    j.set(t, "license", none)
+    let user = j.obj()
+    j.set_str(user, "username", "local")
+    j.set(t, "user", user)
+    if j.text(spec, "type") == "nam" {
+        // an A2 file is a container; an A1 is the bare network
+        let kind = std.json.Cursor.new(data).str_or("architecture", "") catch { std.json.Bad { .. } => fail NoBuild { why: "$file isn't a NAM file" } }
+        j.set_num(j.kids(j.get(t, "models") ?? 0)[0], "architecture_version", .I(if kind == "SlimmableContainer" { 2 } else { 1 }))
+    }
+    t
+}
+
+/// An echo block's generated IR: the delay, a reverb, both, or the dry sound with its echoes.
+priv fn echo_block(mut j: Json, spec: u64, on: bool, mix: f64, catalog: Vec<Capture>, id: str) -> Node fails { NoBuild } {
+    let ms = j.number(spec, "delay_ms", .I(0)).f().to_i64()
+    let fb = j.number(spec, "feedback", .F(0.5)).f()
+    let cut = j.number(spec, "cutoff_hz", .F(3500.0)).f()
+    let has_rev = j.truthy(spec, "reverb")
+    let wet: Option<f64> = .None
+    if j.get(spec, "wet_db") is .Some(w) && j.is_num(w) { wet = .Some(j.n(w).f()) }
+    if wet.is_some() && (has_rev || ms == 0) { fail NoBuild { why: "wet_db (dry + echoes in one IR) needs a delay and no summed reverb" } }
+    let model = ms * 100 + (fb * 10.0).to_i64() + (cut / 1000.0).to_i64() * 1000000
+    if has_rev || wet.is_some() {
+        let first = j.num(.I(ms))
+        let second = j.float(fb)
+        let third = j.float(cut)
+        let fourth = match j.get(spec, "reverb") { .Some(r) => r, .None => j.null() }
+        let parts: Vec<u64> = [first, second, third, fourth]
+        if wet is .Some(db) { parts.push(j.float(db)) }
+        let key = j.list(parts)
+        model = 1000000000 + (std.hash.crc32(std.bytes.of_str(j.dumps(key, Style { sort_keys: true }))) % 1000000000).to_i64()
+    }
+    let title = if j.truthy(spec, "label") { j.text(spec, "label") } else if ms != 0 { "Analog echo $ms ms" } else { "Reverb" }
+    let what = if ms != 0 { "$ms ms BBD-style echo, feedback ${repr(fb)}" } else { "reverb" }
+    if has_rev && ms != 0 { what.push(" + reverb") }
+    what.push(match wet { .Some(db) => ", dry + echoes ${general(db)} dB", .None => ", wet only" })
+    let rev: Option<Vec<f64>> = .None
+    let level = -6.0
+    if has_rev {
+        let r = j.get(spec, "reverb") ?? 0
+        rev = .Some(reverb_tail(j, r, catalog)?)
+        level = j.number(r, "level_db", .F(-6.0)).f()
+    }
+    let data = analog_echo(ms.to_u64(), fb, cut, rev, level, wet)
+    let n = plain_block("ir", on, mix, id)
+    let tone = synth_tone(mut j, model, "$title (generated)", what)
+    load_block(mut n, mut j, tone, model, Vec.filled<f64>(6, 0.0), false, data)?
+    if j.truthy(spec, "out_db") { n.set("outputGain", .Double(gain_of(j.number(spec, "out_db", .I(0)).f()))) }
+    n
+}
+
+/// A preset's id: the version 5 UUID of its name.
+pub fn preset_id(name: str) -> str {
+    let url: Vec<u8> = b"\x6b\xa7\xb8\x11\x9d\xad\x11\xd1\x80\xb4\x00\xc0\x4f\xd4\x30\xc8"
+    push_all(mut url, std.bytes.of_str("fcb1010-rig/$name"))
+    let d = std.crypto.sha1(url)
+    let out = ""
+    for i in 0..16u64 {
+        let x = if i == 6 { (d[i] & 15) | 80 } else if i == 8 { (d[i] & 63) | 128 } else { d[i] }
+        for h in [(x >> 4).to_u64(), (x & 15).to_u64()] { out.push(HEX[h..h + 1]) }
+    }
+    out
+}
+
+/// A preset, and the IRs that moved out of it.
+pub struct Built { root: Node, stages: Vec<Stage> }
+
+/// The preset as TONE3000 loads it. `new_id` names the nth block made.
+pub fn build_preset(mut j: Json, rig: u64, shop: Shop, new_id: u64 -> str) -> Built fails { NoBuild } {
+    let made: u64 = 0
+    let chains: Vec<Vec<Node>> = []
+    for side in ["left", "right"] {
+        let blocks: Vec<Node> = []
+        for spec in chain_of(j, rig, side) {
+            blocks.push(build_block(mut j, spec, shop, new_id(made))?)
+            made += 1
+        }
+        chains.push(blocks)
+    }
+    let plan = if shop.tails { tail_plan(mut j, rig, chains[0], chains[1], shop.board)? } else { TailPlan { moved: [], stages: [] } }
+    for m in plan.moved {
+        let side: u64 = if m.right { 1 } else { 0 }
+        chains[side][m.at] = plain_block("insert", true, 1.0, new_id(made))
+        made += 1
+    }
+    // TONE3000 numbers a chain's blocks without its empty slots, so one that something follows is a real block, off
+    let pad = j.obj()
+    j.set_str(pad, "type", "echo")
+    j.set_num(pad, "delay_ms", .I(5))
+    j.set_num(pad, "feedback", .F(0.0))
+    j.set_num(pad, "wet_db", .F(-90.0))
+    j.set_bool(pad, "enabled", false)
+    j.set_str(pad, "label", "Empty slot")
+    for c in 0..2u64 {
+        let last: u64 = 0
+        for i in 0..chains[c].len() { if chains[c][i].text("type") != "insert" { last = i } }
+        for i in 0..last {
+            if chains[c][i].text("type") != "insert" { continue }
+            chains[c][i] = build_block(mut j, pad, shop, new_id(made))?
+            made += 1
+        }
+    }
+    for c in 0..2u64 {
+        while chains[c].len() < 5 {
+            chains[c].push(plain_block("insert", true, 1.0, new_id(made)))
+            made += 1
+        }
+    }
+    let split = j.number(rig, "split_after", .I(0)).f().to_u64()
+    let snap = Node.new("ChainSnapshot")
+    snap.set("stereoEnabled", .Bool(split > 0))
+    snap.set("branchSide", .Str("left"))
+    snap.set("branchAfterBlockId", .Str(if split > 0 { chains[0][split - 1].text("id") } else { "" }))
+    let left = Node.new("ChainBlocks")
+    let right = Node.new("RightChainBlocks")
+    right.children = chains.pop() catch { NotFound { .. } => [] }
+    left.children = chains.pop() catch { NotFound { .. } => [] }
+    snap.children = [left, right]
+    let params = Node.new("Params")
+    let values = preset_params(mut j, rig)
+    let pitch = file_pitch(j, values, shop.rigd_downshifts)
+    let keys = j.keys(values)
+    let vals = j.kids(values)
+    for i in 0..keys.len() {
+        let p = Node.new("Param")
+        p.set("id", .Str(keys[i].clone()))
+        let v = if keys[i] == "pitchEnabled" { pitch.enabled } else if keys[i] == "pitchSemitones" { pitch.semitones } else { j.n(vals[i]).f() }
+        p.set("value", .Double(v))
+        params.children.push(p)
+    }
+    let name = j.text(rig, "name")
+    let root = Node.new("T3KPreset")
+    root.set("schemaVersion", .Int(1))
+    root.set("name", .Str(name.clone()))
+    root.set("id", .Str(preset_id(name)))
+    root.children = [snap, params]
+    Built { root, stages: plan.stages.clone() }
+}

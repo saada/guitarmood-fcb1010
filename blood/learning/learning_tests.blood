@@ -1,0 +1,27 @@
+namespace learning.live_judge
+
+priv fn note(id: str, t: f64, midi: i64) -> Note { Note { id: id.clone(), t, midi: .Some(midi), di: .None, string: 1, fret: .None } }
+
+priv fn verdicts(events: Vec<Event>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in events { out.push(match e { .NoteJudged(n) => n.verdict.name(), .Heard(_) => "heard" }) }
+    out
+}
+
+test "a closer onset takes a held match's place" {
+    let j = Judge.new([note("a", 1.0, 40)], 0.0, 2.0, Options {})
+    assert j.onset(Onset { song_t: 0.96, midi: .Some(40.0), at: 0.0 }).is_empty()
+    assert verdicts(j.onset(Onset { song_t: 1.01, midi: .Some(40.0), at: 0.0 })) == ["heard", "hit"]
+}
+
+test "every note is judged once, wrong and missed ones too" {
+    let j = Judge.new([note("a", 1.0, 40), note("b", 1.5, 41)], 0.0, 2.0, Options {})
+    assert verdicts(j.onset(Onset { song_t: 1.0, midi: .Some(43.0), at: 0.0 })) == ["wrong"]
+    assert verdicts(j.finish(0.0)) == ["miss"]
+    assert j.complete() && j.finish(0.0).is_empty()
+}
+
+test "rounding is Python's: the exact value, half to even" {
+    assert learning.num.round_to(2.675, 2) == 2.67 && learning.num.round_to(0.125, 2) == 0.12
+    assert learning.num.fixed(-0.25, 1) == "-0.2" && learning.num.shortest(61.5) == "61.5"
+}

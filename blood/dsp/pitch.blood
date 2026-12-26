@@ -1,0 +1,223 @@
+/// Pitch (rig-host/src/pitch.rs): YIN, and the tuner's estimator. The sums are the same doubles as Rust's. The FFT is our
+/// own, so what follows from it differs from RustFFT's in the last bits.
+namespace dsp
+
+priv const F0_MIN: f64 = 55.0 // A1
+priv const F0_MAX: f64 = 1100.0 // C#6
+
+/// YIN's scratch, for windows of up to 8192 samples. `dn` is the normalised difference.
+@repr(C)
+pub struct Yin { a: Work, b: Work, sq: [f64; 8193], dn: [f64; 4096] }
+
+/// The period (in samples, between them too) of the first dip under `threshold`, walked down to its floor, or 0 when no
+/// lag in A1..C#6 is that clear. `judge` and the tuner only differ in the order of one sum.
+@overflow(wrap)
+priv fn yin(p: Plan, mut y: Yin, x: [f64], sr: f64, threshold: f64, judge: bool) -> f64 {
+    let width = x.len()
+    assert width <= WINDOW
+    let w = width / 2
+    let tmax = std.num.min((sr / F0_MIN).to_u64() + 2, w)
+    let tmin = (sr / F0_MAX).to_u64()
+    if tmax < tmin + 4 { return 0.0 }
+    // Lags under tmax only ever meet the first w + tmax samples, so a transform that long is enough. Rust's is twice that.
+    let reach = w + tmax
+    let m: u64 = 4
+    while 2 * m < reach { m *= 2 }
+    clear(mut y.a, m)
+    clear(mut y.b, m)
+    load(p, mut y.a, m, x[0..reach])
+    load(p, mut y.b, m, x[0..w])
+    y.sq[0] = 0.0
+    let acc: f64 = 0.0
+    for i in 0..width {
+        acc += x[i] * x[i]
+        y.sq[i + 1] = acc
+    }
+    forward(p, mut y.a, m)
+    forward(p, mut y.b, m)
+    for k in 0..=m {
+        let ar = y.a.re[k]
+        let ai = y.a.im[k]
+        y.a.re[k] = ar * y.b.re[k] + ai * y.b.im[k]
+        y.a.im[k] = ai * y.b.re[k] - ar * y.b.im[k]
+    }
+    backward(p, y.a, mut y.b, m)
+    let scale = 1.0 / m.to_f64()
+    y.dn[0] = 1.0
+    let cum: f64 = 0.0
+    for t in 1..tmax {
+        let r = (if t & 1 == 0 { y.b.re[t / 2] } else { y.b.im[t / 2] }) * scale
+        let d = if judge { y.sq[w] + y.sq[t + w] - y.sq[t] - 2.0 * r } else { y.sq[w] + (y.sq[t + w] - y.sq[t]) - 2.0 * r }
+        d = most(d, 0.0)
+        cum += d
+        y.dn[t] = d / most(cum / t.to_f64(), 1e-20)
+    }
+    let t = tmin
+    while t < tmax - 1 && !(y.dn[t] < threshold) { t += 1 }
+    if t == tmax - 1 { return 0.0 }
+    while t + 1 < tmax - 1 && y.dn[t + 1] < y.dn[t] { t += 1 }
+    let y0 = y.dn[t - 1]
+    let y1 = y.dn[t]
+    let y2 = y.dn[t + 1]
+    let den = y0 - 2.0 * y1 + y2
+    t.to_f64() + (if den.abs() > 1e-12 { 0.5 * (y0 - y2) / den } else { 0.0 })
+}
+
+priv fn clear(mut w: Work, m: u64) {
+    std.slice.fill(mut w.re[0..m], 0.0)
+    std.slice.fill(mut w.im[0..m], 0.0)
+}
+
+/// `x` where `forward` wants it; what's past its end stays as it is.
+@overflow(wrap)
+priv fn load(p: Plan, mut w: Work, m: u64, x: [f64]) {
+    for j in 0..x.len() / 2 {
+        let to = place(p, m, j)
+        w.re[to] = x[2 * j]
+        w.im[to] = x[2 * j + 1]
+    }
+    if x.len() % 2 == 1 { w.re[place(p, m, x.len() / 2)] = x[x.len() - 1] }
+}
+
+priv const WINDOW: u64 = 8192
+priv const HOP: u64 = 1024
+priv const SHORT: u64 = 4096
+priv const LONG_BELOW_HZ: f64 = 125.0
+priv const GATE_DB: f64 = -60.0
+priv const TUNER_THRESHOLD: f64 = 0.15
+
+/// One window size's spectrum, this hop's and the last. `now` is the slot of this hop's.
+@repr(C)
+pub struct Spectra { n: u64, now: u64, hops: u64, win: [f64; 8192], slot: [Work; 2] }
+
+priv fn spectra_init(mut s: Spectra, n: u64) needs { M } {
+    s.n = n
+    s.now = 0
+    s.hops = 0
+    for k in 0..n { // np.hanning
+        let m = 1.0 - n.to_f64() + 2.0 * k.to_f64()
+        s.win[k] = 0.5 + 0.5 * M.cos(PI * m / (n.to_f64() - 1.0))
+    }
+}
+
+@overflow(wrap)
+priv fn spectra_step(p: Plan, mut s: Spectra, buf: [f64]) {
+    s.now = 1 - s.now
+    s.hops = std.num.min(s.hops + 1, 2)
+    let from = buf.len() - s.n
+    let at = s.now
+    for j in 0..s.n / 2 {
+        let to = place(p, s.n / 2, j)
+        s.slot[at].re[to] = buf[from + 2 * j] * s.win[2 * j]
+        s.slot[at].im[to] = buf[from + 2 * j + 1] * s.win[2 * j + 1]
+    }
+    forward(p, mut s.slot[at], s.n / 2)
+}
+
+/// The tuner. The caller holds the memory.
+@repr(C)
+pub struct Tuner {
+    sr: f64
+    /// A test's request: trap in the next call.
+    trip: u64
+    /// How much of `next` is in.
+    fill: u64
+    buf: [f64; 8192]
+    next: [f64; 1024]
+    sq: [f64; 2048]
+    plan: Plan
+    yin: Yin
+    short: Spectra
+    long: Spectra
+}
+
+/// One hop's answer: Hz (0 for none) and level in dBFS.
+@repr(C) @derive(Copy)
+pub struct Reading { pub hz: f64, pub db: f64 }
+
+priv fn tuner_init(mut t: Tuner, sr: f64) needs { M } {
+    assert sr >= 8000.0 && sr <= 96000.0
+    t.sr = sr
+    t.fill = 0
+    std.slice.fill(mut t.buf, 0.0)
+    plan_init(mut t.plan)
+    spectra_init(mut t.short, SHORT)
+    spectra_init(mut t.long, WINDOW)
+}
+
+/// -> how many readings went to `out`, one per hop completed.
+priv fn tuner_feed(mut t: Tuner, x: [f32], mut out: [Reading]) -> u64 needs { M } {
+    let count: u64 = 0
+    assert t.trip == 0
+    for v in x {
+        t.next[t.fill] = v.to_f64()
+        t.fill += 1
+        if t.fill == HOP {
+            t.fill = 0
+            std.slice.copy_within(mut t.buf, 0, HOP, WINDOW - HOP)
+            std.slice.copy_from(mut t.buf[WINDOW - HOP..WINDOW], t.next)
+            out[count] = estimate(mut t)
+            count += 1
+        }
+    }
+    count
+}
+
+priv fn yin_hz(mut t: Tuner, n: u64) -> f64 {
+    let tau = yin(t.plan, mut t.yin, t.buf[WINDOW - n..WINDOW], t.sr, TUNER_THRESHOLD, false)
+    if tau != 0.0 { t.sr / tau } else { 0.0 }
+}
+
+priv fn estimate(mut t: Tuner) -> Reading needs { M } {
+    for i in 0..2048u64 {
+        let v = t.buf[WINDOW - 2048 + i]
+        t.sq[i] = v * v
+    }
+    let db = 10.0 * M.log10(mean(t.sq) + 1e-12)
+    spectra_step(t.plan, mut t.short, t.buf) // every hop: the next one's phase step needs them
+    spectra_step(t.plan, mut t.long, t.buf)
+    if db < GATE_DB { return Reading { hz: 0.0, db } }
+    let f0 = yin_hz(mut t, SHORT)
+    let long = false
+    if f0 == 0.0 || f0 < LONG_BELOW_HZ {
+        let f = yin_hz(mut t, WINDOW)
+        if f != 0.0 {
+            f0 = f
+            long = true
+        }
+    }
+    let hz = if long { refine(t.long, f0, t.sr) } else { refine(t.short, f0, t.sr) }
+    Reading { hz, db }
+}
+
+/// `f0` sharpened by how far the strongest of its first three partials turned since the last hop.
+priv fn refine(s: Spectra, f0: f64, sr: f64) -> f64 needs { M } {
+    if f0 == 0.0 || s.hops < 2 { return f0 }
+    let n = s.n.to_f64()
+    let now = s.now
+    let best_k: u64 = 0
+    let best_b: u64 = 0
+    let best: f64 = 0.0
+    for k in 1..=3u64 {
+        let near = std.f64.round_ties_even(k.to_f64() * f0 / (sr / n)).to_u64()
+        if near <= 1 || near >= s.n / 2 { continue }
+        let b = near - 1
+        for j in near..near + 2 {
+            if magnitude(s.slot[now], j) > magnitude(s.slot[now], b) { b = j }
+        }
+        let mag = magnitude(s.slot[now], b)
+        if mag > best * (if k == 1 { 1.0 } else { 1.6 }) {
+            best_k = k
+            best_b = b
+            best = mag
+        }
+    }
+    if best_k == 0 { return f0 }
+    let old = 1 - now
+    let b = best_b
+    let omega = 2.0 * PI * b.to_f64() / n
+    let turn = M.atan2(s.slot[now].im[b], s.slot[now].re[b]) - M.atan2(s.slot[old].im[b], s.slot[old].re[b])
+    let dphi = std.f64.rem_euclid(turn - omega * HOP.to_f64() + PI, 2.0 * PI) - PI
+    let refined = (omega + dphi / HOP.to_f64()) * sr / (2.0 * PI) / best_k.to_f64()
+    if (1200.0 * M.log2(refined / f0)).abs() > 30.0 { f0 } else { refined }
+}

@@ -1,0 +1,53 @@
+/// The files the learning code shares: paths beside the Section's, and writes that replace a file whole.
+namespace learning.files
+
+/// The file called `name` in the folder of `path`.
+pub fn beside(path: str, name: str) -> str { std.path.join(std.path.parent(path) ?? "", name) }
+
+/// A path's last part without its extension.
+pub fn stem(path: str) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1].clone()
+    let dot = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' && i + 1 < name.len() { dot = i } }
+    if dot < name.len() && name.byte(name.len() - 1) == '.' { return name }
+    name[0..dot].clone()
+}
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let s = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok()
+    if s is .Some(st) { st.kind == std.sys.FileKind.File } else { false }
+}
+
+/// A folder's entries whose names end with `suffix`, sorted. A missing folder has none.
+pub fn names(dir: str, suffix: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if (try std.sys.Fs.list(dir)).ok() is .Some(entries) {
+        for e in entries { if e.name.ends_with(suffix) { out.push(e.name.clone()) } }
+    }
+    out.sort()
+    out
+}
+
+/// A JSON file, or none when it's missing or broken.
+pub fn read_json(path: str) -> Option<learning.json.Value> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(path)).ok()
+    if text is .Some(t) { (try learning.json.parse(t)).ok() } else { .None }
+}
+
+/// Writes `temporary` and moves it over `path`, so a reader never sees half a file.
+pub fn replace(path: str, temporary: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(temporary, text)?
+    std.sys.Fs.rename(temporary, path)?
+}
+
+/// `path` with its last extension replaced.
+pub fn with_suffix(path: str, suffix: str) -> str { beside(path, "${stem(path)}$suffix") }
+
+pub fn append(path: str, line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(line))?
+}
