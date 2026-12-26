@@ -292,6 +292,7 @@ priv fn Screen.asked(mut s: Screen, a: screens.pages.Ask) -> Vec<Work> {
         .Press { .. } | .Job { .. } => [s.not_yet("Pressing a switch on the screen")],
         .Bank { number } => s.did(.LoadBank { bank: number.to_i64() }),
         .NewSong { .. } => [s.not_yet("Vibe")],
+        _ => [s.not_yet("This")],  // the tuner and the Tone screen: the window branch's, not wired yet
     }
 }
 

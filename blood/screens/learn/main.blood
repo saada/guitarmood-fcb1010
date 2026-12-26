@@ -14,7 +14,7 @@ priv struct Shot { w: f64, h: f64, out: str, tabs: u64, scroll: f64 }
 /// A screen's state and its look, as one thing to draw.
 priv struct Lit<S> { s: S, t: drawing.Theme }
 
-priv fn shoot<S, Msg: std.Clone + std.Storable>(o: Shot, t: drawing.Theme, move first: S, light: (mut S, kit.Lights) -> (), draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Option<Vec<str>> needs { ui.WindowHost } {
+priv fn shoot<S, Msg: std.Clone + std.Storable>(o: Shot, t: drawing.Theme, move first: S, light: (mut S, kit.Lights) -> (), band: Option<drawing.Rect>, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Option<Vec<str>> needs { ui.WindowHost } {
     let s = Lit { s: move first, t: t }
     let sh = ui.Window.open(o.w.to_f32(), o.h.to_f32(), "learn", .Dark, .Headless { scale: .Scale1x })
     defer sh.close()
@@ -31,10 +31,7 @@ priv fn shoot<S, Msg: std.Clone + std.Storable>(o: Shot, t: drawing.Theme, move 
         let _ = sh.present(mut w, kind, true)
     }
     if !sh.screenshot(o.out) { return .None }
-    let out: Vec<str> = []
-    for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { out.push("${f.rule.slug()}: ${f.detail} at ${f.rect.x.to_i64()}, ${f.rect.y.to_i64()}, ${f.rect.w.to_i64()} x ${f.rect.h.to_i64()}") }
-    for c in kit.cuts(w, o.w, o.h) { out.push("\"${c.words}\" ${c.why}, at ${c.x.to_i64()}, ${c.y.to_i64()}") }
-    .Some(out)
+    .Some(kit.faults(w, o.w, o.h, band))
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
@@ -47,10 +44,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
     let cut = name.find("-") ?? name.len()
     let part = if cut < name.len() { name[cut + 1..name.len()].clone() } else { "" }
     provide { ui.WindowHost } {
-        let found = if name.starts_with("practice") { shoot<Practice, PracticeMsg>(o, t, made_practice(part)?, { mut _s, _l => }) { x, mut v => x.s.draw(x.t, mut v) } }
-            else if name.starts_with("live") { shoot<Live, LiveMsg>(o, t, named_live(t, part)?, { mut s, l => s.road.lights = l }) { x, mut v => x.s.draw(x.t, mut v) } }
-            else if name.starts_with("plan") { shoot<Plan, PlanMsg>(o, t, Plan { st: made_status(part)?, now: 1.0e9 + 220.0 }, { mut _s, _l => }) { x, mut v => x.s.draw(x.t, mut v) } }
-            else { shoot<Day, Ask>(o, t, made_day(part)?, { mut _s, _l => }) { x, mut v => x.s.draw(x.t, mut v) } }
+        let found = if name.starts_with("practice") { shoot<Practice, PracticeMsg>(o, t, made_practice(part)?, { mut _s, _l => }, .None) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("live") { shoot<Live, LiveMsg>(o, t, named_live(t, part)?, { mut s, l => s.road.lights = l }, .Some(named_live(t, part)?.band(t))) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("plan") { shoot<Plan, PlanMsg>(o, t, Plan { st: made_status(part)?, now: 1.0e9 + 220.0 }, { mut _s, _l => }, .None) { x, mut v => x.s.draw(x.t, mut v) } }
+            else { shoot<Day, Ask>(o, t, made_day(part)?, { mut _s, _l => }, .None) { x, mut v => x.s.draw(x.t, mut v) } }
         let .Some(all) = found else {
             print("couldn't save ${o.out}")?
             return 1

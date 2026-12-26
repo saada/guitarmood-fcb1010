@@ -38,6 +38,32 @@ test "the speed stays within what Practice plays" {
     assert s.update(.Road(.Tab)) == [Ask.Open { panel: "notes" }] && s.update(.Road(.Zoom { by: 1 })).is_empty()
 }
 
+test "nothing the owner reads has a notebook number, or a file name for a song" {
+    assert plain("Your most-missed bars 7-8 across your last 8 passes (D71), at 65 %; it speeds up (D139).") == "Your most-missed bars 7-8 across your last 8 passes, at 65 %; it speeds up."
+    assert plain("(D) and (D7x) and D71 stay, (75 %) too") == "(D) and (D7x) and D71 stay, (75 %) too" && plain(" (D") == " (D"
+    let names: Vec<Section> = [Section { id: "slow-machines", name: "Slow Machines, the long bridge" }]
+    assert title_of("slow-machines", "slow-machines", names) == "Slow Machines, the long bridge" && title_of("glass-river", "", names) == "Glass river" && title_of("x-y", "Kept", names) == "Kept"
+    for k in ["recap", "finishing"] { let all = shown<Day, Ask>(made_day(k)?) { x, mut v => x.s.draw(x.t, mut v) }
+        for w in all { assert !w.contains("-study-") && !w.contains("(D") } }
+    for k in ["ready", "running", "done"] { let all = shown<Plan, PlanMsg>(Plan { st: made_status(k)?, now: 1.0e9, open: .Some(1) }) { x, mut v => x.s.draw(x.t, mut v) }
+        for w in all { assert !w.contains("-study-") && !w.contains("(D") } }
+}
+
+test "a best looks like a win, whatever its number, and a pass cut short doesn't" {
+    let r = made_live(look(), 64, true)?.result ?? { assert false; return }
+    assert r.title() == "New best" && r.tone() == .Good
+    r.r.new_best = false
+    assert r.tone() == .Warn
+    r.r.new_best = true
+    r.partial = true
+    assert r.tone() == .Warn
+}
+
+test "the countdown says what it counts" {
+    let all = shown<Day, Ask>(made_day("arming")?) { x, mut v => x.s.draw(x.t, mut v) }
+    assert all.contains("The rig stops in") && any_ends(all, " seconds")
+}
+
 test "two bars make a loop, in either order" {
     let s = made_practice("")?
     assert s.on(.Bar { i: 7 }).is_empty() && s.from == .Some(7)
@@ -135,9 +161,28 @@ test "Doctor and Progress draw the learning side's own state" {
     assert progress_page(learning.progress_screen.State.new(), "x").current == "x"
 }
 
+priv fn any_ends(all: Vec<str>, end: str) -> bool {
+    for w in all { if w.ends_with(end) { return true } }
+    false
+}
+
+/// Every word a screen shows.
+priv fn shown<S, Msg: std.Clone + std.Storable>(move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 3000.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Lit { s: move s, t: drawing.Theme.new(.Plain, 1200.0, 3000.0) }, mut sh, ui.OutlineText {}, draw)
+    let out: Vec<str> = []
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        let at = d.text_at[i].to_u64()
+        out.push(std.text.from_utf8_slice(d.bytes.view_of()[at..at + d.text_len[i].to_u64()]) catch { std.Malformed { .. } => "?" })
+    }
+    out
+}
+
 // ---- every screen, in both looks, small and large: nothing cut, and the keyboard's place always shows
 
-priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
+priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, band: (Lit<S>) -> Option<drawing.Rect>, draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Vec<str> {
     let out: Vec<str> = []
     let sizes: Vec<(f64, f64)> = [(600.0, 800.0), (900.0, 560.0), (1200.0, 700.0), (2560.0, 1440.0)]
     if !name.starts_with("live") { sizes.push((420.0, 800.0)) }  // the shared highway's own steppers don't fit there
@@ -149,15 +194,13 @@ priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Li
         let w = ui.Scene.open<Msg>(8192, z.0.to_f32(), z.1.to_f32())
         let sh = ui.FakeShell {}
         let _ = w.step_with(one, mut sh, ui.OutlineText {}, draw)
-        for f in ui.lint_layout(w, ui.LayoutLintConfig.strict()) { out.push("$at: ${f.rule.slug()} ${f.detail}") }
-        for c in kit.cuts(w, z.0, z.1) { out.push("$at: ${c.words} ${c.why}") }
+        for f in kit.faults(w, z.0, z.1, band(one)) { out.push("$at: $f") }
         let bright = kit.color(one.t.c.bright)
         for n in 0..12u64 {
             w.input_with(mut one, .Key { key: .Tab }, draw, { mut _s, move _m, move c => move c })
             let edge = false
             for i in 0..w.slab.shown.id.len() { if w.slab.shown.id[i] == w.eph.focus && w.slab.shown.style[i].border_w >= 1.5 && w.slab.shown.style[i].pressed_border is .Some(e) { if e == bright { edge = true } } }
-            // kit.dialog's dark surround takes a Tab stop and shows nothing: the kit's to fix
-            if !edge && w.eph.focus != ui.key("live").child("result").child("beside") { out.push("$at: no edge on Tab stop $n") }
+            if !edge { out.push("$at: no edge on Tab stop $n") }
         }
     } }
     out
@@ -165,9 +208,9 @@ priv fn faults<S, Msg: std.Clone + std.Storable>(name: str, move s: S, draw: (Li
 
 test "no screen cuts a word, and every Tab stop has the bright edge" {
     let none: Vec<str> = []
-    for k in ["", "play", "first", "loop", "plan", "none"] { assert faults<Practice, PracticeMsg>("practice $k", made_practice(k)?) { x, mut v => x.s.draw(x.t, mut v) } == none }
-    for k in ["ready", "running", "paused", "done"] { assert faults<Plan, PlanMsg>("plan $k", Plan { st: made_status(k)?, now: 1.0e9 }) { x, mut v => x.s.draw(x.t, mut v) } == none }
-    for k in ["arming", "finishing", "broken", "recap"] { assert faults<Day, Ask>("day $k", made_day(k)?) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for k in ["", "play", "first", "loop", "plan", "none", "mixer", "finding", "listen", "turn"] { assert faults<Practice, PracticeMsg>("practice $k", made_practice(k)?, { _x => .None }) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for k in ["ready", "running", "paused", "done"] { assert faults<Plan, PlanMsg>("plan $k", Plan { st: made_status(k)?, now: 1.0e9 }, { _x => .None }) { x, mut v => x.s.draw(x.t, mut v) } == none }
+    for k in ["arming", "finishing", "broken", "recap"] { assert faults<Day, Ask>("day $k", made_day(k)?, { _x => .None }) { x, mut v => x.s.draw(x.t, mut v) } == none }
 }
 
 priv fn refitted(s: Live, t: drawing.Theme) -> Live {
@@ -178,8 +221,8 @@ priv fn refitted(s: Live, t: drawing.Theme) -> Live {
 
 test "live scoring cuts nothing either" {
     let none: Vec<str> = []
-    assert faults<Live, LiveMsg>("live", made_live(look(), 25, false)?) { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) } == none
-    assert faults<Live, LiveMsg>("live result", made_live(look(), 64, true)?) { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) } == none
+    assert faults<Live, LiveMsg>("live", made_live(look(), 25, false)?, { x => .Some(refitted(x.s, x.t).band(x.t)) }) { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) } == none
+    assert faults<Live, LiveMsg>("live result", made_live(look(), 64, true)?, { x => .Some(refitted(x.s, x.t).band(x.t)) }) { x, mut v => refitted(x.s, x.t).draw(x.t, mut v) } == none
 }
 
 test "during a pass the speed is the biggest thing on the screen" {

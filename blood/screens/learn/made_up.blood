@@ -44,14 +44,29 @@ pub fn made_status(state: str) -> learning.today.Status fails { std.Malformed, s
     }
 }
 
-/// `which` is "play", "first" (nothing scored yet), "loop", "plan", "none" or "" (stopped).
+/// `which` is "play", "first" (nothing scored yet), "loop", "plan", "none", "" (stopped), "mixer", "finding" (the beat), "listen" or "turn".
 pub fn made_practice(which: str) -> Practice fails { std.Malformed, std.Overflow } {
     let c = made_coach(if which == "first" { 0 } else { 5 })
     if which == "none" { return Practice.new(learning.coach.Coach {}, .None, NOW, "") }
     if which == "loop" { c.loop_bars = .Some(learning.progress.LoopBars { first: 6, last: 7 }) }
     let plan: Option<learning.today.Status> = if which == "plan" { .Some(made_status("running")?) } else { .None }
     let s = Practice.new(c, plan, NOW + 220.0, if which == "first" { "Practice: the loop starts with its run-in" } else { "Pass, 88, clean, 2 of 3 at 75 %" })
-    s.playing = which != ""
+    s.playing = which != "" && which != "mixer" && which != "finding"
+    if which == "mixer" {
+        s.coach.hear = "backing"
+        s.view.hear = "backing"
+        s.coach.hear_first = true
+        let level: [i64; 4] = [25, 60, 100, 0]
+        let names: [(str, str); 4] = [("guitar", "Guitar"), ("drums", "Drums"), ("bass", "Bass & keys"), ("vocals", "Vocals")]
+        s.mixer = .Some(learning.panel.Mixer { ok: true, on: true, why: "", custom: true, parts: [learning.panel.Fader { part: names[i].0.clone(), label: names[i].1.clone(), level: level[i] } for i in 0..4u64] })
+    }
+    if which == "finding" {
+        s.finding = true
+        s.coach.grid = false
+        s.coach.bars = []
+    }
+    if which == "listen" { s.turn = .Some(.Hear) }
+    if which == "turn" { s.turn = .Some(.Play) }
     s.sections = [Section { id: "night-study-solo", name: "Night study solo" }, Section { id: "glass-river-intro", name: "Glass River intro" }, Section { id: "slow-machines", name: "Slow Machines, the long bridge" }]
     s.explain = which == ""
     s
