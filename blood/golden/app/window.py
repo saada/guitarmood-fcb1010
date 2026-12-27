@@ -1522,13 +1522,13 @@ def chain(desk):
     def seen(*hand):
         if hand:
             desk.hand(*hand)
-            time.sleep(0.35)
+        desk.hand("swipe", 600, 200, 0, 0)  # out of the way: what's under the pointer looks brighter
+        time.sleep(0.35)
         return desk.pixels(row)
     m = Mood(desk, "chain", "look=forge")
     ok("the board opens", m.until("at play |"), m.at())
     time.sleep(0.8)
     x, y = 300, 340
-    desk.hand("swipe", x, y, 0, 0)
     start, at = seen(), m.at()
     desk.picture("chain-start")
     ok("a swipe back at the start does nothing", seen("swipe", x, y, -200, 0) == start)

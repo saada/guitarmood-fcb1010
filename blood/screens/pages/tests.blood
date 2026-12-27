@@ -466,6 +466,27 @@ test "two fingers and wheels slide a long chain either way and nothing else, ove
     assert s.asked.len() == n
 }
 
+test "a knob turns under the hand wherever the chain has slid to, and the chain stays" {
+    let s = Slid { b: made_board("") }
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.b.draw(look(), mut v) }
+    let r = drawing.BoardRoom.new(1200.0, 700.0, kit.LINE).chain
+    for _ in 0..60u64 { s.input(mut w, mut sh, .Wheel { x: (r.x + 100.0).to_f32(), y: (r.y + r.h / 2.0).to_f32(), dx: 24.0, dy: 0.0 }) }
+    let p = s.b.laid(look(), r)
+    let k = p.places[8].knobs[0]
+    let x = r.x + p.row.at[8] + k.x + k.w / 2.0
+    let y = r.y + drawing.GEAR_TOP * p.s + k.y + k.h / 2.0
+    let (n, off) = (s.asked.len(), s.off())
+    s.input(mut w, mut sh, .Down { x: x.to_f32(), y: (y - 6.0).to_f32() })
+    s.input(mut w, mut sh, .Move { x: (x + 9.0).to_f32(), y: (y - 3.0).to_f32() })
+    s.input(mut w, mut sh, .Move { x: (x + 9.0).to_f32(), y: (y + 3.0).to_f32() })
+    s.input(mut w, mut sh, .Up { x: (x + 9.0).to_f32(), y: (y + 3.0).to_f32() })
+    assert s.asked.len() > n && s.off() == off
+    for i in n..s.asked.len() { assert s.asked[i] is .Turn { knob, .. } && knob == "delay.time" }
+    assert s.asked[s.asked.len() - 1] is .Turn { done, .. } && done
+}
+
 test "a chain that fits doesn't slide" {
     let s = Slid { b: made_board("") }
     s.b.snap.chain = [s.b.snap.chain[0].clone(), s.b.snap.chain[1].clone(), s.b.snap.chain[2].clone()]
