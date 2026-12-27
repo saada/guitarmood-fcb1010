@@ -386,11 +386,16 @@ priv fn Stage.act(mut h: Stage, e: applogic.gig_screen.Effect, f: SongFilesMidi,
         .ClosePlayer => { h.open = false },
         .Play => { if h.from.is_none() { h.from = .Some(h.now) } },
         .PausePlayer => { h.halt() },
+        .SetGuitar(_) => {},
         .SetSpeed(v) => {
             let going = h.from.is_some()
             h.halt()
             h.speed = v
             if going { h.from = .Some(h.now) }
+        },
+        .Seek { to, .. } => {
+            h.halt()
+            h.pos = to
         },
         .CountSound { .. } => { h.did.push("count") },
         .StartCount { ms } => {

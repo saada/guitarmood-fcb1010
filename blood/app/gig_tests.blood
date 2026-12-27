@@ -279,3 +279,121 @@ test "the games in Gig's list say the best round of each, as minigames.json has 
     let _ = r.hear(.Text { key: "games", text: "{\"best\": {\"pocket\": {\"score\": 640}}}", error: "" }, h)
     assert r.page is .Some(g) && g.bests.len() == 1 && g.bests[0].key == "pocket" && g.bests[0].score == 640
 }
+
+/// What was said to the player since `from`.
+priv fn player_got(o: Out, r: GigRoom, from: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in from..o.all.len() { if o.all[i] is .Tell { key, text } && key == r.wire() { out.push(text.trim()) } }
+    out
+}
+
+test "a jump sends the player once, waits until it's there, and brings the road and the judge along" {
+    let (r, o, h) = started(true)
+    o.add(r.on(.Do(.Start), h))
+    let long = std.json.decode<playing.Packet>(pitched_song())?
+    long.loaded.end = 60.0
+    long.loaded.to = .Some(60.0)
+    long.view.to = 60.0
+    long.loaded.beats = [0.5 * i.to_f64() for i in 0..120u64]
+    long.loaded.bars = [2.0 * i.to_f64() for i in 0..30u64]
+    o.add(r.hear(.Line { key: r.load_key(), text: std.json.encode(long) }, h))
+    o.add(r.hear(.Fired { key: "connect" }, h))
+    o.add(r.hear(.Line { key: r.wire(), text: "{\"data\": 0.0, \"error\": \"success\"}" }, h))
+    for _ in 0..4u64 { o.add(r.hear(.Fired { key: "count" }, h)) }
+    h.now += 0.1
+    o.add(r.hear(.Line { key: r.wire(), text: "{\"error\": \"success\"}" }, h))  // the pause that was let go
+    o.add(r.hear(.Fired { key: "poll" }, h))
+    o.add(r.hear(.Line { key: r.wire(), text: "{\"data\": 21.3, \"error\": \"success\"}" }, h))
+    assert r.page is .Some(g) && g.s.now == 21.3
+    o.add(r.hear(.Fired { key: "poll" }, h))  // and an answer is still on its way
+    let from = o.all.len()
+    for _ in 0..3u64 { o.add(r.on(.Do(.Step(-1)), h)) }
+    let words = player_got(o, r, from)
+    let seeks = 0u64
+    for w in words { if w.contains("\"seek\"") { seeks += 1 } }
+    assert seeks == 3 && words[0].contains("\"pause\", true") && words[words.len() - 1].contains("3.5") && words[words.len() - 1].contains("absolute+exact")
+    assert r.page is .Some(g) && g.s.here() == 4.0 && g.road is .Some(road) && road.now == 3.5
+    // the old answers, and one from before it got there, move nothing
+    for x in ["{\"data\": 21.4, \"error\": \"success\"}", "{\"error\": \"success\"}", "{\"error\": \"success\"}", "{\"error\": \"success\"}", "{\"error\": \"success\"}"] { o.add(r.hear(.Line { key: r.wire(), text: x.clone() }, h)) }
+    o.add(r.hear(.Fired { key: "poll" }, h))
+    o.add(r.hear(.Line { key: r.wire(), text: "{\"data\": 21.4, \"error\": \"success\"}" }, h))
+    assert r.page is .Some(g) && g.s.here() == 4.0 && r.sought.is_some()
+    o.add(r.hear(.Fired { key: "poll" }, h))
+    o.add(r.hear(.Line { key: r.wire(), text: "{\"data\": 3.5, \"error\": \"success\"}" }, h))
+    assert r.sought is .None && r.page is .Some(g) && g.s.phase is .CountIn
+    // the clicks of the counts before it are stopped
+    let ends = 0u64
+    for i in from..o.all.len() { if o.all[i] is .End { key } && key.starts_with("clicks") { ends += 1 } }
+    assert ends == 2
+}
+
+test "a repeated section of a made-up song goes round, slower too, and leaves no record" {
+    let r = GigRoom { page: .Some(screens.play.made_gig()) }
+    let h = Here { home: "/h", config: "/h/c", state: "/run/x/state.json", repo: "/repo", now: 10.0 }
+    let o = Out {}
+    o.add(r.on(.Do(.Start), h))
+    o.add(r.hear(.Fired { key: "made up" }, h))
+    for _ in 0..4u64 { o.add(r.hear(.Fired { key: "count" }, h)) }
+    o.add(r.on(.Do(.RepeatOver { from: 8.0, to: 12.0 }), h))
+    o.add(r.on(.Do(.NudgeSpeed(-4)), h))
+    let on = 0u64
+    let last = 0.0
+    for _ in 0..1600u64 {
+        h.now += 0.025
+        let .Some(g) = r.page else { assert false; return }
+        if g.s.phase is .CountIn { o.add(r.hear(.Fired { key: "count" }, h)) }
+        o.add(r.hear(.Fired { key: "poll" }, h))
+        o.add(r.hear(.Tick(0.025), h))
+        if r.page is .Some(g) && g.road is .Some(road) {
+            assert road.now >= 7.4
+            assert road.now < 12.6
+            if road.now < last - 1.0 { on += 1 }
+            last = road.now
+        }
+    }
+    let .Some(g) = r.page else { assert false; return }
+    assert on >= 5 && g.s.skipped
+    assert g.s.rounds == on.to_i64()
+    assert g.s.tally.counts.total() == 18
+    let .Some(b) = g.s.before else { assert false; return }
+    assert b.total == 18
+}
+
+test "the record's guitar turns in small steps while the song plays, is written with the seek, and is kept beside the other settings" {
+    let (r, o, h) = started(true)
+    o.add(r.hear(.Text { key: "records", text: "", error: "" }, h))
+    o.add(r.on(.Do(.Start), h))
+    let p = std.json.decode<playing.Packet>(pitched_song())?
+    p.guitar = "/stems/guitar.flac"
+    p.loaded.guitar = true
+    p.gain_db = -3.0
+    p.record_db = -6.0
+    o.add(r.hear(.Line { key: r.load_key(), text: std.json.encode(p) }, h))
+    // nobody touched it: it's there, and silent
+    let begun = ""
+    for a in o.all { if a is .Keep { key, argv, .. } && key.starts_with("player") { begun = std.text.join(argv, " ") } }
+    assert begun.contains("/stems/guitar.flac") && begun.contains("volume@guitar=0.0000")
+    o.add(r.hear(.Fired { key: "connect" }, h))
+    o.add(r.hear(.Line { key: r.wire(), text: "{\"data\": 0.0, \"error\": \"success\"}" }, h))
+    let from = o.all.len()
+    o.add(r.on(.Do(.NudgeGuitar(3)), h))
+    assert o.wrote[o.wrote.len() - 1].contains("\"guitar\": 30") && o.wrote[o.wrote.len() - 1].contains("\"mine\": 4")
+    for _ in 0..60u64 { o.add(r.hear(.Fired { key: "guitar" }, h)) }
+    let turns = 0u64
+    let last = 0.0
+    for w in player_got(o, r, from) {
+        if !w.contains("volume@guitar") { continue }
+        turns += 1
+        let to = std.num.parse_f64(w.split("\"")[9])?
+        assert to > last && to - last < 0.0101
+        last = to
+    }
+    assert turns == 30 && last == 0.3
+    // the speed keeps it
+    o.add(r.on(.Do(.NudgeSpeed(-1)), h))
+    assert o.wrote[o.wrote.len() - 1].contains("\"guitar\": 30") && o.wrote[o.wrote.len() - 1].contains("\"speed\": 95")
+    let at = o.all.len()
+    o.add(r.on(.Do(.JumpTo(0.0)), h))
+    let words = player_got(o, r, at)
+    assert words[0].contains("volume@guitar=0.3000") && words[1].contains("\"seek\"")
+}

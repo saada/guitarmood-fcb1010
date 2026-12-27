@@ -29,6 +29,22 @@ pub struct Playback {
     /// The stem mixer's other parts, and the main file's own level.
     stems: Vec<Stem> = []
     main: f64 = 1.0
+    /// The record's guitar under a Backing, turned while it plays without a gap (Gig). Not with the files above.
+    under: Option<Under> = .None
+}
+
+/// The record's guitar, how much of it from 0 to 1, and how loud the sum of it and the Backing is, as a factor.
+@derive(std.Json, Eq)
+pub struct Under { path: str, guitar: f64, all: f64 }
+
+/// Both files side by side as four channels: the Backing in the first two, the guitar in the others.
+const SIDE_BY_SIDE: str = "[aid1]aformat=channel_layouts=stereo,pan=4.0|c0=c0|c1=c1[b];[aid2]aformat=channel_layouts=stereo,pan=4.0|c2=c0|c3=c1[g];[b][g]amix=inputs=2:normalize=0[ao]"
+
+/// The filters that mix the two. Their volumes turn by `Ask.Turn`; mpv makes them anew at a seek, with the levels written here.
+pub fn Under.filters(u: Under, stretch: str) -> str {
+    let guitar = learning.num.fixed(u.guitar, 4)
+    let all = learning.num.fixed(u.all, 5)
+    "@mix:lavfi=[asplit[a][b];[a]pan=stereo|c0=c0|c1=c1[x];[b]pan=stereo|c0=c2|c1=c3,volume@guitar=$guitar[y];[x][y]amix=inputs=2:normalize=0,volume@all=$all],$stretch"
 }
 
 /// Where mpv plays: its arguments, and what to add to its environment.
@@ -67,7 +83,11 @@ pub fn Playback.args(p: Playback, out: Output, socket: str, stretch: str) -> Vec
         for x in ["--ab-loop-a=$cue", "--ab-loop-b=$end", "--ab-loop-count=inf"] { a.push(x.clone()) }
     } else { a.push("--end=$end") }
     a.push("--speed=${learning.json.float_text(p.speed)}")
-    a.push("--af=$stretch,lavfi=[volume=${learning.json.float_text(p.gain_db)}dB]")
+    if p.under is .Some(u) {
+        a.push("--af=${u.filters(stretch)}")
+        a.push("--audio-files-append=${u.path}")
+        a.push("--lavfi-complex=$SIDE_BY_SIDE")
+    } else { a.push("--af=$stretch,lavfi=[volume=${learning.json.float_text(p.gain_db)}dB]") }
     if p.paused { a.push("--pause") }
     for x in out.args { a.push(x.clone()) }
     if p.click is .Some(c) { a.push("--audio-files=$c") }
@@ -98,14 +118,17 @@ pub fn Playback.set_guide(mut p: Playback, level: f64) -> bool {
 
 // ---- what's said over mpv's socket
 
-pub enum Ask { Position, Speed(f64), Pause(bool), Mix(str), Quit }
+pub enum Ask { Position, Seek(f64), Speed(f64), Pause(bool), Mix(str), Filters(str), Turn { what: str, to: f64 }, Quit }
 
 pub fn line(ask: Ask) -> str {
     let words: Vec<learning.json.Value> = match ask {
         .Position => [.Str("get_property"), .Str("time-pos")],
+        .Seek(t) => [.Str("seek"), .Float(t), .Str("absolute+exact")],
         .Speed(x) => [.Str("set_property"), .Str("speed"), .Float(x)],
         .Pause(on) => [.Str("set_property"), .Str("pause"), .Bool(on)],
         .Mix(graph) => [.Str("set_property"), .Str("lavfi-complex"), .Str(graph.clone())],
+        .Filters(all) => [.Str("set_property"), .Str("af"), .Str(all.clone())],
+        .Turn { what, to } => [.Str("af-command"), .Str("mix"), .Str("volume"), .Str(learning.num.fixed(to, 5)), .Str("volume@$what")],
         .Quit => [.Str("quit")],
     }
     let v = learning.json.dict()

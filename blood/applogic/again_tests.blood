@@ -1,0 +1,222 @@
+/// Going back, going on elsewhere and repeating in Gig: where each lands, what counts, and that none of it makes a record.
+namespace applogic.gig_screen
+
+const BARS: [f64; 21] = [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 32.0, 34.0, 36.0, 38.0, 40.0]
+priv fn part(name: str, t: f64) -> applogic.gig.Part { applogic.gig.Part { name: name.clone(), t } }
+
+test "the tab's names are the parts, a start before the first has none, and a song nobody marked goes by eight bars or by time" {
+    let bars: Vec<f64> = [b for b in BARS]
+    let named = applogic.gig.parts([part("Solo", 20.0), part("Verse", 6.0), part("Late", 41.5)], bars, 42.0)
+    assert named == [part("", 0.0), part("Verse", 6.0), part("Solo", 20.0)]
+    assert applogic.gig.parts([part("Intro", 1.5), part("Verse", 6.0)], bars, 42.0)[0] == part("Intro", 0.0)
+    assert applogic.gig.parts([], bars, 42.0) == [part("Bar 1", 0.0), part("Bar 9", 16.0), part("Bar 17", 32.0)]
+    assert applogic.gig.parts([], [], 40.0) == [part("0:00", 0.0), part("0:15", 15.0), part("0:30", 30.0)]
+    assert applogic.gig.parts([], [], 0.0).len() == 1
+}
+
+test "back is the part's own start, or the one before in its first moments" {
+    let at: Vec<f64> = [0.0, 6.0, 20.0]
+    assert applogic.gig.beside(at, 10.0, 1, 2.0) == .Some(20.0) && applogic.gig.beside(at, 25.0, 1, 2.0) is .None
+    assert applogic.gig.beside(at, 10.0, -1, 2.0) == .Some(6.0) && applogic.gig.beside(at, 7.5, -1, 2.0) == .Some(0.0) && applogic.gig.beside(at, 6.0, -1, 2.0) == .Some(0.0)
+    assert applogic.gig.beside(at, 0.5, -1, 2.0) == .Some(0.0)
+}
+
+test "a small step goes about five seconds, to a bar, and always moves" {
+    let bars: Vec<f64> = [b for b in BARS]
+    assert applogic.gig.a_bit(bars, 21.3, -1) == 16.0 && applogic.gig.a_bit(bars, 16.0, -1) == 10.0 && applogic.gig.a_bit(bars, 1.0, -1) == 0.0
+    assert applogic.gig.a_bit(bars, 21.3, 1) == 26.0
+    assert applogic.gig.a_bit([], 21.0, -1) == 16.0 && applogic.gig.a_bit([], 3.0, -1) == 0.0
+    // long bars, and a place between two of them
+    assert applogic.gig.a_bit([0.0, 9.0, 18.0], 17.0, -1) == 9.0
+    let t: f64 = 40.0
+    for _ in 0..30 {
+        let next = applogic.gig.a_bit(bars, t, -1)
+        assert next < t || t == 0.0
+        t = next
+    }
+    assert t == 0.0
+}
+
+/// A song of 40 s with its beats and bars, counted in and playing.
+priv fn playing() -> State {
+    let s = State.new(applogic.gig.Records.new(), 3, 100)
+    let _ = on(mut s, .Songs([Song { id: "a", title: "A", tab: "file" }]))
+    let _ = on(mut s, .Start)
+    let _ = on(mut s, .Ready(Loaded { song: "a", source: "file", beats: [0.5 * i.to_f64() for i in 0..80u64], bars: [b for b in BARS], first_note: 2.0, end: 42.0, to: .Some(42.0), required: 40, parts: [part("Verse", 2.0), part("Solo", 20.0), part("End", 32.0)] }))
+    let _ = on(mut s, .PlayerReady)
+    count_out(mut s)
+    s
+}
+priv fn count_out(mut s: State) -> i64 {
+    let n: i64 = 0
+    while s.phase is .CountIn {
+        let _ = on(mut s, .Count)
+        n += 1
+    }
+    n
+}
+priv fn seek(did: Vec<Effect>) -> (f64, f64) {
+    for e in did { if e is .Seek { to, from } { return (to, from) } }
+    (-1.0, -1.0)
+}
+priv fn hit(mut s: State, t: f64, v: applogic.gig.Verdict = .Hit) { let _ = on(mut s, .Judged { note: applogic.gig.Judged { t, verdict: v }, now: 0.0 }) }
+
+test "going back lands a beat before the bar, after the count, and the note comes where the fifth beat would" {
+    let s = playing()
+    let _ = on(mut s, .Now(31.3))
+    let did = on(mut s, .Step(-1))
+    assert did[0] is .PausePlayer && did[1] is .Hold(true) && seek(did) == (25.5, 26.0)
+    assert s.phase is .CountIn && s.here() == 26.0 && count_out(mut s) == 3
+    // again and again, before the song is even on
+    let _ = on(mut s, .Step(-1))
+    let _ = on(mut s, .Step(-1))
+    assert s.here() == 14.0 && s.phase is .CountIn
+    // in a paused song it only moves
+    let _ = on(mut s, .Pause)
+    let did = on(mut s, .Step(-1))
+    assert did.len() == 1 && seek(did) == (7.5, 8.0) && s.phase is .Paused
+    let _ = on(mut s, .Resume)
+    assert count_out(mut s) == 3 && s.phase is .Playing
+}
+
+test "the last places of the song and the first are safe to go to" {
+    let s = playing()
+    let _ = on(mut s, .Now(41.0))
+    let did = on(mut s, .JumpTo(99.0))
+    assert seek(did).1 == 40.5 && s.here() == 40.5
+    assert seek(on(mut s, .JumpTo(-3.0))) == (0.0, 0.0) && count_out(mut s) == 4
+    assert on(mut s, .Part(1)).len() > 0 && s.here() == 20.0
+    let _ = on(mut s, .Part(1))
+    assert s.here() == 32.0 && !s.more() && on(mut s, .Part(1)).is_empty()
+}
+
+test "a record that ends before its tab is never sent past its own end" {
+    let s = playing()
+    let .Some(v) = s.view.clone() else { assert false; return }
+    v.seconds = 38.0
+    s.view = .Some(v)
+    let _ = on(mut s, .Now(33.0))
+    assert seek(on(mut s, .JumpTo(42.0))).1 == 36.5
+    let _ = count_out(mut s)
+    let _ = on(mut s, .Repeat)
+    assert on(mut s, .Now(37.5)).is_empty() && seek(on(mut s, .Now(37.61))).1 == 32.0
+}
+
+test "notes jumped over are neither hit nor missed, one played again counts once, and the run is no record" {
+    let s = playing()
+    for i in 0..12u64 { hit(mut s, 2.0 + i.to_f64()) }
+    assert s.tally.mult == 2
+    let score = s.tally.score
+    let _ = on(mut s, .Now(14.0))
+    let _ = on(mut s, .JumpTo(8.0))
+    let _ = count_out(mut s)
+    assert s.tally.streak == 0 && s.tally.mult == 1 && s.tally.best_streak == 12
+    for i in 0..6u64 { hit(mut s, 8.0 + i.to_f64()) }
+    assert s.tally.score == score && s.tally.counts.hit == 12 && s.tally.streak == 6
+    hit(mut s, 14.0)
+    assert s.tally.counts.hit == 13
+    let _ = on(mut s, .PassEnded(applogic.gig.PassStats { hit: .Some(1), early: .Some(0), late: .Some(0), wrong: .Some(0), miss: .Some(20), accuracy_pct: .Some(5.0), notes: .Some(21) }))
+    let _ = on(mut s, .SongEnded)
+    let _ = on(mut s, .Settled { stamp: "2026-01-01T00:00:00" })
+    let .Some(r) = s.result else { assert false; return }
+    assert r.partial && !r.first_record && !r.new_record && r.counts.miss == 0 && r.judged == 13 && r.accuracy == 100
+    assert s.records.records.is_empty() && s.records.runs.len() == 1 && s.records.runs[0].partial
+}
+
+test "back at 0:00 it's a new run, and that one can be a record" {
+    let s = playing()
+    hit(mut s, 2.0, .Miss)
+    let _ = on(mut s, .Now(3.0))
+    let _ = on(mut s, .Step(-1))
+    assert s.here() == 0.0 && s.tally.counts.total() == 0 && !s.skipped
+    let _ = count_out(mut s)
+    hit(mut s, 2.0)
+    let _ = on(mut s, .SongEnded)
+    let _ = on(mut s, .Settled { stamp: "2026-01-01T00:00:00" })
+    assert s.result is .Some(r) && r.first_record && !r.partial
+}
+
+test "Repeat plays the section until it's switched off, each round counted by itself" {
+    let s = playing()
+    let _ = on(mut s, .Now(25.0))
+    assert on(mut s, .Repeat).is_empty() && s.again == .Some(applogic.gig.Again { from: 20.0, to: 32.0, name: "Solo" })
+    hit(mut s, 26.0)
+    hit(mut s, 27.0, .Miss)
+    assert on(mut s, .Now(32.2)).is_empty()
+    let did = on(mut s, .Now(32.36))
+    assert seek(did) == (19.5, 20.0) && s.rounds == 1 && s.before == .Some(applogic.gig.Round { right: 1, total: 2 }) && s.round.total == 0
+    assert count_out(mut s) == 3
+    // the clock's word from before the jump turns nothing again
+    assert on(mut s, .Now(19.6)).is_empty()
+    hit(mut s, 26.0)
+    // slower, and still round and round
+    let _ = on(mut s, .NudgeSpeed(-4))
+    let _ = on(mut s, .Now(32.4))
+    assert s.rounds == 2 && s.slowest == 80
+    let _ = count_out(mut s)
+    let _ = on(mut s, .Repeat)
+    assert s.again is .None && on(mut s, .Now(33.0)).is_empty()
+}
+
+test "the last section repeats too, before the record is over" {
+    let s = playing()
+    let _ = on(mut s, .Now(35.0))
+    let _ = on(mut s, .Repeat)
+    assert on(mut s, .Now(41.5)).is_empty() && seek(on(mut s, .Now(41.61))) == (31.5, 32.0)
+}
+
+test "the owner's own start and end, by keys and by a drag, go by whole bars" {
+    let s = playing()
+    let _ = on(mut s, .Now(8.2))
+    let _ = on(mut s, .RepeatFrom)
+    assert s.marked == .Some(8.0) && s.again is .None
+    let _ = on(mut s, .Now(11.8))
+    let _ = on(mut s, .RepeatTo)
+    assert s.again == .Some(applogic.gig.Again { from: 8.0, to: 12.0, own: true }) && s.marked is .None
+    let _ = on(mut s, .RepeatOver { from: 25.8, to: 20.1 })
+    assert s.again == .Some(applogic.gig.Again { from: 20.0, to: 26.0, own: true }) && s.here() == 20.0 && s.phase is .CountIn
+    // back stays in what repeats, and going elsewhere ends one's own
+    let _ = on(mut s, .Step(-1))
+    assert s.here() == 20.0
+    let _ = on(mut s, .JumpTo(4.0))
+    assert s.again is .None
+    // an end at once after the start is that bar
+    let _ = count_out(mut s)
+    let _ = on(mut s, .Now(6.1))
+    let _ = on(mut s, .RepeatFrom)
+    let _ = on(mut s, .RepeatTo)
+    assert s.again == .Some(applogic.gig.Again { from: 6.0, to: 8.0, own: true })
+}
+
+test "going to another section takes a repeated section along" {
+    let s = playing()
+    let _ = on(mut s, .Now(25.0))
+    let _ = on(mut s, .Repeat)
+    let _ = on(mut s, .Part(1))
+    assert s.again == .Some(applogic.gig.Again { from: 32.0, to: 42.0, name: "End" })
+}
+
+test "the pedal's two free switches go back and repeat, playing and paused" {
+    let s = playing()
+    let _ = on(mut s, .Now(21.3))
+    let .Some(p) = s.pedal("slower") else { assert false; return }
+    assert p.said == "GIG: BACK 5 S" && seek(on(mut s, .Job(p.job))).1 == 16.0
+    let .Some(q) = s.pedal("faster") else { assert false; return }
+    let _ = on(mut s, .Job(q.job))
+    assert q.said == "GIG: REPEAT" && s.again.is_some()
+}
+
+test "the record's guitar goes by tens from 0 to 100, for a song that has it by itself" {
+    let s = playing()
+    assert s.guitar == 0 && on(mut s, .NudgeGuitar(1)).is_empty()
+    let .Some(v) = s.view.clone() else { assert false; return }
+    v.guitar = true
+    s.view = .Some(v)
+    assert on(mut s, .NudgeGuitar(-1)).is_empty()
+    for i in 1..=10i64 { assert on(mut s, .NudgeGuitar(1))[0] is .SetGuitar(n) && n == 10 * i }
+    assert on(mut s, .NudgeGuitar(1)).is_empty() && s.guitar == 100
+    let _ = on(mut s, .NudgeGuitar(-3))
+    // it's a setting: another song and a restart keep it
+    let _ = on(mut s, .Restart)
+    assert s.guitar == 70
+}

@@ -37,6 +37,7 @@ From `blood/`, with `BLOOD_CC` set to the `clang-wgpu` wrapper beside wgpu-nativ
 ```
 blood build screens.highway.main --release -o OUT/highway
 OUT/highway screens/highway/demo.json shot OUT.png 12.3 forge        # or today; add -still for reduced motion
+OUT/highway screens/highway/solo.json shot OUT.png 16.5 forge 2376 1296@1.6   # a made-up solo: 16 notes a second, sweeps, hammer-ons
 python3 screens/highway/judge.py OUT/highway                          # both looks at the owner's size, 40 s, fails at a p99 of 8 ms
 python3 screens/highway/bench.py OUT/highway screens/highway/demo.json 600 10.5 forge
 python3 screens/highway/cost.py OUT/highway screens/highway/demo.json 20.5 forge draws.so    # draw calls and CPU a frame

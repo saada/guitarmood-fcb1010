@@ -46,6 +46,9 @@ pub struct Seat {
     news: u64
     /// Goes up by one when a cycle starts and by one when it ends (watch.blood).
     beat: u64
+    /// The processors its thread belongs on, and those it may be on, a bit each, or 0 (cores.blood).
+    home: u64
+    places: u64
     /// Its number for the kernel, once it runs.
     thread: u64
     /// For the state file: a word for each plugin, for the three inserts, for the tuning, and for the effects section
@@ -98,6 +101,8 @@ priv fn thread(s: Seat) needs { std.Unsafe, std.sys.Fs, std.sys.Stdio, std.sys.C
     scope {
         let maker = fork { make(s, made, done) }
         put(s.thread, audio.Buffers.thread().to_u64())
+        stay_on(s.places)
+        go_home(s.home, s.places)
         cycles(s, made, done)
         done.close()
         maker.join_ok()
@@ -336,6 +341,7 @@ priv fn cycles(s: Seat, made: std.sync.Channel<Part>, done: std.sync.Channel<Par
             ordinary_class()
             break
         }
+        go_home(s.home, s.places)
     }
 }
 

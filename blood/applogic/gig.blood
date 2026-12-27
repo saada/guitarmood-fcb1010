@@ -146,6 +146,18 @@ pub fn Tally.add(mut t: Tally, e: Judged) -> Scored {
     Scored { points, mult, stepped, streak: t.streak, milestone: if right && milestone(t.streak) { .Some(t.streak) } else { .None } }
 }
 
+/// A note that already counted in this run, played again: the combo goes on or breaks, and nothing else does.
+pub fn Tally.again(mut t: Tally, v: Verdict) {
+    t.streak = if v.right() { t.streak + 1 } else { 0 }
+    t.mult = multiplier(t.streak)
+}
+
+/// The run goes on somewhere else in the song: the combo is over, since the next note isn't the next one in a row.
+pub fn Tally.jumped(mut t: Tally) {
+    t.streak = 0
+    t.mult = 1
+}
+
 pub fn Tally.accuracy(t: Tally) -> f64 { percent(t.counts) }
 
 priv fn percent(c: Counts) -> f64 {
@@ -539,15 +551,116 @@ pub fn song_view(files: SongFiles) -> SongView {
     }
 }
 
+// ---------------------------------------------------------------- the song's parts
+
+/// Where a part of the song starts, and its name: the tab's own, the owner's Section's, or its bar or time.
+@derive(Eq, std.Json)
+pub struct Part { name: str, t: f64 }
+
+/// Bars from one stop to the next in a song nobody has marked, and seconds in one without bars.
+const PART_BARS: u64 = 8
+const PART_S: f64 = 15.0
+/// A first mark this early is the song's start.
+const HEAD_S: f64 = 2.0
+/// How far the small steps go, and the least they move.
+const STEP_S: f64 = 5.0
+const STEP_LEAST_S: f64 = 2.0
+
+/// "3:05".
+pub fn clock(seconds: f64) -> str {
+    let s = std.f64.max(0.0, seconds).to_i64()
+    "${s / 60}:${if s % 60 < 10 { "0" } else { "" }}${s % 60}"
+}
+
+/// The song's parts in order, the first at 0. Without two marks to go between, every eighth bar is one, by its number on the highway. A
+/// start before the first mark has no name.
+pub fn parts(marks: Vec<Part>, bars: Vec<f64>, end: f64) -> Vec<Part> {
+    let order = marks.clone()
+    order.sort_by { a, b => applogic.num.by_value(a.t, b.t) }
+    let out: Vec<Part> = []
+    for m in order {
+        if m.t < 0.0 || m.t >= end - 1.0 { continue }
+        if out.is_empty() && m.t > HEAD_S { out.push(Part { name: "", t: 0.0 }) }
+        if out.is_empty() || m.t - out[out.len() - 1].t >= 0.5 { out.push(m.clone()) }
+    }
+    if out.len() < 2 {
+        out = []
+        if bars.len() >= 2 {
+            for i in 0..bars.len() { if i % PART_BARS == 0 && (i == 0 || bars[i] < end - 1.0) { out.push(Part { name: "Bar ${i + 1}", t: bars[i] }) } }
+        } else {
+            let t: f64 = 0.0
+            while t == 0.0 || t < end - 1.0 {
+                out.push(Part { name: clock(t), t })
+                t += PART_S
+            }
+        }
+    }
+    out[0].t = 0.0
+    out
+}
+
+/// The part that's on at `t`.
+pub fn part_at(all: Vec<Part>, t: f64) -> u64 {
+    let k: u64 = 0
+    for i in 0..all.len() { if all[i].t <= t + 0.05 { k = i } }
+    k
+}
+
+/// The start after `here`, or none; and back, the start of what's on, or the one before when it's less than `grace` seconds old.
+pub fn beside(starts: Vec<f64>, here: f64, by: i64, grace: f64) -> Option<f64> {
+    if by > 0 {
+        for t in starts { if t > here + 0.05 { return .Some(t) } }
+        return .None
+    }
+    let was: f64 = 0.0
+    let on: f64 = 0.0
+    for t in starts {
+        if t > here + 0.05 { break }
+        was = on
+        on = t
+    }
+    .Some(if here - on >= grace { on } else { was })
+}
+
+/// About five seconds back or ahead, at the bar that's nearest to there, so one press after another always moves.
+pub fn a_bit(bars: Vec<f64>, here: f64, by: i64) -> f64 {
+    let way = if by > 0 { 1.0 } else { -1.0 }
+    let goal = here + way * STEP_S
+    let best: Option<f64> = .None
+    for t in bars {
+        if (t - here) * way < STEP_LEAST_S || (t - goal).abs() > STEP_S { continue }
+        if best is .Some(b) { if (t - goal).abs() >= (b - goal).abs() { continue } }
+        best = .Some(t)
+    }
+    std.f64.max(0.0, best ?? goal)
+}
+
+/// The bar line nearest to `t`, or `t` in a song without bars. The song's end is one too.
+pub fn at_bar(bars: Vec<f64>, t: f64, end: f64) -> f64 {
+    if bars.len() < 2 { return std.f64.max(0.0, std.f64.min(t, end)) }
+    let best = end
+    for b in bars { if (b - t).abs() < (best - t).abs() { best = b } }
+    best
+}
+
+/// What's played again and again: a part of the song, or what the owner marked (`own`).
+@derive(Eq, std.Json)
+pub struct Again { from: f64, to: f64, name: str = "", own: bool = false }
+
+/// How a round went.
+@derive(Copy, Eq, std.Json)
+pub struct Round { right: i64 = 0, total: i64 = 0 }
+pub fn Round.percent(r: Round) -> i64 { if r.total == 0 { 0 } else { applogic.num.whole(100.0 * r.right.to_f64() / r.total.to_f64()) } }
+
 // ---------------------------------------------------------------- the pedal
 
 /// GIG's job for a footswitch, 1 to 5, in a phase, or "" when the switch rests.
 pub fn switch_job(phase: str, sw: u64) -> str {
     let jobs: [str; 5] = match phase {
         "list" => ["start", "easier", "harder", "speed", "next-song"],
-        "countin" => ["pause", "", "", "restart", "quit"],
-        "playing" => ["pause", "", "", "restart", "quit"],
-        "paused" => ["resume", "", "", "restart", "quit"],
+        "countin" => ["pause", "rewind", "repeat", "restart", "quit"],
+        "playing" => ["pause", "rewind", "repeat", "restart", "quit"],
+        "paused" => ["resume", "rewind", "repeat", "restart", "quit"],
         "done" => ["again", "easier", "harder", "practise", "next-song"],
         _ => ["", "", "", "", ""],
     }
@@ -580,6 +693,8 @@ pub fn job_words(job: str, s: FootState) -> Words {
         "next-song" => words("NEXT SONG", "the next song"),
         "pause" => words("PAUSE", "the song waits"),
         "resume" => words("▶ RESUME", "play on"),
+        "rewind" => words("BACK 5 S", "play that again"),
+        "repeat" => words("REPEAT", "this section, on or off"),
         "restart" => words("RESTART", "from the top"),
         "quit" => words("QUIT", "back to the songs"),
         "again" => words("▶ AGAIN", "the same song again"),

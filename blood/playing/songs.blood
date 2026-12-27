@@ -33,6 +33,9 @@ pub struct Packet {
     retune: Vec<Vec<i64>> = []
     file: str
     gain_db: f64 = 0.0
+    /// The record's guitar by itself, for under the Backing, or "". `record_db` is the whole record's gain.
+    guitar: str = ""
+    record_db: f64 = 0.0
     /// Seconds from UTC to the time here: a record says when in the time here.
     zone_s: i64 = 0
 }
@@ -145,6 +148,15 @@ priv fn sound_of(p: Place, record: str) -> learning.json.Value needs { std.sys.F
     learning.json.dict()
 }
 
+/// Where the owner's Sections of this record start. The ones Gig itself made of a hard stretch are no parts of the song.
+priv fn marked(p: Place, record: str) -> Vec<applogic.gig.Part> needs { std.sys.Fs } {
+    let out: Vec<applogic.gig.Part> = []
+    for s in learning.sections.library(p.section()) {
+        if s.record == record && s.name.trim() != "" && !s.name.ends_with("(gig)") { out.push(applogic.gig.Part { name: s.name.trim(), t: s.first_note ?? s.cue }) }
+    }
+    out
+}
+
 @derive(std.Json)
 struct BarsFile { bars: Vec<f64> = [] }
 
@@ -189,6 +201,7 @@ pub fn load(p: Place, song: str, shift: Option<i64>, lead: bool = false) -> Pack
     let source = ""
     let mode = ""
     let how: Option<tabs.SectionNotes> = .None
+    let parts: Vec<applogic.gig.Part> = []
     if tab is .Some(t) {
         if t.align is .Some(al) {
             let nudge = settings.nudge ?? 0.0
@@ -209,19 +222,24 @@ pub fn load(p: Place, song: str, shift: Option<i64>, lead: bool = false) -> Pack
             files.notes.push(applogic.gig.TabNote { id: x.id.clone(), t: x.t, d: .Some(x.d), string: .Some(x.string), fret: .Some(x.fret) })
             notes.push(Note { id: x.id.clone(), t: x.t, d: x.d, midi: x.midi, di: x.di, string: x.string, fret: x.fret, tech: x.tech.clone() })
         }
-        if sn.bars is .Some(bars) { for b in bars { files.score.push(applogic.gig.ScoreBar { t0: b.t0, t1: b.t1, beats: if b.ts.is_empty() { 4 } else { b.ts[0] } }) } }
+        if sn.bars is .Some(bars) { for b in bars {
+            if b.marker.trim() != "" { parts.push(applogic.gig.Part { name: b.marker.trim(), t: b.t0 }) }
+            files.score.push(applogic.gig.ScoreBar { t0: b.t0, t1: b.t1, beats: if b.ts.is_empty() { 4 } else { b.ts[0] } }) } }
     }
+    if parts.is_empty() { parts = marked(p, record) }
     files.grid_beats = tabs.record_beats(song)
     files.grid_lines = bar_lines(song, record)
     let view = applogic.gig.song_view(files)
     let backing = filming.files.backing_path(p.studio, song, "guitar")
     let has = learning.files.is_file(backing)
+    let stem = "${tabs.stems_dir(song)}/guitar.flac"
+    let under = has && learning.files.is_file(stem)
     let loaded = applogic.gig_screen.Loaded {
         song: song.clone(), title: n.title.clone(), artist: n.artist.clone(), tab: !view.tab.is_empty(), source, backing: has, status: view.status.clone()
         beats: view.beats.clone(), bars: view.bars.clone(), first_note: view.first_note, end: view.to, to: .Some(view.to)
-        sound: if sound.truthy_at("sound") { sound_line(sound) } else { suggested_line(p, song, record) }
+        sound: if sound.truthy_at("sound") { sound_line(sound) } else { suggested_line(p, song, record) }, parts, seconds: n.seconds, guitar: under
     }
-    let out = Packet { loaded, view, notes, shift: shift ?? 0, file: if has { backing } else { record } }
+    let out = Packet { loaded, view, notes, shift: shift ?? 0, file: if has { backing } else { record }, guitar: if under { stem } else { "" } }
     if mode == "recorded" { for r in plan.retune { out.retune.push([r.string.to_i64(), r.to_midi]) } }
     out
 }

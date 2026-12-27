@@ -1,0 +1,23 @@
+what,speed,from_s,value,unit
+0 % against the Backing alone,1.0,0,-128.1,dB
+100 % against the record,1.0,0,-82.5,dB
+0 % against the Backing alone,1.0,7.3,-128.1,dB
+100 % against the record,1.0,7.3,-82.5,dB
+0 % against the Backing alone,0.8,0,-128.1,dB
+100 % against the record,0.8,0,-82.7,dB
+0 % against the Backing alone,0.8,7.3,-128.1,dB
+100 % against the record,0.8,7.3,-82.7,dB
+peak at 0 % (ceiling 0.7),1.0,0,0.7000,of full scale
+peak at 20 % (ceiling 0.7),1.0,0,0.6617,of full scale
+peak at 40 % (ceiling 0.7),1.0,0,0.6431,of full scale
+peak at 60 % (ceiling 0.7),1.0,0,0.6626,of full scale
+peak at 80 % (ceiling 0.7),1.0,0,0.6825,of full scale
+peak at 100 % (ceiling 0.7),1.0,0,0.7000,of full scale
+samples more than without turning,1.0,0,0,samples
+guitar after turning it to 100 % against the record,1.0,0,0.00,dB
+largest step of the guitar while it turns,1.0,0,0.3999,of full scale
+largest step of the guitar itself at 100 %,1.0,0,0.4000,of full scale
+samples more than without turning,0.8,0,0,samples
+guitar after turning it to 100 % against the record,0.8,0,0.01,dB
+guitar after a jump (as it was) against the record,1.0,2,-40.6,dB
+guitar after a jump (filters written again first) against the record,1.0,2,0.0,dB

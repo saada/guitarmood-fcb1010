@@ -44,7 +44,7 @@ test "nothing is drawn over a chord as it's struck, a little early or late" {
         s.update(.SongAt { t: 10.0 + ms.to_f64() / 1000.0 })
         assert s.marks[drawing.first_from(s.view.gems, 9.9999)] == .Hit
         let w = drawn(s)
-        let f = drawing.Forge.new(s.w, s.h, s.view.song, s.zoom)
+        let f = s.forge()
         let over = w.slab.shown.id.len()
         for i in 0..w.slab.shown.id.len() { if w.slab.shown.id[i] == ui.key("forge").child("plates").child("in") { over = i } }
         assert over < w.slab.shown.id.len()

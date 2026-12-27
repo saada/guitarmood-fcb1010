@@ -56,6 +56,9 @@ pub enum Msg {
     Auto(bool)
     /// The record was paused, or let go, by its owner and not by wait mode.
     Hold(bool)
+    /// The record goes on from `to`, and the first note asked for is at `from`. What was judged stays; the rest of the pass is left
+    /// unjudged, and so is what lies before `from`. The record stands still when this comes (`Hold`).
+    Jump { to: f64, from: f64 }
     /// The record stops on purpose at its end: judge the pass now.
     FinishPass
     /// The player, every `POLL_MS`. None when nothing plays.
@@ -140,6 +143,8 @@ pub struct State {
     priv paused_at: Option<u64> = .None
     priv heard_to: Option<f64> = .None
     priv last_position: Option<f64> = .None
+    /// Where the pass after a jump asks for its first note.
+    priv landed: Option<f64> = .None
     priv fixed_level: bool = false
 }
 
@@ -217,6 +222,13 @@ pub fn on(mut s: State, m: Msg, at: f64) -> Vec<Effect> {
             save(mut s, "auto", .Bool(auto), mut out)
         },
         .Hold(held) => hold(mut s, held, at),
+        .Jump { to, from } => {
+            s.passes = []
+            s.stats = .None
+            s.last_position = .None
+            s.landed = .Some(from)
+            s.song.pause(to, at)
+        },
         .FinishPass => finish_pass(mut s, at, mut out),
         .Tick(playing) => {
             if s.listening && s.rigd { if playing is .Some(p) { tick(mut s, p, at, mut out) } else { detach(mut s, at, mut out) } }
@@ -331,7 +343,11 @@ priv fn tick(mut s: State, p: Playing, at: f64, mut out: Vec<Effect>) {
     if s.latency.is_none() { s.latency = .Some(first_latency(mut s)) }
     if wrapped || s.passes.is_empty() {
         let late = if p.position is .Some(now) { now > p.over.first - 0.05 } else { false }
-        new_pass(mut s, p.over, at, !wrapped && late)
+        if s.landed is .Some(from) {
+            // the note it landed for counts, also when it's played a little early
+            pass_from(mut s, p.over, at, std.f64.max(p.over.first, from - 0.001), from > p.over.first)
+        } else { new_pass(mut s, p.over, at, !wrapped && late) }
+        s.landed = .None
     }
     let last = s.passes.len() - 1
     if p.hearing && !s.passes[last].judge.attacks.is_empty() && untouched(s.passes[last].judge) && at - s.passes[last].start < 0.5 {
@@ -408,6 +424,11 @@ priv fn new_pass(mut s: State, over: Loop, at: f64, partial: bool) {
         let pos = s.song.position(at) ?? 0.0
         from = std.f64.max(from, (if pos == 0.0 { from } else { pos }) + capture_s(s) * s.speed + (s.latency ?? 0.0) + learning.live_judge.TOL)
     }
+    pass_from(mut s, over, at, from, partial)
+}
+
+/// A pass that asks for the notes from `from` on.
+priv fn pass_from(mut s: State, over: Loop, at: f64, from: f64, partial: bool) {
     let asked: Vec<learning.live_judge.Note> = []
     for i in s.required { asked.push(s.tab[i].note.clone()) }
     let judge = learning.live_judge.Judge.new(asked, from, over.to, learning.live_judge.Options {

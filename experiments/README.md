@@ -8615,3 +8615,40 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   As I Am's 1,794 notes (804 before) and 142 of In the Name of God's 3,335 (1,177 before). `golden/app/checked.py`, on a made-up song without a window: 16 checks, 0 wrong.
 - **Not measured.** What the notes really are: nobody has checked either song by ear. The likeness comes from the same stem the check listened to. basic-pitch votes on every pitch change, so what it can't hear is never mended.
   Made-up strings are cleaner than a record, and "can't tell" is 7 % there and 31 to 39 % in the songs.
+
+## D156 — How far down does the worst cycle go? Cores decide it, and the obvious last step froze an amp
+
+- **Question.** Blood's worst cycle was 4.66 ms and Rust's 4.36 in one run each (three amps, 512 frames, 10.67 ms a cycle). Can it go below Rust's, with the pitch shifter on too?
+- **Method.** `blood/rigd/check/worst.sh`: the real rigd with three TONE3000s in real time on an audio server of its own, 12 s (1,123 cycles) a run, versions taking turns, the machine otherwise a quiet desktop. ST -4 sends the rig's own retune message, which
+  runs rigd's shifter in all three amps. `BUSY=6` plays endure.sh's presets, pedals, effects and takes at six times the pace, with a copy of the owner's preset folder, so presets really load (they never did in this box before). The worst of a run is one cycle and jumps about, so the table has the middle and the highest of the runs' worsts. `d156/cycles.csv` has every run.
+
+  | ms | shift | runs | half | 99 % | 99.9 % | a run's worst: middle / highest | cycles over 3.5 ms |
+  |---|---|---|---|---|---|---|---|
+  | Rust 137b513 | off | 6 | 3.09 | 3.95 | 4.33 | 4.42 / 5.31 | 10.0 % |
+  | Blood 14c8078 | off | 7 | 3.07 | 3.98 | 4.43 | 4.54 / 5.30 | 11.0 % |
+  | **as merged** | off | 5 | 2.28 | 2.84 | 3.56 | **3.66 / 5.11** | 0.12 % |
+  | Rust 137b513 | -4 | 7 | 3.02 | 4.06 | 4.44 | 4.57 / 7.96 | 11.4 % |
+  | Blood 14c8078 | -4 | 6 | 3.15 | 3.98 | 4.37 | 4.39 / 4.89 | 12.0 % |
+  | **as merged** | -4 | 5 | 2.27 | 2.84 | 3.28 | **3.53 / 4.62** | 0.05 % |
+
+- **What did it** (`blood/rigd/cores.blood`). The clean amp ends the cycle, and it often ran on a slow core or shared a fast one with the heavy amp. Now each has a fast core of its own, the front and the bus go with the clean one, and the harmony has the slow
+  cores. rigd also holds `/dev/cpu_dma_latency` at 1 us while it plays: a sleeping core needed up to 1 ms, and the three wake-ups of a cycle went from 0.2 to 0.05 ms at the middle.
+- **Keeping an amp to its core is not safe, giving it the whole core still less.** With core scheduling (nothing else on the core's other half) the timing was the best of all, worst 3.0 to 3.2 with the shift on. Then endure.sh had the heavy amp stand still for a second, 98 late cycles, in its first 96 s. It didn't come back in some 270 real preset loads after that.
+  `d156/hold.c` shows how that can happen: an ordinary thread that holds a lock is the one kept off the core, and the audio thread spins for it. Longest wait there: 477 ms with core scheduling, 25 to 63 ms when only kept to two or four processors, 7 to 14 ms free, 6 to 15 ms when it may also go to a slow core. So an amp may leave, and goes home between two cycles. That is the model's explanation, not a trace of the stall itself.
+- **Never sent home, it doesn't work:** the kernel leaves a thread where it last ran, amps that began on a slow core stayed there, and half the gain was gone (middle 3.1 ms).
+- **The shifter** plays the same samples to the bit (six shifts, five block sizes). The splice search guesses all jumps eight at a time and measures only those that could win, and the prediction sums eight lags at once. A block of 512, on a fast core, at -4: 28 us on average, was 37; the dearest 47, was 74. Its delay is as it was (D122: picks 0.09 ms at the middle).
+- **What is left** is mostly the machine. `d156/gap.c`, which only looks at the clock at rigd's priority, lost 1.29 ms on two cores at once in 25 s. One run in five still had a cycle over 4.36 ms.
+- **Safe?** No late cycle in 28,125 of endure.sh with presets loading, nor in 16,869 of the busy runs (at least 238 loads; the log starts over, so more).
+- **Not measured.** The owner's rig with the audio interface, GuitarMood's window and a real guitar beside it. Battery and heat with cores that sleep lightly. After the laptop has slept. Without the group `realtime`, or with one kind of core, rigd plays as before.
+
+## D157 — The record's guitar under the Backing, turned while the song plays
+
+- **Question.** The owner wants some of the record's guitar in Gig, by percent. Can mpv turn it in the middle of a song without a gap or a click, and is 100 % the record?
+- **Hypothesis.** Yes, if the two files go through mpv side by side and only a volume filter changes. Practice's way, a new `lavfi-complex`, loses up to 42 ms each time (D79).
+- **Method.** `d157/mix.py`, on a made-up Backing, guitar and their sum: mpv 0.42 plays into files, with the graph Gig uses, and the files are compared. `d157/mix.csv` has every number. In the app: `blood/golden/app/gig_skip.py`, with mpv into nothing.
+- **Result.** At 0 % it's today's sound to -128 dB. At 100 % it's the record to -82 dB, which is the rounding of the 16-bit files. Both hold at 100 and 80 % speed, from the start and from second 7.3.
+  - Turned from 0 to 100 % in steps of 1 % while it plays: not one sample more or less, and no step in the guitar larger than its own wave has (0.3999 and 0.4000). In the app the song's place stayed with the clock to under 0.1 ms.
+  - Peaks: the Backing and the record both sit at the ceiling, and nothing between them goes over (0.64 to 0.70 for a ceiling of 0.70). `practice.with_guitar` is the gain that promises it.
+  - **A seek makes mpv's filters anew, and the turned level is gone** (-40.6 dB: no guitar). Written into `af` again right before the seek, it stays (0.0 dB).
+- **Conclusion.** Gig starts every song that has a Backing and a guitar stem this way, the guitar silent until the owner turns it. The live judge can't hear it: rigd's ears take rigd-front's guitar input (`blood/rigd/player.blood`), and mpv plays into the outputs.
+- **Not measured.** A real song: a stem and a Backing from Demucs add up to the record only as well as Demucs splits it. How it sounds on the rig, and mpv into JACK while it turns.

@@ -10,6 +10,8 @@ priv const DEEPEST: u64 = 2160
 /// The waveform compared when it looks for a splice (25 ms).
 priv const SPAN: u64 = 1200
 priv const COARSE: u64 = 4
+/// How far a guessed likeness may be from the measured one. dsp_tests.blood holds the guess to a tenth of it.
+priv const UNSURE: f64 = 1e-4
 /// Past CLOSE (8 ms) behind, it looks every LOOK (10 ms) for a jump that matches this well.
 priv const CLOSE: u64 = 384
 priv const LOOK: i64 = 480
@@ -75,19 +77,50 @@ pub struct Picks {
     seg: [f32; 2048]
 }
 
+/// The autocorrelation of `x` at `k`.
+@overflow(wrap)
+priv fn lag(x: [f32; 2048], k: u64) -> f64 {
+    let acc = std.simd.f32x8.splat(0.0)
+    for c in 0..(LEARN - k) / 8 { acc = acc + std.simd.f32x8.load_slice(x, 8 * c + k) * std.simd.f32x8.load_slice(x, 8 * c) }
+    total(acc)
+}
+
+/// The same at the eight from `k`, which all have as many whole vectors: a sum waits for the one before it, eight at a time don't (D156).
+@overflow(wrap)
+priv fn lags(x: [f32; 2048], k: u64, mut r: [f64; 33]) {
+    let zero = std.simd.f32x8.splat(0.0)
+    let (a, b, c, d) = (zero, zero, zero, zero)
+    let (e, f, g, h) = (zero, zero, zero, zero)
+    for i in 0..(LEARN - k) / 8 {
+        let at = 8 * i
+        let y = std.simd.f32x8.load_slice(x, at)
+        a = a + std.simd.f32x8.load_slice(x, at + k) * y
+        b = b + std.simd.f32x8.load_slice(x, at + k + 1) * y
+        c = c + std.simd.f32x8.load_slice(x, at + k + 2) * y
+        d = d + std.simd.f32x8.load_slice(x, at + k + 3) * y
+        e = e + std.simd.f32x8.load_slice(x, at + k + 4) * y
+        f = f + std.simd.f32x8.load_slice(x, at + k + 5) * y
+        g = g + std.simd.f32x8.load_slice(x, at + k + 6) * y
+        h = h + std.simd.f32x8.load_slice(x, at + k + 7) * y
+    }
+    r[k] = total(a)
+    r[k + 1] = total(b)
+    r[k + 2] = total(c)
+    r[k + 3] = total(d)
+    r[k + 4] = total(e)
+    r[k + 5] = total(f)
+    r[k + 6] = total(g)
+    r[k + 7] = total(h)
+}
+
 /// Learn the prediction from the LEARN samples in `x` (Levinson-Durbin on their autocorrelation).
 @overflow(wrap)
 priv fn learn(mut d: Picks, x: [f32]) {
     assert x.len() == LEARN
     for i in 0..LEARN { d.seg[i] = x[i] * d.hann[i] }
     let r: [f64; 33] = [0.0; 33]
-    for k in 0..=ORDER {
-        let acc = std.simd.f32x8.splat(0.0)
-        for c in 0..(LEARN - k) / 8 {
-            acc = acc + std.simd.f32x8.load_slice(d.seg, 8 * c + k) * std.simd.f32x8.load_slice(d.seg, 8 * c)
-        }
-        r[k] = total(acc)
-    }
+    r[0] = lag(d.seg, 0)
+    for g in 0..ORDER / 8 { lags(d.seg, 8 * g + 1, mut r) }
     r[0] = r[0] * 1.0001 + 1e-9
     let a: [f64; 32] = [0.0; 32]
     let e = r[0]
@@ -241,6 +274,59 @@ priv fn alike(c: [f32; 32768], a: u64, b: u64, xx: f64) -> f64 {
     total(xy) / ((xx * total(yy)).sqrt() + 1e-9)
 }
 
+/// How far a jump to `d` behind `head` gets.
+@inline(always) @overflow(wrap)
+priv fn gap(head: i64, from: i64, d: u64) -> f64 {
+    let g = head - d.to_i64() - from
+    (if g > 1 { g } else { 1 }).to_f64()
+}
+
+/// `alike` for the `n` windows of `c` that begin at `b`, `b - COARSE` and so on, within UNSURE of it. Their energies come from one
+/// running sum, and eight windows are gone through at once.
+@overflow(wrap)
+priv fn guesses(c: [f32; 32768], a: u64, b: u64, xx: f64, n: u64, mut out: [f64; 544]) {
+    assert n <= 544
+    let yy: f64 = 0.0
+    for i in 0..SPAN {
+        let v = c[b + i].to_f64()
+        yy += v * v
+    }
+    let x: [f32] = c[a..a + SPAN]
+    let k: u64 = 0
+    while k < n {
+        let many = std.num.min(n - k, 8)
+        // the eight windows, the last first in memory; past the end they're read and not used
+        let from = b - COARSE * (k + 7)
+        let y: [f32] = c[from..from + SPAN + COARSE * 7]
+        let zero = std.simd.f32x8.splat(0.0)
+        let (p0, p1, p2, p3) = (zero, zero, zero, zero)
+        let (p4, p5, p6, p7) = (zero, zero, zero, zero)
+        let i: u64 = 0
+        while i < SPAN {
+            let v = std.simd.f32x8.load_slice(x, i)
+            p0 = std.simd.f32x8.fma(v, std.simd.f32x8.load_slice(y, i + 28), p0)
+            p1 = std.simd.f32x8.fma(v, std.simd.f32x8.load_slice(y, i + 24), p1)
+            p2 = std.simd.f32x8.fma(v, std.simd.f32x8.load_slice(y, i + 20), p2)
+            p3 = std.simd.f32x8.fma(v, std.simd.f32x8.load_slice(y, i + 16), p3)
+            p4 = std.simd.f32x8.fma(v, std.simd.f32x8.load_slice(y, i + 12), p4)
+            p5 = std.simd.f32x8.fma(v, std.simd.f32x8.load_slice(y, i + 8), p5)
+            p6 = std.simd.f32x8.fma(v, std.simd.f32x8.load_slice(y, i + 4), p6)
+            p7 = std.simd.f32x8.fma(v, std.simd.f32x8.load_slice(y, i), p7)
+            i += 8
+        }
+        let xy: [f64; 8] = [total(p0), total(p1), total(p2), total(p3), total(p4), total(p5), total(p6), total(p7)]
+        for j in 0..many {
+            out[k + j] = xy[j] / ((xx * most(yy, 0.0)).sqrt() + 1e-9)
+            let w = b - COARSE * (k + j) // on to the next window: four samples in at its start, four out at its end
+            for q in 1..=COARSE {
+                let (new, old) = (c[w - q].to_f64(), c[w + SPAN - q].to_f64())
+                yy += new * new - old * old
+            }
+        }
+        k += 8
+    }
+}
+
 @derive(Copy)
 struct Jump { score: f64, ncc: f64, d: u64 }
 
@@ -258,14 +344,24 @@ priv fn splice(s: Shift, head: i64, near: u64, far: u64) -> (f64, f64) {
     }
     let xx = total(sum)
     let best = Jump { score: std.f64.MAX, ncc: 0.0, d: near }
-    let d = near
-    while d <= far {
-        best = nearer(s, best, head, from, a, xx, d)
-        d += COARSE
+    // Every fourth jump is guessed at first, and only those that could be the best are measured, in the same order: the same jump
+    // as from measuring them all, to the bit, for a tenth of the work (D156).
+    let n = (far - near) / COARSE + 1
+    let guess: [f64; 544] = [0.0; 544]
+    guesses(s.control, a, stop(head - near.to_i64()) - SPAN, xx, n, mut guess)
+    let limit = std.f64.MAX
+    for k in 0..n {
+        let worst = (1.0 - guess[k] + UNSURE) / gap(head, from, near + COARSE * k)
+        if worst < limit { limit = worst }
+    }
+    for k in 0..n {
+        let d = near + COARSE * k
+        // (what isn't a number is measured, as it was)
+        if !((1.0 - guess[k] - UNSURE) / gap(head, from, d) > limit) { best = nearer(s, best, head, from, a, xx, d) }
     }
     let lo = std.num.max(if best.d > COARSE - 1 { best.d - (COARSE - 1) } else { 0 }, near)
     let hi = std.num.min(best.d + COARSE - 1, far)
-    d = lo
+    let d = lo
     while d <= hi {
         best = nearer(s, best, head, from, a, xx, d)
         d += 1
@@ -278,8 +374,7 @@ priv fn splice(s: Shift, head: i64, near: u64, far: u64) -> (f64, f64) {
 priv fn nearer(s: Shift, best: Jump, head: i64, from: i64, a: u64, xx: f64, d: u64) -> Jump {
     let to = head - d.to_i64()
     let ncc = alike(s.control, a, stop(to) - SPAN, xx)
-    let gap = if to - from > 1 { to - from } else { 1 }
-    let score = (1.0 - ncc) / gap.to_f64()
+    let score = (1.0 - ncc) / gap(head, from, d)
     if score < best.score { Jump { score, ncc, d } } else { best }
 }
 
