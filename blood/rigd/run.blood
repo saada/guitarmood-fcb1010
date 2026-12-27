@@ -28,7 +28,7 @@ priv fn player(name: str, kind: u64, g: Common) -> Player needs { audio.Jack, au
         seat: Seat {
             kind, index: 0, client: c.raw(), most: g.most, inputs: [0; 5], outputs: [0; 2], config: g.config, config_len: g.config_len
             voice: host.plugin.Voice.none(), guard: 0, midi: ring(MESSAGES * 8 + 1)?, hand_on: [0; 16], others: 0
-            orders: ring(64)?, news: ring(256)?, beat: words(1)?, thread: words(1)?, switches: 0, inserts: 0, tuning: 0, effects: 0
+            orders: ring(64)?, news: ring(256)?, beat: words(1)?, places: 0, beside: 0, thread: words(1)?, switches: 0, inserts: 0, tuning: 0, effects: 0
             tap: g.tap, samples: 0, rolls: 0, answers: 0, lost: 0, verbose: if g.verbose { 1 } else { 0 }
         }
     }
@@ -126,6 +126,8 @@ priv fn run(path: str, verbose: bool, silent: bool)
     let copy = Dsp.memory(text.len() + 1, 1)
     for i in 0..text.len() { std.ffi.MutPtr.from_raw<u8>(copy + i).write(text[i]) }
     let leaving = words(1)?
+    let wakes = awake()
+    defer sleep_again(move wakes)
     let over = std.sync.WaitFlag.new()
     defer over.close()
     let leftovers: Vec<str> = [socket.clone(), status.path.clone()]
@@ -174,10 +176,14 @@ priv fn rig(cfg: host.Config, room: Room, commands: std.sync.Channel<u8>, takes:
     needs { audio.Rings, audio.Jack, Live, Sys, Dsp, End, Plugins, std.Unsafe, std.tasks.Tasks, std.sys.Host }
     fails { Stopped } {
     let g = Common { most: 0, config: room.config, config_len: room.config_len, tap: room.tap, verbose: room.verbose }
+    let sit = here()
     let front = player("rigd-front", FRONT, g)?
+    front.seat.places = sit.clean
     g.most = block_for(front.client)
     front.seat.most = g.most
     let bus = player("rigd-bus", BUS, g)?
+    bus.seat.places = sit.clean
+    front.seat.beside = bus.seat.thread
     bus.seat.samples = room.wires.samples
     bus.seat.rolls = room.wires.orders
     bus.seat.answers = room.wires.answers
@@ -192,6 +198,8 @@ priv fn rig(cfg: host.Config, room: Room, commands: std.sync.Channel<u8>, takes:
     for i in 0..cfg.instances.len() {
         let p = player("rigd-${cfg.instances[i].name}", AMP, g)?
         p.seat.index = i
+        p.seat.places = match cfg.instances[i].role { .Heavy => sit.heavy, .Clean => sit.clean, .Harmony => sit.rest }
+        if cfg.instances[i].role == .Clean { p.seat.beside = bus.seat.thread }
         p.seat.guard = host.plugin.guard()
         // every instance follows the same switches
         if i == 0 {
