@@ -8604,5 +8604,8 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   written and as checked, keep every note, string, fret and technique, with starts at most 0.3 ms off.
 - **Hands.** Notes with a new pitch are placed together on the hand's cheapest path, and a change that breaks a rule the tab kept is taken back (`tabs/playable.blood`). The tabs break the rules 1 and 3 times, each a shift that's too
   fast, and the checked ones the same.
+- **A second listener? The rule, written before its first run.** Harmonica's notes of both songs (through `--voice`) are tried beside basic-pitch, each song with and without it, with planted mistakes of seeds 1 and 2. Alone it hears
+  fewer of the tab's notes (43 and 53 %, basic-pitch 70 and 77 %), so its silence never counts against a note. Its vote stays only if all of this holds: "can't tell" falls by at least a fifth in each song; over both seeds no more planted
+  mistakes are mended wrongly, and no fewer are marked, in each song; and each song's changes are as near the stem as without it, or there are none in both.
 - **Not measured.** What the notes really are: nobody has checked either song by ear. The likeness comes from the same stem the check listened to. basic-pitch votes on every pitch change, so what it can't hear is never mended.
   Made-up strings are cleaner than a record, and "can't tell" is 7 % there and 31 to 39 % in the songs.
