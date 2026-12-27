@@ -366,6 +366,8 @@ pub struct Said { says: str, fixed: bool, by_ms: f64, other: Option<i64> }
 
 /// A pitch counts as heard instead only this near the written one.
 const REACH: i64 = 12
+/// And only this near is it taken for the tab's slip.
+const SLIP: i64 = 3
 const LATE_MS: f64 = 45.0
 
 /// `mate`: other notes are struck with it.
@@ -377,9 +379,9 @@ pub fn judge(x: Look, midi: i64, e: Expect, mate: bool) -> Said {
     // the written fret's harmonic, or the same string's note higher up: by ear or eye only
     if x.heard == 0 && x.fit < 0.1 && !mate && harmonic(x.best - midi) && x.best_fit > 0.3 { return Said { says: "unsure", fixed: false, by_ms: 0.0, other: .Some(x.best) } }
     if x.voted is .Some(v) && !bent && x.rings == 0 && (v - midi).abs() <= REACH && x.voted_fit > x.fit + 0.1 && x.voted_fit > 0.15 && x.voted_fit >= 0.8 * x.best_fit {
-        // gain makes octaves and fifths out of nothing where notes sound together, a delay brings back what was played,
-        // an octave down is there in any low harmonic, and an octave up may be the written fret's harmonic
-        let sure = x.here >= (if e.soft { 0.0 } else if x.again { 0.45 } else { 0.2 }) && !(mate && (v - midi).abs() > 3) && !(midi - v == 12 && x.fit > 0.05) && !harmonic(v - midi)
+        // farther off it may be another guitar in the stem, an octave or a fifth that gain makes out of nothing, or the
+        // written fret's harmonic; and a delay brings back what was played
+        let sure = x.here >= (if e.soft { 0.0 } else if x.again { 0.45 } else { 0.2 }) && (v - midi).abs() <= SLIP
         return Said { says: if sure { "pitch" } else { "unsure" }, fixed: FIX_PITCH && sure, by_ms: 0.0, other: .Some(v) }
     }
     if x.rank == 0 && x.fit > 0.2 && (x.here > 0.08 || x.rings == 0) || bent && x.fit > 0.2 { return Said { says: "right", fixed: false, by_ms: 0.0, other: .None } }
@@ -391,10 +393,11 @@ pub fn judge(x: Look, midi: i64, e: Expect, mate: bool) -> Said {
 /// What may change the tab by itself: what the bench shows wrong on under 1 % of right notes (experiments D155).
 const FIX_PITCH: bool = true
 const FIX_MOVED: bool = true
-const FIX_GONE: bool = true
+const FIX_GONE: bool = false
 const FIX_ADDED: bool = false
-const FIX_BEND: bool = true
-const FIX_VIBRATO: bool = true
+/// Sure on made-up lines, but in real stems it misses most of the bends and vibrato the tabs do write.
+const FIX_BEND: bool = false
+const FIX_VIBRATO: bool = false
 const FIX_SLIDE: bool = false
 
 /// Notes voices start that nobody wrote, sure in the sound too. `taken` are the starts already used for a written note.
@@ -493,10 +496,12 @@ priv fn together(notes: Vec<tabs.Sounded>, mut said: Vec<Said>) {
 }
 
 /// Writes a technique into the note if its kind is one the check may write, and says so.
-priv fn played_with(mut x: tabs.Sounded, h: tabs.Hint) -> tabs.Hint {
+priv fn played_with(mut x: tabs.Sounded, h: tabs.Hint, voices: Vec<Voice>) -> tabs.Hint {
     let out = h.clone()
     if h.tech.starts_with("bend") {
-        out.fixed = FIX_BEND
+        // a voice must have heard the pitch it's bent to, inside the note
+        let half = 0.5 * x.d
+        out.fixed = FIX_BEND && votes_at(voices, x.midi + h.st.round().to_i64(), x.t + half, half + 0.03).0 > 0
         if !out.fixed { return out }
         let d = std.f64.max(x.d, 0.05)
         x.height = h.st
@@ -559,7 +564,7 @@ pub fn check(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>, tuning: Vec<i
             taken.push((notes[i].t, v))
             if s.says == "unsure" && harmonic(v - notes[i].midi) && looks[i].fit < 0.1 { c.hints.push(tabs.Hint { tech: "harmonic or octave", at: 0.0, st: (v - notes[i].midi).to_f64() }) }
         }
-        if s.says == "right" { for h in more[i] { c.hints.push(played_with(mut c.note, h)) } }
+        if s.says == "right" { for h in more[i] { c.hints.push(played_with(mut c.note, h, voices)) } }
         out.push(c)
     }
     for y in e.unwritten(notes, voices, taken) {

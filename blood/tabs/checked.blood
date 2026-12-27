@@ -31,6 +31,12 @@ pub fn checked(song: str) -> Option<CheckedTab> needs { std.sys.Env, std.sys.Fs 
     (try std.json.decode<CheckedTab>(text)).ok()
 }
 
+/// The tab a check was made from: its size and its time.
+pub fn tab_stamp(song: str) -> Vec<i64> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.stat("${stems_dir(song)}/tab.json")?
+    [st.len.to_i64(), st.modified.ns]
+}
+
 pub fn save_checked(song: str, c: CheckedTab) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } { write_file(song, CHECKED, std.json.encode(c))? }
 
 /// The corrected tab's notes: those the check took out are left out.
@@ -61,4 +67,13 @@ pub fn with_curves(song: str, x: SongTab) -> Tab needs { std.sys.Env, std.sys.Fs
         } } }
     }
     out
+}
+
+/// Marks the drawn notes the song's check doesn't bear out. A check of an older tab.json says nothing.
+pub fn doubted(song: str, mut bars: Vec<DrawnBar>) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(c) = checked(song) else { return }
+    if (try tab_stamp(song)).ok() != .Some(c.stamp.clone()) { return }
+    let in_doubt: Map<str, bool> = Map.new()
+    for x in c.notes { if !x.fixed && x.says != "right" && x.says != "dead" { in_doubt.insert(x.note.id.clone(), true) } }
+    for bar in mut bars { for b in mut bar.beats { for n in mut b.notes { if in_doubt.contains(n.id) { n.doubt = .Some(true) } } } }
 }

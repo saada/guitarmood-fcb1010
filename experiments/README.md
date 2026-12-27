@@ -8581,3 +8581,28 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   Taking out a note nobody plays counts as right there, also where another pitch was played.
 - **Techniques.** A bent note may be heard at any pitch up to its bend, a harmonic at its harmonics, a note hammered, pulled, tapped or slid to needs no attack, and a dead note isn't asked. For what the tab leaves out, the pitch
   is followed every 10 ms through each note that sounds alone. Rules set on lead lines of seeds 1 and 2, tested on 21 to 23, with bends, let-down bends, vibrato, slides, harmonics and dead notes, half of them not in the tab.
+- **Second test, seeds 21 to 23.** 3 of 4,519 right notes changed, but 16 of 40 harmonics the tab leaves out were changed, 14 of them taken out as "not there". A note is now never called gone where a sound starts. Third test: 31 to 33.
+- **Third test.** 4,603 right notes: 10 changed (0.22 %). By kind, a new pitch was right 53 of 57 times and a new time 70 of 75, but "taken out" only 34 of 45, under the limit: it's a mark now, and so are added notes (30 of 74 were
+  played). Two rules got stricter after the songs, below, and the same seeds again give what the check does today (`d155/riffs.csv`, `third`):
+
+  | In the tab | Notes | Not called right | Mended |
+  |---|---|---|---|
+  | a wrong pitch | 135 | 132 | 46 |
+  | a late note | 138 | 110 | 70 |
+  | a note nobody plays | 113 | 91 | none, a mark |
+  | a right note | 4,603 | 343 (333 "can't tell") | 4 changed wrongly (0.09 %) |
+
+- **Techniques on lead lines** (`d155/leads.csv`). Left out of the tab, heard: bends 47 of 49, all at the right height; vibrato 60 of 61; slides 18 of 30; harmonics 11 of 31, and those only as "a harmonic or an octave", which sound the
+  same. False alarms on 579 plain notes: no bend, 2 vibratos, 2 slides. Of 38 harmonics the tab writes 27 were called right, the rest "can't tell", none changed. One left-out harmonic was changed, and one bend heard on a note with vibrato.
+- **But not in real stems.** With the two songs' own bends and vibrato hidden from the check, it heard 1 of 8 and 5 of 25 bends, and 2 of 28 and 5 of 22 vibratos. So every technique is a mark, never written in.
+- **The songs** (`d155/songs.csv`). As I Am: 959 of 1,789 notes right, 707 "can't tell". In the Name of God: 2,079 of 3,256 right, 1,035 "can't tell". Mistakes planted in them: 75 of 76 wrong pitches were marked, 36 mended and none
+  mended wrongly; of 11 late notes 6 were marked, 4 mended.
+- **Nearer the record?** Over the 26 notes changed in As I Am the likeness of the twelve notes' levels goes from 0.737 to 0.798, better at 17. In the Name of God's 42 changes fail the limit: 0.743 to 0.739. `tab-check` now takes this
+  limit itself, so that song gets marks and no change. Before that, changes of 5 to 12 semitones did pass there. They came in the choruses, the same one again and again, which looks like a second guitar in the stem and not the tab's
+  slip, so only changes of up to 3 semitones are made.
+- **MIDI.** `guitarmood tabs midi SONG_ID OUT.mid` (`--heard`, `--checked`) puts the record's tempo map, a channel per string and pitch bends in a format 1 file, and what MIDI has no event for as text at the note. Read back, both tabs, as
+  written and as checked, keep every note, string, fret and technique, with starts at most 0.3 ms off.
+- **Hands.** Notes with a new pitch are placed together on the hand's cheapest path, and a change that breaks a rule the tab kept is taken back (`tabs/playable.blood`). The tabs break the rules 1 and 3 times, each a shift that's too
+  fast, and the checked ones the same.
+- **Not measured.** What the notes really are: nobody has checked either song by ear. The likeness comes from the same stem the check listened to. basic-pitch votes on every pitch change, so what it can't hear is never mended.
+  Made-up strings are cleaner than a record, and "can't tell" is 7 % there and 31 to 39 % in the songs.

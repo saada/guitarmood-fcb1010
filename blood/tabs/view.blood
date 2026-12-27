@@ -17,6 +17,7 @@ pub struct DrawnNote {
     nx: Option<f64> = .None
     @std.Json(omit_empty) edited: Option<bool> = .None
     @std.Json(omit_empty) added: Option<bool> = .None
+    @std.Json(omit_empty) doubt: Option<bool> = .None // the check against the record doesn't bear it out
 }
 
 /// Where a palm mute or let ring starts, goes on and ends.
