@@ -313,8 +313,10 @@ pub fn nudge(song: str, ds: f64) -> Settings needs { std.sys.Env, std.sys.Fs } f
     save_settings(song, st)?
     if load(song) is .Some(x) && x.align is .Some(al) {
         let out = x.clone()
+        let check = current(song)
         out.align = .Some(shift_alignment(al, ds))
         save(song, out)?
+        if check is .Some(c) { moved_with(song, c, ds)? }
     }
     st
 }

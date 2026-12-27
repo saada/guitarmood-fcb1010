@@ -17,7 +17,8 @@ pub struct DrawnNote {
     nx: Option<f64> = .None
     @std.Json(omit_empty) edited: Option<bool> = .None
     @std.Json(omit_empty) added: Option<bool> = .None
-    @std.Json(omit_empty) doubt: Option<bool> = .None // the check against the record doesn't bear it out
+    @std.Json(omit_empty) doubt: Option<bool> = .None // the record speaks against it
+    @std.Json(omit_empty) mended: Option<str> = .None // changed by the check, and what the tab has
 }
 
 /// Where a palm mute or let ring starts, goes on and ends.
@@ -154,10 +155,61 @@ priv fn tie_lengths(tab: Tab, tl: Vec<Played>) -> Map<AttackKey, f64> {
     out
 }
 
+/// What the check against the record changed on a written note: where it goes on the record's strings, its pitch, and how
+/// much later it's played (s).
+pub struct Mend { string: i64, fret: i64, midi: i64, later: f64 = 0.0 }
+
+/// The mends by the id of every drawn note, those tied to a mended one too.
+priv fn with_ties(tab: Tab, tl: Vec<Played>, mends: Map<str, Mend>) -> Map<str, Mend> {
+    let out: Map<str, Mend> = Map.new()
+    if mends.is_empty() { return out }
+    let open: Map<i64, Mend> = Map.new()
+    for p in 0..tl.len() {
+        let beats = tab.bars[tl[p].bar].beats
+        for i in 0..beats.len() { for n in beats[i].notes {
+            let id = "f$p.$i.${n.s}"
+            let m = if n.tie { open.lookup(n.s) } else { mends.lookup(id) }
+            if m is .Some(x) {
+                out.insert(id, x.clone())
+                open.insert(n.s, x.clone())
+            } else { let _ = open.remove(n.s) }
+        } }
+    }
+    out
+}
+
+/// A beat whose notes are played later than written. Those that aren't stay, and the others get a beat of their own.
+priv fn move_beat(mut b: DrawnBeat, later: Map<str, f64>, length: f64, per_q: f64) -> Option<DrawnBeat> {
+    let moved: Vec<DrawnNote> = []
+    let stay: Vec<DrawnNote> = []
+    let by: f64 = 0.0
+    let struck = false
+    for n in b.notes {
+        if later.lookup(n.id) is .Some(x) {
+            by = x
+            moved.push(n.clone())
+        } else {
+            struck = struck || !n.tie
+            stay.push(n.clone())
+        }
+    }
+    if moved.is_empty() { return .None }
+    let t = round_to(b.t + by, 4)
+    if !struck {
+        b.t = t
+        return .None
+    }
+    b.notes = stay
+    let q = b.q + (if per_q > 0.0 { by / per_q } else { 0.0 })
+    .Some(DrawnBeat { x: if length != 0.0 { round_to(std.f64.max(0.0, q / length), 5) } else { 0.0 }, q, t, value: b.value, dots: b.dots, tup: 0, rest: false, grace: false, voice: 2,
+        techs: b.techs.clone(), notes: moved, g: -1 })
+}
+
 /// The tab's bars in [from, to) on the record's clock. `mine` fingers the same pitches on the owner's tuning; else
 /// it is the record's strings and frets, on the owner's strings `as_recorded` picks.
-pub fn section_score(from: f64, to: f64, tab: Tab, al: Alignment, mine: bool, guitar: Vec<i64>) -> SectionScore {
+pub fn section_score(from: f64, to: f64, tab: Tab, al: Alignment, mine: bool, guitar: Vec<i64>, mends: Map<str, Mend> = Map.new()) -> SectionScore {
     let tl = timeline(tab)
+    let mended = with_ties(tab, tl, mends)
     let plan = as_recorded(tab.tuning, guitar) ?? Plan { offset: 0, shift: 0, retune: [], unused: [] }
     let k_off = plan.offset.to_i64()
     let bars: Vec<DrawnBar> = []
@@ -169,18 +221,25 @@ pub fn section_score(from: f64, to: f64, tab: Tab, al: Alignment, mine: bool, gu
         let bar = tab.bars[tb.bar]
         let length = bar_quarters(bar.ts)
         let beats: Vec<DrawnBeat> = []
+        let later: Map<str, f64> = Map.new()
         for i in 0..bar.beats.len() {
             let b = bar.beats[i]
             let t = round_to(place(tb, a.t0, a.t1, b.q), 4)
             let notes: Vec<DrawnNote> = []
             for n in b.notes {
                 let id = "f$p.$i.${n.s}"
-                notes.push(DrawnNote { id: id.clone(), s: n.s + k_off, rs: n.s, f: n.f, tie: n.tie, techs: n.techs.clone(), bend: n.bend, midi: n.midi })
-                if n.midi is .Some(midi) && !n.tie && !n.techs.contains("x") {
+                let m = mended.lookup(id) ?? Mend { string: n.s, fret: n.f, midi: n.midi ?? 0 }
+                notes.push(DrawnNote { id: id.clone(), s: m.string + k_off, rs: n.s, f: m.fret, tie: n.tie, techs: n.techs.clone(), bend: n.bend, midi: if n.midi.is_some() { Option.Some(m.midi) } else { Option.None } })
+                if m.later != 0.0 && !n.tie { later.insert(id.clone(), m.later) }
+                if n.midi is .Some(written) && mends.contains(id) {
+                    let at = notes.len() - 1
+                    notes[at].mended = .Some(if m.midi == written { "${(m.later.abs() * 1000.0).round().to_i64()} ms ${if m.later < 0.0 { "later" } else { "sooner" }}" } else if mine { note_name(written) } else { "fret ${n.f} on string ${n.s + k_off}" })
+                }
+                if n.midi.is_some() && !n.tie && !n.techs.contains("x") {
                     let techs = n.techs.clone()
                     for x in b.techs { techs.push(x.clone()) }
                     let tech = legacy_tech(techs, n.bend)
-                    flat.push(FlatNote { id, t, q: b.q, p, beat: i, midi, rs: n.s, string: n.s + k_off, fret: n.f, dur_q: b.dur,
+                    flat.push(FlatNote { id, t: if m.later == 0.0 { t } else { round_to(t + m.later, 4) }, q: b.q, p, beat: i, midi: m.midi, rs: n.s, string: m.string + k_off, fret: m.fret, dur_q: b.dur,
                         grace: b.grace, techs, bend: n.bend, d: 0.0, tech })
                 }
             }
@@ -189,6 +248,12 @@ pub fn section_score(from: f64, to: f64, tab: Tab, al: Alignment, mine: bool, gu
                 tup, rest: b.rest, grace: b.grace, voice: b.voice ?? 1, techs: b.techs.clone(), notes })
         }
         beam(mut beats, bar.ts)
+        if !later.is_empty() {
+            let more: Vec<DrawnBeat> = []
+            for b in mut beats { if move_beat(mut b, later, length, if tb.len != 0.0 { (a.t1 - a.t0) / tb.len } else { 0.5 }) is .Some(x) { more.push(x) } }
+            for x in more { beats.push(x.clone()) }
+            if !more.is_empty() { sort_by_x(mut beats) }
+        }
         bars.push(DrawnBar { p, n: tb.n, t0: round_to(a.t0, 4), t1: round_to(a.t1, 4), ts: bar.ts.clone(), tempo: round_to(tb.tempo, 1),
             marker: bar.marker.clone(), open: bar.open, close: bar.close, alt: bar.alt.clone(), err_ms: a.err_ms, found: a.found, beats })
     }

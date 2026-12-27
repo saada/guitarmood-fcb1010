@@ -69,11 +69,40 @@ pub fn with_curves(song: str, x: SongTab) -> Tab needs { std.sys.Env, std.sys.Fs
     out
 }
 
-/// Marks the drawn notes the song's check doesn't bear out. A check of an older tab.json says nothing.
-pub fn doubted(song: str, mut bars: Vec<DrawnBar>) needs { std.sys.Env, std.sys.Fs } {
-    let .Some(c) = checked(song) else { return }
-    if (try tab_stamp(song)).ok() != .Some(c.stamp.clone()) { return }
+/// The song's check, unless it's of another tab.json than today's.
+priv fn current(song: str) -> Option<CheckedTab> needs { std.sys.Env, std.sys.Fs } {
+    let c = checked(song)?
+    if (try tab_stamp(song)).ok() == .Some(c.stamp.clone()) { .Some(c) } else { .None }
+}
+
+/// The written notes the check changed, by id, for `tab_notes`.
+pub fn mended(song: str) -> Map<str, Mend> needs { std.sys.Env, std.sys.Fs } { if current(song) is .Some(c) { mends_of(c) } else { Map.new() } }
+
+pub fn mends_of(c: CheckedTab) -> Map<str, Mend> {
+    let out: Map<str, Mend> = Map.new()
+    for x in c.notes { if x.fixed && (x.says == "pitch" || x.says == "moved") {
+        out.insert(x.note.id.clone(), Mend { string: x.note.string, fret: x.note.fret, midi: x.note.midi, later: (x.by_ms ?? 0.0) / 1000.0 })
+    } }
+    out
+}
+
+/// Marks the drawn notes the record speaks against: another pitch, another time, or not there. "Can't tell" says nothing of
+/// the note, and one the owner set is theirs.
+pub fn doubted(song: str, mut bars: Vec<DrawnBar>) needs { std.sys.Env, std.sys.Fs } { if current(song) is .Some(c) { doubt(c, mut bars) } }
+
+pub fn doubt(c: CheckedTab, mut bars: Vec<DrawnBar>) {
     let in_doubt: Map<str, bool> = Map.new()
-    for x in c.notes { if !x.fixed && x.says != "right" && x.says != "dead" { in_doubt.insert(x.note.id.clone(), true) } }
-    for bar in mut bars { for b in mut bar.beats { for n in mut b.notes { if in_doubt.contains(n.id) { n.doubt = .Some(true) } } } }
+    for x in c.notes { if !x.fixed && (x.says == "pitch" || x.says == "moved" || x.says == "gone") { in_doubt.insert(x.note.id.clone(), true) } }
+    for bar in mut bars { for b in mut bar.beats { for n in mut b.notes { if in_doubt.contains(n.id) && n.edited != .Some(true) { n.doubt = .Some(true) } } } }
+}
+
+/// The check of a tab whose bars were all moved by `ds` seconds goes with it.
+pub fn moved_with(song: str, c: CheckedTab, ds: f64) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let out = c.clone()
+    for x in mut out.notes {
+        x.note.t = round_to(x.note.t + ds, 4)
+        for h in mut x.note.held { h.t = round_to(h.t + ds, 4) }
+    }
+    out.stamp = tab_stamp(song)?
+    save_checked(song, out)?
 }

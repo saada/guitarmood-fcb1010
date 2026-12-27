@@ -38,6 +38,7 @@ pub struct TabNote {
     edited: bool
     added: bool
     di: Option<i64> = .None
+    @std.Json(omit_empty) mended: Option<str> = .None // changed by the check against the record, and what the tab has
 }
 
 @derive(std.Json)
@@ -314,9 +315,15 @@ priv fn played(mut notes: Vec<TabNote>, mode: str, plan: Plan) {
     }
 }
 
-/// A real tab's notes and drawn bars from `from` to `to`, with the owner's edits on both.
-pub fn tab_notes(tab: Tab, al: Alignment, from: f64, to: f64, c: Corrections, mine: bool, tuning: SongTuning, plan: Plan) -> SectionNotes {
-    let sc = section_score(from, to, tab, al, mine, owner())
+/// A real tab's notes and drawn bars from `from` to `to`: as written, then what the check mended (`mended(song)`), then the
+/// owner's edits. A note the owner gave a place or a pitch has none of the check's: their place, at the written time.
+pub fn tab_notes(tab: Tab, al: Alignment, from: f64, to: f64, c: Corrections, mine: bool, tuning: SongTuning, plan: Plan, mends: Map<str, Mend> = Map.new()) -> SectionNotes {
+    let live: Map<str, Mend> = Map.new()
+    for (id, m) in mends.entries() {
+        let e = c.edits.lookup(id) ?? Edit {}
+        if !e.moves() && !(e.del ?? false) { live.insert(id.clone(), m.clone()) }
+    }
+    let sc = section_score(from, to, tab, al, mine, owner(), live)
     let k = sc.offset
     let keep: Vec<TabNote> = []
     let by_id: Map<str, u64> = Map.new()
@@ -343,6 +350,9 @@ pub fn tab_notes(tab: Tab, al: Alignment, from: f64, to: f64, c: Corrections, mi
         keep.push(n)
     }
     let bars = sc.bars.clone()
+    if !live.is_empty() { for bar in bars { for b in bar.beats { for n in b.notes {
+        if n.mended.is_some() && by_id.lookup(n.id) is .Some(i) { keep[i].mended = n.mended.clone() }
+    } } } }
     for bar in mut bars { for beat in mut bar.beats {
         let notes: Vec<DrawnNote> = []
         for n in beat.notes.clone() {
