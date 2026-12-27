@@ -27,12 +27,12 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Host } fails { tabs.Error, std
         let truth = std.json.decode<Truth>(std.sys.Fs.read_text("${tabs.stems_dir(song)}/truth.json")?) catch { _ => fail tabs.Error.NotATab("no truth") }
         let by: Map<str, Planted> = Map.new()
         for x in truth.notes { by.insert(x.id.clone(), x.clone()) }
-        let (notes, ids) = listen.written(song)?
+        let notes = listen.written(song)?
         let ear = listen.Ear.new(listen.sound("${tabs.stems_dir(song)}/guitar.flac", 0.0, .None)?, tabs.stem_lag(song)?)
         let looks = ear.looks(notes, listen.voices(song, [])?)
         let out = "kind,style,mix,midi,played,truth_late,t,d,fit,best,best_fit,rank,covered,heard,rings,voted,voted_fit,late_ms,here,there\n"
         for i in 0..notes.len() {
-            let .Some(x) = by.lookup(ids[i]) else { continue }
+            let .Some(x) = by.lookup(notes[i].id) else { continue }
             let l = looks[i]
             out.push("${x.kind},${x.style},${x.mix},${x.midi},${x.played ?? 0},${x.late_ms},${notes[i].t},${notes[i].d},${tabs.round_to(l.fit, 4)},${l.best},${tabs.round_to(l.best_fit, 4)},${l.rank},${l.covered},${l.heard},${l.rings},${l.voted ?? 0},${tabs.round_to(l.voted_fit, 4)},${l.late_ms ?? 999.0},${tabs.round_to(l.here, 3)},${tabs.round_to(l.there, 3)}\n")
         }
@@ -59,11 +59,11 @@ priv fn of(mut all: Vec<Tally>, style: str, kind: str) -> u64 {
 
 priv fn score(song: str) -> str needs { std.sys.Host } fails { tabs.Error, std.sys.IoError, std.Malformed } {
     let truth = std.json.decode<Truth>(std.sys.Fs.read_text("${tabs.stems_dir(song)}/truth.json")?) catch { _ => fail tabs.Error.NotATab("no truth") }
-    let (notes, ids) = listen.written(song)?
+    let notes = listen.written(song)?
     let ear = listen.Ear.new(listen.sound("${tabs.stems_dir(song)}/guitar.flac", 0.0, .None)?, tabs.stem_lag(song)?)
-    let got = listen.check(ear, notes, ids, listen.voices(song, [])?, tabs.standard())
+    let got = listen.check(ear, notes, listen.voices(song, [])?, tabs.standard())
     let by: Map<str, tabs.CheckedNote> = Map.new()
-    for x in got { by.insert(x.id.clone(), x.clone()) }
+    for x in got { by.insert(x.note.id.clone(), x.clone()) }
     let all: Vec<Tally> = []
     for k in ["ok", "pitch", "late", "gone", "missing", "added"] { let _ = of(mut all, "all", k) }
     for x in truth.notes {
@@ -74,9 +74,10 @@ priv fn score(song: str) -> str needs { std.sys.Host } fails { tabs.Error, std.s
             match c.says { "right" => { all[i].right += 1 }, "moved" => { all[i].moved += 1 }, "pitch" => { all[i].pitch += 1 }, "gone" => { all[i].gone += 1 }, _ => { all[i].unsure += 1 } }
             if c.fixed {
                 let true_now = match x.kind {
-                    "pitch" => c.says == "pitch" && x.played == .Some(c.midi)
-                    "late" => c.says == "moved" && (c.t - x.t).abs() < 0.03
+                    "pitch" => c.says == "gone" || c.says == "pitch" && x.played == .Some(c.note.midi)
+                    "late" => c.says == "moved" && (c.note.t - x.t).abs() < 0.03
                     "gone" => c.says == "gone"
+                    // taken out, and nobody did play it: right, if less than what could be said
                     _ => false
                 }
                 if true_now { all[i].fixed_true += 1 } else { all[i].fixed_wrong += 1 }
@@ -88,7 +89,7 @@ priv fn score(song: str) -> str needs { std.sys.Host } fails { tabs.Error, std.s
     for x in truth.missing { for style in ["all", x.style.clone()] {
         let i = of(mut all, style, "missing")
         all[i].notes += 1
-        for j in 0..got.len() { if got[j].says == "added" && got[j].midi == x.midi && (got[j].t - x.t).abs() < 0.06 {
+        for j in 0..got.len() { if got[j].says == "added" && got[j].note.midi == x.midi && (got[j].note.t - x.t).abs() < 0.06 {
             all[i].fixed_true += 1
             used[j] = true
             break
@@ -99,7 +100,7 @@ priv fn score(song: str) -> str needs { std.sys.Host } fails { tabs.Error, std.s
         all[i].notes += 1
         // a note that was played, though written elsewhere, isn't made up
         let true_now = used[j]
-        for x in truth.notes { true_now = true_now || x.played == .Some(got[j].midi) && (x.t - got[j].t).abs() < 0.06 }
+        for x in truth.notes { true_now = true_now || x.played == .Some(got[j].note.midi) && (x.t - got[j].note.t).abs() < 0.06 }
         if true_now { all[i].fixed_true += 1 } else { all[i].fixed_wrong += 1 }
     } }
     let out = "style,kind,notes,right,moved,pitch,gone,unsure,changed_true,changed_wrong\n"

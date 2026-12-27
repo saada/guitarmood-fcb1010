@@ -28,6 +28,7 @@ pub struct Look {
     rings: u64 // voices that have it sounding here
     voted: Option<i64> // the pitch a voice starts here that isn't written
     voted_fit: f64
+    again: bool // that pitch was written just before: a delay may play it
     late_ms: Option<f64> // where voices start this pitch, against the notes around it
     here: f64 // how strongly a sound starts here, against the loudest near it
     there: f64
@@ -211,6 +212,48 @@ priv fn first_after(xs: Vec<tabs.Heard>, t: f64) -> u64 {
     }
 }
 
+/// What a note may sound like, for how it's played: the fretted pitch first, then a bend's way up, a harmonic, a trill, a
+/// slide in. `soft`: its attack is weak or none (hammered, pulled off, tapped, slid to). `rises` ones are heard later in the note.
+pub struct Expect { pitches: Vec<i64>, rises: bool, soft: bool, dead: bool }
+
+pub fn expected(notes: Vec<tabs.Sounded>) -> Vec<Expect> {
+    let out: Vec<Expect> = []
+    let last: Map<i64, u64> = Map.new() // string -> its last note
+    for i in 0..notes.len() {
+        let x = notes[i]
+        let e = Expect { pitches: [x.midi], rises: false, soft: x.techs.contains("T"), dead: x.dead() }
+        let up = x.height
+        for h in x.held { up = std.f64.max(up, h.height) }
+        for k in 1..=up.ceil().to_i64() { e.pitches.push(x.midi + k) }
+        e.rises = up > 0.0
+        let open = x.midi - std.num.max(0, x.fret)
+        for y in x.techs { match y {
+            "NH" => { e.pitches.push(open + (match x.fret { 12 => 12, 7 | 19 => 19, 5 | 24 => 24, 4 | 9 | 16 => 28, 3 => 31, _ => x.fret + 12 })) },
+            "AH" | "PH" | "TH" | "SH" => { for k in [12i64, 19, 24, 28, 31] { e.pitches.push(x.midi + k) } },
+            "tr" => { for k in [1i64, 2, 3] { e.pitches.push(x.midi + k) } },
+            "s/" => { for k in [1i64, 2] { e.pitches.push(x.midi - k) } },
+            "s\\" => { for k in [1i64, 2] { e.pitches.push(x.midi + k) } },
+            _ => { if y.len() > 1 && y.starts_with("g") { e.pitches.push(open + (std.num.parse_i64(y[1..y.len()].clone()) ?? x.fret)) } },
+        } }
+        if last.lookup(x.string) is .Some(j) && !x.techs.contains("x") {
+            for y in ["h", "p", "/", "\\"] { e.soft = e.soft || notes[j].techs.contains(y) && notes[j].t < x.t }
+        }
+        last.insert(x.string, i)
+        out.push(e)
+    }
+    out
+}
+
+/// Votes for a note at any pitch it may sound like, later in it for one that rises.
+priv fn votes_for(voices: Vec<Voice>, e: Expect, x: tabs.Sounded, t: f64) -> (u64, u64) {
+    let (n, _, rings) = votes_at(voices, x.midi, t, NEAR)
+    for i in 1..e.pitches.len() {
+        n = std.num.max(n, votes_at(voices, e.pitches[i], t, NEAR).0)
+        if e.rises { n = std.num.max(n, votes_at(voices, e.pitches[i], t + 0.5 * std.f64.min(x.d, 0.7), std.f64.max(NEAR, 0.5 * std.f64.min(x.d, 0.7))).0) }
+    }
+    (n, rings)
+}
+
 const TOGETHER: f64 = 0.012
 const NEAR: f64 = 0.06
 /// A pitch that comes back this soon may be a delay's.
@@ -220,6 +263,7 @@ const FAR: f64 = 0.17
 /// Every written note looked at. `notes` and each voice's notes are in time order.
 pub fn Ear.looks(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>) -> Vec<Look> {
     let out: Vec<Look> = []
+    let expect = expected(notes)
     // how far off the tab is around each note, from the starts voices agree on
     let off: Vec<Option<f64>> = []
     for x in notes { off.push(votes_at(voices, x.midi, x.t, 0.1).1) }
@@ -252,7 +296,8 @@ pub fn Ear.looks(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>) -> Vec<Lo
             let base = built(e.sets[m.set], m.on, others)
             let fits: Vec<f64> = []
             for p in 0..PITCHES { fits.push(if others.contains(p) { 0.0 } else { e.adds(m, others, p, base) }) }
-            let own = if slot(x.midi) is .Some(s) { fits[s] } else { 0.0 }
+            let own = 0.0
+            for y in expect[k].pitches { if slot(y) is .Some(s) { own = std.f64.max(own, fits[s]) } }
             let best: u64 = 0
             let rank: u64 = 0
             for p in 0..PITCHES {
@@ -262,7 +307,7 @@ pub fn Ear.looks(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>) -> Vec<Lo
             let covered = false
             for j in i..to { covered = covered || j != k && harmonic(x.midi - notes[j].midi) }
             for r in ringing { covered = covered || harmonic(x.midi - r) }
-            let (heard, _, rings) = votes_at(voices, x.midi, t, NEAR)
+            let (heard, rings) = votes_for(voices, expect[k], x, t)
             // a pitch voices start here that nobody wrote
             let voted: Option<i64> = .None
             let voted_fit = 0.0
@@ -271,8 +316,8 @@ pub fn Ear.looks(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>) -> Vec<Lo
                 while j < v.notes.len() && v.notes[j].t <= t + NEAR {
                     let y = v.notes[j].midi
                     j += 1
-                    let written = y == x.midi || ringing.contains(y)
-                    for q in i..to { written = written || notes[q].midi == y }
+                    let written = ringing.contains(y)
+                    for q in i..to { written = written || expect[q].pitches.contains(y) }
                     if written { continue }
                     if slot(y) is .Some(s) && (voted.is_none() || fits[s] > voted_fit) {
                         voted = .Some(y)
@@ -280,6 +325,8 @@ pub fn Ear.looks(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>) -> Vec<Lo
                     }
                 }
             }
+            let again = false
+            if voted is .Some(v) { for q in (if i > 24 { i - 24 } else { 0 })..i { again = again || notes[q].midi == v && notes[q].t > t - ECHO_S } }
             let late: Option<f64> = .None
             let reach = std.f64.max(side, back)
             for v in voices {
@@ -294,7 +341,7 @@ pub fn Ear.looks(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>) -> Vec<Lo
                     if !its { late = .Some(dt) }
                 }
             }
-            out.push(Look { fit: own, best: best.to_i64() + LOWEST, best_fit: fits[best], rank, covered, heard, rings, voted, voted_fit, late_ms: if late is .Some(x) { .Some(tabs.round_to(x * 1000.0, 1)) } else { .None },
+            out.push(Look { fit: own, best: best.to_i64() + LOWEST, best_fit: fits[best], rank, covered, heard, rings, voted, voted_fit, again, late_ms: if late is .Some(x) { .Some(tabs.round_to(x * 1000.0, 1)) } else { .None },
                 here: near.0 / loud, there: far / loud })
         }
         i = to
@@ -321,18 +368,20 @@ pub struct Said { says: str, fixed: bool, by_ms: f64, other: Option<i64> }
 const REACH: i64 = 12
 const LATE_MS: f64 = 45.0
 
-/// `bent`: the tab bends or slides it, so another pitch may be the bend. `mate`: other notes are struck with it.
-pub fn judge(x: Look, midi: i64, bent: bool, mate: bool) -> Said {
-    let fixed = FIX_PITCH
+/// `mate`: other notes are struck with it.
+pub fn judge(x: Look, midi: i64, e: Expect, mate: bool) -> Said {
+    let bent = e.pitches.len() > 1
+    if e.dead { return Said { says: "dead", fixed: false, by_ms: 0.0, other: .None } }
     if x.heard > 0 { return Said { says: "right", fixed: false, by_ms: 0.0, other: .None } }
-    if x.late_ms is .Some(ms) && ms.abs() >= LATE_MS && x.there > x.here { return Said { says: "moved", fixed: FIX_MOVED, by_ms: ms, other: .None } }
+    if !e.soft && x.late_ms is .Some(ms) && ms.abs() >= LATE_MS && x.there > 1.5 * x.here { return Said { says: "moved", fixed: FIX_MOVED, by_ms: ms, other: .None } }
     if x.voted is .Some(v) && !bent && x.rings == 0 && (v - midi).abs() <= REACH && x.voted_fit > x.fit + 0.1 && x.voted_fit > 0.15 && x.voted_fit >= 0.8 * x.best_fit {
-        // gain makes octaves and fifths out of nothing where notes sound together
-        let made_up = mate && harmonic((v - midi).abs()) || v < midi && harmonic(midi - v) && x.fit > 0.03
-        return Said { says: if made_up { "unsure" } else { "pitch" }, fixed: fixed && !made_up, by_ms: 0.0, other: .Some(v) }
+        // gain makes octaves and fifths out of nothing where notes sound together, a delay brings back what was played, and
+        // an octave down is there in any low harmonic
+        let sure = x.here >= (if e.soft { 0.0 } else if x.again { 0.45 } else { 0.2 }) && !(mate && (v - midi).abs() > 3) && !(midi - v == 12 && x.fit > 0.05)
+        return Said { says: if sure { "pitch" } else { "unsure" }, fixed: FIX_PITCH && sure, by_ms: 0.0, other: .Some(v) }
     }
-    if x.rank == 0 && x.fit > 0.2 && (x.here > 0.08 || x.rings == 0) { return Said { says: "right", fixed: false, by_ms: 0.0, other: .None } }
-    if x.rings == 0 && x.fit < 0.05 && !x.covered && !bent && x.voted.is_none() && x.best_fit < 0.3 { return Said { says: "gone", fixed: FIX_GONE, by_ms: 0.0, other: .None } }
+    if x.rank == 0 && x.fit > 0.2 && (x.here > 0.08 || x.rings == 0) || bent && x.fit > 0.2 { return Said { says: "right", fixed: false, by_ms: 0.0, other: .None } }
+    if x.rings == 0 && x.fit < 0.05 && !x.covered && !bent && !e.soft && x.voted.is_none() && x.best_fit < 0.3 { return Said { says: "gone", fixed: FIX_GONE, by_ms: 0.0, other: .None } }
     Said { says: "unsure", fixed: false, by_ms: 0.0, other: if x.best_fit > x.fit + 0.1 && !bent { .Some(x.best) } else { .None } }
 }
 
@@ -345,17 +394,20 @@ const FIX_ADDED: bool = false
 /// Notes voices start that nobody wrote, sure in the sound too. `taken` are the starts already used for a written note.
 pub fn Ear.unwritten(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>, taken: Vec<(f64, i64)>) -> Vec<tabs.Heard> {
     let out: Vec<tabs.Heard> = []
+    let expect = expected(notes)
     for v in voices { for x in v.notes {
         if x.amp < 0.4 || slot(x.midi).is_none() { continue }
         let used = false
         for y in taken { used = used || y.1 == x.midi && (y.0 - x.t).abs() < 0.09 }
         for y in out { used = used || y.midi == x.midi && (y.t - x.t).abs() < 0.09 }
         let sounding: Vec<i64> = []
-        for n in notes {
+        for i in 0..notes.len() {
+            let n = notes[i]
             if n.t > x.t + 0.15 { break }
             used = used || n.midi == x.midi && n.t > x.t - ECHO_S
             if n.t + n.d < x.t - 0.12 { continue }
-            sounding.push(n.midi)
+            for y in expect[i].pitches { used = used || y == x.midi }
+            if !expect[i].dead { sounding.push(n.midi) }
             used = used || n.t < x.t + 0.06 && harmonic((x.midi - n.midi).abs())
         }
         if used { continue }
@@ -374,23 +426,17 @@ pub fn Ear.unwritten(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>, taken
 
 // ---- a song
 
-/// The song's written notes on its record, in time order, and their ids in the tab.
-pub fn written(song: str) -> (Vec<tabs.Sounded>, Vec<str>) needs { std.sys.Env, std.sys.Fs } fails { tabs.Error } {
+/// The song's written notes on its record, in time order. Those before the record starts are left out.
+pub fn written(song: str) -> Vec<tabs.Sounded> needs { std.sys.Env, std.sys.Fs } fails { tabs.Error } {
     let .Some(x) = tabs.load(song) else { fail tabs.Error.NotATab("$song has no tab imported") }
     let .Some(al) = x.align else { fail tabs.Error.NotATab("$song's tab isn't laid on its record") }
-    let flat = tabs.section_score(-1e9, 1e9, x.tab, al, false, tabs.owner()).notes
-    let all = tabs.sounded(x.tab, al)
-    let order: Vec<u64> = []
-    for i in 0..all.len() { if all[i].t >= 0.0 { order.push(i) } }
-    order.sort_by { a, b => if all[a].t != all[b].t { tabs.by_value(all[a].t, all[b].t) } else { a.cmp(b) } }
-    let notes: Vec<tabs.Sounded> = []
-    let ids: Vec<str> = []
-    for i in order {
-        notes.push(all[i].clone())
-        ids.push(flat[i].id.clone())
-    }
-    (notes, ids)
+    let out: Vec<tabs.Sounded> = []
+    for y in tabs.sounded(tabs.with_curves(song, x), al) { if y.t >= 0.0 { out.push(y.clone()) } }
+    in_order(mut out)
+    out
 }
+
+priv fn in_order(mut notes: Vec<tabs.Sounded>) { notes.sort_by { a, b => if a.t != b.t { tabs.by_value(a.t, b.t) } else { a.string.cmp(b.string) } } }
 
 /// What listens to the song: the stem's notes.json, and any other transcription, as a MIDI file on the record's clock or
 /// as JSON like notes.json. Their harmonics are left out.
@@ -440,64 +486,58 @@ priv fn together(notes: Vec<tabs.Sounded>, mut said: Vec<Said>) {
     }
 }
 
-/// The whole check: every written note with what the record says of it, and the notes nobody wrote.
-pub fn check(e: Ear, notes: Vec<tabs.Sounded>, ids: Vec<str>, voices: Vec<Voice>, tuning: Vec<i64>) -> Vec<tabs.CheckedNote> {
+/// The whole check: every written note with what the record says of it, and the notes nobody wrote. A change whose note has
+/// no place a hand can play is taken back.
+pub fn check(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>, tuning: Vec<i64>) -> Vec<tabs.CheckedNote> {
     let looks = e.looks(notes, voices)
+    let expect = expected(notes)
     let said: Vec<Said> = []
     for i in 0..notes.len() {
         let x = notes[i]
         let mate = i > 0 && x.t - notes[i - 1].t <= TOGETHER || i + 1 < notes.len() && notes[i + 1].t - x.t <= TOGETHER
-        said.push(judge(looks[i], x.midi, !x.bend.is_empty(), mate))
+        said.push(judge(looks[i], x.midi, expect[i], mate))
     }
     together(notes, mut said)
+    // new pitches first, all of them on one path of the hand
+    let now = notes.clone()
+    let free = Vec.filled<bool>(notes.len(), false)
+    for i in 0..notes.len() { if said[i].fixed && said[i].says == "pitch" && said[i].other is .Some(v) {
+        now[i].midi = v
+        free[i] = true
+    } }
+    let good = tabs.placed(mut now, free, notes, tuning)
     let out: Vec<tabs.CheckedNote> = []
     let taken: Vec<(f64, i64)> = []
     for i in 0..notes.len() {
-        let x = notes[i]
         let s = said[i]
-        let open = if x.string > 0 && x.string <= tuning.len().to_i64() { tuning[(x.string - 1).to_u64()] } else { 0i64 }
-        let c = tabs.CheckedNote { id: ids[i].clone(), t: x.t, d: x.d, midi: x.midi, string: x.string, fret: x.midi - open, says: s.says.clone(), fixed: s.fixed, bend: x.bend.clone() }
-        if s.says == "moved" { c.by_ms = .Some(s.by_ms) }
-        if s.other is .Some(v) {
-            c.other = .Some(v)
-            taken.push((x.t, v))
+        let c = tabs.CheckedNote { note: now[i].clone(), says: s.says.clone(), fixed: s.fixed && (!free[i] || good[i]), other: s.other }
+        if free[i] { if good[i] { c.was = .Some(notes[i].midi) } else { c.says = "unsure" } }
+        if s.says == "moved" {
+            c.by_ms = .Some(s.by_ms)
+            if s.fixed { c.note.t = tabs.round_to(notes[i].t + s.by_ms / 1000.0, 4) }
         }
-        if s.fixed && s.says == "moved" { c.t = tabs.round_to(x.t + s.by_ms / 1000.0, 4) }
-        if s.fixed && s.says == "pitch" && s.other is .Some(v) {
-            c.was = .Some(x.midi)
-            c.midi = v
-            let busy: Vec<i64> = []
-            for j in (if i > 8 { i - 8 } else { 0 })..std.num.min(notes.len(), i + 9) { if j != i && (notes[j].t - x.t).abs() <= TOGETHER { busy.push(notes[j].string) } }
-            let (string, fret) = seat(v, x.string, x.midi - open, tuning, busy)
-            c.string = string
-            c.fret = fret
-        }
+        if s.other is .Some(v) { taken.push((notes[i].t, v)) }
         out.push(c)
     }
     for y in e.unwritten(notes, voices, taken) {
+        // where it would go: the free place nearest the hand
         let near: i64 = 5
-        let string: i64 = 1
-        for x in notes { if x.t <= y.t && x.string > 0 {
-            string = x.string
-            near = x.midi - tuning[(x.string - 1).to_u64()]
-        } }
-        let (s, f) = seat(y.midi, string, near, tuning, [])
-        out.push(tabs.CheckedNote { id: "h${tabs.note_id(y.t, y.midi)}", t: y.t, d: y.d, midi: y.midi, string: s, fret: f, says: "added", fixed: FIX_ADDED })
+        let string: i64 = 0
+        for x in notes { if x.t <= y.t && x.fret > 0 { near = x.fret } }
+        let least: i64 = 99
+        for k in 0..tuning.len() {
+            let f = y.midi - tuning[k]
+            let busy = false
+            for x in notes { busy = busy || x.string == k.to_i64() + 1 && (x.t - y.t).abs() < 0.05 }
+            if f >= 0 && f <= tabs.FRETS && !busy && (f - near).abs() < least {
+                least = (f - near).abs()
+                string = k.to_i64() + 1
+            }
+        }
+        if string == 0 { continue }
+        let n = tabs.Sounded { t: y.t, d: y.d, midi: y.midi, string, level: 0.8, id: "h${tabs.note_id(y.t, y.midi)}", fret: y.midi - tuning[(string - 1).to_u64()] }
+        out.push(tabs.CheckedNote { note: n, says: "added", fixed: FIX_ADDED })
     }
-    out.sort_by { a, b => if a.t != b.t { tabs.by_value(a.t, b.t) } else { a.midi.cmp(b.midi) } }
+    out.sort_by { a, b => if a.note.t != b.note.t { tabs.by_value(a.note.t, b.note.t) } else { a.note.string.cmp(b.note.string) } }
     out
-}
-
-/// Where a pitch goes: on its string if it reaches there, else the free string nearest the fret the hand was at.
-priv fn seat(midi: i64, string: i64, fret: i64, tuning: Vec<i64>, busy: Vec<i64>) -> (i64, i64) {
-    let best = (string, midi - tuning[(string - 1).to_u64()])
-    if best.1 >= 0 && best.1 <= tabs.FRETS && (best.1 - fret).abs() <= 5 { return best }
-    let least: i64 = 99
-    for i in 0..tuning.len() {
-        let f = midi - tuning[i]
-        if f < 0 || f > tabs.FRETS || busy.contains(i.to_i64() + 1) || (f - fret).abs() >= least { continue }
-        least = (f - fret).abs()
-        best = (i.to_i64() + 1, f)
-    }
-    best
 }

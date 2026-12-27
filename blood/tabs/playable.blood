@@ -1,0 +1,155 @@
+/// Can a hand play it? The rules a fingering keeps, where one breaks them, and new places for notes whose pitch changed.
+namespace tabs
+
+const AT_ONCE: f64 = 0.012
+const MOST_AT_ONCE: u64 = 7
+
+/// Where a fingering can't be played: the note's place in the list, and why: "string" (two notes on one, or none), "fret"
+/// (off the neck, or not the pitch), "span" (too wide a grip), "shift" (the hand gets there too late), "legato" (a hammer-on
+/// or pull-off to another string or the wrong way).
+@derive(std.Json)
+pub struct Broken { note: u64, why: str }
+
+/// How many frets past the first finger's a hand reaches: the frets are narrower up the neck.
+priv fn reach_at(fret: i64) -> i64 { if fret < 7 { 4 } else if fret < 12 { 5 } else { 6 } }
+
+/// The quickest a hand moves `by` frets, in seconds.
+priv fn move_time(by: i64) -> f64 { if by <= 2 { 0.0 } else { 0.03 + 0.012 * by.to_f64() } }
+
+/// Where the first finger may sit for a grip, and whether the grip is too wide. A tapped note is the other hand's.
+priv struct Grasp { lo: i64, hi: i64, wide: bool, any: bool }
+
+priv fn grasp(notes: [Sounded]) -> Grasp {
+    let least: i64 = 99
+    let most: i64 = 0
+    for x in notes { if x.fret > 0 && !x.techs.contains("T") {
+        least = std.num.min(least, x.fret)
+        most = std.num.max(most, x.fret)
+    } }
+    if most == 0 { return Grasp { lo: 0, hi: 0, wide: false, any: false } }
+    let reach = reach_at(least)
+    Grasp { lo: std.num.min(least, std.num.max(1, most - reach)), hi: least, wide: most - least > reach, any: true }
+}
+
+/// Every place the rules are broken. `notes` are in time order, `tuning` is string 1 first. A harmonic's fret is only touched.
+pub fn unplayable(notes: Vec<Sounded>, tuning: Vec<i64>) -> Vec<Broken> {
+    let out: Vec<Broken> = []
+    let hand: Option<i64> = .None
+    let since = 0.0
+    let i: u64 = 0
+    while i < notes.len() {
+        let to = i + 1
+        while to < notes.len() && notes[to].t - notes[i].t <= AT_ONCE { to += 1 }
+        for k in i..to {
+            let x = notes[k]
+            let bad = x.string < 1 || x.string > tuning.len().to_i64()
+            for j in i..k { bad = bad || notes[j].string == x.string }
+            if bad {
+                out.push(Broken { note: k, why: "string" })
+                continue
+            }
+            if x.fret < 0 || x.fret > FRETS || tuning[(x.string - 1).to_u64()] + x.fret != x.midi { out.push(Broken { note: k, why: "fret" }) }
+            if x.techs.contains("h") || x.techs.contains("p") {
+                let next: Option<u64> = .None
+                for j in to..std.num.min(notes.len(), to + 40) { if next.is_none() && notes[j].string == x.string { next = .Some(j) } }
+                let good = if next is .Some(j) { notes[j].dead() || notes[j].t - (x.t + x.d) < 0.1 && (if x.techs.contains("h") { notes[j].fret >= x.fret } else { notes[j].fret <= x.fret }) } else { false }
+                if !good { out.push(Broken { note: k, why: "legato" }) }
+            }
+        }
+        let g = grasp(notes[i..to])
+        if g.any {
+            if g.wide { out.push(Broken { note: i, why: "span" }) }
+            if hand is .Some(h) {
+                let p = std.num.min(std.num.max(h, g.lo), g.hi)
+                if notes[i].t - since < move_time((p - h).abs()) { out.push(Broken { note: i, why: "shift" }) }
+                hand = .Some(p)
+            } else { hand = .Some(g.hi) }
+            since = notes[i].t
+        }
+        i = to
+    }
+    out
+}
+
+/// Gives the notes in `free` a string and a fret on the cheapest path of the hand through the whole of `notes`, where all
+/// others stay as written. Says which of them have a place that breaks no rule `was` didn't break; the others keep nothing.
+pub fn placed(mut notes: Vec<Sounded>, free: Vec<bool>, was: Vec<Sounded>, tuning: Vec<i64>) -> Vec<bool> {
+    let good = free.clone()
+    let rows: Vec<Heard> = []
+    let pins: Vec<Option<Fingered>> = []
+    let prefer: Vec<u64> = []
+    for i in 0..notes.len() {
+        let x = notes[i]
+        rows.push(Heard { t: x.t, d: x.d, midi: x.midi, amp: 1.0 })
+        pins.push(if free[i] || x.string < 1 { .None } else { .Some(Fingered { string: x.string.to_u64(), fret: x.fret }) })
+        prefer.push(std.num.max(0, x.string).to_u64())
+    }
+    let spots = path_of(rows, pins, tuning, prefer, MOST_AT_ONCE)
+    for i in 0..notes.len() { if free[i] {
+        if spots[i] is .Some(s) {
+            notes[i].string = s.string.to_i64()
+            notes[i].fret = s.fret
+        } else {
+            good[i] = false
+            notes[i] = was[i].clone()
+        }
+    } }
+    // a rule broken at or beside a changed note, and not before, is that change's
+    loop {
+        let before: Map<str, bool> = Map.new()
+        for b in unplayable(was, tuning) { before.insert("${was[b.note].id} ${b.why}", true) }
+        let any = false
+        for b in unplayable(notes, tuning) {
+            if before.contains("${notes[b.note].id} ${b.why}") { continue }
+            for j in (if b.note > 4 { b.note - 4 } else { 0 })..std.num.min(notes.len(), b.note + 7) { if good[j] && (notes[j].t - notes[b.note].t).abs() < 0.5 {
+                good[j] = false
+                any = true
+                notes[j] = was[j].clone()
+            } }
+        }
+        if !any { break }
+    }
+    good
+}
+
+fn made_note(t: f64, string: i64, fret: i64, techs: str) -> Sounded {
+    Sounded { t, d: 0.1, midi: standard()[(string - 1).to_u64()] + fret, string, level: 0.8, id: "n$t.$string", fret, techs: if techs.is_empty() { [] } else { [techs.clone()] } }
+}
+
+fn whys(notes: Vec<Sounded>) -> str {
+    let out = ""
+    for b in unplayable(notes, standard()) { out.push("${b.note}${b.why} ") }
+    out
+}
+
+test "a hand's rules: one note a string, a grip it can hold, time to move, legato on one string" {
+    assert whys([made_note(0.0, 6, 3, ""), made_note(0.0, 5, 2, ""), made_note(0.0, 1, 3, "")]) == ""
+    assert whys([made_note(0.0, 6, 3, ""), made_note(0.0, 6, 5, "")]) == "1string "
+    assert whys([made_note(0.0, 6, 1, ""), made_note(0.0, 5, 7, "")]) == "0span "
+    assert whys([made_note(0.0, 6, 0, ""), made_note(0.0, 5, 7, "")]) == ""
+    assert whys([made_note(0.0, 6, 1, ""), made_note(0.0, 5, 13, "T")]) == ""
+    assert whys([made_note(0.0, 6, 1, ""), made_note(0.1, 6, 15, "")]) == "1shift "
+    assert whys([made_note(0.0, 6, 1, ""), made_note(0.4, 6, 15, "")]) == ""
+    assert whys([made_note(0.0, 2, 5, "h"), made_note(0.1, 2, 7, "")]) == ""
+    assert whys([made_note(0.0, 2, 5, "h"), made_note(0.1, 1, 7, "")]) == "0legato "
+    assert whys([made_note(0.0, 2, 5, "p"), made_note(0.1, 2, 7, "")]) == "0legato "
+}
+
+test "a changed note goes where the hand is, and one with no place is turned down" {
+    // a run on the third string at the 9th fret; the changed note's pitch is on five strings
+    let was: Vec<Sounded> = []
+    for k in 0..6 { was.push(made_note(0.1 * k.to_f64(), 3, 9 + (k % 3).to_i64(), "")) }
+    let now = was.clone()
+    now[3].midi = was[3].midi + 5
+    let free = Vec.filled<bool>(6, false)
+    free[3] = true
+    let good = placed(mut now, free, was, standard())
+    assert good[3]
+    assert (now[3].string == 2 && now[3].fret == 10) || (now[3].string == 3 && now[3].fret == 14)
+    assert unplayable(now, standard()).is_empty()
+    // nowhere on the neck
+    now = was.clone()
+    now[3].midi = 95
+    let none = placed(mut now, free, was, standard())
+    assert !none[3] && now[3].midi == was[3].midi
+}
