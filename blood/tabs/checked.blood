@@ -5,23 +5,22 @@ namespace tabs
 pub const CHECKED: str = "tab.checked.json"
 
 /// What the record says of a note: "right"; "moved", played `by_ms` later than written; "pitch", another one than
-/// `was`; "gone", not there; "added", heard but not written; "unsure". Only a note whose `fixed` is true has been
-/// changed: the others are as written, with what the check thinks.
+/// `was`; "gone", not there; "added", heard but not written; "unsure"; "dead", a note without a pitch, which isn't asked. Only
+/// a note whose `fixed` is true has been changed: the others are as written, with what the check thinks.
 @derive(std.Json)
 pub struct CheckedNote {
-    id: str
-    t: f64
-    d: f64
-    midi: i64
-    string: i64
-    fret: i64
+    note: Sounded
     says: str
     fixed: bool
     @std.Json(omit_empty) by_ms: Option<f64> = .None
     @std.Json(omit_empty) other: Option<i64> = .None // the pitch heard instead
     @std.Json(omit_empty) was: Option<i64> = .None
-    bend: Vec<Tempo> = []
+    hints: Vec<Hint> = []
 }
+
+/// A technique the record seems to have and the tab doesn't: a bend and how high, vibrato and how deep (semitones), from when.
+@derive(std.Json)
+pub struct Hint { tech: str, at: f64, st: f64, fixed: bool = false }
 
 /// `stamp` is the tab.json it was made from: its size, its time, and the notes it was compared with.
 @derive(std.Json)
@@ -42,8 +41,24 @@ pub fn checked_notes(song: str) -> Vec<Sounded> needs { std.sys.Env, std.sys.Fs 
 
 pub fn corrected(c: CheckedTab) -> Vec<Sounded> {
     let out: Vec<Sounded> = []
-    for x in c.notes { if !(x.fixed && x.says == "gone") && (x.fixed || x.says != "added") {
-        out.push(Sounded { t: x.t, d: x.d, midi: x.midi, string: x.string, level: 0.8, bend: x.bend.clone() })
-    } }
+    for x in c.notes { if !(x.fixed && x.says == "gone") && (x.fixed || x.says != "added") { out.push(x.note.clone()) } }
+    out
+}
+
+/// The tab with its bends' shapes, read again from the file it came from: a tab kept before they were read has none.
+pub fn with_curves(song: str, x: SongTab) -> Tab needs { std.sys.Env, std.sys.Fs } {
+    let out = x.tab.clone()
+    if x.source_path.is_empty() { return out }
+    let .Some(data) = (try std.sys.Fs.read("${stems_dir(song)}/${x.source_path}")).ok() else { return out }
+    let .Some(score) = (try read(x.source_path, data)).ok() else { return out }
+    if out.track >= score.tracks.len() { return out }
+    let bars = keep(score, out.track, out.file).bars
+    if bars.len() != out.bars.len() { return out }
+    for b in 0..bars.len() {
+        if bars[b].beats.len() != out.bars[b].beats.len() { continue }
+        for i in 0..bars[b].beats.len() { for n in mut out.bars[b].beats[i].notes { for m in bars[b].beats[i].notes {
+            if m.s == n.s && m.f == n.f && m.bend == n.bend && n.curve.is_none() { n.curve = m.curve.clone() }
+        } } }
+    }
     out
 }

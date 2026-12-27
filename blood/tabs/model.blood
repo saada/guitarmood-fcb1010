@@ -9,9 +9,18 @@ pub const FRETS: i64 = 24
 pub fn owner() -> Vec<i64> { [64, 59, 55, 50, 45, 40, 35] }
 pub fn standard() -> Vec<i64> { [64, 59, 55, 50, 45, 40] }
 
-/// A note on a string (1 is the high one). `midi` is known once the tab is kept.
+/// A note on a string (1 is the high one). `midi` is known once the tab is kept. `bend` is a bend's height in semitones,
+/// and `curve` its shape if the file draws one: how far through the note (0 to 1) and how high.
 @derive(std.Json)
-pub struct Note { s: i64, f: i64, tie: bool, techs: Vec<str>, bend: f64, midi: Option<i64> = .None }
+pub struct Note {
+    s: i64
+    f: i64
+    tie: bool
+    techs: Vec<str>
+    bend: f64
+    midi: Option<i64> = .None
+    @std.Json(omit_empty) curve: Option<Vec<Vec<f64>>> = .None
+}
 
 /// One rhythm event: `q` quarters from the bar's start, `dur` quarters long, with its written value, dots and
 /// tuplet ([n, m]: n in the time of m). `voice` is written only for a second voice's own beats.

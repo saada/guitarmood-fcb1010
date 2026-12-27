@@ -186,6 +186,20 @@ priv fn run_align(g: AlignGolden, mut t: Tally) needs { std.sys.Stdio } fails { 
     }
 }
 
+/// The score without its bends' shapes, which tabs.py never read. Each must reach the height it did read.
+priv fn plain(mut t: Tally, score: tabs.Score, file: str) -> tabs.Score needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = score.clone()
+    for track in mut out.tracks { for bar in mut track.bars { for b in mut bar { for n in mut b.notes {
+        if n.curve.clone() is .Some(c) {
+            let most = 0.0
+            for x in c { most = std.f64.max(most, x[1]) }
+            check(mut t, (most - n.bend).abs() <= 0.25, "$file: a bend of ${n.bend} drawn up to $most")?
+        }
+        n.curve = .None
+    } } } }
+    out
+}
+
 @derive(std.Json)
 struct FileCase { file: str, score: Option<tabs.Score> }
 
@@ -198,7 +212,7 @@ priv fn run_files(cases: Vec<FileCase>, dir: str, mut t: Tally) needs { std.sys.
             tabs.Error.NotATab(w) => { why = w.clone() },
             tabs.Error.NoTrack { .. } | tabs.Error.NoNotes => { why = "no track" },
         }
-        if c.score is .Some(want) && got is .Some(score) { same(mut t, score, want, c.file)? } else {
+        if c.score is .Some(want) && got is .Some(score) { same(mut t, plain(mut t, score, c.file)?, want, c.file)? } else {
             check(mut t, got.is_none() && c.score.is_none(), "${c.file}: read ${got.is_some()}, not ${c.score.is_some()} $why")?
         }
     }

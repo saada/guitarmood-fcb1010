@@ -109,7 +109,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Host } fails { tabs.Error, std
         let kind = if n > 3 { args[3].clone() } else { "" }
         let on = tabs.load(args[1])
         let laid: Option<(tabs.Tab, tabs.Alignment)> = .None
-        if on is .Some(x) && x.align is .Some(al) { laid = .Some((x.tab.clone(), al.clone())) }
+        if on is .Some(x) && x.align is .Some(al) { laid = .Some((tabs.with_curves(args[1], x), al.clone())) }
         let notes: Vec<tabs.Sounded> = []
         if kind == "--heard" { for x in tabs.heard_notes(args[1]) { notes.push(tabs.Sounded { t: x.t, d: x.d, midi: x.midi, string: 0, level: x.amp }) } }
         else if kind == "--checked" { notes = tabs.checked_notes(args[1])? }
