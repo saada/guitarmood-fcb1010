@@ -23,6 +23,9 @@ paths, and puts the patch on. `../vendor-ui.sh check` says what differs from tha
    A solid rect over the whole window becomes the color the frame starts as, and what lies under it isn't drawn. A big plain rect is one flat color plus
    four strips for its corners, border and edges, and any rect's bare middle ends the shader at once. Solid triangles and rects replace instead
    of mixing. A straight stroke is a box along itself, not the box round it. A picture is cut to its clip before its dots are drawn.
+3. **No hitch from growing text** (`text_linux.c`, `GLYPH_SINGLE_BIN_PX`). Text over 48 dots high sits on whole dots sideways, as it does up and down;
+   the original does so over 128. The numbers on the highway made four pictures of every size they grew through, filled the atlas twice a second,
+   and drawing everything again took 12 ms of that frame.
 
 | Package | Version | blake3 (from the lock file) |
 |---|---|---|

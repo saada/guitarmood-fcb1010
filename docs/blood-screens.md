@@ -52,13 +52,15 @@ size: 2376 x 1296 points on a display with scale 1.6 is 3802 x 2074 dots, and do
 has time to spare, so a frame's time alone says little: `kit.bench` also says the clock and what the frame takes at full clock, and that is what's judged.
 Run it on a quiet machine: other work slows the chip and the wait for it.
 
-| Intel chip, 3802 x 2074, at 1300 MHz, forge | Before (median / p99) | After |
+| Intel chip, 3802 x 2074, forge, as at its full 1300 MHz | Before (median / p99) | After |
 |---|---|---|
-| Gig, dense song, full heat | 13.7 / 18.5 ms | 4.3 / 7 ms |
-| Play, the games | 7.5 / 8.2 | 2.3 / 2.9 |
-| Learn, live | 12.3 / 12.8 | 2.3 / 2.8 |
-| Learn, Practice | 6.5 / 6.8 | 1.6 / 2.0 |
-| The board | 11.0 / 12.1 | 6.1 / 7.0 |
+| Gig, dense song, full heat | 13.8 / 19.2 ms | 3.0 / 7.9 ms |
+| Play, the board | 11.0 / 12.1 | 6.6 / 7.9 |
+| Play, the games | 7.5 / 8.2 | 2.1 / 2.6 |
+| Learn, live | 12.3 / 12.8 | 2.1 / 2.6 |
+| Learn, Practice | 6.5 / 6.8 | 1.5 / 2.0 |
+
+As the clock really was: Gig's p99 went from 19.7 ms (1267 MHz) to 9.5 (1200). The board's is 11.1 at 917 MHz, the closest to its limit.
 
 The window used to draw 4752 x 2592 dots there, 56 % more. What it costs a dot is in `vendor/README.md`: keep big areas plain rects, solid where
 they can be, and lines straight. **Memory on the chip:** about 350 MB at that size (419 before). 122 are the four pictures Mesa's

@@ -243,7 +243,12 @@ def quiet(m):
     """No program of its own, no camera, no sound device, no network: what it was asked for went nowhere."""
     pid = m.p.pid
     kids = [k for t in Path(f"/proc/{pid}/task").iterdir() for k in (t / "children").read_text().split()]
-    fds = [os.readlink(f) for f in Path(f"/proc/{pid}/fd").iterdir()]
+    fds = []
+    for f in Path(f"/proc/{pid}/fd").iterdir():
+        try:
+            fds.append(os.readlink(f))
+        except FileNotFoundError:  # closed since the folder was read
+            pass
     inet = {x.split()[9] for n in ("tcp", "tcp6", "udp", "udp6") for x in Path(f"/proc/{pid}/net/{n}").read_text().splitlines()[1:]}
     bad = [f for f in fds if f.startswith(("/dev/video", "/dev/snd")) or (f.startswith("socket:[") and f[8:-1] in inet)]
     ok("no camera, sound, network or program", not kids and not bad, (kids, bad))

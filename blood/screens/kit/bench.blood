@@ -31,6 +31,8 @@ priv fn told(mut all: Vec<u64>) -> str {
 }
 
 /// Draws `n` frames from nothing, waits for the chip after each, and says how long they took. `each` moves the state on to frame i.
+/// `present` also shapes text, on the processor, and that counts as the chip's time here: a hitch there reads too short at full clock, so look at
+/// the plain p99 as well.
 /// The chip slows down when it has time to spare, so what counts is its time at full clock: true when that p99 is under `limit_ms`.
 pub fn bench<S, Msg: std.Clone + std.Storable>(mut sh: ui.Window, w: f64, h: f64, mut s: S, n: u64, limit_ms: f64, each: (mut S, u64) -> (), draw: (S, mut ui.View<Msg>) -> ()) -> (bool, str) needs { ui.WindowHost, std.sys.Clock, std.sys.Fs } {
     let scene = ui.Scene.new<Msg>(w.to_f32(), h.to_f32())
