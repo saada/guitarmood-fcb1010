@@ -9,8 +9,23 @@ C code (anomalyco/blood#229). As workspace members these packages are treated as
 C**. Only these packages are here for that reason; every other package stays external. When #229 is fixed, delete this folder and
 `../vendor-ui.sh`, and give `ui` a `source: .Blood` again.
 
-**What changed:** no code. `../vendor-ui.sh` made the copy from Blood's cache and leaves out tests and the Windows and iOS code. In
-each `package.blood` it takes out the lines about tests and fixes the file paths. `../vendor-ui.sh check` compares the copy with the cache.
+**What changed:** `changes.patch`, all of it in `ui/linux`; the rest of the code is as it came. `../vendor-ui.sh` makes the copy from
+Blood's cache, leaves out tests and the Windows and iOS code, takes the lines about tests out of each `package.blood`, fixes its file
+paths, and puts the patch on. `../vendor-ui.sh check` says what differs from that; `../vendor-ui.sh patch` writes the patch again after a change.
+
+1. **The display's own scale** (`wayland_linux.c`, `shell_linux.c`, `shell_linux.h`, `protocols_linux.c`). The original draws at a whole
+   number of dots per point, so a display at 1.6 gets a picture at 2 that the compositor shrinks: 56 % more dots than the display has, and softer
+   text. Ours asks for the scale with `wp_fractional_scale_v1` and gives the size in points to `wp_viewporter`, so there is one dot for each
+   of the display's. Where the compositor lacks either, the original's way is used, untouched. The four files they need in
+   `ui/linux/third_party` are wayland-scanner's, from `/usr/share/wayland-protocols`. In `wgpu_linux.c`, the points are spread over the dots
+   there really are, so glyphs stay on whole dots at such a scale.
+2. **Less work per dot** (`wgpu_linux.c`, `shaders.wgsl.inc`), with the same picture: at most 4 of 255 apart, but for single dots on a stroke's cut end.
+   A solid rect over the whole window becomes the color the frame starts as, and what lies under it isn't drawn. A big plain rect is one flat color plus
+   four strips for its corners, border and edges, and any rect's bare middle ends the shader at once. Solid triangles and rects replace instead
+   of mixing. A straight stroke is a box along itself, not the box round it. A picture is cut to its clip before its dots are drawn.
+3. **No hitch from growing text** (`text_linux.c`, `GLYPH_SINGLE_BIN_PX`). Text over 48 dots high sits on whole dots sideways, as it does up and down;
+   the original does so over 128. The numbers on the highway made four pictures of every size they grew through, filled the atlas twice a second,
+   and drawing everything again took 12 ms of that frame.
 
 | Package | Version | blake3 (from the lock file) |
 |---|---|---|

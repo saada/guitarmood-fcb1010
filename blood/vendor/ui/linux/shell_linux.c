@@ -450,6 +450,16 @@ static void compute_wayland_gpu_dims(
 
 static void wayland_gpu_dims(LinuxShell *s, float es, uint32_t *gw_out, uint32_t *gh_out, float *es_out) {
     int32_t want_bs = 1;
+    if (s->vp) {
+        // No buffer scale to divide by: the points go to the viewport and the dots are whatever they come to.
+        float us = ui_scale_of(s);
+        *gw_out = s->w_pt < 1u ? 1u : (s->w_pt > 16384u ? 16384u : s->w_pt);
+        *gh_out = s->h_pt < 1u ? 1u : (s->h_pt > 16384u ? 16384u : s->h_pt);
+        *es_out = es;
+        int32_t w = (int32_t)lroundf((float)*gw_out * us), h = (int32_t)lroundf((float)*gh_out * us);
+        wp_viewport_set_destination(s->vp, w < 1 ? 1 : w, h < 1 ? 1 : h);
+        return;
+    }
     compute_wayland_gpu_dims(s->w_pt, s->h_pt, es, s->wl_comp_ver, s->scale, ui_gpu_max_dim(s->gpu), gw_out, gh_out, es_out, &want_bs);
     if (s->wl_surf && s->wl_comp_ver >= 3u && s->wl_buffer_scale != want_bs) {
         wl_surface_set_buffer_scale(s->wl_surf, want_bs);

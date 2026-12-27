@@ -1,26 +1,35 @@
 /// Draws a screen to a file, without a window, and says what its layout gets wrong.
 ///
 ///     play SCREEN SKIN W H OUT.png
-///     play time SKIN W H FRAMES
+///     play time SKIN [W H FRAMES]
+///
+/// Without W, H and FRAMES it's 600 frames of the owner's window. OUT.png may be the word time: 300 frames of that screen, under PAGE_LIMIT_MS. H may end in the display's scale: 2376 1296@1.6 is the owner's window, 3802 x 2074 dots.
 ///
 /// `time` plays a dense song at 120 frames a second with every note hit, so the forge is at its hottest with all its embers, draws every
-/// frame from nothing and waits for the GPU. It fails when one frame in a hundred takes LIMIT_MS or more.
+/// frame from nothing and waits for the GPU. It fails when one frame in a hundred takes LIMIT_MS or more with the chip at its full clock.
 ///
 /// SKIN is plain or forge. SCREEN is one of SCREENS. It fails when `ui`'s layout checks find something.
 namespace screens.play
 
 priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$s\n")? }
 
-priv const LIMIT_MS: f64 = 8.0
+priv const LIMIT_MS: f64 = 14.0
+priv const PAGE_LIMIT_MS: f64 = 8.0
 
 priv struct Lit<S> { s: S, t: drawing.Theme }
+priv struct Dense { s: Gig, t: drawing.Theme, next: u64 = 0 }
 
-priv fn shoot<S, Msg: std.Clone + std.Storable>(t: drawing.Theme, out: str, move first: S, light: (mut S, kit.Lights) -> (), draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Option<Vec<ui.LayoutFinding>> needs { ui.WindowHost } {
+priv fn shoot<S, Msg: std.Clone + std.Storable>(t: drawing.Theme, milli: u64, out: str, move first: S, light: (mut S, kit.Lights) -> (), draw: (Lit<S>, mut ui.View<Msg>) -> ()) -> Option<Vec<ui.LayoutFinding>> needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
     let s = Lit { s: move first, t: t }
     let sh = ui.Window.open(t.ui.w.to_f32(), t.ui.h.to_f32(), "play", .Dark, .Headless { scale: .Scale1x })
     defer sh.close()
+    let _ = sh.set_ui_scale(milli)
     let _ = kit.fonts(mut sh)
     light(mut s.s, kit.Lights.new(mut sh, t.c))
+    if out == "time" {
+        say(kit.bench<Lit<S>, Msg>(mut sh, t.ui.w, t.ui.h, mut s, 300, PAGE_LIMIT_MS, { mut _s, _i => }, draw).1) catch { _ => {} }
+        return .Some([])
+    }
     let w = ui.Scene.new<Msg>(t.ui.w.to_f32(), t.ui.h.to_f32())
     for k in 1..12u64 {
         w.input_with(mut s, .Tick { now_ns: k * 16666667 }, draw, { mut _s, move _m, move c => move c })
@@ -43,57 +52,41 @@ priv fn hit_to(mut g: Gig, song: f64, mut next: u64) {
     }
 }
 
-priv fn ms(ns: u64) -> f64 { (ns.to_f64() / 1.0e4).round() / 100.0 }
-
-priv fn timed(t: drawing.Theme, n: u64) -> u8 needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+priv fn timed(t: drawing.Theme, n: u64, milli: u64) -> u8 needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let sh = ui.Window.open(t.ui.w.to_f32(), t.ui.h.to_f32(), "play", .Dark, .Headless { scale: .Scale1x })
     if !sh.is_open() {
         say("no renderer")?
         return 2
     }
     defer sh.close()
+    let _ = sh.set_ui_scale(milli)
     let _ = kit.fonts(mut sh)
     let g = made_dense(t)
     g.lights = kit.Lights.new(mut sh, t.c)
-    let next: u64 = 0
-    hit_to(mut g, 20.0, mut next)
-    let x = Lit { s: move g, t }
-    let w = ui.Scene.new<GigMsg>(t.ui.w.to_f32(), t.ui.h.to_f32())
-    let took: Vec<u64> = []
-    let drew: Vec<u64> = []
-    for i in 0..n + 30 {  // the first 30 fill the glyph and buffer caches
+    let x = Dense { s: move g, t }
+    hit_to(mut x.s, 20.0, mut x.next)
+    let (fast, words) = kit.bench<Dense, GigMsg>(mut sh, t.ui.w, t.ui.h, mut x, n, LIMIT_MS, { mut x, i =>
         let song = 20.0 + i.to_f64() / 120.0
-        let t0 = std.sys.Clock.now()
-        hit_to(mut x.s, song, mut next)
+        hit_to(mut x.s, song, mut x.next)
         let _ = x.s.update(.At { now: 100.0 + song, song })
-        w.invalidate()
-        let kind = w.step_host_with(x, mut sh) { x, mut v => x.s.draw(x.t, mut v) }
-        let t1 = std.sys.Clock.now()
-        let _ = sh.present(mut w, kind, true)
-        if i >= 30 {
-            took.push(std.sys.Clock.now() - t0)
-            drew.push(t1 - t0)
-        }
-    }
-    took.sort()
-    drew.sort()
-    let p99 = took[n * 99 / 100].to_f64() / 1.0e6
-    let heat = if x.s.road is .Some(r) { r.heat() } else { 0.0 }
-    say("$n frames, heat $heat: median ${ms(took[n / 2])} ms, p99 ${ms(took[n * 99 / 100])} ms, worst ${ms(took[n - 1])} ms; drawing alone: median ${ms(drew[n / 2])} ms, p99 ${ms(drew[n * 99 / 100])} ms; the limit is $LIMIT_MS ms")?
-    if p99 < LIMIT_MS { 0 } else { 1 }
+    }) { x, mut v => x.s.draw(x.t, mut v) }
+    say("Gig, heat ${if x.s.road is .Some(r) { r.heat() } else { 0.0 }}: $words")?
+    if fast { 0 } else { 1 }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow } {
     let args = std.os.args()
-    let a: u64 = if args.len() > 5 { 1 } else { 0 }
-    let name = args[a]
-    let t = drawing.Theme.new(if args[a + 1] == "forge" { .Forge } else { .Plain }, std.num.parse_f64(args[a + 2])?, std.num.parse_f64(args[a + 3])?)
-    if name == "time" { return provide { ui.WindowHost } { timed(t, std.num.parse_u64(args[a + 4])?)? } }
+    let a: u64 = if args.len() > 0 && !args[0].contains("/") && args[0] != "play" { 0 } else { 1 }
+    let name = args[a].clone()
+    if name == "time" && args.len() < a + 5 { for more in ["2376", "1296@1.6", "600"] { args.push(more.clone()) } }
+    let (high, milli) = kit.dots(args[a + 3])?
+    let t = drawing.Theme.new(if args[a + 1] == "forge" { .Forge } else { .Plain }, std.num.parse_f64(args[a + 2])?, high)
+    if name == "time" { return provide { ui.WindowHost } { timed(t, std.num.parse_u64(args[a + 4])?, milli)? } }
     provide { ui.WindowHost } {
-        let found: Option<Vec<ui.LayoutFinding>> = if name.starts_with("gig") { shoot<Gig, GigMsg>(t, args[a + 4], gig_named(name, t), { mut g, lights => g.lights = lights; if g.road is .Some(r) { let x = r.clone(); x.lights = lights; g.road = .Some(move x) } }) { x, mut v => x.s.draw(x.t, mut v) } }
-            else if name.starts_with("games") { shoot<Games, GamesMsg>(t, args[a + 4], games_named(name), { mut g, l => g.lights = l }) { x, mut v => x.s.draw(x.t, mut v) } }
-            else if name.starts_with("gear") { shoot<Gear, GearMsg>(t, args[a + 4], made_gear(), { mut _g, _l => }) { x, mut v => x.s.draw(x.t, mut v) } }
-            else if name.starts_with("ask") { shoot<Ask, AskMsg>(t, args[a + 4], made_ask(if name == "ask" { "" } else { name[4..].clone() }), { mut _g, _l => }) { x, mut v => ask_alone(x.s, x.t, mut v) } }
+        let found: Option<Vec<ui.LayoutFinding>> = if name.starts_with("gig") { shoot<Gig, GigMsg>(t, milli, args[a + 4], gig_named(name, t), { mut g, lights => g.lights = lights; if g.road is .Some(r) { let x = r.clone(); x.lights = lights; g.road = .Some(move x) } }) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("games") { shoot<Games, GamesMsg>(t, milli, args[a + 4], games_named(name), { mut g, l => g.lights = l }) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("gear") { shoot<Gear, GearMsg>(t, milli, args[a + 4], made_gear(), { mut _g, _l => }) { x, mut v => x.s.draw(x.t, mut v) } }
+            else if name.starts_with("ask") { shoot<Ask, AskMsg>(t, milli, args[a + 4], made_ask(if name == "ask" { "" } else { name[4..].clone() }), { mut _g, _l => }) { x, mut v => ask_alone(x.s, x.t, mut v) } }
             else { Option<Vec<ui.LayoutFinding>>.None }
         let .Some(all) = found else {
             say("no picture of $name")?

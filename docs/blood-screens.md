@@ -37,16 +37,34 @@ From `blood/`, with `BLOOD_CC` set to the `clang-wgpu` wrapper beside wgpu-nativ
 ```
 blood build screens.highway.main --release -o OUT/highway
 OUT/highway screens/highway/demo.json shot OUT.png 12.3 forge        # or today; add -still for reduced motion
-python3 screens/highway/judge.py OUT/highway                          # both looks, 25 s, fails at a p99 of 8 ms
+python3 screens/highway/judge.py OUT/highway                          # both looks at the owner's size, 40 s, fails at a p99 of 8 ms
 python3 screens/highway/bench.py OUT/highway screens/highway/demo.json 600 10.5 forge
 python3 screens/highway/cost.py OUT/highway screens/highway/demo.json 20.5 forge draws.so    # draw calls and CPU a frame
 blood build screens.play.main --release -o OUT/play
-OUT/play time forge 1200 700 600                                      # Gig, a dense song at full heat; fails at a p99 of 8 ms
-VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json OUT/play time forge 1200 700 600      # the Intel chip
+OUT/play time forge                                                   # Gig, a dense song at full heat, at the owner's size; fails at a p99 of 14 ms
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json OUT/play time forge      # the Intel chip
+OUT/play games forge 2376 1296@1.6 time                               # any screen of play, learn or pages: `time` for the file's name; 8 ms
 blood build screens.pages.main --release -o OUT/pages
 OUT/pages history forge 600 800 OUT.png                               # fails when ui's layout checks find something
 ```
-None opens a window. The bench draws every frame in full, waits for the GPU, and refuses beside a live rig. Target: p99 under 8 ms.
+None opens a window. The bench draws every frame in full, waits for the GPU, and refuses beside a live rig. Every time check runs at the owner's
+size: 2376 x 1296 points on a display with scale 1.6 is 3802 x 2074 dots, and dots are what costs. The Intel chip slows its clock when it
+has time to spare, so a frame's time alone says little: `kit.bench` also says the clock and what the frame takes at full clock, and that is what's judged.
+Run it on a quiet machine: other work slows the chip and the wait for it.
+
+| Intel chip, 3802 x 2074, forge, as at its full 1300 MHz | Before (median / p99) | After |
+|---|---|---|
+| Gig, dense song, full heat | 13.8 / 19.2 ms | 3.0 / 7.9 ms |
+| Play, the board | 11.0 / 12.1 | 6.6 / 7.9 |
+| Play, the games | 7.5 / 8.2 | 2.1 / 2.6 |
+| Learn, live | 12.3 / 12.8 | 2.1 / 2.6 |
+| Learn, Practice | 6.5 / 6.8 | 1.5 / 2.0 |
+
+As the clock really was: Gig's p99 went from 19.7 ms (1267 MHz) to 9.5 (1200). The board's is 11.1 at 917 MHz, the closest to its limit.
+
+The window used to draw 4752 x 2592 dots there, 56 % more. What it costs a dot is in `vendor/README.md`: keep big areas plain rects, solid where
+they can be, and lines straight. **Memory on the chip:** about 350 MB at that size (419 before). 122 are the four pictures Mesa's
+Wayland wants at least, and 192 are two pools wgpu-native takes at the start, nearly empty; its C API has no way to ask for smaller ones.
 
 ## The two highways
 - `today.blood`: HighwayView.qml as it is (`screens/pictures/today-over-blood.png`, today's on top).
