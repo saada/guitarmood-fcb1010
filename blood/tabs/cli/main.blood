@@ -4,12 +4,15 @@
 ///     blood run tabs.cli.main -- import SONG_ID FILE [--track N]
 ///     blood run tabs.cli.main -- align SONG_ID
 ///     blood run tabs.cli.main -- show SONG_ID [BAR [BARS]]
+///     blood run tabs.cli.main -- midi SONG_ID OUT.mid [--heard]
 namespace tabs.cli
 
 const USAGE: str = "  tabs tracks FILE                   the file's tracks (index, name, strings, tuning, notes)
   tabs import SONG_ID FILE [--track N]
   tabs align SONG_ID                 again, against the stem's notes and the beat grid
   tabs show SONG_ID [BAR [BARS]]     the aligned tab as ASCII, with each bar's error
+  tabs midi SONG_ID OUT.mid          the tab on the record's clock, as MIDI; --heard: the stem's notes instead;
+                                     --checked: the tab as `listen tab-check` corrected it
 "
 
 @derive(std.Json)
@@ -100,6 +103,22 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Host } fails { tabs.Error, std
         let first = if n > 2 { std.num.max(1, count_of(args[2])?) - 1 } else { 0 }
         let count = if n > 3 { std.num.max(0, count_of(args[3])?) } else { 8 }
         std.sys.Stdio.write_out("${tabs.ascii_tab(x.tab, x.align, first.to_u64(), count.to_u64())}\n")?
+        return 0
+    }
+    if verb == "midi" && n >= 3 {
+        let kind = if n > 3 { args[3].clone() } else { "" }
+        let on = tabs.load(args[1])
+        let laid: Option<(tabs.Tab, tabs.Alignment)> = .None
+        if on is .Some(x) && x.align is .Some(al) { laid = .Some((x.tab.clone(), al.clone())) }
+        let notes: Vec<tabs.Sounded> = []
+        if kind == "--heard" { for x in tabs.heard_notes(args[1]) { notes.push(tabs.Sounded { t: x.t, d: x.d, midi: x.midi, string: 0, level: x.amp }) } }
+        else if kind == "--checked" { notes = tabs.checked_notes(args[1])? }
+        else if laid is .Some(x) { notes = tabs.sounded(x.0, x.1) }
+        if notes.is_empty() { fail tabs.Error.NotATab("${args[1]} has nothing to write as MIDI: no ${if kind == "--heard" { "transcription" } else if kind == "--checked" { "checked tab" } else { "tab laid on its record" }}") }
+        let file = tabs.midi_file(notes, laid, args[1])
+        std.sys.Fs.write_atomic(tabs.expand(args[2]), file)?
+        // read again, so a note the file couldn't keep is said
+        std.sys.Stdio.write_out("${spaced(std.json.encode(tabs.kept_by(file, notes)?))}\n")?
         return 0
     }
     std.sys.Stdio.write_out(USAGE)?

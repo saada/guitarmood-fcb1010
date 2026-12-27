@@ -1,0 +1,49 @@
+/// A song's checked tab, tab.checked.json beside its tab.json: every note with what the record says of it. The tab and
+/// the owner's corrections stay as they are.
+namespace tabs
+
+pub const CHECKED: str = "tab.checked.json"
+
+/// What the record says of a note: "right"; "moved", played `by_ms` later than written; "pitch", another one than
+/// `was`; "gone", not there; "added", heard but not written; "unsure". Only a note whose `fixed` is true has been
+/// changed: the others are as written, with what the check thinks.
+@derive(std.Json)
+pub struct CheckedNote {
+    id: str
+    t: f64
+    d: f64
+    midi: i64
+    string: i64
+    fret: i64
+    says: str
+    fixed: bool
+    @std.Json(omit_empty) by_ms: Option<f64> = .None
+    @std.Json(omit_empty) other: Option<i64> = .None // the pitch heard instead
+    @std.Json(omit_empty) was: Option<i64> = .None
+    bend: Vec<Tempo> = []
+}
+
+/// `stamp` is the tab.json it was made from: its size, its time, and the notes it was compared with.
+@derive(std.Json)
+pub struct CheckedTab { version: i64 = 1, stamp: Vec<i64>, voices: Vec<str>, notes: Vec<CheckedNote> }
+
+pub fn checked(song: str) -> Option<CheckedTab> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(text) = text_at("${stems_dir(song)}/$CHECKED") else { return .None }
+    (try std.json.decode<CheckedTab>(text)).ok()
+}
+
+pub fn save_checked(song: str, c: CheckedTab) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } { write_file(song, CHECKED, std.json.encode(c))? }
+
+/// The corrected tab's notes: those the check took out are left out.
+pub fn checked_notes(song: str) -> Vec<Sounded> needs { std.sys.Env, std.sys.Fs } fails { Error } {
+    let .Some(c) = checked(song) else { fail .NotATab("$song has no checked tab: guitarmood listen tab-check $song") }
+    corrected(c)
+}
+
+pub fn corrected(c: CheckedTab) -> Vec<Sounded> {
+    let out: Vec<Sounded> = []
+    for x in c.notes { if !(x.fixed && x.says == "gone") && (x.fixed || x.says != "added") {
+        out.push(Sounded { t: x.t, d: x.d, midi: x.midi, string: x.string, level: 0.8, bend: x.bend.clone() })
+    } }
+    out
+}
