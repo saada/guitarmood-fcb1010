@@ -392,6 +392,10 @@ priv fn Stage.act(mut h: Stage, e: applogic.gig_screen.Effect, f: SongFilesMidi,
             h.speed = v
             if going { h.from = .Some(h.now) }
         },
+        .Seek { to, .. } => {
+            h.halt()
+            h.pos = to
+        },
         .CountSound { .. } => { h.did.push("count") },
         .StartCount { ms } => {
             h.every = ms.to_f64() / 1000.0

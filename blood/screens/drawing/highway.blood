@@ -19,8 +19,21 @@ pub fn Mark.word_color(m: Mark) -> Rgba {
     match m { .Hit => rgb(0x2BD9A0), .Early => rgb(0x56B4E9), .Late => rgb(0xE69F00), .Wrong => rgb(0xE28FC0), .Miss => rgb(0xFF7A1A), .Open => rgb(0xc0caf5) }
 }
 
+/// `room` is the time to the next note on its string, and `back` from the one before.
 @derive(Copy)
-pub struct Gem { t: f64, d: f64, s: i64, f: i64, req: bool, rep: bool, room: f64, tech: bool }
+pub struct Gem { t: f64, d: f64, s: i64, f: i64, req: bool, rep: bool, room: f64, tech: bool, back: f64 = 9.0 }
+/// What it may take of the road without covering either neighbor.
+pub fn Gem.gap(g: Gem) -> f64 { min(g.room, g.back) }
+
+/// Every gem's `back`, for gems by time.
+pub fn neighbors(mut gems: Vec<Gem>) {
+    let last: Map<i64, f64> = Map.new()
+    for i in 0..gems.len() {
+        gems[i].back = 9.0
+        if last.lookup(gems[i].s) is .Some(t) { if gems[i].t > t + 0.001 { gems[i].back = gems[i].t - t } }
+        last.insert(gems[i].s, gems[i].t)
+    }
+}
 
 /// What the layout needs to know about the song.
 @derive(Copy)
@@ -40,6 +53,8 @@ pub struct Room {
     /// Bars from the line to the right edge, and pixels a second.
     bars: f64, pps: f64, ahead: f64, behind: f64
     gem_w: f64, gem_tall: f64
+    /// A number is never smaller, where its gem is tall enough: 0 is the smallest font there is.
+    read: f64 = 0.0
 }
 
 priv fn mid(xs: Vec<f64>, count: u64) -> f64 {
@@ -110,10 +125,10 @@ pub struct GemShape {
     tech_h: f64
 }
 
-priv fn digits(f: i64) -> f64 { if f >= 10 { 2.0 } else { 1.0 } }
+fn digits(f: i64) -> f64 { if f >= 10 { 2.0 } else { 1.0 } }
 
-/// The biggest number that fits a gem.
-pub fn fret_px(count: f64, w: f64, h: f64) -> f64 { max(MIN_FONT, min(h * 0.74, (w - max(2.0, h * 0.12)) / (0.62 * count)).floor()) }
+/// The biggest number that fits a gem, `edge` less than its width.
+pub fn fret_px(count: f64, w: f64, h: f64, edge: f64) -> f64 { max(MIN_FONT, min(h * 0.74, (w - edge) / (0.62 * count)).floor()) }
 
 pub fn Room.gem(r: Room, g: Gem, mark: Mark, next_t: f64, now: f64, hue: Rgba, p: Palette) -> GemShape {
     let judged = mark != .Open
@@ -122,11 +137,12 @@ pub fn Room.gem(r: Room, g: Gem, mark: Mark, next_t: f64, now: f64, hue: Rgba, p
     let solid = g.req && !g.rep && !judged
     let small = g.rep || !g.req
     let n = digits(g.f)
-    let least = n * 0.62 * MIN_FONT + 4.0
-    let dot = g.rep && g.room * r.pps < least
+    let read = max(MIN_FONT, min(r.read, r.gem_tall * 0.54).floor())
+    let least = n * 0.62 * read + 4.0
+    let dot = g.rep && g.gap() * r.pps < least
     let h = if dot { max(6.0, round(r.gem_h * 0.2)) } else { round(max(r.gem_tall * (if small { 0.74 } else { 1.0 }), (MIN_FONT * 1.45).ceil())) }
-    let fit = max(least, min(r.gem_w, g.room * r.pps * 0.94))
-    let w = if dot { max(4.0, min(h, g.room * r.pps * 0.7)) } else { round(max(least, fit * (if small { 0.84 } else { 1.0 }))) }
+    let fit = max(least, min(r.gem_w, g.gap() * r.pps * 0.94))
+    let w = if dot { max(4.0, min(h, g.gap() * r.pps * 0.7)) } else { round(max(least, fit * (if small { 0.84 } else { 1.0 }))) }
     let own = if judged { mark.color() } else { hue }
     let tint = own.alpha(if judged { 0.35 } else if g.req { 0.2 } else { 0.0 })
     let tail_w = g.d * r.pps
@@ -141,7 +157,7 @@ pub fn Room.gem(r: Room, g: Gem, mark: Mark, next_t: f64, now: f64, hue: Rgba, p
         line: if dot { 0.0 } else if next { max(3.0, round(r.gem_tall * 0.07)) } else if solid { 0.0 } else { max(2.0, round(r.gem_tall * 0.045)) },
         edge: if judged { own } else if next { p.bright } else { hue.alpha(if g.req { 0.9 } else { 0.6 }) },
         ink: if solid { ink_on(hue) } else if g.req { p.bright } else { p.foreground },
-        px: fret_px(n, w, h),
+        px: max(read, fret_px(n, w, h, if r.read > 0.0 { TIGHT } else { max(2.0, h * 0.12) })),
         tail_w: if !dot && tail_w > w * 0.75 { tail_w } else { 0.0 }, tail_h: max(4.0, round(r.gem_tall * 0.26)), tail: own.alpha(if g.req { 0.5 } else { 0.2 }),
         tick_x: if mark == .Early { -w / 2.0 - tick_w - gap } else { w / 2.0 + gap }, tick_w: if ticked { tick_w } else { 0.0 }, tick_h: round(h * 0.8),
         tech_h: if g.tech && !dot && r.gem_tall >= MIN_FONT * 2.0 { max(MIN_FONT + 4.0, round(h * 0.42)) } else { 0.0 },

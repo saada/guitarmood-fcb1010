@@ -176,6 +176,7 @@ pub fn Live.fit(mut s: Live, t: drawing.Theme) {
     s.road.skin = t.skin
     s.road.still = !t.m.on
     s.road.speed = (s.view.speed ?? 100).to_f64() / 100.0
+    s.road.set_pace()
 }
 
 pub fn Live.draw(s: Live, t: drawing.Theme, mut v: ui.View<LiveMsg>) {

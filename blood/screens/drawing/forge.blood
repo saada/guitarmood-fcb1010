@@ -5,7 +5,9 @@ namespace drawing
 
 /// How small the road's far end gets, and how fast: a second out is never under 0.89, however short the road.
 pub const FAR: f64 = 0.66
-priv const SHRINK: f64 = 0.124
+const SHRINK: f64 = 0.124
+/// What a plate needs beside its number.
+const TIGHT: f64 = 6.0
 
 @derive(Copy)
 pub struct Forge {
@@ -61,8 +63,12 @@ pub fn Forge.plate(f: Forge, g: Gem, k: f64, gap: f64) -> Plate {
     let small = g.rep || !g.req
     let size = f.lane_h * 0.92 * k * (if small { 0.76 } else { 1.0 })
     let n = if g.f >= 10 { 2.0 } else { 1.0 }
-    let w = max(n * 0.62 * MIN_FONT + 4.0, min(size * 1.04, gap * 0.94))
-    Plate { w: w, h: size, px: fret_px(n, w, size), radius: max(3.0, size * 0.13), frame: max(2.0, size * 0.055), thick: max(3.0, size * 0.07), small: small }
+    // where the next note is close the number keeps its size and the plate's edge gives way; under a size that reads it covers the next one
+    let fit = min(size * 1.04, gap * 0.94)
+    let px = max(min(f.ui.read(), size * 0.74), fret_px(n, fit, size, TIGHT)).floor()
+    let ink = n * 0.62 * px
+    let w = max(ink + 2.0, fit)
+    Plate { w: w, h: size, px: px, radius: max(3.0, min(w * 0.2, size * 0.13)), frame: max(2.0, min((w - ink) / 2.0, size * 0.055)), thick: max(3.0, size * 0.07), small: small }
 }
 
 /// How hot a plate is on its way in: cold until 0.6 s before the anvil, all the way at it.

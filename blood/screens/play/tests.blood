@@ -97,8 +97,8 @@ test "level, speed, pitch and tab buttons" {
 test "Space and Pause pause the song; the pause's buttons and keys go on from there" {
     assert gig(made_song(look(), 20), [.Key { key: .Space }]).s.s.phase is .Paused
     assert gig(made_song(look(), 20), [.Key { key: .Escape }]).s.s.phase is .Paused
-    assert gig(made_song(look(), 20), [.Activate { id: ui.key("song").child("foot").child("in").child("row").child("pause") }]).s.s.phase is .Paused
-    let what = ui.key("song").child("paused").child("middle").child("card").child("what")
+    assert gig(made_song(look(), 20), [.Activate { id: ui.key("song").child("foot").child("in").child("row").child("do").child("in").child("all").child("pause") }]).s.s.phase is .Paused
+    let what = ui.key("song").child("paused").child("in").child("shade").child("middle").child("card").child("what")
     assert !(gig(made_song(look(), 20), [.Key { key: .Escape }, .Key { key: .Space }]).s.s.phase is .Paused)
     assert !(gig(made_song(look(), 20), [.Key { key: .Escape }, .Key { key: .Enter }]).s.s.phase is .Paused)
     assert !(gig(made_song(look(), 20), [.Key { key: .Escape }, .Activate { id: spot(what, 0) }]).s.s.phase is .Paused)
@@ -203,9 +203,22 @@ test "asking, cancelling and using the markers" {
 
 // ---- nothing cut off
 
+priv fn made_again(t: drawing.Theme) -> Gig {
+    let g = made_song(t, 40)
+    let _ = g.update(.Do(.Repeat))
+    let _ = g.update(.Do(.Now(14.4)))
+    g
+}
+priv fn made_paused(t: drawing.Theme) -> Gig {
+    let g = made_song(t, 40)
+    let _ = g.update(.Do(.Pause))
+    let _ = g.update(.Do(.RepeatFrom))
+    g
+}
+
 /// Notes may leave over the window's sides, and nothing else.
 priv fn all_fit(t: drawing.Theme) -> str {
-    for g in [made_gig(), made_song(t, 0), made_song(t, 40), made_end(t)] {
+    for g in [made_gig(), made_song(t, 0), made_song(t, 40), made_again(t), made_paused(t), made_end(t)] {
         let r = Rig<Gig, GigDo> { s: g.clone(), t }
         let road: Option<drawing.Rect> = if g.s.running() && r.s.road is .Some(x) { .Some(x.road()) } else { .None }
         let w = ui.Scene.open<GigMsg>(2048, t.ui.w.to_f32(), t.ui.h.to_f32())
@@ -299,4 +312,89 @@ test "a hit, a slip and the end are timed, and the screen rests once it's over" 
     assert !g.moving()
     let s = made_song(look(), 60)
     assert s.mult_at > 100.0 && s.miles >= 1 && s.moving()
+}
+
+priv fn foot(name: str) -> ui.Id { ui.key("song").child("foot").child("in").child("row").child("do").child("in").child("all").child(name) }
+
+test "the arrows, R, A and B, and the buttons under the road go through the song, playing and paused" {
+    let at = made_song(look(), 40).s.here()
+    assert at > 9.7 && at < 9.9
+    for paused in [false, true] {
+        let g = made_song(look(), 40)
+        if paused { let _ = g.update(.Do(.Pause)) }
+        assert gig(g.clone(), [.Key { key: .Left }]).s.s.here() == 4.0
+        assert gig(g.clone(), [.Key { key: .Left }, .Key { key: .Left }]).s.s.here() == 0.0
+        assert gig(g.clone(), [.Activate { id: foot("back") }]).s.s.here() == 4.0
+        assert gig(g.clone(), [.Key { key: .Right }]).s.s.here() == 14.0
+        assert gig(g.clone(), [.Key { key: .Left, mods: ui.Mods { shift: true } }]).s.s.here() == 4.0
+        assert gig(g.clone(), [.Key { key: .Right, mods: ui.Mods { shift: true } }]).s.s.here() == 14.0
+        assert gig(g.clone(), [.Activate { id: foot("previous") }]).s.s.here() == 4.0 && gig(g.clone(), [.Activate { id: foot("next") }]).s.s.here() == 14.0
+        let r = gig(g.clone(), [.Key { key: .Char { ch: 114 } }])
+        assert r.s.s.again is .Some(a) && a.name == "Chorus"
+        assert gig(g.clone(), [.Activate { id: foot("repeat") }, .Activate { id: foot("repeat") }]).s.s.again is .None
+        assert gig(g.clone(), [.Key { key: .Char { ch: 97 } }, .Key { key: .Right }, .Key { key: .Char { ch: 98 } }]).s.s.again is .Some(a) && a.own && a.from == 10.0 && a.to == 14.0
+    }
+}
+
+test "a click on the song's line goes there, and a drag repeats what it went over" {
+    let g = made_song(look(), 40)
+    let w = ui.Scene.open<GigMsg>(2048, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Rig<Gig, GigDo> { s: g.clone(), t: look() }, mut sh, ui.OutlineText {}) { r, mut v => r.s.draw(r.t, mut v) }
+    let .Some(r) = w.rect_of(ui.key("song").child("line").child("in").child("area")) else { assert false; return }
+    let y = r.y + r.h * 0.7
+    let at = [r.x + r.w * 0.2, r.x + r.w * 0.41, r.x + r.w * 0.6]
+    let click = gig(g.clone(), [.Down { x: at[1], y }, .Up { x: at[1], y }])
+    assert click.s.s.here() == 8.0 && click.s.s.again is .None && click.s.drag is .None
+    let drag = gig(g.clone(), [.Down { x: at[0], y }, .Move { x: at[1], y }, .Move { x: at[2], y }, .Up { x: at[2], y }])
+    assert drag.s.s.again is .Some(a) && a.from == 4.0 && a.to == 12.0 && a.own
+}
+
+test "a jump opens the notes that come and keeps the marks before them" {
+    let g = made_song(look(), 40)
+    let was = g.clone()
+    let .Some(r) = was.road else { assert false; return }
+    g.jumped(5.5, 6.0)
+    let .Some(q) = g.road else { assert false; return }
+    assert q.now == 5.5 && q.streak == 0
+    for i in 0..q.marks.len() { assert if q.view.gems[i].t < 5.99 { q.marks[i] == r.marks[i] || !q.view.gems[i].req || q.view.gems[i].t > 5.49 } else { q.marks[i] == .Open } }
+}
+
+test "the count never stands on a note" {
+    for skin in [drawing.Skin.Forge, .Plain] { for z in [(1200.0f64, 700.0f64), (2376.0, 1296.0), (600.0, 800.0)] {
+        let t = drawing.Theme.new(skin, z.0, z.1)
+        let g = made_song(t, 40)
+        g.fit(t)
+        for to in [3.5f64, 7.5, 13.5] {
+            g.jumped(to, to + 0.5)
+            let (mid, side) = g.gap(t, t.ui.hero * 1.6)
+            let .Some(r) = g.road else { assert false; return }
+            let first = r.view.gems[drawing.first_from(r.view.gems, r.now)].t - r.now
+            let note = if skin == .Forge { r.forge().spot(first).x } else { r.room().x(r.now + first, r.now) }
+            assert side > 40.0 && mid + side / 2.0 <= note
+        }
+    } }
+}
+
+test "in a run of 16 notes a second on one string, Gig's numbers stay 28 points tall in the owner's window with the pedal under it" {
+    for skin in [drawing.Skin.Forge, .Plain] {
+        let t = drawing.Theme.new(skin, 2376.0, 1049.0)
+        let g = made_fast(t)
+        let .Some(r) = g.road else { assert false; return }
+        let n = 0u64
+        for m in r.view.gems {
+            if m.t < r.now || m.t > r.now + 1.0 { continue }
+            let px = if skin == .Forge {
+                let f = r.forge()
+                let p = f.spot(m.t - r.now)
+                f.plate(m, p.k, f.spot(m.t - r.now + m.gap()).x - p.x).px
+            } else {
+                r.room().gem(m, .Open, 0.0, r.now, drawing.rgb(0), drawing.Palette.night()).px
+            }
+            // a digit is 0.73 of its font's size
+            assert px * 0.73 >= 28.0
+            n += 1
+        }
+        assert n >= 14
+    }
 }

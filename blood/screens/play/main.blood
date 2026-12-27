@@ -108,6 +108,7 @@ priv fn gig_named(name: str, t: drawing.Theme) -> Gig {
         // the same end 1.5 s on, and as a new record
         "gig-done" => { let g = made_end(t); g.now += 1.5; g },
         "gig-record" => { let g = made_end(t); if g.s.result is .Some(r) { let x = r.clone(); x.new_record = true; x.record_before_text = "9,200"; g.s.result = .Some(move x) }; g.now += 1.45; g },
+        "gig-solo" => made_fast(t),
         "gig-mile" => { let g = made_song(t, 14); g.now = g.mile_at + 0.12; g },
         _ => made_gig(),
     }

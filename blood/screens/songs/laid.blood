@@ -138,6 +138,8 @@ pub fn Notes.fit(s: Notes, t: drawing.Theme, w: f64) -> Vec<Line> {
     let n = drawing.whole_lines([l.size.high for l in out], s.room, t.ui.gap_m)
     if n == out.len() { return out }
     for by in [0.9f64, 0.8, 0.75] {
+        // the numbers must still read with a guitar in the hands: much smaller only to have a second line at all
+        if by < 0.9 && n >= 2 { break }
         let less = s.lines_at(t, w, s.zoom * by)
         if drawing.whole_lines([l.size.high for l in less], s.room, t.ui.gap_m) > n { return less }
     }
