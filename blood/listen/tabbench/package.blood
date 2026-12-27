@@ -1,0 +1,5 @@
+Package {
+    name: "listen.tabbench"
+    entry: "listen.tabbench.main"
+    deps: [Dep { name: "listen" }, Dep { name: "tabs" }]
+}

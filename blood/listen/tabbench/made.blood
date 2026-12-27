@@ -1,0 +1,260 @@
+/// Made-up riffs whose every note is known, played through gain, delay, a double and other instruments' bleed, and their
+/// tab with mistakes planted in it: wrong pitches, late notes, notes nobody plays and notes left out.
+namespace listen.tabbench
+
+const SR: f64 = 44100.0
+const BARS: u64 = 8
+
+/// A note in the tab or the sound. `slot` is its 16th in the piece. A `kind` of "ok" is written as it's played.
+@derive(std.Json)
+pub struct Planted { id: str, t: f64, midi: i64, played: Option<i64>, late_ms: f64, kind: str, style: str, mix: str }
+
+@derive(std.Json)
+pub struct Truth { notes: Vec<Planted>, missing: Vec<Planted> }
+
+pub struct Made { sound: Vec<f64>, tab: tabs.SongTab, truth: Truth }
+
+/// One note played: seconds, pitch, how long, how loud, palm-muted.
+priv struct Played { t: f64, midi: i64, d: f64, level: f64, muted: bool }
+
+/// One attack of a piece: its 16th, how many 16ths it rings, its pitches.
+priv struct Attack { at: u64, long: u64, midis: Vec<i64>, muted: bool }
+
+priv struct Mix { name: str, drive: f64, delay: bool, double: bool, bleed: bool }
+
+const STYLES: [str; 6] = ["low riff", "power chords", "open chords", "arpeggios", "fast line", "thirds"]
+
+priv fn pick(mut r: listen.Random, n: u64) -> u64 { std.num.min(n - 1, (r.unit() * n.to_f64()).to_u64()) }
+
+priv fn degree(root: i64, k: i64) -> i64 {
+    let steps: [i64; 7] = [0, 2, 3, 5, 7, 8, 10]
+    let oct = if k >= 0 { k / 7 } else { -((6 - k) / 7) }
+    root + 12 * oct + steps[(k - 7 * oct).to_u64()]
+}
+
+/// The place in 0..n of step `i` up and down again.
+priv fn updown(i: u64, n: u64) -> u64 {
+    let k = i % (2 * n - 2)
+    if k < n { k } else { 2 * n - 2 - k }
+}
+
+priv fn piece(mut r: listen.Random, style: u64) -> Vec<Attack> {
+    let out: Vec<Attack> = []
+    let n = BARS * 16
+    let root = 40 + pick(mut r, 5).to_i64()
+    let k: i64 = 7
+    let at: u64 = 0
+    while at < n {
+        if style == 0 {
+            let low = r.unit() < 0.5
+            let long: u64 = if r.unit() < 0.3 { 2 } else { 1 }
+            out.push(Attack { at, long, midis: [if low { root } else { degree(root, pick(mut r, 9).to_i64()) }], muted: low })
+            at += long
+        } else if style == 1 {
+            let long: u64 = 2 + 2 * pick(mut r, 2)
+            let b = degree(root, pick(mut r, 6).to_i64())
+            let fifth = b + 7
+            out.push(Attack { at, long, midis: if r.unit() < 0.5 { [b, fifth] } else { [b, fifth, b + 12] }, muted: r.unit() < 0.2 })
+            at += long
+        } else if style == 2 || style == 3 {
+            let made: [[i64; 6]; 6] = [[40, 47, 52, 56, 59, 64], [0, 45, 52, 57, 61, 64], [43, 47, 50, 55, 59, 67], [0, 0, 50, 57, 62, 66], [0, 48, 52, 55, 60, 64], [40, 47, 52, 55, 59, 64]]
+            let notes: Vec<i64> = []
+            let shape = pick(mut r, 6)
+            for x in made[shape] { if x > 0 { notes.push(x) } }
+            if style == 2 {
+                let long: u64 = 4 + 4 * pick(mut r, 2)
+                out.push(Attack { at, long, midis: notes, muted: false })
+                at += long
+            } else {
+                for i in 0..8 { out.push(Attack { at: at + 2 * i, long: 6, midis: [notes[updown(i, notes.len())]], muted: false }) }
+                at += 16
+            }
+        } else if style == 4 {
+            k = std.num.clamp(k + [-2i64, -1, -1, 1, 1, 2, 3, -3][pick(mut r, 8)], 0, 14)
+            let long: u64 = if r.unit() < 0.15 { 4 } else { 1 }
+            out.push(Attack { at, long, midis: [degree(root + 17, k)], muted: false })
+            at += long
+        } else {
+            k = std.num.clamp(k + [-2i64, -1, 1, 2][pick(mut r, 4)], 0, 10)
+            let long: u64 = 2 + 2 * pick(mut r, 2)
+            out.push(Attack { at, long, midis: [degree(root + 12, k), degree(root + 12, k + 2)], muted: false })
+            at += long
+        }
+    }
+    out
+}
+
+/// A plucked string (Karplus-Strong, in tune at any pitch), added to `out`.
+priv fn pluck(mut out: Vec<f64>, mut r: listen.Random, x: Played, cents: f64) {
+    let period = SR / (440.0 * 2.0f64.pow(((x.midi - 69).to_f64() + cents / 100.0) / 12.0)) - 0.5
+    let p = period.to_u64()
+    let part = period - p.to_f64()
+    let string: Vec<f64> = []
+    let sum = 0.0
+    for _ in 0..=p {
+        string.push(r.between(-1.0, 1.0))
+        sum += string[string.len() - 1]
+    }
+    for v in mut string { v -= sum / (p + 1).to_f64() }
+    let keep: f64 = if x.muted { 0.94 } else { 0.997 }
+    let n = (x.d * SR).to_u64()
+    let from = (x.t * SR).to_u64()
+    let last = 0.0
+    for i in 0..n {
+        let j = i % (p + 1)
+        let v = string[j]
+        // a tuned loop: between the two samples a whole period back, then averaged with the one before
+        let next = string[(j + 1) % (p + 1)]
+        let back = (1.0 - part) * next + part * v
+        string[j] = keep * 0.5 * (back + last)
+        last = back
+        let fade = std.f64.min(1.0, std.f64.min(i.to_f64() / (0.002 * SR), (n - i).to_f64() / (0.01 * SR)))
+        if from + i < out.len() { out[from + i] += x.level * v * fade }
+    }
+}
+
+/// An amp: gain, clipping, a 5 kHz cabinet.
+priv fn amp(mut y: Vec<f64>, drive: f64) {
+    let a = 1.0 - (-std.f64.TAU * 5000.0 / SR).exp()
+    let one = 0.0
+    let two = 0.0
+    for v in mut y {
+        let x = if drive > 0.0 { (drive * v).tanh() } else { v }
+        one += a * (x - one)
+        two += a * (one - two)
+        v = two
+    }
+}
+
+priv fn echo(mut y: Vec<f64>, by: f64, level: f64, feedback: f64) {
+    let n = (by * SR).to_u64()
+    let wet = Vec.filled<f64>(y.len(), 0.0)
+    for i in n..y.len() {
+        wet[i] = y[i - n] + feedback * wet[i - n]
+        y[i] += 0.0
+    }
+    for i in 0..y.len() { y[i] += level * wet[i] }
+}
+
+priv fn string_for(midi: i64, taken: Vec<i64>) -> Option<i64> {
+    let open = tabs.standard()
+    let best: Option<i64> = .None
+    let least: i64 = 99
+    for i in 0..6 {
+        let f = midi - open[i]
+        if f >= 0 && f <= 24 && f < least && !taken.contains(i.to_i64() + 1) {
+            least = f
+            best = .Some(i.to_i64() + 1)
+        }
+    }
+    best
+}
+
+/// `rounds` times every style, each time in another mix.
+pub fn made(seed: u64, rounds: u64) -> Made {
+    let r = listen.Random.new(seed)
+    let bars: Vec<tabs.Bar> = []
+    let laid: Vec<tabs.Laid> = []
+    let truth = Truth { notes: [], missing: [] }
+    let sound: Vec<f64> = Vec.filled<f64>(SR.to_u64(), 0.0)
+    let start = 1.0
+    for round in 0..rounds { for style in 0..6 {
+        let clean = style == 2 || style == 3
+        let mix = Mix { name: "", drive: if clean { 0.0 } else { [6.0f64, 14.0, 30.0][round % 3] }, delay: (round + style) % 3 != 0, double: (round + style) % 2 == 1, bleed: round % 2 == 1 }
+        mix.name = "${if clean { "clean" } else { "gain" }}${if mix.delay { " delay" } else { "" }}${if mix.double { " double" } else { "" }}${if mix.bleed { " bleed" } else { "" }}"
+        let bpm = tabs.round_to(r.between(if style == 4 { 100.0 } else { 90.0 }, if style == 4 { 160.0 } else { 150.0 }), 1)
+        let q = 60.0 / bpm / 4.0
+        let long = BARS.to_f64() * 16.0 * q + 1.5
+        let one: Vec<Played> = []
+        let first = bars.len()
+        let beats: Vec<Vec<tabs.Beat>> = []
+        for _ in 0..BARS { beats.push([]) }
+        for a in piece(mut r, style) {
+            let bar = a.at / 16
+            let t = a.at.to_f64() * q
+            let luck = r.unit()
+            let late = if luck < 0.03 && a.long.to_f64() * q > 0.13 { r.between(0.06, std.f64.min(0.14, 0.7 * a.long.to_f64() * q)) } else { 0.0 }
+            let notes: Vec<tabs.Note> = []
+            let taken: Vec<i64> = []
+            let human = r.between(-0.006, 0.006)
+            for m in a.midis {
+                let written = m
+                let kind = "ok"
+                let played: Option<i64> = .Some(m)
+                let x = r.unit()
+                let p = 1.0 / (0.5 + 0.5 * a.midis.len().to_f64())
+                if late > 0.0 { kind = "late" }
+                else if x < 0.04 * p {
+                    let by = [1i64, -1, 1, -1, 2, -2, 2, -2, 3, -3, 5, -5, 12, -12][pick(mut r, 14)]
+                    if !a.midis.contains(m + by) && m + by >= 40 && m + by <= 88 {
+                        written = m + by
+                        kind = "pitch"
+                    }
+                } else if x < 0.07 * p {
+                    kind = "gone"
+                    played = .None
+                } else if x < 0.10 * p { kind = "missing" }
+                let at = start + t + human + late + (if style == 2 { 0.008 * taken.len().to_f64() } else { 0.0 })
+                if played is .Some(y) { one.push(Played { t: at - start, midi: y, d: a.long.to_f64() * q * 0.95, level: r.between(0.35, 0.6), muted: a.muted }) }
+                let item = Planted { id: "", t: at, midi: written, played, late_ms: tabs.round_to(late * 1000.0, 1), kind: kind.clone(), style: STYLES[style].clone(), mix: mix.name.clone() }
+                if kind == "missing" {
+                    truth.missing.push(item)
+                    continue
+                }
+                let .Some(s) = string_for(written, taken) else {
+                    item.kind = "missing"
+                    truth.missing.push(item)
+                    continue
+                }
+                taken.push(s)
+                item.id = "f${first + bar}.${beats[bar].len()}.$s"
+                truth.notes.push(item)
+                notes.push(tabs.Note { s, f: written - tabs.standard()[(s - 1).to_u64()], tie: false, techs: if a.muted { ["pm"] } else { [] }, bend: 0.0, midi: .Some(written) })
+            }
+            beats[bar].push(tabs.Beat { q: (a.at % 16).to_f64() / 4.0, dur: a.long.to_f64() / 4.0, value: 16, dots: 0, rest: notes.is_empty(), grace: false, techs: [], notes })
+        }
+        for b in 0..BARS {
+            bars.push(tabs.Bar { ts: [4, 4], open: false, close: 0, alt: [], marker: if b == 0 { "${STYLES[style]}, ${mix.name}" } else { "" }, beats: beats[b].clone(), tempos: if b == 0 { [tabs.Tempo { q: 0.0, bpm }] } else { [] } })
+            // the tab doesn't lie quite right, and by how much changes slowly
+            let wrong = 0.015 * ((bars.len()).to_f64() * 0.7).sin()
+            laid.push(tabs.Laid { p: laid.len(), t0: tabs.round_to(start + b.to_f64() * 16.0 * q + wrong, 4), t1: 0.0, n: beats[b].len() })
+        }
+        let size = (long * SR).to_u64()
+        let y = Vec.filled<f64>(size, 0.0)
+        for x in one { pluck(mut y, mut r, x, 0.0) }
+        amp(mut y, mix.drive)
+        if mix.double {
+            let two = Vec.filled<f64>(size, 0.0)
+            for x in one {
+                let by = r.between(-0.012, 0.012)
+                pluck(mut two, mut r, Played { t: std.f64.max(0.0, x.t + by), ..x.clone() }, 5.0)
+            }
+            amp(mut two, mix.drive)
+            for i in 0..size { y[i] = 0.5 * (y[i] + two[i]) }
+        }
+        if mix.delay { echo(mut y, 3.0 * q, 0.32, 0.35) }
+        for c in [0.0297f64, 0.0371, 0.0411] { echo(mut y, c, 0.05, 0.75) } // a small room
+        let peak = 0.0
+        for v in y { peak = std.f64.max(peak, v.abs()) }
+        for v in mut y { v /= peak }
+        if mix.bleed {
+            let bass = Vec.filled<f64>(size, 0.0)
+            for i in 0..one.len() { if i % 2 == 0 && one[i].midi < 60 { pluck(mut bass, mut r, Played { t: one[i].t, midi: one[i].midi - 12, d: std.f64.max(0.2, one[i].d), level: 0.35, muted: false }, 0.0) } }
+            let hit: f64 = 0.0
+            let every: u64 = std.f64.floor(2.0 * q * SR).to_u64()
+            for i in 0..size {
+                if i % every == 0 { hit = 0.2 }
+                hit *= 0.9995
+                y[i] += 0.3 * bass[i] + hit * r.between(-1.0, 1.0)
+            }
+        }
+        for v in y { sound.push(0.6 * v) }
+        start += size.to_f64() / SR
+    } }
+    for i in 0..laid.len() {
+        laid[i].t1 = if i + 1 < laid.len() && (i + 1) % BARS != 0 { laid[i + 1].t0 } else { laid[i].t0 + (laid[i].t0 - laid[i - 1].t0) }
+    }
+    let tab = tabs.Tab { version: tabs.VERSION, source: "made", file: "made", title: "Made up", artist: "", tempo: 120.0, tracks: [], track: 0, track_name: "Guitar",
+        filled: [], tuning: tabs.standard(), capo: 0, bars }
+    Made { sound: listen.halved(sound), tab: tabs.SongTab { tab, source_path: "", align: .Some(tabs.Alignment { offset: 0.0, scale: 1.0, bars: laid, method: "made" }) }, truth }
+}

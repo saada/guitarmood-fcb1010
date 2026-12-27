@@ -8563,3 +8563,16 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Result.** `d154-switch.csv`. Each case has its own red line with what to do, and the next start worked. The real systemd tried three times, gave up, and took a new start with the same name at once.
 - **Conclusion.** No fallback, and no step for the owner. The old files and variables are never read.
 - **Not measured.** A real crash of rigd on the owner's rig, a real pedal, and how long the silence lasts there.
+
+## D155 — Is the tab what the record plays? The tab says which notes are likely, and the stem's sound decides
+
+- **Question.** A plain transcription of the stem was a bad tab (D61: F1 0.78), and a real tab has mistakes nobody wants to look for by ear. Can the two together find a tab's wrong notes, and mend the sure ones?
+- **Hypothesis.** Asked "is it this pitch, or another one?" at a place the tab names, the sound answers far better than when it's asked "what's here?".
+- **Method.** `guitarmood listen tab-check` (`blood/listen/check.blood`). Around each written note the stem's spectrum, leveled so the amp's tone doesn't count, is built from the harmonics of the notes that should sound there,
+  once with each of 68 pitches in the note's place. What builds it best is what was played. Listeners vote: basic-pitch now, and any other transcription as a file (`--voice`). The truth is `blood/listen/tabbench`: six kinds of
+  riff (low, power chords, open chords, arpeggios, a fast line, thirds) made from plucked strings, with gain, a delay, a room, a double and other instruments' bleed in turn. About 4 % of the tab's pitches are changed, 3 % of its
+  attacks come 60 to 140 ms late, 3 % of its notes aren't played and 3 % of the played ones aren't written.
+- **Limits, written before the test riffs were made.** The rules were set on two sets of riffs, seeds 1 and 2 (2,694 written notes). The test is seeds 11, 12 and 13, never looked at before.
+  - A kind of change (another pitch, another time, taken out, added; and each technique) is made by itself only if it's wrong on under 1 % of the right notes, and right at least 9 times in 10 that it's made. Else it's a mark.
+  - Aim: at least 80 % of wrong pitches and late notes get any mark but "right", at most 10 % of right notes are "can't tell".
+  - For the songs: the corrected tab, played by plucked strings, must be nearer the stem in its twelve notes' levels than the tab as it was, over the changed notes. Agreement with basic-pitch alone proves nothing: it voted.

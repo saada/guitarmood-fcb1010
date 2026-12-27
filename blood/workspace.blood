@@ -45,6 +45,7 @@ Workspace {
         "songwork",
         "listen/cli",
         "listen/studio",
+        "listen/tabbench",
         "quiet",
         "quiet/cli",
         "audio",
