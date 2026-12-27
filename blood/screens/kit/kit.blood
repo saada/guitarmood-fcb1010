@@ -157,6 +157,19 @@ pub fn place<Msg>(mut v: ui.View<Msg>, key: str, r: drawing.Rect, clip: bool, bo
     }
 }
 
+/// A clipped window at `r` on a group `wide` wide, their right ends together: how a row slides left, since a place is never under 0. What the
+/// window's ends cut is cut on purpose (`cuts`).
+@inline
+pub fn window<Msg>(mut v: ui.View<Msg>, key: str, r: drawing.Rect, wide: f64, body: (mut ui.View<Msg>) -> ()) {
+    let pad = ui.Insets { left: r.x.to_f32(), top: r.y.to_f32(), right: 0.0, bottom: 0.0 }
+    let st = v.style(ui.Style { clip_children: true })
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, pad: pad }) { mut v =>
+        v.row("in", ui.Box { w: pt(r.w), h: pt(r.h), justify: .End, style: st }) { mut v =>
+            v.stack(SLIDES, ui.Box { w: pt(wide), h: pt(r.h) }) { mut v => body(mut v) }
+        }
+    }
+}
+
 pub fn chip_width(look: drawing.Theme, label: str) -> f64 { ink_width(label, look.ui.caption) + 2.0 * look.ui.gap_s + look.ui.gap_xs }
 
 /// UiChip: a pill with a fact in it, drawn at `x`, its middle at `y`. -> its width.

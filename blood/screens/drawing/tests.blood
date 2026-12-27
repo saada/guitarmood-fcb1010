@@ -421,34 +421,47 @@ test "a piece's parts stay inside it and never touch, whatever is on it, and a f
     } } } }
 }
 
-test "the chain shows whole pieces inside its room, all of them reachable, and one that's asked for is in sight" {
+priv fn whole(r: GearRow, widths: Vec<f64>, room: f64, k: u64) -> bool { r.at[k] >= r.before - 0.01 && r.at[k] + widths[k] <= room - r.after + 0.01 }
+test "a long chain slides from end to end, and a piece that's asked for is whole in sight" {
     let widths: Vec<f64> = [70.0, 100.0, 100.0, 90.0, 120.0, 130.0, 260.0, 110.0, 120.0, 120.0, 110.0, 100.0, 70.0]
-    for room in [385.0f64, 520.0, 900.0, 1800.0, 2600.0] {
-        let seen: Vec<bool> = [false; 13].to_vec()
-        for from in 0..20u64 {
-            let r = gear_row(widths, from, .None, room, 15.0, 60.0)
-            assert r.n >= 1 && r.first <= r.most && r.first == std.num.min(from, r.most) && r.way >= 15.0
-            let end = 0.0f64
-            for i in 0..r.n {
-                assert r.at[i] >= end - 0.01 && (i > 0 || r.first == 0 || r.at[0] >= 60.0)
-                end = r.at[i] + widths[r.first + i]
-                seen[r.first + i] = true
-            }
-            assert end <= room - (if r.first + r.n < 13 { 60.0 } else { 0.0 }) + 0.01
-        }
-        for x in seen { assert x }
-        for k in 0..13u64 { for from in 0..13u64 {
-            let r = gear_row(widths, from, .Some(k), room, 15.0, 60.0)
-            assert k >= r.first && k < r.first + r.n
+    let side = 60.0f64
+    for room in [385.0f64, 520.0, 900.0, 1500.0] {
+        let start = gear_row(widths, -40.0, .None, room, 15.0, side)
+        let end = gear_row(widths, 1.0e9, .None, room, 15.0, side)
+        assert start.off == 0.0 && start.before == 0.0 && start.after == side && start.at[0] == 0.0 && end.off == end.most && end.after == 0.0 && end.before == side && whole(end, widths, room, 12)
+        // it follows the hand, point for point
+        let r = gear_row(widths, 33.5, .None, room, 15.0, side)
+        assert r.off == 33.5 && r.at[4] == start.at[4] - 33.5 && r.before == 33.5
+        for i in 1..13u64 { assert (r.at[i] - r.at[i - 1] - widths[i - 1] - 15.0).abs() < 0.01 }
+        // every piece can be seen whole, by asking for it from anywhere; one in sight already moves nothing
+        for k in 0..13u64 { for from in 0..30u64 {
+            let was = gear_row(widths, 60.0 * from.to_f64(), .None, room, 15.0, side)
+            let now = gear_row(widths, was.off, .Some(k), room, 15.0, side)
+            assert whole(now, widths, room, k) && (!whole(was, widths, room, k) || now.off == was.off)
         } }
+        // by the keys and by the arrows it gets to both ends, always further
+        for by_page in [false, true] {
+            let at = start.clone()
+            let n = 0u64
+            while at.off < at.most { let to = if by_page { at.page(true, widths, room, side) } else { at.step(true, side) }; assert to > at.off; at = gear_row(widths, to, .None, room, 15.0, side); n += 1 }
+            assert n <= 13
+            while at.off > 0.0 { let to = if by_page { at.page(false, widths, room, side) } else { at.step(false, side) }; assert to < at.off; at = gear_row(widths, to, .None, room, 15.0, side) }
+        }
+        let (a, b) = start.hidden(widths, room)
+        let (c, d) = end.hidden(widths, room)
+        assert a == 0 && b > 0 && c > 0 && d == 0
     }
-    let all = gear_row(widths, 5, .None, 2600.0, 15.0, 60.0)
-    assert all.first == 0 && all.n == 13 && all.most == 0
+    let all = gear_row(widths, 500.0, .Some(12), 2600.0, 15.0, side)
+    assert all.off == 0.0 && all.most == 0.0 && all.way > 15.0 && all.hidden(widths, 2600.0) == (0u64, 0u64) && all.at[12] + 70.0 <= 2600.01
+}
+
+test "a finger moves the chain as far as it goes, a notch by a pedal, and of a slanted swipe the longer way counts" {
+    assert slid(7.0, -3.0, true, 2.0) == 7.0 && slid(-3.0, 8.0, true, 2.0) == 8.0 && slid(24.0, 0.0, false, 2.0) == 210.0 && slid(0.0, -12.0, false, 1.0) == -52.5
 }
 
 test "the cable goes through what's on and under what's off, in one piece" {
     let widths: Vec<f64> = [100.0, 100.0, 100.0, 100.0]
-    let row = gear_row(widths, 0, .None, 600.0, 15.0, 60.0)
+    let row = gear_row(widths, 0.0, .None, 600.0, 15.0, 60.0)
     let s = 1.0f64
     let all = gear_cable(row, widths, [true, false, true, true], s)
     let body = Rect { x: row.at[1], y: GEAR_TOP * s, w: 100.0, h: GEAR_HIGH * s }

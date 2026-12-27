@@ -98,10 +98,14 @@ class Desk:
         ipc = str(next(RUN.glob("sway-ipc.*.sock")))
         return subprocess.run(["swaymsg", "-s", ipc, *words], env=clean(), capture_output=True, text=True, check=True).stdout
 
-    def click(self, x, y):
-        self.mouse.stdin.write(f"click {x} {y}\n")
+    def hand(self, *words):
+        """A line of hands.py."""
+        self.mouse.stdin.write(" ".join(map(str, words)) + "\n")
         self.mouse.stdin.flush()
         self.mouse.stdout.readline()
+
+    def click(self, x, y):
+        self.hand("click", x, y)
 
     def key(self, *keys):
         """"ctrl", "z" is Ctrl+Z. wtype makes a new keyboard each time, and a key within its first moment is lost 5 times in 30: not with 60 ms before it."""
@@ -1508,6 +1512,44 @@ def clicks(desk):
         c.close()
 
 
+def chain(desk):
+    """The board's chain of gear slides sideways under a touchpad and a wheel, and nothing else happens: no knob turns, nothing opens."""
+    row = "24,264 822x146"  # the chain at 1200x700
+
+    def seen(*hand):
+        if hand:
+            desk.hand(*hand)
+            time.sleep(0.35)
+        return desk.pixels(row)
+    m = Mood(desk, "chain", "look=forge")
+    ok("the board opens", m.until("at play |"), m.at())
+    time.sleep(0.8)
+    x, y = 300, 340
+    desk.hand("swipe", x, y, 0, 0)
+    start, at = seen(), m.at()
+    desk.picture("chain-start")
+    ok("a swipe back at the start does nothing", seen("swipe", x, y, -200, 0) == start)
+    ok("two fingers sideways slide it", seen("swipe", x, y, 150, 6) != start)
+    desk.picture("chain-swiped")
+    ok("and back, to the point", seen("swipe", x, y, -150, 0) == start)
+    ok("a tilted wheel slides it", seen("tilt", x, y, 15) != start)
+    ok("and back", seen("tilt", x, y, -15) == start)
+    ok("a plain wheel slides it", seen("wheel", x, y, 15) != start)
+    ok("and back", seen("wheel", x, y, -15) == start)
+    held = subprocess.Popen(["wtype", "-M", "shift", "-s", "900", "-m", "shift"], env=desk.env)
+    time.sleep(0.3)
+    ok("Shift and a wheel slide it", seen("wheel", x, y, 15) != start)
+    held.wait(5)
+    ok("and back, without it", seen("wheel", x, y, -15) == start)
+    end = seen("swipe", x, y, 4000, 0)
+    desk.picture("chain-end")
+    ok("it stops at its end", end != start and seen("swipe", x, y, 300, 0) == end)
+    ok("sideways over the setlist moves nothing", seen("swipe", 1050, 200, -300, 0) == end)
+    ok("nothing opened, and nothing was said", m.at() == at, m.at())
+    m.p.terminate()
+    ok("it ends", m.ends(5) != "killed")
+
+
 def foot(desk, sw):
     """The middle of a switch on the drawn board."""
     desk.click((98, 270, 442, 615, 787)[(sw - 1) % 5], 632 if sw <= 5 else 513)
@@ -1940,6 +1982,7 @@ def main():
             practice(desk)
             real(desk)
             try_it(desk)
+            chain(desk)
             rig(desk, result)
             pitch(desk)
             pitch_button(desk)

@@ -162,79 +162,88 @@ pub fn gear_fits(w: f64, h: f64, wide: (f64) -> f64) -> f64 {
 
 // ---- the row
 
-/// The pieces that show, whole: a long chain moves by pieces, so none is ever cut at the edge.
+/// Where every piece is in the row's room. A chain that's longer than its room slides under it, and is cut at the ends.
 pub struct GearRow {
-    /// The first that shows, how many, and the furthest the row goes.
-    first: u64, n: u64, most: u64
-    /// Where each that shows starts, and the way between two.
+    /// Where each piece starts, those out of sight too, and the way between two.
     at: Vec<f64>, way: f64
+    /// How far the chain has slid, and the furthest it goes: 0 when it all fits.
+    off: f64 = 0.0, most: f64 = 0.0
+    /// What the arrow at each end takes of the room. An arrow comes in with the first of the way, so nothing jumps.
+    before: f64 = 0.0, after: f64 = 0.0
 }
 
-/// `widths` in the chain's order, the last one "Add pedal"'s. `from` is where the hand moved it to, `show` a piece that must be in sight.
+/// `widths` in the chain's order, the last one "Add pedal"'s. `from` is how far the hand slid it, `show` a piece that must be in sight.
 /// `side` is what an arrow takes at an end with more behind it.
-pub fn gear_row(widths: Vec<f64>, from: u64, show: Option<u64>, room: f64, way: f64, side: f64) -> GearRow {
+pub fn gear_row(widths: Vec<f64>, from: f64, show: Option<u64>, room: f64, way: f64, side: f64) -> GearRow {
     let n = widths.len()
-    if n == 0 { return GearRow { first: 0, n: 0, most: 0, at: [], way: way } }
-    let all = way * (n - 1).to_f64()
-    for w in widths { all += w }
-    let most = 0u64
-    if all > room {
-        // from the end back: what fits with an arrow on the left only
-        let used = widths[n - 1]
-        most = n - 1
-        while most > 0 && used + way + widths[most - 1] <= room - side { most -= 1; used += way + widths[most] }
-    }
-    let first = std.num.min(from, most)
-    if show is .Some(k) && k < n {
-        if k < first { first = std.num.min(k, most) }
-        while first < k && first < most && first + fit(widths, first, room, way, side) <= k { first += 1 }
-    }
-    let count = fit(widths, first, room, way, side)
+    if n == 0 { return GearRow { at: [], way: way } }
     let used = 0.0f64
-    for i in first..first + count { used += widths[i] }
-    let left = if first > 0 { side } else { 0.0 }
-    let right = if first + count < n { side } else { 0.0 }
-    let wide = if count > 1 { clamp((room - left - right - used) / (count - 1).to_f64(), way, 2.6 * way) } else { way }
+    for w in widths { used += w }
+    let most = max(0.0, used + way * (n - 1).to_f64() - room)
+    // one that all fits spreads a little
+    let wide = if most > 0.0 || n == 1 { way } else { clamp((room - used) / (n - 1).to_f64(), way, 2.6 * way) }
     let at: Vec<f64> = []
-    let x = left
-    for i in first..first + count {
+    let x = 0.0f64
+    for w in widths {
         at.push(x)
-        x += widths[i] + wide
+        x += w + wide
     }
-    GearRow { first: first, n: count, most: most, at: at, way: wide }
+    let off = clamp(from, 0.0, most)
+    if show is .Some(k) && k < n && most > 0.0 {
+        if at[k] + widths[k] - off > room - min(side, most - off) { off = min(most, at[k] + widths[k] - room + side) }
+        if at[k] - off < min(side, off) { off = clamp(at[k] - side, 0.0, most) }
+    }
+    for i in 0..n { at[i] = at[i] - off }
+    GearRow { at: at, way: wide, off: off, most: most, before: min(side, off), after: min(side, most - off) }
 }
-/// How many fit from `first` on, at least one.
-priv fn fit(widths: Vec<f64>, first: u64, room: f64, way: f64, side: f64) -> u64 {
-    let left = if first > 0 { side } else { 0.0 }
-    let used = widths[first]
-    let k = 1u64
-    while first + k < widths.len() {
-        let more = used + way + widths[first + k]
-        if more > room - left - (if first + k + 1 < widths.len() { side } else { 0.0 }) { break }
-        used = more
-        k += 1
+/// How many pieces aren't whole in sight, before and after.
+pub fn GearRow.hidden(r: GearRow, widths: Vec<f64>, room: f64) -> (u64, u64) {
+    let (a, b) = (0u64, 0u64)
+    if r.most == 0.0 { return (a, b) }
+    for i in 0..widths.len() {
+        if r.at[i] < r.before - 0.5 { a += 1 } else if r.at[i] + widths[i] > room - r.after + 0.5 { b += 1 }
     }
-    k
+    (a, b)
+}
+/// How far it has slid with the next piece at the front, or the one before.
+pub fn GearRow.step(r: GearRow, on: bool, side: f64) -> f64 {
+    let to = if on { r.most } else { 0.0 }
+    for x in r.at {
+        let front = clamp(x + r.off - side, 0.0, r.most)
+        if on && front > r.off + 0.5 { to = min(to, front) } else if !on && front < r.off - 0.5 { to = max(to, front) }
+    }
+    to
+}
+/// How far it has slid after an arrow's press: the first piece that was cut at that end is whole, at the other end.
+pub fn GearRow.page(r: GearRow, on: bool, widths: Vec<f64>, room: f64, side: f64) -> f64 {
+    let (a, b) = r.hidden(widths, room)
+    let near = r.step(on, side)
+    if on { return if b == 0 { near } else { max(near, clamp(r.at[widths.len() - b] + r.off - side, 0.0, r.most)) } }
+    if a == 0 { near } else { min(near, clamp(r.at[a - 1] + widths[a - 1] + r.off - room + side, 0.0, r.most)) }
+}
+/// How far a wheel or a touchpad slides it: a finger's points are the chain's own, and a wheel's notch is about a pedal. Of a slanted
+/// swipe the longer way counts, and up and down slides it too.
+pub fn slid(dx: f64, dy: f64, precise: bool, s: f64) -> f64 {
+    let by = if dx.abs() >= dy.abs() { dx } else { dy }
+    if precise { by } else { by / 24.0 * (90.0 + CABLE_WAY) * s }
 }
 
-/// The cable of the pieces that show, as straight lengths of core `CABLE * s` thick, from the row's top left: through the middle of what's
-/// on, and along the floor under what's off. `through` is whether each piece has the signal in it, `before` the one left of the first.
-/// Each length says which piece it leads to.
+/// The cable of the whole row, as straight lengths of core `CABLE * s` thick, from the row's top left: through the middle of what's
+/// on, and along the floor under what's off. `through` is whether each piece has the signal in it. Each length says which piece it leads to.
 pub struct Wire { at: Rect, to: u64 }
 pub fn gear_cable(row: GearRow, widths: Vec<f64>, through: Vec<bool>, s: f64) -> Vec<Wire> {
     let out: Vec<Wire> = []
     let k = CABLE * s
     let mid = (GEAR_TOP + GEAR_HIGH / 2.0) * s - k / 2.0
     let floor = (GEAR_TOP + GEAR_HIGH + 2.5) * s
-    for i in 0..row.n {
-        let to = row.first + i
-        let x = row.at[i]
+    for to in 0..widths.len() {
+        let x = row.at[to]
         if to > 0 {
-            let start = if i == 0 { std.f64.max(0.0, x - row.way) } else { x - row.way }
-            let half = start + (x - start) / 2.0
+            let start = x - row.way
+            let half = start + row.way / 2.0
             let a = if through[to - 1] { mid } else { floor }
             let b = if through[to] { mid } else { floor }
-            out.push(Wire { at: Rect { x: start - (if i == 0 { 0.0 } else { s }), y: a, w: half + k / 2.0 - start + (if i == 0 { 0.0 } else { s }), h: k }, to: to })
+            out.push(Wire { at: Rect { x: start - s, y: a, w: half + k / 2.0 - start + s, h: k }, to: to })
             if a != b { out.push(Wire { at: Rect { x: half - k / 2.0, y: min(a, b), w: k, h: (a - b).abs() + k }, to: to }) }
             out.push(Wire { at: Rect { x: half - k / 2.0, y: b, w: x - half + k / 2.0 + s, h: k }, to: to })
         }

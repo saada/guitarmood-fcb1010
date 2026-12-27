@@ -47,6 +47,19 @@ priv fn rides(what: str, r: ui.Rect, road: Option<drawing.Rect>) -> bool {
     top >= b.y && foot <= b.y + b.h
 }
 
+/// The group that slides in a `window`: the window's ends may cut anything of it.
+const SLIDES: str = "slides"
+priv fn slides<Msg>(w: ui.Scene<Msg>, node: u64) -> bool {
+    let d = w.slab.v.decl
+    let i = node
+    while d.parent[i] != ui.NO_NODE {
+        let up = d.parent[i].to_u64()
+        if d.id[i] == d.id[up].child(SLIDES) { return true }
+        i = up
+    }
+    false
+}
+
 /// Words and buttons that are cut, or too near the window's edge.
 pub fn cuts<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64, road: Option<drawing.Rect> = Option.None) -> Vec<Cut> {
     let out: Vec<Cut> = []
@@ -70,7 +83,7 @@ pub fn cuts<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64, road: Option<drawing.Re
         let foot = if clips { std.f64.min(high, (box.y + box.h).to_f64()) } else { high - EDGE }
         let scrolls = in_scroll(w, i)
         // on the road a number slides in and out at the sides; its own height must stay on it
-        let rides = if road is .Some(b) { clips && mid - up >= b.y && mid + down <= b.y + b.h } else { false }
+        let rides = if road is .Some(b) { clips && mid - up >= b.y && mid + down <= b.y + b.h } else { slides(w, i) }
         let side = if clips { std.f64.max(EDGE, box.x.to_f64()) } else { EDGE }
         let end = if clips { std.f64.min(wide - EDGE, (box.x + box.w).to_f64()) } else { wide - EDGE }
         let why = if !scrolls && mid - up < top { "cut or crowded at the top" } else if !scrolls && mid + down > foot { "cut or crowded at the bottom" }
@@ -83,7 +96,8 @@ pub fn cuts<Msg>(w: ui.Scene<Msg>, wide: f64, high: f64, road: Option<drawing.Re
         let r = s.presented[i]
         let words = letters(d.bytes.view_of(), d.text_at[i].to_u64(), d.text_len[i].to_u64())
         let scrolls = in_scroll(w, i)
-        let why = if r.x.to_f64() < EDGE { "cut or crowded at the left" } else if (r.x + r.w).to_f64() > wide - EDGE { "cut or crowded at the right" }
+        let rides = slides(w, i)
+        let why = if !rides && r.x.to_f64() < EDGE { "cut or crowded at the left" } else if !rides && (r.x + r.w).to_f64() > wide - EDGE { "cut or crowded at the right" }
             else if !scrolls && r.y.to_f64() < EDGE { "cut or crowded at the top" } else if !scrolls && (r.y + r.h).to_f64() > high - EDGE { "cut or crowded at the bottom" }
             else if button && d.font[i].size_pt.to_f64() > 0.0 && ink_width(words, d.font[i].size_pt.to_f64()) > r.w.to_f64() { "wider than its button" } else { "" }
         if why != "" { out.push(Cut { words: words, why: why.clone(), x: r.x.to_f64(), y: r.y.to_f64() }) }

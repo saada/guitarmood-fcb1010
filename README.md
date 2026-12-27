@@ -183,7 +183,9 @@ it again only focuses the window, so there is never a second rig.
     L10", "V4 T6 M7 B5", "3 o'clock", "dimed"), from the effects section's
     numbers (delay, reverb, double, chorus, LEAD: dB against the dry guitar), and from the vibe's. An amp capture without
     recorded settings shows TONE3000's tone stack. A knob nobody recorded isn't drawn.
-  - A ringed knob turns: drag it up or down, or scroll (Shift for fine steps), and the playing
+  - A chain that's longer than the window slides: two fingers sideways on a touchpad, a wheel (plain, tilted
+    or with Shift), the arrows at its ends, or the arrow keys.
+  - A ringed knob turns: drag it round, and the playing
     preset changes live and is kept in `rigs/tone.csv`: the delay's level, time and feedback, the
     reverb's, the double's and LEAD's level, the chorus's mix (D121). They move at once, with no reload.
     A preset that still has its delay or room inside TONE3000 turns its MIX with a reload. Clicking anywhere else on the pedal still stomps it (experiments D90). The High Cut's
