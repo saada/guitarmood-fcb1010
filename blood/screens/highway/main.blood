@@ -3,30 +3,24 @@
 ///     highway DEMO.json shot OUT.png AT [STYLE]
 ///     highway DEMO.json time FRAMES FROM [STYLE]
 ///
-/// STYLE takes W and H after it. It is `today` (unless said) or `forge`; with `-still`, reduced motion; with `-more`, More open; `forge-dark` is the forge without its glows. `time` walks the song at 120 frames a second and draws every frame from nothing: update, draw, layout,
+/// STYLE takes W and H after it, and H the display's scale: 2376 1296@1.6 is the owner's window. It is `today` (unless said) or `forge`; with `-still`, reduced motion; with `-more`, More open; `forge-dark` is the forge without its glows. `time` walks the song at 120 frames a second and draws every frame from nothing: update, draw, layout,
 /// encode, submit, and wait for the GPU to finish.
 namespace screens.highway
 
 priv const W: f64 = 1200.0
 priv const H: f64 = 700.0
+priv const LIMIT_MS: f64 = 8.0
+
+priv struct Styled { s: State, style: str, at: f64 }
 
 priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$s\n")? }
 
 priv fn draw_as(style: str, s: State, mut v: ui.View<Msg>) { if style.starts_with("forge") { draw_forge(s, mut v, style != "forge-dark") } else { draw_today(s, mut v) } }
 
-/// One frame. -> the time to draw and lay it out, before the GPU gets it.
-priv fn frame(mut w: ui.Scene<Msg>, mut sh: ui.Window, s: State, style: str) -> u64 needs { ui.WindowHost, std.sys.Clock } {
-    let t0 = std.sys.Clock.now()
+priv fn frame(mut w: ui.Scene<Msg>, mut sh: ui.Window, s: State, style: str) needs { ui.WindowHost } {
     w.invalidate()
     let kind = w.step_host_with(s, mut sh) { s, mut v => draw_as(style, s, mut v) }
-    let drawn = std.sys.Clock.now() - t0
     let _ = sh.present(mut w, kind, false)
-    drawn
-}
-
-priv fn ms(ns: u64) -> str {
-    let us = ns / 1000
-    "${us / 1000}.${(us % 1000) / 100}${(us % 100) / 10}"
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad } {
@@ -36,7 +30,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
     let style = if args.len() > a + 4 { args[a + 4].clone() } else { "today" }
     let at = std.num.parse_f64(args[a + 3])?
     let wide = if args.len() > a + 6 { std.num.parse_f64(args[a + 5])? } else { W }
-    let high = if args.len() > a + 6 { std.num.parse_f64(args[a + 6])? } else { H }
+    let (high, milli) = if args.len() > a + 6 { kit.dots(args[a + 6])? } else { (H, 1000u64) }
     let view = drawing.View.read((demo.get_view("view") ?? std.json.Value.Null).to_owned())
     let played = view.played((demo.get_view("played") ?? std.json.Value.Null).to_owned())
     let s = State.new(view, played, wide, high)
@@ -50,12 +44,13 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
             return 2
         }
         defer sh.close()
+        if milli != 1000 { let _ = sh.set_ui_scale(milli) }
         if !kit.fonts(mut sh) { say("JetBrainsMono Nerd Font isn't installed")? }
         s.lights = kit.Lights.new(mut sh, s.theme().c)
         let w = ui.Scene.new<Msg>(wide.to_f32(), high.to_f32())
         if args[a + 1] == "shot" {
             s.update(.SongAt { t: at })
-            for _ in 0..3 { let _ = frame(mut w, mut sh, s, style) }
+            for _ in 0..3 { frame(mut w, mut sh, s, style) }
             if !sh.screenshot(args[a + 2]) {
                 say("couldn't save ${args[a + 2]}")?
                 return 1
@@ -65,21 +60,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
             say("$style at $at s: ${all.len()} found")?
             return if all.len() > 0 { 1 } else { 0 }
         }
-        let n = std.num.parse_u64(args[a + 2])?
-        let took: Vec<u64> = []
-        let drew: Vec<u64> = []
-        for i in 0..n + 30 {  // the first 30 fill the glyph and buffer caches
-            let t0 = std.sys.Clock.now()
-            s.update(.SongAt { t: at + i.to_f64() / 120.0 })
-            let d = frame(mut w, mut sh, s, style)
-            if i >= 30 {
-                took.push(std.sys.Clock.now() - t0)
-                drew.push(d)
-            }
-        }
-        took.sort()
-        drew.sort()
-        say("${took.len()} frames, $style: median ${ms(took[n / 2])} ms, p99 ${ms(took[n * 99 / 100])} ms, worst ${ms(took[n - 1])} ms; drawing alone: median ${ms(drew[n / 2])} ms, p99 ${ms(drew[n * 99 / 100])} ms")?
+        let x = Styled { s: move s, style: style.clone(), at }
+        let (_, words) = kit.bench<Styled, Msg>(mut sh, wide, high, mut x, std.num.parse_u64(args[a + 2])?, LIMIT_MS, { mut x, i => x.s.update(.SongAt { t: x.at + i.to_f64() / 120.0 }) }) { x, mut v => draw_as(x.style, x.s, mut v) }
+        say("$style, $words")?
     }
     0
 }

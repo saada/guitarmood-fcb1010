@@ -102,6 +102,9 @@ struct UiGpu {
     WGPUPipelineLayout  image_pl;
     WGPURenderPipeline  quad_pso;
     WGPURenderPipeline  vibrancy_pso;
+    WGPURenderPipeline  core_pso;       // a big plain rect's bare fill, see-through or solid
+    WGPURenderPipeline  core_solid_pso;
+    WGPURenderPipeline  edge_pso;       // and the strips round it
     WGPURenderPipeline  glyph_pso;
     WGPURenderPipeline  stroke_pso;
     WGPURenderPipeline  image_pso;
@@ -111,6 +114,7 @@ struct UiGpu {
     WGPUBuffer          clip_buf;
     WGPUBuffer          tri_buf;
     WGPURenderPipeline  tri_pso;
+    WGPURenderPipeline  tri_solid_pso;
     TriInst            *tris;
     WGPUBuffer          stroke_buf;
     WGPUBuffer          image_buf;
@@ -533,12 +537,20 @@ static bool make_pipelines(UiGpu *g) {
         .alpha = { .operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_Zero, .dstFactor = WGPUBlendFactor_OneMinusSrcAlpha },
     };
     g->quad_pso = make_pso(g, g->frame_pl, "quad_vs", "quad_fs");
+    WGPUBlendState over = {
+        .color = { .operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_One, .dstFactor = WGPUBlendFactor_Zero },
+        .alpha = { .operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_One, .dstFactor = WGPUBlendFactor_Zero },
+    };
+    g->core_pso = make_pso(g, g->frame_pl, "core_vs", "core_fs");
+    g->core_solid_pso = make_pso_with_blend(g, g->frame_pl, "core_vs", "core_fs", over);
+    g->edge_pso = make_pso(g, g->frame_pl, "edge_vs", "quad_fs");
     g->vibrancy_pso = make_pso_with_blend(g, g->frame_pl, "quad_vs", "vibrancy_fs", vib_blend);
     g->glyph_pso = make_pso(g, g->frame_pl, "glyph_vs", "glyph_fs");
     g->tri_pso = make_pso(g, g->frame_pl, "tri_vs", "tri_fs");
+    g->tri_solid_pso = make_pso_with_blend(g, g->frame_pl, "tri_vs", "tri_fs", over);
     g->stroke_pso = make_pso(g, g->frame_pl, "stroke_vs", "stroke_fs");
     g->image_pso = make_pso(g, g->image_pl, "image_vs", "image_fs");
-    return g->tri_pso && g->quad_pso && g->vibrancy_pso && g->glyph_pso && g->stroke_pso && g->image_pso;
+    return g->tri_pso && g->tri_solid_pso && g->quad_pso && g->core_pso && g->core_solid_pso && g->edge_pso && g->vibrancy_pso && g->glyph_pso && g->stroke_pso && g->image_pso;
 }
 
 static WGPUBindGroup make_frame_group(UiGpu *g) {
@@ -1025,6 +1037,43 @@ static void draw(WGPURenderPassEncoder rp, WGPURenderPipeline pso, uint32_t firs
     wgpuRenderPassEncoderDraw(rp, 6, count, 0, first);
 }
 
+// A plain rect with so much bare fill that drawing it as core_vs and edge_vs pays for two more draws.
+static bool quad_is_big(const UiGpu *g, const QuadInst *q) {
+    if (q->kind != 0u || !((float)q->fill[3] > 0.0f)) return false;
+    if ((float)q->fill[3] < 1.0f && (float)q->shadow[0] > 0.01f && (float)q->shadow[3] > 0.001f) return false;
+    float r = fmaxf(fmaxf((float)q->radii[0], (float)q->radii[1]), fmaxf((float)q->radii[2], (float)q->radii[3]));
+    float ins = fmaxf(r, (float)q->border[0]) + 1.0f;
+    float w = (q->rect[2] - 2.0f * ins) * g->scale, h = (q->rect[3] - 2.0f * ins) * g->scale;
+    return w > 32.0f && h > 32.0f && w * h > 40000.0f;
+}
+
+// The last solid rect that covers the whole window: nothing under it shows, so the frame can start as its color.
+// UINT32_MAX when there is none.
+static uint32_t last_cover(const UiGpu *g, uint32_t count, uint32_t cn) {
+    // as far as the middle of the last dot
+    float w = ((float)g->px_w - 0.5f) / g->scale, h = ((float)g->px_h - 0.5f) / g->scale;
+    if (w > (float)g->width_pt) w = (float)g->width_pt;
+    if (h > (float)g->height_pt) h = (float)g->height_pt;
+    for (uint32_t i = count; i-- > 0u;) {
+        const QuadInst *q = &g->quads[i];
+        if (q->kind != 0u || (float)q->fill[3] < 1.0f || (float)q->border[0] > 0.01f) continue;
+        if ((float)q->radii[0] > 0.01f || (float)q->radii[1] > 0.01f || (float)q->radii[2] > 0.01f || (float)q->radii[3] > 0.01f) continue;
+        if (q->rect[0] > 0.0f || q->rect[1] > 0.0f || q->rect[0] + q->rect[2] < w || q->rect[1] + q->rect[3] < h) continue;
+        const float *c = (const float *)&q->clip;
+        if ((q->flags & 32u) != 0u) {
+            uint32_t slot = q->flags >> 16u;
+            if (slot >= cn) continue;
+            const float *r = (const float *)&g->clips[slot].radii;
+            if (r[0] > 0.01f || r[1] > 0.01f || r[2] > 0.01f || r[3] > 0.01f) continue;
+            c = (const float *)&g->clips[slot].rect;
+        }
+        if ((c[0] != 0.0f || c[1] != 0.0f || c[2] != 0.0f || c[3] != 0.0f) &&
+            (c[0] > 0.0f || c[1] > 0.0f || c[0] + c[2] < w || c[1] + c[3] < h)) continue;
+        return i;
+    }
+    return UINT32_MAX;
+}
+
 // Coalesces contiguous runs of regular quads vs QUAD_VIBRANCY (kind == 1) hole punches while
 // preserving exact painter's order.
 static void draw_quads(UiGpu *g, WGPURenderPassEncoder rp, uint32_t first, uint32_t count) {
@@ -1033,9 +1082,40 @@ static void draw_quads(UiGpu *g, WGPURenderPassEncoder rp, uint32_t first, uint3
     while (i < end) {
         bool is_vib = g->quads[i].kind == 1u;
         uint32_t j = i + 1;
-        while (j < end && (g->quads[j].kind == 1u) == is_vib) j++;
+        if (quad_is_big(g, &g->quads[i])) {
+            bool opaque = (float)g->quads[i].fill[3] >= 1.0f;
+            wgpuRenderPassEncoderSetPipeline(rp, opaque ? g->core_solid_pso : g->core_pso);
+            wgpuRenderPassEncoderDraw(rp, 6, 1, 0, i);
+            wgpuRenderPassEncoderSetPipeline(rp, g->edge_pso);
+            wgpuRenderPassEncoderDraw(rp, 24, 1, 0, i);
+            i = j;
+            continue;
+        }
+        while (j < end && (g->quads[j].kind == 1u) == is_vib && !quad_is_big(g, &g->quads[j])) j++;
         wgpuRenderPassEncoderSetPipeline(rp, is_vib ? g->vibrancy_pso : g->quad_pso);
         wgpuRenderPassEncoderDraw(rp, 6, j - i, 0, i);
+        i = j;
+    }
+}
+
+static bool tri_is_solid(const UiGpu *g, const TriInst *t) {
+    if ((float)t->ink_a[3] < 1.0f || (float)t->ink_b[3] < 1.0f || (float)t->ink_c[3] < 1.0f) return false;
+    if (t->meta[0] == UINT32_MAX) return true;
+    uint32_t slot = t->meta[0] & 0xffffu;
+    if (slot >= MAX_CLIPS) return true;
+    const float *r = (const float *)&g->clips[slot].radii;
+    return r[0] <= 0.01f && r[1] <= 0.01f && r[2] <= 0.01f && r[3] <= 0.01f;
+}
+
+// Solid triangles replace what's there, so the chip needn't read it back to mix.
+static void draw_tris(UiGpu *g, WGPURenderPassEncoder rp, uint32_t first, uint32_t count) {
+    uint32_t i = first, end = first + count;
+    while (i < end) {
+        bool solid = tri_is_solid(g, &g->tris[i]);
+        uint32_t j = i + 1;
+        while (j < end && tri_is_solid(g, &g->tris[j]) == solid) j++;
+        wgpuRenderPassEncoderSetPipeline(rp, solid ? g->tri_solid_pso : g->tri_pso);
+        wgpuRenderPassEncoderDraw(rp, 3, j - i, 0, i);
         i = j;
     }
 }
@@ -1126,10 +1206,7 @@ static void draw_layer(
 ) {
     if (max_band == 0u) {
         draw_quads(g, rp, q_start, q_count);
-        if (t_count) {
-            wgpuRenderPassEncoderSetPipeline(rp, g->tri_pso);
-            wgpuRenderPassEncoderDraw(rp, 3, t_count, 0, t_start);
-        }
+        draw_tris(g, rp, t_start, t_count);
         draw_images(g, rp, i_start, i_count);
         draw(rp, g->stroke_pso, s_start, s_count);
         draw(rp, g->glyph_pso, ig_start, ig_count);
@@ -1148,10 +1225,7 @@ static void draw_layer(
         }
         if (ti < te) {
             uint32_t t_end = ui_tri_band_end(g->tris, ti, te, b);
-            if (t_end > ti) {
-                wgpuRenderPassEncoderSetPipeline(rp, g->tri_pso);
-                wgpuRenderPassEncoderDraw(rp, 3, t_end - ti, 0, ti);
-            }
+            draw_tris(g, rp, ti, t_end - ti);
             ti = t_end;
         }
         if (ii < ie) {
@@ -1432,7 +1506,12 @@ uint64_t ui_gpu_render_scene(
         WGPUExtent3D ext = { UI_ATLAS_DIM, dy1 - dy0, 1 };
         wgpuQueueWriteTexture(g->queue, &dst, ui_text_atlas(g->text) + (size_t)dy0 * UI_ATLAS_DIM, (size_t)(dy1 - dy0) * UI_ATLAS_DIM, &lay, &ext);
     }
-    FrameUniforms u = { .viewport_pt = { (float)g->width_pt, (float)g->height_pt }, .scale = g->scale, .frame_ix = g->frame_ix++ };
+    // The points across all the dots there are: at a scale like 1.6 that's a bit more or less than the window's, and
+    // using the window's would stretch every glyph off its dots.
+    float vw = (float)g->px_w / g->scale, vh = (float)g->px_h / g->scale;
+    if (fabsf(vw - (float)g->width_pt) * g->scale > 1.0f) vw = (float)g->width_pt;
+    if (fabsf(vh - (float)g->height_pt) * g->scale > 1.0f) vh = (float)g->height_pt;
+    FrameUniforms u = { .viewport_pt = { vw, vh }, .scale = g->scale, .frame_ix = g->frame_ix++ };
     wgpuQueueWriteBuffer(g->queue, g->uni_buf, 0, &u, sizeof(u));
     if (in_n) wgpuQueueWriteBuffer(g->queue, g->image_buf, 0, g->imgs, (size_t)in_n * sizeof(ImageInst));
     if (gn) wgpuQueueWriteBuffer(g->queue, g->glyph_buf, 0, g->glyphs, (size_t)gn * sizeof(GlyphInst));
@@ -1474,6 +1553,18 @@ uint64_t ui_gpu_render_scene(
         : g->theme_light
             ? (WGPUColor){ srgb_to_lin(236), srgb_to_lin(236), srgb_to_lin(236), 1.0 }
             : (WGPUColor){ srgb_to_lin(22), srgb_to_lin(22), srgb_to_lin(24), 1.0 };
+    uint32_t q0 = 0u, t0_ = 0u, i0 = 0u, s0 = 0u;
+    uint32_t cover = last_cover(g, base_q, fb_cn);
+    if (cover != UINT32_MAX) {
+        const QuadInst *q = &g->quads[cover];
+        ca.clearValue = (WGPUColor){ (float)q->fill[0], (float)q->fill[1], (float)q->fill[2], 1.0 };
+        q0 = cover + 1u;
+        uint32_t cb_band = ui_draw_band(q->flags);
+        while (t0_ < base_t && ui_tri_band(&g->tris[t0_]) < cb_band) t0_++;
+        while (i0 < base_i && ui_draw_band(g->imgs[i0].flags) < cb_band) i0++;
+        while (s0 < base_s && ui_stroke_band(&s_src[s0]) < cb_band) s0++;
+        for (uint32_t b = 0u; b < cb_band; b++) base_mask[b / 32u] &= ~(1u << (b % 32u));
+    }
     WGPURenderPassDescriptor rpd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
     rpd.colorAttachmentCount = 1;
     rpd.colorAttachments = &ca;
@@ -1485,7 +1576,7 @@ uint64_t ui_gpu_render_scene(
         return 0;
     }
     wgpuRenderPassEncoderSetBindGroup(rp, 0, g->frame_bg, 0, NULL);
-    draw_layer(g, rp, 0u, base_q, 0u, base_t, 0u, base_i, s_src, 0u, base_s,
+    draw_layer(g, rp, q0, base_q - q0, t0_, base_t - t0_, i0, base_i - i0, s_src, s0, base_s - s0,
         base_g + ov_g, base_ig, 0u, base_g,
         base_max_band, base_mask, base_ig_mask,
         (ic_prefix && base_max_band) ? base_ig_first : NULL, (ic_prefix && base_max_band) ? base_ig_count : NULL,
@@ -1953,6 +2044,7 @@ void ui_gpu_destroy(UiGpu *g) {
     free(g->tris);
     if (g->tri_buf) wgpuBufferRelease(g->tri_buf);
     if (g->tri_pso) wgpuRenderPipelineRelease(g->tri_pso);
+    if (g->tri_solid_pso) wgpuRenderPipelineRelease(g->tri_solid_pso);
     free(g->quads); free(g->glyphs); free(g->clips); free(g->strokes); free(g->imgs);
     if (g->readback_buf) wgpuBufferRelease(g->readback_buf);
     if (g->target_view) wgpuTextureViewRelease(g->target_view);
@@ -1964,8 +2056,8 @@ void ui_gpu_destroy(UiGpu *g) {
     if (g->atlas_tex) wgpuTextureRelease(g->atlas_tex);
     WGPUBuffer bufs[6] = { g->uni_buf, g->quad_buf, g->glyph_buf, g->clip_buf, g->stroke_buf, g->image_buf };
     for (int i = 0; i < 6; i++) if (bufs[i]) wgpuBufferRelease(bufs[i]);
-    WGPURenderPipeline psos[5] = { g->quad_pso, g->vibrancy_pso, g->glyph_pso, g->stroke_pso, g->image_pso };
-    for (int i = 0; i < 5; i++) if (psos[i]) wgpuRenderPipelineRelease(psos[i]);
+    WGPURenderPipeline psos[8] = { g->quad_pso, g->vibrancy_pso, g->core_pso, g->core_solid_pso, g->edge_pso, g->glyph_pso, g->stroke_pso, g->image_pso };
+    for (int i = 0; i < 8; i++) if (psos[i]) wgpuRenderPipelineRelease(psos[i]);
     if (g->image_pl) wgpuPipelineLayoutRelease(g->image_pl);
     if (g->frame_pl) wgpuPipelineLayoutRelease(g->frame_pl);
     if (g->image_bgl) wgpuBindGroupLayoutRelease(g->image_bgl);

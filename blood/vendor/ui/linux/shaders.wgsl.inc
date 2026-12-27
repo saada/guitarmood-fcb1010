@@ -219,6 +219,9 @@ struct QuadVOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) pt: vec2<f32>,
     @location(1) @interpolate(flat) iid: u32,
+    // Inside core (lo.xy, hi.xy) the rect is only this fill: most of its dots end there, before anything is read or worked out.
+    @location(2) @interpolate(flat) core: vec4<f32>,
+    @location(3) @interpolate(flat) fill: vec4<f32>,
 }
 
 @vertex
@@ -237,11 +240,71 @@ fn quad_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     out.pt = corners[vid];
     out.pos = to_ndc(out.pt);
     out.iid = iid;
+    out.fill = f16x4(q.fill);
+    if (q.kind == 0u && out.fill.w > 0.0005 && (out.fill.w >= 1.0 || !(sh.x > 0.01 && sh.w > 0.001))) { out.core = quad_core(q); }
+    return out;
+}
+
+// The part of a plain rect that is nothing but its fill: past its corners, its border and every clip's edge (lo.xy, hi.xy).
+fn quad_core(q: QuadInst) -> vec4<f32> {
+    let r4 = f16x4(q.radii);
+    let ins = max(max(max(r4.x, r4.y), max(r4.z, r4.w)), f16x4(q.border).x) + 1.0;
+    var lo = q.rect.xy + vec2<f32>(ins);
+    var hi = q.rect.xy + q.rect.zw - vec2<f32>(ins);
+    var c = q.clip;
+    var m = 1.0;
+    if ((q.flags & 32u) != 0u) {
+        let cr = clips[q.flags >> 16u];
+        c = cr.rect;
+        m = 1.0 + max(max(cr.radii.x, cr.radii.y), max(cr.radii.z, cr.radii.w));
+    }
+    if (any(c != vec4<f32>(0.0))) {
+        lo = max(lo, c.xy + vec2<f32>(m));
+        hi = min(hi, c.xy + c.zw - vec2<f32>(m));
+    }
+    return vec4<f32>(lo, max(lo, hi));
+}
+
+struct CoreVOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) @interpolate(flat) color: vec4<f32>,
+}
+
+// A big plain rect is drawn as its core, one flat color and nothing to work out per pixel, and four strips of quad_fs round it.
+@vertex
+fn core_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> CoreVOut {
+    let q = quads[iid];
+    let c = quad_core(q);
+    return CoreVOut(to_ndc(mix(c.xy, c.zw, unit_quad(vid))), f16x4(q.fill));
+}
+
+@fragment
+fn core_fs(in: CoreVOut) -> @location(0) vec4<f32> { return in.color; }
+
+@vertex
+fn edge_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> QuadVOut {
+    let q = quads[iid];
+    let sh = f16x4(q.shadow);
+    let pad = select(1.5, sh.x * 2.4 + abs(sh.y) + 2.0, sh.x > 0.01 && sh.w > 0.001);
+    let lo = q.rect.xy - vec2<f32>(pad);
+    let hi = q.rect.xy + q.rect.zw + vec2<f32>(pad);
+    let c = quad_core(q);
+    // above, below, left, right
+    var strips = array<vec4<f32>, 4>(
+        vec4<f32>(lo.x, lo.y, hi.x, c.y), vec4<f32>(lo.x, c.w, hi.x, hi.y),
+        vec4<f32>(lo.x, c.y, c.x, c.w), vec4<f32>(c.z, c.y, hi.x, c.w),
+    );
+    let r = strips[vid / 6u];
+    var out: QuadVOut;
+    out.pt = mix(r.xy, r.zw, unit_quad(vid % 6u));
+    out.pos = to_ndc(out.pt);
+    out.iid = iid;
     return out;
 }
 
 @fragment
 fn quad_fs(in: QuadVOut) -> @location(0) vec4<f32> {
+    if (all(in.pt > in.core.xy) && all(in.pt < in.core.zw)) { return in.fill; }
     let q = quads[in.iid];
     let fill = f16x4(q.fill);
     let aa = 0.5 / max(u.scale, 1.0);
@@ -553,6 +616,21 @@ fn stroke_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32)
         vec2<f32>(lo.x, lo.y), vec2<f32>(hi.x, lo.y), vec2<f32>(lo.x, hi.y),
         vec2<f32>(hi.x, lo.y), vec2<f32>(hi.x, hi.y), vec2<f32>(lo.x, hi.y),
     );
+    // A straight stroke gets a box along itself: a long slanted line's bounding box is nearly all empty.
+    let run = s.end_w.xy - s.ctrl.xy;
+    let bend = s.ctrl.zw - s.ctrl.xy;
+    let n = length(run);
+    if (s.info.w != 2u && n > 0.01) {
+        let dir = run / n;
+        let side = vec2<f32>(-dir.y, dir.x);
+        let along = dot(bend, dir);
+        if (abs(dot(bend, side)) < 0.01 && along >= 0.0 && along <= n) {
+            let a = s.ctrl.xy - dir * pad;
+            let b = s.end_w.xy + dir * pad;
+            let e = side * pad;
+            corners = array<vec2<f32>, 6>(a - e, b - e, a + e, b - e, b + e, a + e);
+        }
+    }
     var out: StrokeVOut;
     out.pt = corners[vid];
     out.pos = to_ndc(out.pt);
@@ -755,37 +833,52 @@ struct ImageVOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) pt: vec2<f32>,
     @location(1) uv: vec2<f32>,
-    @location(2) @interpolate(flat) iid: u32,
+    @location(2) @interpolate(flat) tint: vec4<f32>,
+    // The rounded clip still to test per pixel, or 0xFFFFFFFF.
+    @location(3) @interpolate(flat) clip_ix: u32,
 }
 
-// One image instance is its rect as two triangles, its texture coordinates spread across it.
+// One image instance is its rect as two triangles, cut to a square-cornered clip here rather than per pixel,
+// its texture coordinates spread across it.
 @vertex
 fn image_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> ImageVOut {
     let m = images[iid];
-    let o = unit_quad(vid);
     var out: ImageVOut;
-    out.pt = m.rect.xy + o * m.rect.zw;
-    out.pos = to_ndc(out.pt);
+    out.clip_ix = 0xFFFFFFFFu;
+    var c = m.clip;
+    if ((m.flags & 32u) != 0u) {
+        let slot = m.flags >> 16u;
+        if (slot < arrayLength(&clips)) {
+            c = clips[slot].rect;
+            let r = clips[slot].radii;
+            if (max(max(r.x, r.y), max(r.z, r.w)) > 0.01) { out.clip_ix = slot; }
+        } else {
+            c = vec4<f32>(0.0, 0.0, -1.0, -1.0);
+        }
+    }
+    var o = unit_quad(vid);
+    var pt = m.rect.xy + o * m.rect.zw;
+    if (any(c != vec4<f32>(0.0))) {
+        pt = clamp(pt, c.xy, max(c.xy, c.xy + c.zw));
+        o = (pt - m.rect.xy) / max(m.rect.zw, vec2<f32>(1e-6));
+    }
+    out.pt = pt;
+    out.pos = to_ndc(pt);
     out.uv = mix(m.uv.xy, m.uv.zw, o);
-    out.iid = iid;
+    out.tint = f16x4(m.tint);
     return out;
 }
 
 // The texture holds straight-alpha sRGB texels the sampler reads back linear: premultiply, then tint.
 @fragment
 fn image_fs(in: ImageVOut) -> @location(0) vec4<f32> {
-    let m = images[in.iid];
     var clip_cov = 1.0;
-    if ((m.flags & 32u) != 0u) {
-        let cslot = m.flags >> 16u;
-        if (cslot >= arrayLength(&clips)) { discard; }
-        clip_cov = clip_coverage(clips[cslot], in.pt, 0.5 / max(u.scale, 1.0));
+    if (in.clip_ix != 0xFFFFFFFFu) {
+        clip_cov = clip_coverage(clips[in.clip_ix], in.pt, 0.5 / max(u.scale, 1.0));
         if (clip_cov <= 0.0005) { discard; }
-    } else if (clipped(m.clip, in.pt)) {
-        discard;
     }
     let c = textureSampleLevel(image_tex, image_samp, in.uv, 0.0);
-    let out_col = vec4<f32>(c.rgb * c.a, c.a) * f16x4(m.tint) * clip_cov;
+    let out_col = vec4<f32>(c.rgb * c.a, c.a) * in.tint * clip_cov;
     if (out_col.a <= 0.0005) { discard; }
     return out_col;
 }
@@ -804,7 +897,18 @@ fn tri_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Tri
     let t = triangles[i];
     let pt = array<vec2f,3>(t.a,t.b,t.c)[v];
     let color = array<vec2u,3>(t.ink_a,t.ink_b,t.ink_c)[v];
-    return TriVOut(to_ndc(pt),pt,f16x4(color),t.info.x);
+    // Whole inside its clip: nothing to test per pixel.
+    var clip_ix = t.info.x;
+    let slot = clip_ix & 0xffffu;
+    if (clip_ix != 0xffffffffu && slot < arrayLength(&clips)) {
+        let c = clips[slot];
+        let m = max(max(c.radii.x, c.radii.y), max(c.radii.z, c.radii.w)) + 0.5;
+        let lo = min(t.a, min(t.b, t.c));
+        let hi = max(t.a, max(t.b, t.c));
+        let edge = vec2f(select(m, 0.0, m <= 0.51));
+        if (all(lo >= c.rect.xy + edge) && all(hi <= c.rect.xy + c.rect.zw - edge)) { clip_ix = 0xffffffffu; }
+    }
+    return TriVOut(to_ndc(pt),pt,f16x4(color),clip_ix);
 }
 @fragment
 fn tri_fs(in: TriVOut) -> @location(0) vec4f {

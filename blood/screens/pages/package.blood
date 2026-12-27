@@ -2,6 +2,6 @@
 Package {
     name: "screens.pages"
     entry: "screens.pages.main"
-    caps: [.Fs, .Env, .Stdio]
+    caps: [.Fs, .Env, .Stdio, .Clock]
     deps: [Dep { name: "drawing" }, Dep { name: "kit" }, Dep { name: "screens.gear", allow_ffi: true }, Dep { name: "applogic" }, Dep { name: "learning" }, Dep { name: "listen" }, Dep { name: "pyjson" }, Dep { name: "rigapp" }, Dep { name: "window", caps: [.Fs, .Env], allow_ffi: true }, Dep { name: "ui", allow_ffi: true }]
 }

@@ -1,0 +1,15 @@
+namespace kit
+
+test "dots: a height, and the display's scale when it says one" {
+    assert dots("700")? == (700.0, 1000u64)
+    assert dots("1296@1.6")? == (1296.0, 1600u64)
+    assert dots("1296@1.0666667")?.1 == 1067
+}
+
+test "at full clock only the wait for the chip gets shorter" {
+    assert at_full_clock(1000, 11000, 650.0, 1300.0) == 6000
+    assert at_full_clock(1000, 11000, 1300.0, 1300.0) == 11000
+    // a chip whose clock can't be read is taken as it is
+    assert at_full_clock(1000, 11000, 0.0, 0.0) == 11000
+    assert at_full_clock(1000, 1000, 650.0, 1300.0) == 1000
+}
