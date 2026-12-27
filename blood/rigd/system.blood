@@ -9,7 +9,7 @@ shareable extern service Sys {
     fn accept(fd: i32, address: Option<std.ffi.MutPtr<u8>>, length: Option<std.ffi.MutPtr<u32>>) -> i32 = "accept"
     fn schedule(thread: i32, kind: i32, mut priority: i32) -> i32 = "sched_setscheduler"
     fn affinity(thread: i32, bytes: u64, @ptr mask: [u64]) -> i32 = "sched_setaffinity"
-    fn alone(what: i32, how: u64, thread: u64, kind: u64, to: u64) -> i32 = "prctl"
+    fn processor() -> i32 = "sched_getcpu"
     fn clock(which: i32, @ptr mut time: [i64]) -> i32 = "clock_gettime"
 }
 
