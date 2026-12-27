@@ -10,7 +10,7 @@ from pathlib import Path
 
 BLOOD = Path(__file__).resolve().parents[2]
 LOOK = {"asks": r'\.Router\("pitch ', "sends": r"send_sysex\(.*0x7D", "others": r"work\.Retune\b|retune\.sysex\(", "star": r"retune\.star_text\(", "verb": r'"tuning", \[',
-        "set": r"\.pitch\.set\(", "by hand": r'"F0", *"7D"'}
+        "set": r"\.pitch\.set\(", "by hand": r'"F0", *"7D"(?!, *"02")'}  # 02 is a Take's "still here"
 MAY = {"asks": ["app/pitch.blood"], "sends": ["router/alsa/seq.blood"], "star": ["rigwork/tuning.blood"], "verb": ["app/pitch.blood"], "set": ["app/screen.blood"],
        "by hand": ["applogic/retune.blood"]}
 where = {}
