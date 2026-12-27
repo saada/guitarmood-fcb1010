@@ -66,9 +66,30 @@ def main():
                 x = at()
                 ok(what, low <= x <= high and player.get("pause"), x)
 
-            ok("the song plays", plays_to(7.5))
+            ok("the song plays", plays_to(3.0))
+            # the record's guitar, by keys, while it plays: no new graph, no stop, and the song's place goes on with the clock
+            def ahead():
+                """The song's place against the clock: mpv says it in steps of a block, so the furthest of a third of a second."""
+                stop, out = time.monotonic() + 0.35, -1e9
+                while time.monotonic() < stop:
+                    out = max(out, at() - time.monotonic())
+                return out
+
+            graph, was = player.get("lavfi-complex"), ahead()
+            ok("the record's guitar is there, and silent", "volume@guitar=0.0000" in json.dumps(player.get("af")) and graph, player.get("af"))
+            for _ in range(4):
+                desk.key("equal")
+            desk.key("minus")
+            time.sleep(0.6)
+            drift = ahead() - was
+            ok("turning it holds nothing up", abs(drift) < 0.015 and player.get("lavfi-complex") == graph and not player.get("pause"), drift)
+            desk.picture("guitar-30")
+            print("drift", drift)
+            ok("it's kept", json.loads(records.read_text())["prefs"] == {"level": 5, "speed": 100, "guitar": 30}, records.read_text())
+            ok("the song plays on", plays_to(7.5))
             desk.key("Left")
             lands("Left goes back about five seconds, less a beat", 1.0, 3.6)
+            ok("the guitar comes along", "volume@guitar=0.3000" in json.dumps(player.get("af")), player.get("af"))
             desk.picture("skip-back")
             ok("and plays on after the count", plays_to(4.5, 6))
             desk.key("shift", "Right")

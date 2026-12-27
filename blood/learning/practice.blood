@@ -128,6 +128,14 @@ pub fn mix_graph(click: bool, gain_db: f64, guide: Option<f64>, main: f64, stems
     std.text.join(parts, ";")
 }
 
+/// How loud everything is, as a factor, with the record's guitar `guitar_pct` in over the Backing. `backing_db` is the Backing's own gain and
+/// `record_db` the record's: at 0 % it plays as the Backing always did, at 100 % as the record does, and between them the peaks of the two
+/// add up to no more than the ceiling both were measured for.
+pub fn with_guitar(guitar_pct: f64, backing_db: f64, record_db: f64) -> f64 {
+    let p = std.f64.max(0.0, std.f64.min(1.0, guitar_pct / 100.0))
+    1.0 / ((1.0 - p) / std.f64.pow(10.0, backing_db / 20.0) + p / std.f64.pow(10.0, record_db / 20.0))
+}
+
 /// The mixer's levels, percent.
 @derive(Copy, Eq)
 pub struct Levels { guitar: i64, drums: i64, bass: i64, vocals: i64 }

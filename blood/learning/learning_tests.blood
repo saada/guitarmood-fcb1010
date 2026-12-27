@@ -87,3 +87,29 @@ test "a pitch that runs off its string goes to the nearest fret, the higher stri
     let out = learning.notes_screen.on(mut s, .MovePitch { id: "1.000:70", by: 7 })
     assert out.len() == 1 && out[0] is .Correct { title, .. } && title == "Tab · : 4/20 → string 2 fret 18"
 }
+
+test "the record's guitar under the Backing: today's sound at 0 %, the record's at 100 %, and never over the ceiling" {
+    let near = 1.0e-9
+    assert (learning.practice.with_guitar(0.0, -4.0, -9.0) - std.f64.pow(10.0, -0.2)).abs() < near
+    assert (learning.practice.with_guitar(100.0, -4.0, -9.0) - std.f64.pow(10.0, -0.45)).abs() < near
+    // a Backing that peaks at 0.9 and a record at 1.0, both brought to a peak of 0.7: at every step the most the two can add up to is 0.7
+    let (b, r) = (20.0 * std.f64.log10(0.7 / 0.9), 20.0 * std.f64.log10(0.7))
+    for i in 0..=10u64 {
+        let p = 0.1 * i.to_f64()
+        assert learning.practice.with_guitar(100.0 * p, b, r) * ((1.0 - p) * 0.9 + p) < 0.7 + near
+    }
+}
+
+test "the player gets the guitar's file and the filters that turn it, and one without it is started as it always was" {
+    let p = learning.player.Playback { record: "/b.flac", cue: 0.0, end: 9.0, gain_db: -3.0, looped: false }
+    let out = learning.player.jack("X", 128)
+    let was = p.args(out, "/s", "stretch")
+    assert was.contains("--af=stretch,lavfi=[volume=-3.0dB]")
+    p.under = .Some(learning.player.Under { path: "/g.flac", guitar: 0.3, all: 0.5 })
+    let now = p.args(out, "/s", "stretch")
+    assert now.len() == was.len() + 2 && now.contains("--audio-files-append=/g.flac")
+    let af = ""
+    for a in now { if a.starts_with("--af=") { af = a.clone() } }
+    assert af.contains("volume@guitar=0.3") && af.contains("volume@all=0.5") && af.ends_with(",stretch")
+    assert learning.player.line(.Turn { what: "guitar", to: 0.4 }).contains("[\"af-command\", \"mix\", \"volume\", \"0.40000\", \"volume@guitar\"]")
+}

@@ -8640,3 +8640,15 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **What is left** is mostly the machine. `d156/gap.c`, which only looks at the clock at rigd's priority, lost 1.29 ms on two cores at once in 25 s. One run in five still had a cycle over 4.36 ms.
 - **Safe?** No late cycle in 28,125 of endure.sh with presets loading, nor in 16,869 of the busy runs (at least 238 loads; the log starts over, so more).
 - **Not measured.** The owner's rig with the audio interface, GuitarMood's window and a real guitar beside it. Battery and heat with cores that sleep lightly. After the laptop has slept. Without the group `realtime`, or with one kind of core, rigd plays as before.
+
+## D157 — The record's guitar under the Backing, turned while the song plays
+
+- **Question.** The owner wants some of the record's guitar in Gig, by percent. Can mpv turn it in the middle of a song without a gap or a click, and is 100 % the record?
+- **Hypothesis.** Yes, if the two files go through mpv side by side and only a volume filter changes. Practice's way, a new `lavfi-complex`, loses up to 42 ms each time (D79).
+- **Method.** `d157/mix.py`, on a made-up Backing, guitar and their sum: mpv 0.42 plays into files, with the graph Gig uses, and the files are compared. `d157/mix.csv` has every number. In the app: `blood/golden/app/gig_skip.py`, with mpv into nothing.
+- **Result.** At 0 % it's today's sound to -128 dB. At 100 % it's the record to -82 dB, which is the rounding of the 16-bit files. Both hold at 100 and 80 % speed, from the start and from second 7.3.
+  - Turned from 0 to 100 % in steps of 1 % while it plays: not one sample more or less, and no step in the guitar larger than its own wave has (0.3999 and 0.4000). In the app the song's place stayed with the clock to under 0.1 ms.
+  - Peaks: the Backing and the record both sit at the ceiling, and nothing between them goes over (0.64 to 0.70 for a ceiling of 0.70). `practice.with_guitar` is the gain that promises it.
+  - **A seek makes mpv's filters anew, and the turned level is gone** (-40.6 dB: no guitar). Written into `af` again right before the seek, it stays (0.0 dB).
+- **Conclusion.** Gig starts every song that has a Backing and a guitar stem this way, the guitar silent until the owner turns it. The live judge can't hear it: rigd's ears take rigd-front's guitar input (`blood/rigd/player.blood`), and mpv plays into the outputs.
+- **Not measured.** A real song: a stem and a Backing from Demucs add up to the record only as well as Demucs splits it. How it sounds on the rig, and mpv into JACK while it turns.

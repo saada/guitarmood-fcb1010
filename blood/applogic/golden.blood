@@ -763,6 +763,7 @@ priv fn gig_host(e: applogic.gig_screen.Effect, s: GigStep, songs: Vec<applogic.
         .Play => { did.push("play") },
         .PausePlayer => { did.push("pause") },
         .SetSpeed(v) => { did.push("rate ${fixed(v, 2)}") },
+        .SetGuitar(pct) => { did.push("guitar $pct") },
         .Seek { to, from } => { did.push("seek ${fixed(to, 3)} ${fixed(from, 3)}") },
         .Sound { sound } => { did.push("sound $sound None") },
         .Attach { .. } => { did.push("attach") },

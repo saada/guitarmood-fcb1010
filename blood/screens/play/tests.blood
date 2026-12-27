@@ -398,3 +398,14 @@ test "in a run of 16 notes a second on one string, Gig's numbers stay 28 points 
         assert n >= 14
     }
 }
+
+test "the record's guitar: its keys and its buttons, and a song without a Backing says why it can't" {
+    let g = made_song(look(), 40)
+    assert gig(g.clone(), [.Key { key: .Char { ch: 61 } }, .Key { key: .Char { ch: 61 } }, .Key { key: .Char { ch: 45 } }]).s.s.guitar == 10
+    let more = ui.key("song").child("foot").child("in").child("row").child("more").child("in").child("guitar-more")
+    assert gig(g.clone(), [.Activate { id: more }]).s.s.guitar == 10
+    let .Some(v) = g.s.view.clone() else { assert false; return }
+    v.guitar = false
+    g.s.view = .Some(v)
+    assert gig(g.clone(), [.Key { key: .Char { ch: 61 } }]).s.s.guitar == 0
+}
