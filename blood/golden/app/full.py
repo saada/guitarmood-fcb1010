@@ -16,8 +16,7 @@ import gig_world
 import window
 from window import SCRATCH, Mood, ok
 import life  # window.py found it
-sys.argv.insert(4, os.path.expanduser("~/.cache/tone3000-rig"))  # captures already downloaded, only read, through links
-import tone_window  # noqa: E402
+import tone_window
 
 REPO = window.BLOOD.parent
 SONGS = (("paper-lanterns", "Paper Lanterns on the River", "The Cardboard Orchestra", 64, 220), ("glass-harbor", "Glass Harbor", "Nobody in Particular", 48, 330),
@@ -169,7 +168,7 @@ def full(desk):
             for wide, high, scale in sizes or ((1200, 700, 1), (600, 700, 1)):
                 wide, high = int(wide), int(high)
                 desk.tell("output", "HEADLESS-1", "resolution", f"{round(wide * scale)}x{round(high * scale)}", "scale", str(scale))
-                m = Mood(desk, f"full-{place}-{wide}", f"open={place}", f"look={look}", f"history={c.dir}/history", f"repo={repo}", f"presets={repo}/presets.json", case=c, made_up=False)
+                m = Mood(desk, f"full-{place}-{wide}", f"open={place}", f"look={look}", f"history={c.dir}/history", f"repo={repo}", "board=", case=c, made_up=False)
                 ok(f"{place} opens at {wide} wide beside a live rig", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
                 c.client.event_output(window.ProgramChangeEvent(channel=15, value=0), port=c.port)  # the first sound of the board
                 c.client.drain_output()
