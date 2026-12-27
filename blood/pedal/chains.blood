@@ -1,5 +1,4 @@
-/// The session's fixed plugins. A port of the chains in `qtractor_rig.py`, whose comments say why each value is what it is.
-/// Values are written as the session file has them.
+/// The rig's fixed plugins, and the values they load with.
 namespace pedal
 
 /// A plugin port's value at load.

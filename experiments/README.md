@@ -8538,7 +8538,10 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Audio: the check's timing.** At nice 19 beside 12 busy loops, 6 of 13 failed. Four had late cycles during the takes (1 to 6), and the 7 that passed had none: the source's sound never came, so the recording was
   short of it. Two said "not connected": `jack_activate` returns before the other client has heard of the ports.
 - **Fix.** The check tries for 3 s to connect. It makes its own first late cycles, because libjack keeps the first one to itself, and runs again only after a late cycle in the takes. Wrong samples without one fail at once.
-- **Not measured.** The audio check after its fix: the loop was stopped at 13 runs because it slowed other checks.
+- **After it, beside 11 busy loops, 20 runs each.** A single run fails as often as before: 10 of 20, old 8 of 20. All 10 had late cycles in the takes (1 to 12), and every run with wrong samples, old or new, had one
+  too. So the machine makes them, not the recorder, and the check now says so. "Not connected" came in 1 of 20 before and 0 of 20 after, which is too few to prove that part.
+- **Does it hold? Only in part.** What passes is the five tries. In the order they ran, the 20 runs make 12 whole checks that all pass, one of them on its fifth try. At 10 of 20 about 3 in 100 would still fail
+  under that load (three tries at the old 8 of 20: about 6). `check-all` runs this check last and alone, where the load is far lower. A failure that says "late cycles" is the machine's; any other is ours.
 
 ## D153 — A recorder cut off in the millisecond it starts ran on alone: the kernel is only asked for the signal after the parent may have died
 
@@ -8550,3 +8553,13 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **Fix.** `blood/lifeline`, now the one place that ties a program to its starter: `setpriv --pdeathsig SIG -- sh -c '[ "$PPID" = "$0" ] || exit 0; exec "$@"' OUR_PID PROGRAM...`. The shell looks after the kernel has
   been asked. If the parent isn't the one that started it, the program never runs; a later death brings the signal. mpv, the click and GuitarMood's other programs start through it too.
 - **Not measured.** How often it happened without the slowed `setpriv`: the gap is about a millisecond. A real camera.
+
+## D154 — With the old programs gone nothing falls back: does a rig that can't start say so, and does the next start work?
+
+- **Question.** The Python router and the Rust rigd stood in when Blood's failed. They're deleted. What does the owner see when rigd or the router keeps ending, and can what one run leaves behind block the next?
+- **Hypothesis.** systemd's three tries in five minutes and GuitarMood's own restart of the router are enough, if the board says in red which of them gave up. Without the note file there's nothing left to block a start.
+- **Method.** `blood/golden/app/window.py`, `gives_up`: the real window on a display of its own, with stand-ins for systemd and rigd. rigd is killed and then ends at every start; the router is killed each time it comes
+  up; the config can't be made. The home has the laptop's old `host` and `router` files, and `RIGD_DSP_LIB` and `RIGD_FX_LIB` name nothing that loads. Then a unit of our own with the same limits under the real systemd.
+- **Result.** `d154-switch.csv`. Each case has its own red line with what to do, and the next start worked. The real systemd tried three times, gave up, and took a new start with the same name at once.
+- **Conclusion.** No fallback, and no step for the owner. The old files and variables are never read.
+- **Not measured.** A real crash of rigd on the owner's rig, a real pedal, and how long the silence lasts there.

@@ -129,8 +129,9 @@ priv fn vibe_start(dir: str, args: Vec<str>) -> VibeAnswer needs { std.sys.Host 
             return cant("${g[0]} ${g[1]}: ${ending(why, 300)}")
         }
     }
-    // the shell only opens the files: the agent takes its place and its number. TONE3000_NO_LIVE keeps tone3000.py off the live rig
-    let argv: Vec<str> = ["-c", "d=$$1; shift; exec env TONE3000_NO_LIVE=1 \"$$@\" >\"$$d/events.jsonl\" 2>\"$$d/stderr.log\"", "sh", s.folder.clone()]
+    // the shell only opens the files: the agent takes its place and its number. TONE3000_NO_LIVE keeps it off the live rig. Its
+    // `guitarmood` is this one, on the worktree it's in
+    let argv: Vec<str> = ["-c", "d=$$1; own=$$2; shift 2; exec env -u RIG_REPO TONE3000_NO_LIVE=1 PATH=\"$$own:$$PATH\" \"$$@\" >\"$$d/events.jsonl\" 2>\"$$d/stderr.log\"", "sh", s.folder.clone(), std.path.parent(std.sys.Fs.resolve("/proc/self/exe") ?? "/") ?? "/"]
     for a in s.agent { argv.push(a.clone()) }
     let cmd = std.sys.command("/bin/sh")
     for a in argv { std.sys.arg(mut cmd, a.clone()) }

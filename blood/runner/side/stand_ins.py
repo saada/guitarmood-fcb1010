@@ -4,7 +4,7 @@
                                     when it's killed, as rigd's unit does
     rigd, tone3000                  a host with a MIDI port and a state file, and the plugin it starts
     pw-top, pw-link, pw-dump, journalctl   what the doctor reads: a table in which rigd is late once a second while `late` is in the folder,
-                                    the rig's links without what `unlinked` names, no mixer, a journal of one line,
+                                    the rig's links without what `unlinked` names, no mixer, a journal of one line and what `journal` holds,
                                     and the kernel's and PipeWire's out of the files `kernel` and `pipewire`
     pw-record                       the silence watch's two taps: see pw_record
     aseqsend                        writes down what it was told to send
@@ -76,7 +76,7 @@ def systemd_run(args):
 
 def unit():
     (DIR / "unit").write_text(str(os.getpid()))
-    child, going = None, True
+    child, going, starts = None, True, 0
 
     def end(*_):
         nonlocal going
@@ -86,14 +86,24 @@ def unit():
     signal.signal(signal.SIGTERM, end)
     while going:
         child = program("rigd")
+        if not going:  # told to stop before there was a child to tell
+            child.terminate()
         code = child.wait()
+        starts = starts + 1 if (DIR / "crashes").exists() else 0
         if code == 0 or not going:
+            break
+        if starts > 3:  # systemd's own limit: the one that ran, and three that didn't come up
+            with open(DIR / "journal", "a") as f:
+                f.write("rigd.service: Start request repeated too quickly.\n")
             break
         time.sleep(0.3)
     (DIR / "unit").unlink(missing_ok=True)
 
 
 def systemctl(args):
+    if "show" in args:
+        print("inactive" if not pid_in("unit") else "active" if pid_in("rigd") else "activating")
+        return
     note("systemctl " + " ".join(args))
     if args[-1] == "rigd" and (p := pid_in("unit")):
         os.kill(p, signal.SIGTERM)
@@ -217,6 +227,11 @@ def rigd():
     pitch = pitch_kept()
     if fault("rigd-fails"):
         sys.exit(0)
+    if (DIR / "crashes").exists():
+        time.sleep(1)
+        with open(DIR / "journal", "a") as f:
+            f.write("thread 'main' panicked at made up\n")
+        sys.exit(1)
     (DIR / "rigd").write_text(str(os.getpid()))
     note(f"rigd {os.getpid()}")
     stuck = fault("stuck")
@@ -285,7 +300,7 @@ def main():
     elif name == "pw-dump":
         print("[]")
     elif name == "journalctl":
-        journal(args) if "-f" in args else print("a made-up line")
+        journal(args) if "-f" in args else print("a made-up line\n" + ((DIR / "journal").read_text() if (DIR / "journal").exists() else ""), end="")
     elif name == "pw-record":
         pw_record(args)
     elif name == "systemd-run":

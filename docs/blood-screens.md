@@ -121,8 +121,7 @@ the kept Takes with a Short that isn't up; its `Ask.Short` goes to Takes as `Tak
 (`drawing.record_words`) beside a button that opens Pitch shift. Send no pitch when a song, a Section or a preset starts.
 
 **How it moves.** Every key and button for it is the shell's `Retune` or `RetuneTo`. When the presses settle, `Screen.did(.SetTuning)` calls
-`PitchRoom.set` (`app/pitch.blood`), and nothing else may: `golden/app/pitch.py` reads the sources for that, and compares the files with
-retune.py's byte for byte. The rig hears it first; then `rigwork tuning ST` writes tone.csv's `*` row and the built presets, all of it or none.
+`PitchRoom.set` (`app/pitch.blood`), and nothing else may: `golden/app/pitch_rule.py` reads the sources for that. The rig hears it first; then `rigwork tuning ST` writes tone.csv's `*` row and the built presets, all of it or none.
 
 **The pedal's strip** (`drawing.strip_for`): under 600 high no page has it, under 900 it is one line of numbers and names, and from 900 it is
 the pedal's rows. Play draws its own. A page's own content, `kit.content`, gets at least half the window, and `app/screen_tests.blood` checks every
@@ -169,7 +168,7 @@ over any page while `BannerRoom.page` has a finding.
 - **`here`** has the paths, the time, the board (`here.desk`) and `here.rig`. While `here.rig` is false nothing may reach the rig, a camera or the network.
 - **Made-up content** (`guitarmood window made-up=1`) goes in `Rooms.made_up`; the real one comes with `Shown(true)`.
 - **Check** it like `live_tests.blood`: call `hear` and `on`, and compare the `Act`s. No window, no threads.
-- **Guitars listens with `guitarmood guitar listen`** (`app/guitar_work.blood`), a program of its own that holds the take until the owner keeps it. `golden/app/guitar.py` compares it with today's on made-up takes.
+- **Guitars listens with `guitarmood guitar listen`** (`app/guitar_work.blood`), a program of its own that holds the take until the owner keeps it. `golden/app/guitar.py` compared it with the Python on made-up takes (commit 137b513).
 - **The rig's screens ask `rigwork`** (`blood/rigwork`, "guitarmood rigwork HOME REPO VERB"): one small job on files, one line of JSON back. Guitars, Find,
   Learn's home, the band's levels, the dropouts and the pedal's setup are live. Not yet: listening to a guitar, sending a new match to the running rig, today's
   plan, and the pedal's upload, which is a dry run that says how much it would send.
@@ -178,7 +177,7 @@ over any page while `BannerRoom.page` has a finding.
 
 **Tone and Gear** share one helper, `guitarmood tone serve` (`tone_work.blood`): it owns tone.csv, the preset files and what the rig is told, one
 job at a time. `Act.Plays` says which preset is on, `Act.Shipped` puts turned knobs on the board, and `Heard.Undone` says History took a knob or a
-word back. `golden/app/tone.py` compares every file and message with today's GuitarMood in two scratch repos (6 s); `golden/app/tone_window.py`
+word back. `golden/app/tone.py` compared every file and message with the Python in two scratch repos (commit 137b513); `golden/app/tone_window.py`
 does a word, Before, a knob and their undos with the mouse (25 s).
 
 **Practice, for other screens.** `.Practice { section, bars }` as an `Act` makes that library Section the one that's practiced, opens
@@ -207,18 +206,16 @@ after the start (0.26 to 0.41, five starts, measured by pixels), against 2.58 s 
   fixes something only on a press. Not looked at yet: heat and busy programs, the disk, TONE3000's log, and silence while playing.
 - **Practice** starts with one act: `.Practice { section, bars }`. The plan's buttons are `.Shorts { action: "plan", arg }`, because the plan
   runs in Practice's own program.
-- **Phone** (`app/phone.blood`, `guitarmood phone`, remote/README.md). It does what `remote.py` does, and `golden/app/phone_acts.py` compares
-  the two on 225 requests. An action is another screen's own press: `.As(RoomMsg)` presses that room's button, `.Then` says it's done, and
+- **Phone** (`app/phone.blood`, `guitarmood phone`, remote/README.md). It does what the Python's phone page did (compared on 225 requests before that went). An action is another screen's own press: `.As(RoomMsg)` presses that room's button, `.Then` says it's done, and
   `.Watch` keeps Takes, Film or Tone going for a phone while the window shows something else. Nothing listens before Turn on. Then it's this
   laptop's Wi-Fi address, or `GUITARMOOD_REMOTE_HOST`; every check sets that to 127.0.0.1. The address holds a one-use code: it goes to the
   screen, never to a log. Record and
   Discard are Film's program with one Take (`guitarmood-film … one SECTION`). Its sound, and that of FILM IT's Takes, is `guitarmood take`
   (`app/take.blood`): it plays the Section once, has the host record, and links the three WAVs into the Take. With the rig off both say so.
   A Take that lost sound, because the laptop was too busy, has `lost_s` in its take.json: red among the Takes, failed in its check and on the phone, never FILM's best (D146).
-  A Take that nobody looks after ends by itself: Blood's rigd stops it 30 s after the last word from `guitarmood take`, after 15 minutes (practice.py has
-  no limit), or with under 2 GB free. The Take up to there is kept, and the window says so when it opens next. `rig record` and practice.py say no such word,
-  so rigd records on for them as before. The Rust rigd and Qtractor don't know the word: there a Take still ends when the app opens.
-  `golden/app/take.sh` records with it and with practice.py and compares. What may be tried against the page: `remote/side/attack.py`.
+  A Take that nobody looks after ends by itself: rigd stops it 30 s after the last word from `guitarmood take`, after 15 minutes, or with under 2 GB free. The Take up to there is kept, and the window says so when it opens next. `rig record` says no such word,
+  so rigd records on for it.
+  `golden/app/take.sh` records with it. What may be tried against the page: `remote/side/attack.py`.
 - **Vibe** (`app/vibe.blood`, `guitarmood vibe`). Builds are in vibe.py's folder and form, and outlive the window. Connect is
   `guitarmood vibe connect` (`app/connect.blood`): the key goes in on stdin, and the sign-in goes to its own file and nowhere else. It has only
   been run against the stand-in in `golden/app/window.py`, never the real site.
@@ -246,11 +243,7 @@ to a thing), `picture`, `big`, and `file_box` with `paths` (a pasted file path).
 it reads layout nodes, and text at a place (`kit.text`) isn't one. The picture programs fail on either, and the tests run both on every
 page in both looks at five sizes, and check that each Tab stop has the bright edge. Add a new screen to `faults` in `pages/tests.blood`.
 
-A place that scrolls says so: after each frame `kit.fold` finds the ones with more below what shows, and `Screen.draw` lays "More" and a fade over
-their foot (`kit.more_below`). A page needs nothing for it, but its content has to be `.Hug`: a `.Fill` row in a scroll can't be scrolled to its end.
-The tab goes further: `drawing.folds` leaves space so that no line of bars is cut at the foot, and `Notes.fit` draws a little smaller when that shows one more.
-
-## Today's QML in `ui`
+## The old QML in `ui` (commit 137b513 has it)
 | QML | Here |
 |---|---|
 | Repeater, ListView | a `for` loop; `v.list` with `ui.VList` for long lists |
@@ -288,7 +281,7 @@ window draws the `Sheet` and works nothing out itself. How each number maps to t
 Clicks go back as `learning.notes_screen.Msg`: a bar's number is `TapBar(bar.cb)`, a note's new fret `SetNote { id: note.id, … }`.
 The playhead is `notes_screen.State.position`, in the song's seconds, between `bar.t0` and `bar.t1`; `beat.t` places it.
 
-## Today's 72 QML files, and what replaces them
+## The old 72 QML files, and what replaced them
 Read from each file's signals, buttons and calls to the rig on December 26, 2026. Then 14 had no home and 8 left an action behind; `screens.rig` now draws
 15 of those 22, and six more pieces came after. Today: 49 are replaced, 1 are replaced but still leave an action behind, 20 are parts of the kit, 2 can go, and 0 have no home.
 "Replaced" means drawn and tested on made-up data; the app still has to connect it. "play", "songs", "film", "learn" and "rig" are `screens.play` and so on.

@@ -33,15 +33,7 @@ pub fn folder_of(section_path: str) -> str { learning.files.beside(section_path,
 
 pub struct NoGrid { why: str }
 
-/// The program that finds a Section's beats: its arguments, to run as quiet background work.
-pub fn command(s: learning.sections.Section, root: str) -> Vec<str> {
-    [
-        "uv", "run", "--quiet", std.path.join(root, "studio_analysis.py"), "grid", learning.files.stem(s.record)
-        learning.json.float_text(s.cue), learning.json.float_text(s.end)
-    ]
-}
-
-/// Keeps what that program printed: its last line is the grid. A failure's last line says why.
+/// Keeps what the program that finds a Section's beats printed: its last line is the grid. A failure's last line says why.
 pub fn keep(s: learning.sections.Section, folder: str, code: i64, out: str, err: str) -> Grid needs { std.sys.Fs } fails { NoGrid, std.sys.IoError } {
     if code != 0 { fail NoGrid { why: last_line(err) ?? "studio_analysis exited $code" } }
     let .Some(g) = (try learning.json.parse(last_line(out) ?? "")).ok() else { fail NoGrid { why: "studio_analysis gave no beats" } }

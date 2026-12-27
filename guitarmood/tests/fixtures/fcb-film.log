@@ -1,3 +1,0 @@
-# GuitarMood's FILM fixture (D100): after fcb-live.log's head (bank 6, Eruption), the pedal goes to bank 8
-# (FILM) and presses SW1, as the universal address map sends it (channel 16 = 15 here): PC 80.
- 24:0   Program change         15, program 80

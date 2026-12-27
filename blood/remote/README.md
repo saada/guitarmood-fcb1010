@@ -1,6 +1,6 @@
 # The phone page's server
 
-The HTTP side of `guitarmood/src/guitarmood/remote.py` in Blood: the token, the page, the state, the event stream, the actions'
+The HTTP side of the phone page: the token, the page, the state, the event stream, the actions'
 way in and a Take's bytes. What an action does, what the state holds and the QR code are in `app/phone.blood`, and the phone's copies of
 Takes in `filming/hands/phone.blood`.
 
@@ -38,7 +38,7 @@ The caller redraws the QR at every `code`. An app that previews a scanned link s
 
 ## What asks first
 
-`page.html` began as guitarmood's remote.html. The running Python app keeps its own page.
+`page.html` is the page.
 
 An upload is the only thing that leaves the laptop, so it takes two requests. `take_upload TAKE` sends nothing. Its answer has `confirm`:
 the Short's title and Take, the channel, "Private", what the check found, and a word for one use. `take_upload_yes WORD` uploads when
@@ -61,20 +61,16 @@ two windows can't send it twice. A bare token can't upload.
 
 ## Checks
 
-On 127.0.0.1, with made-up data. From `blood/`, with `PYTHONPATH=..:../guitarmood/src`:
+On 127.0.0.1, with made-up data. From `blood/`:
 
 ```
 blood test remote
 blood build remote.app.main -o remote/app/phone-server
-python remote/side/compare.py       the same bytes to the old server and this one (a minute or more: this one takes 60 requests a second)
 python remote/side/limits.py        silence, crowds and GuitarMood's end (35 s)
 python remote/side/attack.py        everything a stranger, another site or a phone gone wild may try (40 s)
 python remote/side/upload_page.py   the question before an upload, pressed in a headless Chromium (10 s)
 python remote/side/pairing.py       one-use codes, also in a headless Chromium when there is one (15 s)
-cd ../guitarmood && PYTHONPATH=..:src:../blood/remote/side python -m pytest -p blood_server tests/test_remote.py
 ```
-
-The last one puts this server under GuitarMood's own tests of the phone page.
 
 ## Stricter than the old server
 

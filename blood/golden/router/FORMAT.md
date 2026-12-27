@@ -1,9 +1,9 @@
 # Golden data: the router's translator
 
-`make.py` runs `fcb_router.py`'s own code (no ALSA) and writes what it answered. All input is made up; the layouts are
+What the Python router answered on the day it went (commit 137b513 has it, and the `make.py` that wrote this). All input is made up; the layouts are
 `rig.py layout`'s output and a variant of it. Every float is a Python repr.
 
-- `layout.json`: today's `rig.py layout`. `alt.json`: the same with the EXP A job `whammy`, dives that differ by preset
+- `layout.json`: the layout of that day. `alt.json`: the same with the EXP A job `whammy`, dives that differ by preset
   and some switches gone.
 - `funcs.txt`: `NAME<tab>INPUT<tab>ANSWER` for the pure functions (`-` = None).
 - `trace.txt`: one action a line, `OP TIME ARGS`. `want.txt`: its answer, line for line: `BANK,SW|EVENT;EVENT` (`-` = no address).

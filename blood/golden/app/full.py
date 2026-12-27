@@ -3,20 +3,19 @@ sound coming in. `window.py APP GUARD SCRATCH only full [PLACE...]` or `only ful
 PLACE it also puts them on one sheet, SCRATCH/full-LOOK.png. With a size and a scale (2376x1296@1.6) among the places, those are the pictures instead. Nothing here is anyone's: no code, address or name of a real thing is on a picture."""
 
 import datetime
+import hashlib
 import json
 import os
 import random
 import re
 import subprocess
-import sys
 import time
 
 import gig_world
 import window
 from window import SCRATCH, Mood, ok
 import life  # window.py found it
-sys.argv.insert(4, os.path.expanduser("~/.cache/tone3000-rig"))  # captures already downloaded, only read, through links
-import tone_window  # noqa: E402
+import tone_window
 
 REPO = window.BLOOD.parent
 SONGS = (("paper-lanterns", "Paper Lanterns on the River", "The Cardboard Orchestra", 64, 220), ("glass-harbor", "Glass Harbor", "Nobody in Particular", 48, 330),
@@ -52,9 +51,7 @@ def world(c):
             (records / part).parent.mkdir(parents=True, exist_ok=True)
             ff("-f", "lavfi", "-i", f"sine=f={hz}:d={s}:r=48000", "-af", "volume='0.1+0.5*mod(t,1)':eval=frame", records / part)
         if i < 3:
-            subprocess.run([str(window.APP), "tabs", "import", sid, f"{repo}/guitarmood/tests/fixtures/d107-riff.gp5"], env={"HOME": str(home), "PATH": "/usr/bin"}, capture_output=True)
-    sys.path[:0] = [repo]
-    import practice_coach as pc
+            subprocess.run([str(window.APP), "tabs", "import", sid, f"{window.BLOOD}/golden/app/files/riff.gp5"], env={"HOME": str(home), "PATH": "/usr/bin"}, capture_output=True)
     sections = {}
     for si, (sid, title, *_), in enumerate(SONGS[:3]):
         for name, cue, first, end in PARTS[:3 - si % 2]:
@@ -64,7 +61,8 @@ def world(c):
             sections[key] = s
             (shorts / f"sections/{key}.json").write_text(json.dumps(s | {"id": key}, indent=1))
             beats = [round(0.5 * k, 3) for k in range(96)]
-            f = pc._grid_file(s, shorts / "grids")
+            of = f"{s['record']}|{s['cue']:.3f}|{s['end']:.3f}|2"  # learning/grid.blood's name for it
+            f = shorts / "grids" / f"{hashlib.sha1(of.encode()).hexdigest()[:16]}.json"
             f.parent.mkdir(exist_ok=True)
             f.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": first, "steady": True}))
     now = sections["paper-lanterns-verse-riff"]
@@ -169,7 +167,7 @@ def full(desk):
             for wide, high, scale in sizes or ((1200, 700, 1), (600, 700, 1)):
                 wide, high = int(wide), int(high)
                 desk.tell("output", "HEADLESS-1", "resolution", f"{round(wide * scale)}x{round(high * scale)}", "scale", str(scale))
-                m = Mood(desk, f"full-{place}-{wide}", f"open={place}", f"look={look}", f"history={c.dir}/history", f"repo={repo}", f"presets={repo}/presets.json", case=c, made_up=False)
+                m = Mood(desk, f"full-{place}-{wide}", f"open={place}", f"look={look}", f"history={c.dir}/history", f"repo={repo}", "board=", case=c, made_up=False)
                 ok(f"{place} opens at {wide} wide beside a live rig", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
                 c.client.event_output(window.ProgramChangeEvent(channel=15, value=0), port=c.port)  # the first sound of the board
                 c.client.drain_output()

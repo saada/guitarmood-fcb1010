@@ -1,4 +1,4 @@
-/// `rig helper`: the pedal's side of a rig that plays without GuitarMood, as the unit `up` starts (qtractor_rig.py's `helper`).
+/// `rig helper`: the pedal's side of a rig that plays without GuitarMood, as the unit `up` starts.
 /// It runs the router, which sends all the rig hears of a press, and does what isn't MIDI: the tuner on the screen and LEARN's
 /// Practice. When the router ends, so does this, and systemd starts both again.
 namespace app
@@ -110,8 +110,8 @@ priv fn rig_pid(state: str) -> str {
 
 /// Until the router ends. `more`: the router's own options, for a try on ports of its own.
 fn Place.help(r: Place, me: str, more: Vec<str>) needs { std.sys.Host } fails { Broken } {
-    let argv: Vec<str> = [me.clone(), "router", "run", "--hooks", "--repo", r.repo.clone(), "--program", me.clone(), "--rig", r.host.name()]
-    if r.host == .Rigd { for x in ["--state", "${r.dir()}/rigd/state.json"] { argv.push(x.clone()) } }
+    let argv: Vec<str> = [me.clone(), "router", "run", "--hooks", "--repo", r.repo.clone(), "--program", me.clone(), "--rig", pedal.host_name()]
+    for x in ["--state", "${r.dir()}/rigd/state.json"] { argv.push(x.clone()) }
     for x in more { argv.push(x.clone()) }
     let file = "${r.dir()}/rigd/state.json"
     for i in 1..more.len() { if more[i - 1] == "--state" { file = more[i].clone() } }

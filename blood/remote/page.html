@@ -743,7 +743,7 @@ function renderTone(s) {
     + (w.ok && t.live && !t.busy ? "" : " disabled") + (t.busy === w.word ? ' class="busy"' : "") + ">" + esc(w.word)
     + "<small>" + esc(w.ok ? w.does : w.reason) + "</small></button>").join("") || '<div class="hint">Reading the words for this sound…</div>';
   $("#toneundo").disabled = !t.canUndo || !t.live; $("#tonereset").disabled = t.shipped !== false || !t.live;
-  $("#tonehint").textContent = "A word moves the same tone.csv cells as tone3000.py tune, and HISTORY can take it back.";
+  $("#tonehint").textContent = "A word moves the same tone.csv cells as guitarmood tone3000 tune, and HISTORY can take it back.";
   const ch = t.changes || [];
   $("#tonechangescard").style.display = ch.length ? "grid" : "none";
   $("#tonechanges").innerHTML = ch.map((c) => '<div class="' + (c.undone ? "undone" : "") + '">' + esc(c.title) + " · " + esc(c.ago) + "</div>").join("");

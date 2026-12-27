@@ -1,5 +1,7 @@
 # Old bugs the Blood port met
 
+"Today" is the Python, QML and Rust that went after commit `137b513`.
+
 What today's code gets wrong on some input, and what the port does about it. A port matches the old answer unless a line
 here says it differs on purpose.
 

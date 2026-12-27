@@ -207,8 +207,8 @@ priv fn said_or(r: filming.py.Val, key: str) -> str { if r.at(key) is .Some(.Str
 pub fn notification(r: filming.py.Val) -> (str, str) {
     let out: Vec<str> = [r.text_at("title")]
     let list = r.text_at("playlist")
-    out.push(if r.truth_at("playlist_id") { "Added to “$list”." } else { "Not in “$list” (${said_or(r, "playlist_error")}): `uv run youtube.py finish` retries it." })
-    out.push(if r.truth_at("comment_id") { "Commented “$COMMENT”: pinning is one tap in the app (⋮ on the comment → Pin)." } else { "Comment not posted (${said_or(r, "comment_error")}): `uv run youtube.py finish` retries it." })
+    out.push(if r.truth_at("playlist_id") { "Added to “$list”." } else { "Not in “$list” (${said_or(r, "playlist_error")}): `guitarmood youtube finish` retries it." })
+    out.push(if r.truth_at("comment_id") { "Commented “$COMMENT”: pinning is one tap in the app (⋮ on the comment → Pin)." } else { "Comment not posted (${said_or(r, "comment_error")}): `guitarmood youtube finish` retries it." })
     if r.text_at("thumbnail") != "set" { out.push("Thumbnail: ${or_else(r.text_at("thumbnail"), "none")}.") }
     if r.at("dropped") is .Some(.List(xs)) && !xs.is_empty() {
         let names: Vec<str> = []
@@ -379,7 +379,7 @@ priv fn finish_steps(dir: str, mut rec: Vec<filming.py.Pair>) needs { Api, Desk,
     }
     if now.text_at("thumbnail") != "set" && std.sys.Fs.exists("$dir/thumb.jpg")? {
         let said = "set"
-        if !processed(id)? { said = "not set: YouTube hadn't finished processing; `uv run youtube.py finish` sets it" } else {
+        if !processed(id)? { said = "not set: YouTube hadn't finished processing; `guitarmood youtube finish` sets it" } else {
             let picture = std.sys.Fs.read("$dir/thumb.jpg")?
             let _ = call("POST", "/upload/youtube/v3/thumbnails/set", [("videoId", id), ("uploadType", "media")], "image/jpeg", picture) catch { Failed { status, why } => {
                 said = if status == .Some(403) { "not set ($why): custom thumbnails need a verified channel (youtube.com/verify), or pick a frame in the app" } else { "not set ($why)" }

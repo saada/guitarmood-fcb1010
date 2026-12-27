@@ -196,8 +196,6 @@ priv fn yt_token(folder: str) -> str needs { std.sys.Host } fails { NotSignedIn 
     yt_save(folder, said, t)?
 }
 
-/// Its own words for what Python calls `uv run youtube.py`.
-priv fn yt_words(s: str) -> str { s.replace("uv run youtube.py", "guitarmood youtube") }
 
 /// YouTube itself, with the saved sign-in on each request; it's renewed on the way when it runs out.
 layer Channel(folder: str): filming.youtube.Api needs { std.sys.Host } {
@@ -222,7 +220,7 @@ layer Teller(quick: bool): filming.youtube.Desk needs { std.sys.Host } {
     fn wait(s: f64) { std.sys.Clock.sleep(std.time.millis(if quick { 1 } else { (s * 1000.0).to_i64() })) }
     fn clock() -> f64 { std.sys.Clock.now().to_f64() / 1e9 }
     fn now() -> str { "${presets.civil(std.sys.Clock.wall().ns / 1_000_000_000)}+00:00" }
-    fn notify(title: str, body: str) { let _ = ran_in(["notify-send", "-a", "GuitarMood", title.clone(), yt_words(body)], "") }
+    fn notify(title: str, body: str) { let _ = ran_in(["notify-send", "-a", "GuitarMood", title.clone(), body.clone()], "") }
 }
 
 /// A line for whoever still reads: an upload goes on when the window has closed.
@@ -276,7 +274,7 @@ priv fn yt_publish(folder: str, dir: str, send: bool, again: bool, finish: bool,
         return
     }
     if send { tell_on("Uploaded (private): ${done.text_at("title")}\n${done.text_at("url")}") }
-    tell_on(yt_words(filming.youtube.notification(done).1))
+    tell_on(filming.youtube.notification(done).1)
 }
 
 fn youtube_command(args: Vec<str>) -> u8 needs { std.sys.Host } {

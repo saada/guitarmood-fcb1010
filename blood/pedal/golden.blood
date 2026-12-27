@@ -122,7 +122,7 @@ struct UndoCase { entries: Vec<pedal.Edit>, undo: Option<u64>, redo: Option<u64>
 struct DownCase { env: str, file: str, rigd: bool, shifts: Vec<i64> }
 
 @derive(std.Json)
-struct ChosenCase { env: str, file: str, process: str, name: str, prefix: str, guitar_in: str, ports: Vec<str>, downshift: Vec<DownCase> }
+struct ChosenCase { process: str, guitar_in: str, ports: Vec<str>, downshift: Vec<DownCase> }
 
 @derive(std.Json)
 struct LoadCase { rows: Vec<pedal.NodeLoad>, load: Option<f64> }
@@ -394,25 +394,21 @@ priv fn run_titles(c: TitleCases, b: pedal.Board, mut t: Tally) needs { std.sys.
 
 priv fn run_host(c: HostCases, mut t: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
     for x in c.chosen {
-        let h = pedal.chosen(x.env, x.file)
-        let out = h.rig_out()
-        let rec = h.record_print_in()
-        let ports: Vec<str> = [out.0.clone(), out.1.clone(), rec.0.clone(), rec.1.clone()]
-        let named = h.process() == x.process && h.name() == x.name && h.node_prefix() == x.prefix
-        check(mut t, named && h.guitar_in() == x.guitar_in && ports == x.ports, "host '${x.env}' '${x.file}'")?
+        let out = pedal.rig_out()
+        let rec = pedal.record_print_in()
+        check(mut t, pedal.host_name() == x.process && pedal.guitar_in() == x.guitar_in && [out.0.clone(), out.1.clone(), rec.0.clone(), rec.1.clone()] == x.ports, "rigd's names")?
         for d in x.downshift {
-            let rigd = h.downshifts(d.env, d.file)
+            let rigd = pedal.downshifts(d.env, d.file)
             let shifts = [pedal.preset_shift(st, rigd) for st in -14i64..3]
             check(mut t, rigd == d.rigd && shifts == d.shifts, "downshift '${d.env}' '${d.file}'")?
         }
     }
     for x in c.hosts {
-        let h = pedal.chosen(x.host, "")
-        for i in 0..x.loads.len() { check(mut t, h.load(x.loads[i].rows) == x.loads[i].load, "${x.host} load $i")? }
+        for i in 0..x.loads.len() { check(mut t, pedal.cycle_share(x.loads[i].rows) == x.loads[i].load, "${x.host} load $i")? }
         for i in 0..x.trips.len() {
             let r = x.trips[i]
             let got: Option<Vec<f64>> = .None
-            if h.round_trip(r.objects, r.quantum, r.rate, r.whammy) is .Some(p) { got = .Some([p.ms, p.capture_ms, p.dsp_ms, p.playback_ms, p.converters_ms]) }
+            if pedal.round_trip(r.objects, r.quantum, r.rate, r.whammy) is .Some(p) { got = .Some([p.ms, p.capture_ms, p.dsp_ms, p.playback_ms, p.converters_ms]) }
             check(mut t, got == r.trip, "${x.host} round trip $i")?
         }
     }

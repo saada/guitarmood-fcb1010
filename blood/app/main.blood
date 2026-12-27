@@ -36,15 +36,7 @@ const USAGE: str = """
     guitarmood guitar listen|noise|send HOME REPO ...   what Guitars asks for: its match and its hum, measured, and sent to the rig
     guitarmood ear sure|new QUANTUM        what the guitar plays, read again where one look isn't enough, for the mini-games
     guitarmood shot OUT.png ...            a picture of the window, without opening one
-
-    The old scripts' names work too, with .py or without: qtractor_rig is rig, fcb_router is router.
     """
-
-/// What a script was called, as this program calls it.
-priv fn new_name(word: str) -> str {
-    let w = if word.ends_with(".py") { word[..word.len() - 3].clone() } else { word.clone() }
-    match w { "qtractor_rig" => "rig", "fcb_router" => "router", "coach" => "listen", _ => w }
-}
 
 priv fn rig(args: Vec<str>) -> u8 needs { std.sys.Host, router.alsa.Alsa } {
     if !args.is_empty() && args[0] == "session" { return session(args.slice(1, args.len())) }
@@ -67,7 +59,7 @@ priv fn rig(args: Vec<str>) -> u8 needs { std.sys.Host, router.alsa.Alsa } {
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
     let rest = if args.is_empty() { args.clone() } else { args.slice(1, args.len()) }
-    match if args.is_empty() { "" } else { new_name(args[0]) } {
+    match if args.is_empty() { "" } else { if args[0] == "coach" { "listen" } else { args[0].clone() } } {
         "rig" => provide { router.alsa.Alsa } { rig(rest) },
         "tone3000" => presets.cli.command(rest, [own_program(), "rigsim"]),
         "knobs" => {

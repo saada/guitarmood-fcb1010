@@ -12,15 +12,14 @@ def events(cycles):
     every = lambda s, start: range(int(start * SECOND), cycles - int(4 * SECOND), int(s * SECOND))  # noqa: E731
     out = [(k, f"C{i % 3:X}{(i * 5 + i // 7) % 7:02X}") for i, k in enumerate(every(3, 2))]
     # Wah, Octaver, Chorus, Vibe and Harmony, the heavy amp's other input (81) and the tuner's mute (29): on, and off 4 s later.
-    # The absolute ones: 105 wah, 106 octaver, 107 vibe, 116 harmony (qtractor_rig.EFFECT_STATE), 31 chorus.
+    # The absolute ones: 105 wah, 106 octaver, 107 vibe, 116 harmony (pedal's EFFECT_STATE), 31 chorus.
     for i, cc in enumerate((105, 106, 107, 116, 31, 81, 29)):
         for j, k in enumerate(every(8, 3.1 + i * 1.1)):
             out.append((k, f"B0{cc:02X}{0 if j % 2 else 127:02X}"))
     # rigd's effects section, each block's switch and the lead scene
-    import fx
-    for i, cc in enumerate([p["cc"] for p in fx.params().values() if p["kind"] == "switch"] + [fx.CC_LEAD]):
+    for i, cc in enumerate((10, 20, 40, 70, 110)):  # presets/fx.blood, on channel 12
         for j, k in enumerate(every(7, 3.6 + i * 0.9)):
-            out.append((k, f"B{fx.CHANNEL:X}{cc:02X}{0 if j % 2 else 127:02X}"))
+            out.append((k, f"BB{cc:02X}{0 if j % 2 else 127:02X}"))
     out += [(int(k * SECOND), f"B01B{int(64 + 60 * (k % 3 - 1)):02X}") for k in range(5, int(cycles / SECOND) - 5, 2)]  # the wah's sweep
     mmc = lambda s, what: (int(s * SECOND), f"F07F7F06{what}F7")  # noqa: E731
     out += [mmc(12, "06"), mmc(12.1, "02"), mmc(32, "01"), mmc(200, "06"), mmc(200.1, "02"), mmc(225, "01")]
@@ -51,7 +50,6 @@ def judge(d, sent):
 
 
 if __name__ == "__main__":
-    sys.path.append(str(Path(__file__).resolve().parents[3]))  # after this folder: the repo has a quiet.py too
     if sys.argv[1] == "events":
         print("\n".join(f"{k}:{m}" for k, m in events(int(sys.argv[2]))))
     else:

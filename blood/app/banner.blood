@@ -12,7 +12,7 @@ pub struct BannerRoom {
     pub page: Option<applogic.doctor.Finding> = .None
     /// None on a made-up screen.
     pub doctor: Option<learning.doctor_screen.State> = .None
-    health: rigapp.health.Health = rigapp.health.Health { host: .Rigd, rig_quantum: 0 }
+    health: rigapp.health.Health = rigapp.health.Health { rig_quantum: 0 }
     rows: Vec<rigapp.health.Row> = []
     driver: str = ""
     /// Each `pw-top` has a number.
@@ -98,7 +98,9 @@ priv fn BannerRoom.facts(r: BannerRoom, here: Here) -> applogic.doctor.Facts {
     if f.engine == "live" && r.runs.is_none() { f.engine = "" }
     f.rig_running = if here.rig { r.runs } else { .Some(false) }
     if here.rig && here.engine == "live" {
-        f.router = .Some(here.router_up)
+        for t in here.router_ends { if here.now - t <= 60.0 { f.router_ends += 1 } }
+        // one that keeps ending isn't back the moment it's up
+        f.router = .Some(here.router_up && (f.router_ends < applogic.doctor.ROUTER_TRIES || here.now - here.router_at >= 5.0))
         f.router_detail = here.router_why.clone()
         if here.router_up { f.fcb = r.fcb }
     }

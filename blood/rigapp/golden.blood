@@ -303,7 +303,7 @@ struct Tick {
 }
 
 @derive(std.Json)
-struct HealthRun { rigd: bool, watched: Vec<applogic.drops.Device>, ticks: Vec<Tick> }
+struct HealthRun { watched: Vec<applogic.drops.Device>, ticks: Vec<Tick> }
 
 @derive(std.Json)
 struct HealthCases { spans: Vec<Vec<std.json.Value>>, logs: Vec<PresetLog>, rows: Vec<RowCase>, runs: Vec<HealthRun> }
@@ -329,7 +329,7 @@ fn run_health(c: HealthCases, mut t: Tally) needs { std.sys.Stdio } fails { std.
         check(mut t, same, "pw-top row '${r.line}'")?
     }
     for k in 0..c.runs.len() {
-        let h = rigapp.health.Health { host: if c.runs[k].rigd { .Rigd } else { .Qtractor }, rig_quantum: 512, watched: c.runs[k].watched.clone() }
+        let h = rigapp.health.Health { rig_quantum: 512, watched: c.runs[k].watched.clone() }
         for i in 0..c.runs[k].ticks.len() {
             let w = c.runs[k].ticks[i].clone()
             if w.sent is .Some(name) { h.preset_sent(name, w.now) }

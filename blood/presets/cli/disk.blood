@@ -105,10 +105,9 @@ pub fn resolved(mut j: pyjson.Json, p: Places, files: Vec<presets.RigFile>, csv:
     rigs
 }
 
-/// Does rigd play a downshift, so that a preset's file leaves it out? rig_host.py's `downshift`.
+/// Does rigd play a downshift, so that a preset's file leaves it out?
 pub fn rigd_downshifts(p: Places) -> bool needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let host = word_of("RIG_HOST", "${p.home}/Music/fcb-rig/host")?
-    word_of("RIG_DOWNSHIFT", "${p.home}/Music/fcb-rig/downshift")? == "rigd" && host != "qtractor"
+    word_of("RIG_DOWNSHIFT", "${p.home}/Music/fcb-rig/downshift")? == "rigd"
 }
 
 priv fn word_of(name: str, path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {

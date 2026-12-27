@@ -15,7 +15,7 @@ priv fn owners_rig() -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.M
     for e in std.sys.Fs.list("/proc")? {
         if e.name.is_empty() || e.name.byte(0) < '0' || e.name.byte(0) > '9' { continue }
         let comm = (std.sys.Fs.read_text("/proc/${e.name}/comm") ?? "").trim().clone()
-        if comm != "qtractor" && comm != "rigd" && comm != "bfrig" { continue }
+        if comm != "rigd" && comm != "bfrig" { continue }
         let line = (std.sys.Fs.read_text("/proc/${e.name}/cmdline") ?? "").replace("\0", " ")
         if line.contains(" --silent") || comm == "rigd" && !line.contains(" run ") { continue }
         if !made_up(std.sys.Fs.read_text("/proc/${e.name}/environ") ?? "", std.sys.Fs.read_text("/etc/passwd")?) { return true }

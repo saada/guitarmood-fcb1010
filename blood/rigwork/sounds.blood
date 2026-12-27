@@ -20,7 +20,7 @@ priv fn sounds(p: Place) -> str needs { std.sys.Fs } fails { No } {
         let rigs: Vec<pyjson.Json> = []
         for e in std.sys.Fs.list("${p.repo}/rigs")? { if e.name.ends_with(".json") { rigs.push(pyjson.Json.read(std.sys.Fs.read_text("${p.repo}/rigs/${e.name}")?)?) } }
         let tables = pedal.cli.read_tables(p.repo)?
-        let b = rigapp.board.Board.new(pedal.Board.new(tables, infos, [])?, move rigs, tables.titles, read("${p.repo}/guitarmood/src/guitarmood/bank_names.json"))
+        let b = rigapp.board.Board.new(pedal.Board.new(tables, infos, [])?, move rigs, tables.titles, read("${p.repo}/blood/app/files/bank_names.json"))
         let recipes = b.layout.recipes(std.sys.Fs.read_text("${p.repo}/rigs/songs.csv")?)?
         "{\"found\": ${std.json.encode(b.index(records(p.repo), recipes))}}"
     } catch {

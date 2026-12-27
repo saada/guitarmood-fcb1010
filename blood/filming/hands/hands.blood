@@ -60,8 +60,8 @@ pub fn Place.word(p: Place) -> str { "${p.shorts}/film/.word" }
 
 layer Near(silent_ok: bool): filming.child.Rig needs { std.sys.Fs } {
     fn live() -> bool {
-        if !silent_ok { return filming.child.named("qtractor|rigd") }
-        let r: Option<Vec<str>> = try { filming.child.running("qtractor|rigd")? }
+        if !silent_ok { return filming.child.named("rigd") }
+        let r: Option<Vec<str>> = try { filming.child.running("rigd")? }
         let .Some(lines) = r else { return true }
         lines.any({ l => !l.contains(" --silent") })
     }

@@ -4,5 +4,9 @@ __pycache__/
 device-backup.syx
 .claude/settings.local.json
 rigs/.tune-history
-blood/router/app/fcb-router
 blood/remote/app/phone-server
+blood/out/
+# what the old programs' builds left in a checkout
+blood/router/app/fcb-router
+/guitarmood/
+/rig-host/

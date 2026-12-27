@@ -1,4 +1,4 @@
-/// GuitarMood in the Omarchy launcher (`install.py`): a desktop entry, an icon, and Hyprland's rules for Qtractor's window.
+/// GuitarMood in the Omarchy launcher: a desktop entry and an icon. Hyprland needs no rules of ours: the first GuitarMood's go.
 /// These make the texts; whoever runs them reads and writes the files.
 namespace shell.install
 
@@ -9,17 +9,9 @@ pub const HYPR: str = ".config/hypr/hyprland.lua"
 /// Run after a change, with the applications folder.
 pub const REFRESH: str = "update-desktop-database"
 
+/// As the first GuitarMood wrote it, so its block is found.
 const BEGIN: str = "-- GuitarMood (begin): managed by `uv run guitarmood install`"
 const END: str = "-- GuitarMood (end)"
-const RULES: str = r#"
--- The rig's Qtractor runs out of sight; GuitarMood is its face. SUPER+CTRL+G peeks at it.
-o.window("^(org\\.rncbc\\.qtractor|qtractor)$", { workspace = "special:rig silent" })
-o.bind("SUPER + CTRL + G", "Show the rig's Qtractor", hl.dsp.workspace.toggle_special("rig"))
-"#
-
-/// Today's program: uv runs the checkout's Python. This one's own path takes its place when it replaces it.
-pub fn python_launch(uv: str, project: str) -> str { "$uv run --project $project guitarmood" }
-
 /// `launch` is a command line. An open window is brought forward, so a second launch never starts a second rig.
 pub fn entry(launch: str) -> str {
     """
@@ -32,7 +24,7 @@ pub fn entry(launch: str) -> str {
         Icon=guitarmood
         Terminal=false
         Categories=AudioVideo;Audio;Music;
-        Keywords=guitar;fcb1010;tone3000;qtractor;pedal;maiden;rig;
+        Keywords=guitar;fcb1010;tone3000;pedal;maiden;rig;
         StartupWMClass=guitarmood
 
         """
@@ -63,26 +55,7 @@ priv fn block(text: str, from: u64) -> Option<(u64, u64)> {
     .Some((a, if after < text.len() && text.byte(after) == '\n' { after + 1 } else { after }))
 }
 
-/// hyprland.lua with our rules in it, once.
-pub fn with_rules(text: str) -> str {
-    let ours = "$BEGIN$RULES$END\n"
-    if !(text.contains(BEGIN) && text.contains(END)) {
-        let end = std.text.rskip_bytes(text, text.len(), |b| b == '\n')
-        return "${text[0..end]}\n\n$ours"
-    }
-    let out = ""
-    let at: u64 = 0
-    while block(text, at) is .Some(found) {
-        let (a, b) = found
-        out.push(text[at..a].clone())
-        out.push(ours)
-        at = b
-    }
-    out.push(text[at..text.len()].clone())
-    out
-}
-
-/// hyprland.lua without them.
+/// hyprland.lua without the first GuitarMood's rules, or as it was.
 pub fn without_rules(text: str) -> str {
     let out = ""
     let at: u64 = 0
@@ -96,4 +69,11 @@ pub fn without_rules(text: str) -> str {
     }
     out.push(text[at..text.len()].clone())
     out
+}
+
+test "the first GuitarMood's rules go from hyprland.lua, and nothing else does" {
+    let ours = "$BEGIN\n-- a comment\no.window(1)\n$END\n"
+    assert without_rules("a = 1\n\n${ours}b = 2\n") == "a = 1\nb = 2\n"
+    assert without_rules("a = 1\n\n$ours\n$ours") == "a = 1\n\n"
+    for t in ["", "a = 1\n\n\n", "$BEGIN\nhalf"] { assert without_rules(t) == t }
 }

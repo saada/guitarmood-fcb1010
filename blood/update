@@ -1,0 +1,10 @@
+#!/bin/bash
+# blood/update [APP]: takes in what was merged to main and builds the programs again as APP. GuitarMood runs it with its own path before it starts
+# again after an install, and then builds only what changed. By hand, without APP, it always builds, into ~/.local/bin/guitarmood: the way out
+# when the rig won't start. The board, songs and sounds are files that are read as they are. A build that fails leaves the old APP as it was.
+set -eu
+cd "$(dirname "$(realpath "$0")")"
+was=$(git rev-parse HEAD)
+git pull --ff-only --autostash -q origin main
+if [ $# = 0 ]; then exec ./build-app "$HOME/.local/bin/guitarmood"; fi
+git diff --quiet "$was" HEAD -- . ':!golden' || ./build-app "$1"

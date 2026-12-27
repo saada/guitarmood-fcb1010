@@ -3,3 +3,5 @@ filming,old,two busy loops,20,0,
 filming,old,a made-up rigd run,20,20,no output; exit 124 at 10 s
 filming,new,a made-up rigd run,20,0,
 audio,old,12 busy loops (check at nice 19),13,6,4 with 1 to 6 late cycles in the takes; 2 not connected
+audio,old,11 busy loops (check at nice 19),20,8,7 with 1 to 5 late cycles in the takes; 1 not connected
+audio,new,11 busy loops (check at nice 19),20,10,10 with 1 to 12 late cycles in the takes; 0 not connected

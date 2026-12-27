@@ -4,26 +4,26 @@ namespace presets.cli
 pub const PRESETS_HELP: str = r#"Build the FCB1010 rig for the TONE3000 plugin (NAM captures + IRs).
 
 Usage:
-  uv run tone3000.py map        Show the rig: PC -> preset, blocks, MIDI map
-  uv run tone3000.py build      Build every rigs/*.json preset (PC order) and the
+  guitarmood tone3000 map        Show the rig: PC -> preset, blocks, MIDI map
+  guitarmood tone3000 build      Build every rigs/*.json preset (PC order) and the
                                 FCB1010 MIDI map. TONE3000 must NOT be running
                                 (the standalone saves state on exit).
-  uv run tone3000.py configure  Standalone settings for this hardware: JACK at
+  guitarmood tone3000 configure  Standalone settings for this hardware: JACK at
                                 48 kHz/256, guitar input, FCB MIDI input, mono,
                                 NAM input calibration, oversampling off.
-  uv run tone3000.py search <words> [--gear=...] [--arch=2|1|any]
-  uv run tone3000.py models <tone_id> ...
-  uv run tone3000.py check [rigs/NN-x.json ...]   validate + build in memory
-  uv run tone3000.py cached [words]   captures already downloaded (usable with no sign-in): tone, model, name
-  uv run tone3000.py auth           is TONE3000 signed in (downloads of new captures need it)
-  uv run tone3000.py docs       regenerate rigs/RIGS.md (chains + capture links)
-  uv run tone3000.py csv        print every preset's resolved tone.csv settings
-  uv run tone3000.py csv --init [--force]   write rigs/tone.csv from the JSONs
-  uv run tone3000.py tune <@tag|preset|*> <word> [xN] [--apply] [--no-sim]
+  guitarmood tone3000 search <words> [--gear=...] [--arch=2|1|any]
+  guitarmood tone3000 models <tone_id> ...
+  guitarmood tone3000 check [rigs/NN-x.json ...]   validate + build in memory
+  guitarmood tone3000 cached [words]   captures already downloaded (usable with no sign-in): tone, model, name
+  guitarmood tone3000 auth           is TONE3000 signed in (downloads of new captures need it)
+  guitarmood tone3000 docs       regenerate rigs/RIGS.md (chains + capture links)
+  guitarmood tone3000 csv        print every preset's resolved tone.csv settings
+  guitarmood tone3000 csv --init [--force]   write rigs/tone.csv from the JSONs
+  guitarmood tone3000 tune <@tag|preset|*> <word> [xN] [--apply] [--no-sim]
                                 one rigs/vocab.csv move into tone.csv, then a before/after
                                 render of the touched presets (rigsim, ~3 s); --apply
                                 makes them live on the next stomp
-  uv run tone3000.py tune --undo [--apply]               revert the last tune
+  guitarmood tone3000 tune --undo [--apply]               revert the last tune
 
 Presets are data: one JSON file per song in rigs/ (format in rigs/README.md), and every
 number we tune in rigs/tone.csv (JSON -> `*` row -> `@tag` rows -> the preset's row).
@@ -32,7 +32,7 @@ Slots are fixed because TONE3000 maps CCs to block *positions*:
   1 boost (CC22) | 2 drive (SW9/CC23) | 3 amp | 4 cab | 5 echo (CC24) | 6 echo 2 or ambience (CC30) | 7+ ambience
   Song banks: SW8 LEAD (CC26 = boost + echo) · SW10 TUNER (DAW)
   EXP B (CC7) is the DAW's Volume stage, not a TONE3000 param, so no preset change resets it
-  Album banks (Dream Theater, Maiden; D41): SW8 LEAD (CC26: slot 1 + slot 5) · SW9 DELAY (CC30, slot 6) — see rig.py / README pedal map
+  Album banks (Dream Theater, Maiden; D41): SW8 LEAD (CC26: slot 1 + slot 5) · SW9 DELAY (CC30, slot 6) — see `guitarmood rig show`
 
 Program Change N loads the Nth preset in the browser, so the rig presets are
 written first in Presets/order.json. Captures come from the public TONE3000
@@ -47,16 +47,16 @@ Turning it writes that preset's cell, and nothing else in the file. Where the pr
 rescales the block (an always-on reverb, experiments D30), the cell is the one that resolves to
 the value asked for, so the knob reads back what it was turned to.
 
-  uv run knobs.py STEM                       every knob the preset has, with its value; * marks a
+  guitarmood knobs STEM                       every knob the preset has, with its value; * marks a
                                              knob off its default (the preset as shipped)
-  uv run knobs.py STEM delay.db=-12 hicut.freq=6000
+  guitarmood knobs STEM delay.db=-12 hicut.freq=6000
                                              turn knobs (tone.csv only; GuitarMood's pedalboard
-                                             also makes the turn heard live, guitarmood turns.py)
-  uv run knobs.py STEM --reset [KNOB ...]    put knobs back as shipped (all the preset's knobs if
+                                             also makes the turn heard live)
+  guitarmood knobs STEM --reset [KNOB ...]    put knobs back as shipped (all the preset's knobs if
                                              none is named)
-  uv run knobs.py --list                     the knobs, their columns and ranges
+  guitarmood knobs --list                     the knobs, their columns and ranges
 
-STEM is a preset's file stem, name or PC (`tone3000.py tune` takes the same). The rig picks the
+STEM is a preset's file stem, name or PC (`guitarmood tone3000 tune` takes the same). The rig picks the
 change up at its next build, or at once when the owner turns the same knob in GuitarMood.
 
 A knob's default is the preset as shipped: what it reads with its tone.csv cell as committed at
@@ -82,7 +82,7 @@ the High Cut's cutoff, Hz: a 24 dB/oct low-pass after everything, D91"#
 /// RIGS.md's first lines, and what follows the presets.
 pub const DOCS_HEAD: str = r#"# The rig, preset by preset
 
-Generated by `uv run tone3000.py docs` from `rigs/*.json` — edit the JSON, not this file.
+Generated by `guitarmood tone3000 docs` from `rigs/*.json` — edit the JSON, not this file.
 Every capture links to its TONE3000 page (free download).
 
 | PC | Preset | Reference |

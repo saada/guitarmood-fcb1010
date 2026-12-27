@@ -575,7 +575,7 @@ test "only the installed app, in its user's own home and with no trial about it,
     assert filming.installed.why_inside("/tmp/build/guitarmood", entry, "/home/made", "/home/made", []) != ""
     assert filming.installed.why_inside("x/guitarmood", entry, "/home/made", "/home/made", []) != ""
     assert filming.installed.why_inside(me, "", "/home/made", "/home/made", []) != ""
-    assert filming.installed.why_inside(me, shell.install.entry(shell.install.python_launch("/u/uv", "/r/guitarmood")), "/home/made", "/home/made", []) != ""
+    assert filming.installed.why_inside(me, shell.install.entry("/u/uv run --project /r/guitarmood guitarmood"), "/home/made", "/home/made", []) != ""
     assert filming.installed.why_inside(me, entry, "/home/made", "/home/made", ["TONE3000_NO_LIVE"]).starts_with("TONE3000_NO_LIVE is set")
 }
 

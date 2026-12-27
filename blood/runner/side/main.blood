@@ -64,7 +64,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Cl
     }
     let folder = args[0].clone()
     let stand_ins = "${args[1]}/blood/runner/side/stand_ins.py"
-    let tools = runner.Tools.rigd(args[1], folder, args[2], args[3], args[4], 128)
+    let tools = runner.Tools.made_up(args[1], folder, args[3], args[4], 128)
     tools.presets = [args[2].clone(), stand_ins.clone(), "presets"]
     tools.session = [[args[2].clone(), stand_ins.clone(), "session"]]
     tools.host = ["rigd", "run", "config.json"]

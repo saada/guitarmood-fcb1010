@@ -85,7 +85,7 @@ fn own_desk(p: presets.cli.Places) -> Desk needs { std.sys.Env, std.sys.Fs, std.
         let rigs = presets.cli.resolved(mut j, p, presets.cli.rig_files(p)?, presets.cli.read_lines(p.csv())?)?
         let tables = pedal.cli.read_tables(repo)?
         let whole: Vec<pyjson.Json> = [j.value(r) for r in rigs]
-        let names = pyjson.Json.read(std.sys.Fs.read_text("$repo/guitarmood/src/guitarmood/bank_names.json") ?? "") ?? pyjson.Json.of_object()
+        let names = pyjson.Json.read(std.sys.Fs.read_text("$repo/blood/app/files/bank_names.json") ?? "") ?? pyjson.Json.of_object()
         let songs = tables.songs.clone()
         let made = rigapp.board.Board.new(pedal.Board.new(tables, pedal.cli.read_rigs(repo)?, [])?, move whole, tables.titles, names)
         let folder = presets.cli.env("GUITARMOOD_GUITARS")

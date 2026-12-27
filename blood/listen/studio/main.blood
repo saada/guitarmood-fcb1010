@@ -56,7 +56,7 @@ priv fn run(args: Vec<str>, me: Vec<str>) -> u8 needs { std.sys.Host } fails { f
         let j = listen.queue_backing(at, args[1])?
         let _ = listen.ensure_worker(at, me, repo()?)
         std.sys.Stdio.write_out("Queued ${args[1]}: ${j.text_at("state")}\n")?
-    } else if verb == "worker" { std.sys.Stdio.write_out("${listen.worker(at, repo()?)?}\n")? } else if verb == "adopt" && n == 3 {
+    } else if verb == "worker" { std.sys.Stdio.write_out("${listen.worker(at)?}\n")? } else if verb == "adopt" && n == 3 {
         let stems: Map<str, str> = Map.new()
         for s in listen.stems() { for end in ["flac", "wav"] {
             let f = "${tabs.expand(args[2])}/$s.$end"

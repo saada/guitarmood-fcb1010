@@ -3,14 +3,59 @@
 /// like `studio.py demucs`.
 namespace listen
 
+const PAUSED: str = "paused: the rig is live"
 const POLL_NS: u64 = 2_000_000_000
 
 pub fn stems() -> Vec<str> { ["drums", "bass", "other", "vocals", "guitar", "piano"] }
 
-priv fn demucs(record: str, work: str) -> Vec<str> {
-    ["nice", "-n", "19", "ionice", "-c3", "uv", "run", "--quiet", "--python", "3.12", "--with", "torch==2.5.1", "--with", "torchaudio==2.5.1",
-        "--with", "demucs", "--with", "numpy<2", "--extra-index-url", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match",
-        "-m", "demucs", "-n", "htdemucs_6s", "--float32", "--clip-mode", "none", "-o", work.clone(), record.clone()]
+/// An outside model that uv runs, in a Python of its own that uv keeps in its cache.
+struct Model { name: str, size: str, packages: Vec<str> }
+
+/// 4.1.0 takes its model (htdemucs_6s, 55 MB) from Hugging Face the first time, into ~/.cache/huggingface.
+priv fn demucs() -> Model {
+    Model { name: "Demucs", size: "about 250 MB", packages: ["--python", "3.12", "--with", "torch==2.5.1", "--with", "torchaudio==2.5.1", "--with", "demucs==4.1.0", "--with", "numpy<2",
+        "--extra-index-url", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match"] }
+}
+
+fn Model.argv(m: Model, offline: bool, rest: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["nice", "-n", "19", "ionice", "-c3", "uv", "run", "--quiet", "--no-project"]
+    if offline { out.push("--offline") }
+    for a in m.packages { out.push(a.clone()) }
+    for a in rest { out.push(a.clone()) }
+    out
+}
+
+/// Has uv the model's packages? If not it fetches them, once for all songs. -> whether it can run without the network: uv would ask
+/// for each package's list again when that's old, and fail without an answer, with everything there.
+fn Model.ready(m: Model, freeze: bool, tick: (str) -> bool) -> bool needs { std.sys.Host } fails { tabs.Error, std.sys.IoError } {
+    if std.sys.which("uv", .AllowScripts) is .None { fail tabs.Error.NotATab("${m.name} needs uv, and it isn't installed: sudo pacman -S uv, then try again") }
+    let nothing: Vec<str> = ["python", "-c", "pass"]
+    let have = follow(m.argv(true, nothing), freeze, { _, _, paused => tick(if paused { PAUSED } else { "" }) })?
+    if have.stopped { fail tabs.Error.NotATab("stopped") }
+    if have.code == .Some(0) { return true }
+    let got = follow(m.argv(false, nothing), freeze, { _, _, paused => tick(if paused { PAUSED } else { "downloading ${m.name}, ${m.size}: only the first time" }) })?
+    if got.stopped { fail tabs.Error.NotATab("stopped") }
+    if got.code != .Some(0) { fail tabs.Error.NotATab(m.why_not(got.err) ?? "${m.name} couldn't be installed: ${last_said(got.err)}") }
+    false
+}
+
+/// What went wrong in plain words, when it's one of the two things the owner can do something about.
+fn Model.why_not(m: Model, err: str) -> Option<str> {
+    if err.contains("No space left") { return .Some("${m.name} didn't fit on the disk: free some space, then try again") }
+    for w in ["Failed to fetch", "error sending request", "Network is unreachable", "Name or service not known", "Temporary failure in name resolution", "LocalEntryNotFoundError", "ConnectError", "ConnectionError"] {
+        if err.contains(w) { return .Some("${m.name} isn't all on this computer yet, and the rest couldn't be downloaded: is the internet on? Then try again") }
+    }
+    .None
+}
+
+test "no network and a full disk are said in plain words, anything else isn't guessed at" {
+    let uv = "error: Request failed after 3 retries in 6.0s\n  cause: Failed to fetch: https://pypi.org/simple/soundfile/\n  cause: Network is unreachable (os error 101)"
+    assert (demucs().why_not(uv) ?? "").contains("is the internet on?") && (demucs().why_not("OSError: [Errno 28] No space left on device") ?? "").contains("free some space")
+    assert demucs().why_not("RuntimeError: not enough memory") is .None
+}
+
+test "uv is told to stay off the network only when it has everything" {
+    assert demucs().argv(true, ["-m", "demucs"]).contains("--offline") && !demucs().argv(false, ["-m", "demucs"]).contains("--offline")
 }
 
 /// How far Demucs is, 0 to 0.99, from the last "12.3/45.6 [" it printed.
@@ -92,11 +137,14 @@ pub fn follow(argv: Vec<str>, freeze: bool, tick: (str, str, bool) -> bool) -> E
 pub fn last_said(told: str) -> str { filming.py.last_line(told.trim_end()) }
 
 /// Runs Demucs on a record into `work`, and says in which folder its stems (<stem>.wav) are. `tick` hears how far it is and
-/// whether it is paused, and stops the job by answering false.
-pub fn separate(record: str, work: str, tick: (f64, bool) -> bool) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { tabs.Error, std.sys.IoError } {
-    let e = follow(demucs(record, work), true, { _, err, paused => tick(demucs_fraction(err), paused) })?
+/// what else there is to say (that it's paused, or downloads), and stops the job by answering false.
+pub fn separate(record: str, work: str, tick: (f64, str) -> bool) -> str needs { std.sys.Host } fails { tabs.Error, std.sys.IoError } {
+    let m = demucs()
+    let offline = m.ready(true, { note => tick(0.0, note) })?
+    let run = m.argv(offline, ["-m", "demucs", "-n", "htdemucs_6s", "--float32", "--clip-mode", "none", "-o", work.clone(), record.clone()])
+    let e = follow(run, true, { _, err, paused => tick(demucs_fraction(err), if paused { PAUSED } else { "" }) })?
     if e.stopped { fail tabs.Error.NotATab("stopped") }
-    if e.code != .Some(0) { fail tabs.Error.NotATab("Demucs failed (${if e.code is .Some(c) { "$c" } else { "killed" }}): ${last_said(e.err)}") }
+    if e.code != .Some(0) { fail tabs.Error.NotATab(m.why_not(e.err) ?? "Demucs failed (${if e.code is .Some(c) { "$c" } else { "killed" }}): ${last_said(e.err)}") }
     "$work/htdemucs_6s/${stem_name(record)}"
 }
 

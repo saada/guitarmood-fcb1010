@@ -1,7 +1,7 @@
 """The real window, driven by keys and clicks on a display of its own: sway without a screen, a scratch HOME, made-up songs, and
 runner/side/stand_ins.py as rigd and TONE3000. Needs sway, wtype and grim, and installs nothing.
 
-    uv run --project ../guitarmood python golden/app/window.py APP GUARD SCRATCH     [own]     (from blood/; under a minute; own: only the rig without Python)
+    python golden/app/window.py APP GUARD SCRATCH     [own]     (from blood/; under a minute; own: only the rig on a made-up laptop). It needs the packages alsa-midi and numpy.
 
 It can't reach the desktop it's started from: sway gets a clean environment, its own config and its own XDG_RUNTIME_DIR, no input
 devices and no screen, and every key and click goes to that display's socket by its whole path. What systemd's user session has in
@@ -38,9 +38,9 @@ sys.path[:0] = [str(BLOOD / "runner/side"), str(HERE)]
 try:
     from alsa_midi import ControlChangeEvent, ProgramChangeEvent  # noqa: E402
 except ImportError:
-    sys.exit("this Python has no alsa_midi. Run it from blood/ with `uv run --project ../guitarmood python golden/app/window.py ...`")
+    sys.exit("this Python has no alsa_midi: uv run --with alsa-midi --with numpy python golden/app/window.py ...")
 import life  # noqa: E402
-import pitch as files  # noqa: E402
+import made as files  # noqa: E402
 
 RUN = SCRATCH / "run"
 DISPLAY = RUN / "wayland-1"
@@ -345,33 +345,23 @@ def real(desk):
 
 
 def laptop(c):
-    """A made-up laptop in the case's folder: a copy of the repo's rigs/, a home of its own, and a trap for every Python. -> repo, home, tone3000"""
-    import base64
+    """A made-up laptop in the case's folder: a copy of the repo's rigs/, a home of its own, and a trap for every Python. -> repo, home"""
     import shutil
     repo, h = c.dir / "repo", c.dir
     if not repo.exists():
         shutil.copytree(BLOOD.parent / "rigs", repo / "rigs")
-    for d in ("rig-host/target/release", "blood"):
-        (repo / d).mkdir(parents=True, exist_ok=True)
-    (repo / "rig-host/target/release/rigd").write_text("never run: systemd-run is a stand-in")
+    (repo / "blood/out").mkdir(parents=True, exist_ok=True)
+    (repo / "blood/out/rigd").write_text("never run: systemd-run is a stand-in")
     for d in (".config/TONE3000/Presets", ".config/guitarmood/guitars", ".cache/tone3000-rig", "Music/fcb-rig/rigd"):
         (h / d).mkdir(parents=True)
-    real_home = Path(os.environ.get("HOME_REAL") or Path.home())
-    for f in (real_home / ".cache/tone3000-rig").iterdir():
-        if f.is_file():
-            (h / ".cache/tone3000-rig" / f.name).symlink_to(f)
-    if (real_home / "Music/fcb-rig/packs").exists():
-        (h / "Music/fcb-rig/packs").symlink_to(real_home / "Music/fcb-rig/packs")
+    files.captures(h)
     (h / "Music/fcb-rig/rigd/state.json").symlink_to(h / "state.json")
-    sys.path.insert(0, str(BLOOD.parent))
-    import tone3000
-    saved = next(x["saved"] for x in json.loads((BLOOD / "pedal/golden/rig.json").read_text())["states"])
-    (h / ".config/TONE3000/TONE3000.settings").write_text(f'<PROPERTIES><VALUE name="filterState" val="{tone3000.juce_b64encode(base64.b64decode(saved))}"/></PROPERTIES>')
+    files.settings(h)
     for name in ("python", "python3", "uv", "cargo", "pw-dump"):
         f = c.dir / "bin" / name
         f.write_text(f'#!/bin/sh\necho "{name} $*" >> "{c.dir}/trap"\n{"echo []" if name == "pw-dump" else "exit 1"}\n')
         f.chmod(0o755)
-    return repo, h, tone3000
+    return repo, h
 
 
 def own(desk):
@@ -379,19 +369,20 @@ def own(desk):
     every Python on the PATH is a trap. Only systemd, the host and aseqsend are stand-ins."""
     c = life.Case("own")
     try:
-        repo, h, tone3000 = laptop(c)
+        repo, h = laptop(c)
         m = Mood(desk, "own", f"repo={repo}", "python=python3", "stand-ins=", "layout=", case=c)
         ok("the rig is live", m.until("rig live", 20), m.at())
         ok("the pedal's router is up", m.until("pedal true", 8), m.at())
         ok("a press reaches the rig", c.plays())
         trap = (c.dir / "trap").read_text() if (c.dir / "trap").exists() else ""
         ok("the traps work", "pw-dump" in trap, trap)
-        ok("no Python ran", "python" not in trap and "uv" not in trap, trap)
-        ok("every preset is installed", len(list((h / ".config/TONE3000/Presets").glob("*.t3kpreset"))) == len(tone3000.load_rigs()))
-        ok("the session and the config are there", all((h / "Music/fcb-rig" / f).stat().st_size > 1000 for f in ("rig.qtr", "rigd/config.json", "rigd/heavy.t3kb")))
+        ok("no Python, uv or cargo ran", not re.search(r"^(python3?|uv|cargo) ", trap, re.M), trap)
+        ok("every preset is installed", len(list((h / ".config/TONE3000/Presets").glob("*.t3kpreset"))) == files.presets(repo))
+        ok("the config and the states are there", all((h / "Music/fcb-rig/rigd" / f).stat().st_size > 1000 for f in ("config.json", "heavy.t3kb")))
+        ok("and nothing for Qtractor", not list(h.rglob("*.qtr")) and not list(h.rglob("Qtractor.conf")))
         log = c.log()
-        want = ("systemd-run --user --quiet --collect --unit=rigd -p Restart=on-abnormal -p RestartSec=1 -p StartLimitIntervalSec=300 -p StartLimitBurst=3 "
-                f"--setenv=PIPEWIRE_QUANTUM=512/48000 {repo}/rig-host/target/release/rigd run {h}/Music/fcb-rig/rigd/config.json\n")
+        want = ("systemd-run --user --quiet --collect --unit=rigd -p Restart=on-failure -p RestartSec=1 -p StartLimitIntervalSec=300 -p StartLimitBurst=3 -p TimeoutStopSec=8 "
+                f"--setenv=PIPEWIRE_QUANTUM=512/48000 {repo}/blood/out/rigd run {h}/Music/fcb-rig/rigd/config.json\n")
         ok("the unit is what `up` starts", want in log, log)
         time.sleep(1)
         sent = [x.split() for x in (c.dir / "heard").read_text().splitlines()]
@@ -420,14 +411,13 @@ def installed(desk):
     import shutil
     c = life.Case("installed")
     try:
-        repo, h, _ = laptop(c)
+        repo, h = laptop(c)
         plug(c)
         made = next(f for f in sorted((repo / "rigs").glob("*.json")) if json.loads(f.read_text())["pc"] == 9)
         made.write_text(json.dumps(json.loads(made.read_text()) | {"reference": "The rhythm tone of Nowhere (The Made Up Band, 1999)"}))
-        (repo / "guitarmood/src/guitarmood").mkdir(parents=True)
+        (repo / "blood/app/files").mkdir(parents=True)
         for f in ("guitarmood.svg", "bank_names.json"):
-            shutil.copy(BLOOD.parent / "guitarmood/src/guitarmood" / f, repo / "guitarmood/src/guitarmood" / f)
-        (repo / "guitarmood/pyproject.toml").write_text("")
+            shutil.copy(BLOOD / "app/files" / f, repo / "blood/app/files" / f)
         app = c.dir / "made/guitarmood"
         app.parent.mkdir()
         shutil.copy(APP, app)
@@ -442,7 +432,14 @@ def installed(desk):
         entry = h / ".local/share/applications/guitarmood.desktop"
         entry.parent.mkdir(parents=True)
         entry.write_text("[Desktop Entry]\nExec=something-old\n")
-        env = clean(WAYLAND_DISPLAY=str(DISPLAY)) | c.env | {"XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_SYS": f"{c.dir}/sys", "RIG_REPO": str(repo)}
+        # as the owner's laptop is: what the old ways of choosing a host and a router left, and the first GuitarMood's rules
+        for f in ("host", "router"):
+            (h / "Music/fcb-rig" / f).write_text("blood\n")
+        hypr = h / ".config/hypr/hyprland.lua"
+        hypr.parent.mkdir(parents=True)
+        hypr.write_text("a = 1\n\n-- GuitarMood (begin): managed by `uv run guitarmood install`\no.window(\"qtractor\")\n-- GuitarMood (end)\nb = 2\n")
+        env = clean(WAYLAND_DISPLAY=str(DISPLAY)) | c.env | {"XDG_RUNTIME_DIR": str(RUN), "GUITARMOOD_SYS": f"{c.dir}/sys", "RIG_REPO": str(repo),
+                                                                      "RIGD_DSP_LIB": "/nowhere/libdsp.so", "RIGD_FX_LIB": "/nowhere/librigfx.so"}
 
         def install(*more):
             r = subprocess.run([app, "install", *more], env=env, capture_output=True, text=True)
@@ -450,6 +447,7 @@ def installed(desk):
         good, line, said = install()
         ok("install over an old launcher", good and str(app) in line, said)
         ok("and again: the same", install()[:2] == (True, line))
+        ok("the old window rules are gone, and nothing else is", hypr.read_text() == "a = 1\nb = 2\n", hypr.read_text())
         before = {f: f.read_bytes() for f in repo.rglob("*") if f.is_file()}
         del env["RIG_REPO"]  # a launcher has none
         m = Mood.__new__(Mood)
@@ -473,15 +471,12 @@ def installed(desk):
         time.sleep(0.6)
         desk.picture("installed")
         ok("the made-up preset is on it", "The Made Up Band · 1999" in json.dumps(made_up, ensure_ascii=False), made_up)
-        ok("no Python ran", "python" not in ((c.dir / "trap").read_text() if (c.dir / "trap").exists() else ""))
+        ok("no Python, uv or cargo ran", not re.search(r"^(python3?|uv|cargo) ", (c.dir / "trap").read_text(), re.M))
         desk.tell("[app_id=guitarmood] kill")
         ok("the close button ends it", m.ends(12) == 0)
         time.sleep(0.5)
         ok("nothing is left", not left(c), left(c))
         ok("nothing in the checkout has changed", before == {f: f.read_bytes() for f in repo.rglob("*") if f.is_file()})
-        env["RIG_REPO"] = str(repo)
-        good, line, said = install("--python")
-        ok("back to the Python launcher with one command", good and line.endswith(f'/uv run --project {repo}/guitarmood guitarmood"'), (line, said))
         for w in c.wrong:
             ok(f"{c.name}: {w}", False)
     finally:
@@ -604,9 +599,6 @@ def silences(c, m, desk):
     ok("the interface leaves USB: in the log at once", c.wait("the cut is logged", lambda: len([e for e in drops(c) if e["kind"] == "cut"]) == 2, 4) is not False)
     kernel(c, "usb 3-1: new high-speed USB device number 8 using xhci_hcd")
     ok("and back", c.wait("its end is logged", lambda: all(e.get("back") for e in drops(c) if e["kind"] == "cut"), 4) is not False)
-    code = "import sys; from guitarmood import drops, health; print([health.view(e, 0)['title'] for e in drops.DropLog(sys.argv[1]).events])"
-    r = subprocess.run([sys.executable, "-c", code, str(Path(c.env["HOME"]) / ".local/state/guitarmood/drops.jsonl")], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(BLOOD.parent / "guitarmood/src"), "QT_QPA_PLATFORM": "offscreen"})
-    ok("today's GuitarMood reads the file", r.returncode == 0 and len(__import__("ast").literal_eval(r.stdout)) == len(drops(c)), r.stdout + r.stderr[-300:])
 
 
 def doctor(desk):
@@ -658,46 +650,57 @@ def doctor(desk):
         c.close()
 
 
-def fallback(desk):
-    """The Blood host was chosen. While today's plays instead, the board says so and what to do; it goes when the Blood one is back."""
-    import shutil
-    c = life.Case("fallback")
+def gives_up(desk):
+    """What can't start says so in red: a rigd that crashes, comes back, crashes until systemd stops trying, and starts again afterwards; then a router
+    that keeps ending; then a rig whose config can't be made. What's left of an earlier crash never keeps the next start from working."""
+    c = life.Case("gives-up")
     plug(c)
-    repo, at = c.dir / "repo", c.dir / "Music/fcb-rig"
-    shutil.copytree(BLOOD.parent / "rigs", repo / "rigs", dirs_exist_ok=True)
-    (at / "rigd").mkdir(parents=True, exist_ok=True)
-    (at / "host").write_text("blood\n")
-    hosts = []
-
-    def plays(kind):
-        """A host by that name: only a sleep, which the state file points to."""
-        f = repo / f"rig-host/target/{kind}/rigd"
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text("never run")
-        f.chmod(0o755)
-        hosts.append(subprocess.Popen([str(f), "600"], executable="/usr/bin/sleep"))
-        (at / "rigd/state.json").write_text(json.dumps({"pid": hosts[-1].pid}))
-
-    c.env |= {"RIG_REPO": str(repo)}
+    (c.dir / "Music/fcb-rig").mkdir(parents=True, exist_ok=True)
+    for f in ("host", "router"):  # as the old ways left them on the laptop
+        (c.dir / "Music/fcb-rig" / f).write_text("blood\n")
+    c.env |= {"RIGD_DSP_LIB": "/nowhere/libdsp.so", "RIGD_FX_LIB": str(c.dir / "stderr")}
     try:
-        plays("blood")
-        m = Mood(desk, "fallback", "open=play", case=c, made_up=False)
-        ok("the Blood host plays: all good", m.until("rig live", 15) and m.until("light ok All good", 9) and "banner no" in m.at(), m.at())
-        plays("release")
-        ok("today's plays instead: the board says that the Blood one died", m.until("light warn The Blood host died: today's plays", 9) and "banner yes" in m.at(), m.at())
+        m = Mood(desk, "gives-up", "open=play", case=c, made_up=False)
+        ok("a rig: all good", m.until("rig live", 15) and m.until("light ok All good", 9) and "banner no" in m.at(), m.at())
+        (c.dir / "crashes").touch()
+        os.kill(c.pid("rigd"), signal.SIGKILL)
+        ok("rigd crashed: it says that it's starting again", m.until("light stop The rig stopped: it's starting again", 8) and "banner yes" in m.at(), m.at())
+        ok("systemd stopped trying: it says that, in red", m.until("light stop The rig can't stay up: it stopped three times", 15) and "banner yes" in m.at(), m.at())
         time.sleep(0.4)
-        desk.picture("banner-fallback")
-        plays("blood")
-        ok("the Blood one is back: it's gone", m.until("light ok All good", 9) and "banner no" in m.at(), m.at())
+        desk.picture("banner-gives-up")
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.gone(5)
+        (c.dir / "crashes").unlink()
+        m = Mood(desk, "gives-up-again", "open=play", case=c, made_up=False)
+        ok("the next start works, whatever the last one left", m.until("rig live", 15) and m.until("light ok All good", 9), m.at())
+        me, end = str(APP), time.monotonic() + 20
+        router = lambda: next((p for p, x in life.ours(c.dir).items() if " router run" in x or x.startswith(f"{me} router")), None)
+        killed = 0
+        while time.monotonic() < end and "light stop The pedal is dead" not in m.at():
+            if (p := router()) and "pedal true" in m.at():
+                os.kill(p, signal.SIGKILL)
+                killed += 1
+                m.until("pedal false", 2)
+            time.sleep(0.05)
+        ok("a router that keeps ending: the pedal is dead, in red", "light stop The pedal is dead: its router can't start" in m.at() and "banner yes" in m.at() and killed >= 3, f"{killed} {m.at()}")
+        time.sleep(0.4)
+        desk.picture("banner-dead-pedal")
+        ok("one that stays up again: all good", m.until("light ok All good", 12), m.at())
+        m.p.terminate()
+        ok("SIGTERM ends it", m.ends(15) != "killed")
+        c.gone(5)
+        (c.dir / "faults/session-fails").touch()
+        m = Mood(desk, "gives-up-build", "open=play", case=c, made_up=False)
+        ok("a rig that can't be made says why, in red", m.until("light stop The rig didn't start", 15) and "banner yes" in m.at(), m.at())
+        time.sleep(0.4)
+        desk.picture("banner-no-start")
         m.p.terminate()
         ok("SIGTERM ends it", m.ends(15) != "killed")
         c.gone(5)
         for w in c.wrong:
             ok(f"{c.name}: {w}", False)
     finally:
-        for h in hosts:
-            h.kill()
-            h.wait()
         c.close()
 
 
@@ -979,7 +982,7 @@ def vibe(desk):
 
 
 def taken_back(desk):
-    """An installed tone, taken back from HISTORY: one click, its PR (stand-ins for git and gh; golden/app/taken_back.py has the real git), and
+    """An installed tone, taken back from HISTORY: one click, its PR (stand-ins for git and gh), and
     the rig starts again on what's left."""
     c = life.Case("taken-back")
     plug(c)
@@ -1735,9 +1738,9 @@ def pitch_button(desk):
             c = life.Case(f"pitch-button{st}")
             plug(c)
             try:
-                repo = files.copy(c.dir)
-                files.python(c.dir, "make", HOME=str(c.dir))
-                files.python(c.dir, "set", st, HOME=str(c.dir))
+                repo = files.repo(c.dir)
+                files.build(APP, c.dir, repo)
+                files.tune(APP, c.dir, repo, st)
                 sheet = (repo / "rigs/tone.csv").read_bytes()
                 m = Mood(desk, f"pitch-button{st}", case=c, made_up=False, repo=repo)
                 ok(f"{st}: the rig is live", m.until("rig live", 15) and m.until("pedal true", 8), m.at())
@@ -1772,8 +1775,8 @@ def pitch(desk):
     c = life.Case("pitch")
     plug(c)
     try:
-        repo = files.copy(c.dir)
-        files.python(c.dir, "make", HOME=str(c.dir))
+        repo = files.repo(c.dir)
+        files.build(APP, c.dir, repo)
         whole = {f: f.read_bytes() for f in (BLOOD.parent / "rigs").rglob("*") if f.is_file()}
 
         def heard():
@@ -1825,17 +1828,12 @@ def pitch(desk):
 
 def guitar(desk):
     """A guitar calibrated live: its sound is a made-up take from a stand-in recorder, and the match reaches the stand-in rig."""
-    import numpy as np
-    sys.path[:0] = [str(BLOOD.parent), str(BLOOD / "golden/rigapp")]
-    import make_match as made
     c = life.Case("guitar")
     plug(c)
     try:
-        repo = files.copy(c.dir)
-        take = made.take([35, 40, 45, 50, 55, 59, 64] * 3, 0.08, 0.6)
-        (c.dir / "take.f32").write_bytes(made.play(take).astype("<f4").tobytes())
-        hush = {"seconds": 4.0, "hiss": 0.001, "seed": 9, "plucks": []}
-        (c.dir / "hush.f32").write_bytes(made.play(hush).astype("<f4").tobytes())
+        repo = files.repo(c.dir)
+        (c.dir / "take.f32").write_bytes(files.take([35, 40, 45, 50, 55, 59, 64] * 3, 0.08, 0.6))
+        (c.dir / "hush.f32").write_bytes(files.take([64] * 4, 0.0, 1.0))
         # the first listening hears the take, the second the muted strings
         (c.dir / "recorder").write_text(f"#!/bin/sh\nif [ -e {c.dir}/heard ]; then cat {c.dir}/hush.f32; else touch {c.dir}/heard; cat {c.dir}/take.f32; fi\n")
         (c.dir / "recorder").chmod(0o755)
@@ -1957,7 +1955,7 @@ def main():
             installed(desk)
             taken_back(desk)
             doctor(desk)
-            fallback(desk)
+            gives_up(desk)
             phone(desk)
             vibe(desk)
             connect(desk)

@@ -4,7 +4,7 @@ the metronome's page, today's plan, and the end of the day. On window.py's priva
     python golden/app/learn.py APP GUARD SCRATCH [pedal|alone|one]      (as window.py; under a minute)
 
 `pedal`: the pedal's Learn bank with the drill, wait mode, and the end of the day.
-`alone`: the metronome without a record and with one, by its keys, with a stand-in for its audio client. How it sounds is check_session.sh's `alone`.
+`alone`: the metronome without a record and with one, by its keys, with a stand-in for its audio client. How it sounds isn't checked here.
 `one`: one thing plays at a time (app/one_plays.blood): Practice, a song in Gig and Practice again, counted as players that aren't paused.
 """
 
@@ -18,6 +18,7 @@ import time
 import window
 from window import SCRATCH, Desk, Mood, ok
 import gig_world
+import made
 import life  # window.py found it
 
 REPO = window.BLOOD.parent
@@ -34,11 +35,9 @@ def world(home):
     for name, s in (("alpha-riff", a), ("alpha-verse", b)):
         (shorts / f"sections/{name}.json").write_text(json.dumps(s | {"id": name}, indent=1))
     (shorts / "section.json").write_text(json.dumps(a, indent=1))
-    sys.path[:0] = [str(REPO)]
-    import practice_coach as pc
     beats = [round(0.5 * k, 3) for k in range(40)]
     for s in (a, b):
-        f = pc._grid_file(s, shorts / "grids")
+        f = made.grid_file(s, shorts / "grids")
         f.parent.mkdir(exist_ok=True)
         f.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": s["first_note"], "steady": True}))
     # a second of silence at a time, as pw-record gives it. With `hush` there it writes nothing more, like one whose link is gone (D148)
@@ -82,7 +81,7 @@ def pedal(desk):
         time.sleep(1.0)
 
         def press(bank, sw):
-            """The pedal's own address, as fcb_router.py's map has it: SW1-5 a Program change, SW6-10 a CC with the bank in it."""
+            """The pedal's own address: SW1-5 a Program change, SW6-10 a CC with the bank in it."""
             e = window.ProgramChangeEvent(channel=15, value=10 * bank + sw - 1) if sw < 6 else window.ControlChangeEvent(channel=15, param=96 + sw, value=bank)
             c.client.event_output(e, port=c.port)
             c.client.drain_output()

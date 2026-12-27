@@ -1,10 +1,10 @@
 /// `rig session`: everything the rig starts from, made from rigs/ by one program. The presets, each instance's state, the
-/// tails, Qtractor's session and rigd's config: what tone3000.py's `build`, qtractor_rig.py's `build` and rig-host/export.py make.
+/// tails and rigd's config.
 ///
 /// It writes to a folder of its own and refuses the live ones.
 namespace app
 
-/// The audio devices (tone3000.py AUDIO) and the router's port (fcb_router.py).
+/// The audio devices of the interface.
 const GUITAR_CLIENT: str = "Scarlett 2i2 3rd Gen Input 2 Mic/Inst/Line"
 const OUTPUT: str = "Scarlett 2i2 3rd Gen Headphones / Line 1-2"
 const HICUT_HZ: f64 = 7000.0
@@ -98,14 +98,14 @@ priv fn ir_files(p: presets.cli.Places, j: pyjson.Json, rigs: Vec<u64>) -> Vec<p
 }
 
 /// The session in a folder of its own, or the live one.
-priv enum Job { Apart(Paths), Live { place: Place, config: bool }, Greet { place: Place, what: str, port: str } }
+priv enum Job { Apart(Paths), Live { place: Place }, Greet { place: Place, what: str, port: str } }
 
 /// The fails of everything here, in one kind of words.
 priv fn plainly(job: Job) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { Broken } {
     try {
         match job {
             .Apart(to) => write_apart(to)?,
-            .Live { place, config } => place.write_live(config)?,
+            .Live { place } => place.write_live()?,
             .Greet { place, what, port } => place.greet(what, port)?,
         }
     } catch {
@@ -122,7 +122,7 @@ priv fn plainly(job: Job) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.
     }
 }
 
-/// Every preset from rigs/, read and built: what the session and the config are made of.
+/// Every preset from rigs/, read and built: what the config is made of.
 struct Parts { j: pyjson.Json, rigs: Vec<u64>, trees: Vec<presets.Node>, tails: Vec<pedal.InstanceTails>, downshifts: bool }
 
 priv fn parts(p: presets.cli.Places, dir: str, counted: bool) -> Parts needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random }
@@ -164,21 +164,17 @@ priv fn states(mut x: Parts, saved: presets.Node, of: |u64| -> Option<presets.No
     out
 }
 
-priv fn session_of(x: Parts, p: presets.cli.Places, dir: str, guitars: str, guitar_in: pedal.GraphPort, raws: Vec<Vec<u8>>) -> pedal.SessionInput
+priv fn session_of(x: Parts, p: presets.cli.Places, dir: str, guitars: str) -> pedal.SessionInput
     needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, Broken, pedal.BadBands } {
     let by_channel: Vec<Vec<pedal.Tail>> = [[], [], []]
     for t in x.tails {
-        for c in t.convolvers { by_channel[t.channel].push(pedal.Tail { file: c.file.clone(), mix: c.mix, label: c.labels[0].clone(), enabled: c.enabled }) }
+        for c in t.convolvers { by_channel[t.channel].push(pedal.Tail { file: c.file.clone(), mix: c.mix, enabled: c.enabled }) }
     }
     let clean_chorus = false
     for r in x.rigs { if x.j.text(r, "scene") == "clean" && x.j.has(r, "chorus") { clean_chorus = true } }
-    let packed: Vec<Option<str>> = [.None, .None, .None]
-    for i in 0..raws.len() { packed[i] = .Some(pedal.qcompress(raws[i])) }
     pedal.SessionInput {
-        dir: dir.clone(), tone3000: "${p.home}/.clap/TONE3000.clap", guitar_in: guitar_in.clone(), output: OUTPUT.clone()
-        fcb: pedal.GraphPort { client: "FCB Router", port: "to rig" }
+        dir: dir.clone(), tone3000: "${p.home}/.clap/TONE3000.clap", output: OUTPUT.clone()
         guitar: active_guitar(p, guitars)?
-        states: pedal.States { heavy: packed[0].clone(), clean: packed[1].clone(), harmony: packed[2].clone() }
         heavy_hicut: hicut(x.j, first_of(x.j, x.rigs, "heavy")), clean_hicut: hicut(x.j, first_of(x.j, x.rigs, "clean")), clean_chorus_on: clean_chorus
         tails: by_channel
     }
@@ -210,10 +206,9 @@ priv fn write_session(p: presets.cli.Places, to: Paths) needs { std.sys.Env, std
     let raws = states(mut x, saved_state(to.settings)?, { i => .Some(trees[i].clone()) })?
     for i in 0..3u64 { std.sys.Fs.write_atomic("${to.out}/rigd/${SCENES[i]}.t3kb", raws[i])? }
     let guitar_in = pedal.GraphPort { client: GUITAR_CLIENT.clone(), port: "capture_MONO" }
-    let input = session_of(x, p, to.dir, to.guitars, guitar_in, raws)?
-    std.sys.Fs.write_atomic("${to.out}/rig.qtr", std.bytes.of_str(pedal.session_xml(input)?))?
+    let input = session_of(x, p, to.dir, to.guitars)?
     std.sys.Fs.write_atomic("${to.out}/rigd/config.json", std.bytes.of_str(config_of(x, p, input, "${to.dir}/rigd", [guitar_in])?))?
-    std.sys.Stdio.write_out("${x.rigs.len()} presets, ${x.tails.len()} instances with tails, a session and rigd's config in ${to.out}\n")?
+    std.sys.Stdio.write_out("${x.rigs.len()} presets, ${x.tails.len()} instances with tails and rigd's config in ${to.out}\n")?
 }
 
 priv fn write_apart(to: Paths) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }

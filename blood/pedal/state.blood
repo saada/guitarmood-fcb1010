@@ -1,5 +1,5 @@
-/// The state a TONE3000 starts the session with (`tone3000_state`), as the tree its bytes hold, and Qt's compression of
-/// it. The `presets` package reads and writes the bytes.
+/// The state a TONE3000 starts the session with (`tone3000_state`), as the tree its bytes hold.
+/// The `presets` package reads and writes the bytes.
 namespace pedal
 
 /// A tree that lacks a part.
@@ -81,17 +81,6 @@ priv fn put_param(mut ps: Vec<Param>, id: str, value: f64) {
     ps.push(Param { id: id.clone(), value })
 }
 
-/// Qt's `qCompress`, in base64: the length, high byte first, and a zlib stream. The stream isn't Python's byte for byte,
-/// because two deflaters pick different matches; what it unpacks to is.
-pub fn qcompress(raw: [u8]) -> str {
-    let out: Vec<u8> = []
-    out.push_u32_be(raw.len().to_u32())
-    for b in std.compress.deflate.deflate_zlib_level(raw, 6) { out.push(b) }
-    let text = Vec.filled<u8>(std.enc.base64_encoded_len(out.len(), .Standard), 0)
-    let _ = std.enc.base64_encode_into(out, .Standard, mut text)
-    std.text.from_utf8_lossy(text)
-}
-
 /// The impulse-response blocks left in a preset's chains.
 pub fn ir_blocks(preset: presets.Node) -> u64 fails { BadState } {
     let n = 0u64
@@ -99,10 +88,10 @@ pub fn ir_blocks(preset: presets.Node) -> u64 fails { BadState } {
     n
 }
 
-/// Why a build stops: these presets were built before the session took over their tails.
+/// Why a build stops: these presets were built before rigd played their tails.
 pub fn stale_message(stale: Vec<str>) -> Option<str> {
     if stale.is_empty() { return .None }
     let first: Vec<str> = []
     for i in 0..std.num.min(4, stale.len()) { first.push(stale[i].clone()) }
-    .Some("TONE3000 presets don't match the DAW tails (${std.text.join(first, ", ")}): run `uv run tone3000.py build` first, then this build.")
+    .Some("TONE3000 presets don't match the DAW tails (${std.text.join(first, ", ")}): run `guitarmood tone3000 build` first, then this build.")
 }

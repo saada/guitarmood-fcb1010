@@ -1,6 +1,6 @@
 """What the Blood phone server does when GuitarMood or a phone goes quiet. On 127.0.0.1, about 35 s.
 
-    PYTHONPATH=<repo>:<repo>/guitarmood/src python blood/remote/side/limits.py
+    python blood/remote/side/limits.py
 """
 
 import socket

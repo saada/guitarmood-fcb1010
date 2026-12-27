@@ -1,5 +1,7 @@
 # Board redesign: every bank, every effect
 
+**History.** Written when the rig was Python, QML and Rust; the files it names are at commit `137b513`. What's true now: AGENTS.md, README.md, docs/rigd.md.
+
 Design only. Nothing here is built, and nothing was rendered or heard for it: rigd was live during the
 whole study, so no bench ran. The Dream Theater bank and the core chain (input level, NAM/IR pairing,
 the double cab, gate damage, Guitar Match, spectrum against the records) belong to the parallel d117 study.

@@ -140,7 +140,7 @@ fn sent(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
     if r.status == .Code(0) { .Some(r.stdout.clone()) } else { .None }
 }
 
-/// The host's MIDI port, "" when it isn't there. Python's `qtractor_rig.qtractor_port`, for rigd.
+/// The host's MIDI port, "" when it isn't there.
 fn rig_port(client: str) -> str needs { std.sys.Process } {
     for l in (sent(["aconnect", "-l"]) ?? "").lines() {
         if !l.starts_with("client ") || !l.contains(": '$client'") { continue }
@@ -287,7 +287,7 @@ priv fn Toner.turn(mut t: Toner, a: ToneAsk) needs { std.sys.Host } fails { std.
     }
     let mode: rigapp.work.Mode = match a.what { "reset" => .Reset, "apply" => .Undo, _ => .Turn }
     let pc: Option<u64> = if a.pc is .Some(n) { .Some(n.to_u64()) } else { .None }
-    let steps = rigapp.work.Turning.new(rigapp.work.Knobs { names: a.knobs.clone(), mode, channel: a.channel, pc, flipped: a.flipped.clone(), effects_known: a.lead.is_some() }, .Rigd)
+    let steps = rigapp.work.Turning.new(rigapp.work.Knobs { names: a.knobs.clone(), mode, channel: a.channel, pc, flipped: a.flipped.clone(), effects_known: a.lead.is_some() })
     let answer: rigapp.work.Answer = .Ok
     let moved: Vec<str> = []
     let said = false
@@ -334,7 +334,6 @@ priv fn Toner.turn(mut t: Toner, a: ToneAsk) needs { std.sys.Host } fails { std.
                 }
                 answer = .Count(silent)
             }
-            _ => {}
         }
     }
     if !said {

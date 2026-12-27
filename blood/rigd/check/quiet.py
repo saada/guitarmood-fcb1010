@@ -1,6 +1,5 @@
-"""What quiet.sh measured, against its limits: quiet.py RUST RUST BLOOD BLOOD, each a folder of live.sh's."""
-import json, os, re, sys
-from pathlib import Path
+"""What a rig measured on its audio server (live.sh with PROFILE): its clients' cycles, and the measure endure.py judges."""
+import json, os, re
 
 
 CLIENTS = 3 if os.environ.get("CONFIG", "all") != "all" else 5  # front, bus and an amp each
@@ -47,38 +46,3 @@ def measure(d):
             else:
                 theirs += int(head.split()[0])
     return {"cycles": n, "late": late, "worst": worst, "whole": max(spent, default=0), "cpu": 100 * (b - a) / 100 / (t[1] - t[0]), "ours": ours, "theirs": theirs}
-
-
-def main():
-    LIMIT = {k: float(os.environ[k]) for k in ("LATE", "WORST", "WHOLE", "CPU", "HEAP")}
-    runs = [measure(Path(p)) for p in sys.argv[1:5]]
-    for p, r in zip(sys.argv[1:5], runs):
-        heap = "" if r["ours"] is None else f", heap calls in cycles {r['ours']} ours, {r['theirs']} the plugins'"
-        print(f"{Path(p).name}: {r['cycles']} cycles, {r['late']} late; worst ms " + ", ".join(f"{k[5:]} {v:.2f}" for k, v in sorted(r["worst"].items())) + f"; worst whole cycle {r['whole']:.2f} ms; CPU {r['cpu']:.1f}% of a core{heap}")
-    rust, blood = runs[:2], runs[2:]
-    ratio = sum(r["cpu"] for r in blood) / max(sum(r["cpu"] for r in rust), 1e-9)
-    least = min(r["cycles"] for r in runs)
-    worst = lambda rs: max((v for r in rs for v in r["worst"].values()), default=99)  # noqa: E731
-    checks = [("cycles measured", least, ">=", float(os.environ["CYCLES"]) * 0.9)]
-    if os.environ.get("CPUS"):
-        checks.append(("CPU, Blood against Rust", ratio, "<=", LIMIT["CPU"]))
-    else:
-        print(f"CPU, Blood against Rust: {ratio:.2f}, no verdict: fast and slow processors decide it (CPUS=...)")
-        for who, rs in (("Rust", rust), ("Blood", blood)):
-            checks += [
-                (f"late cycles, {who}", sum(r["late"] for r in rs), "<=", LIMIT["LATE"]),
-                (f"worst callback, {who}, ms", worst(rs), "<=", LIMIT["WORST"]),
-                (f"worst whole cycle, {who}, ms", max(r["whole"] for r in rs), "<=", LIMIT["WHOLE"]),
-            ]
-        checks.append(("our heap calls, Blood", sum(99 if r["ours"] is None else r["ours"] for r in blood), "<=", LIMIT["HEAP"]))
-    bad = 0
-    for what, got, how, limit in checks:
-        ok = got >= limit if how == ">=" else got <= limit
-        bad += not ok
-        print(f"{'ok  ' if ok else 'OVER'} {what}: {got:.2f}, limit {how} {limit:g}")
-    print("PASS" if not bad else "FAIL")
-    sys.exit(bad > 0)
-
-
-if __name__ == "__main__":
-    main()

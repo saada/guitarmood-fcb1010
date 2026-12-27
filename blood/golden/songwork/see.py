@@ -1,7 +1,7 @@
 """Studio and Notes in the real window, by clicks and keys on a private display (golden/app/window.py's, and its rules), on a made-up
-song in a scratch HOME. The programs beside it are check.py's stand-ins, and what plays goes to a null output.
+song in a scratch HOME. The programs beside it are stand-ins, and what plays goes to a null output.
 
-    PYTHONPATH=<repo>:<repo>/guitarmood/src python golden/songwork/see.py APP SCRATCH songs|jobs     (from blood/)
+    python golden/songwork/see.py APP SCRATCH songs|jobs     (from blood/)
 
 Pictures stay in SCRATCH.
 """
@@ -18,13 +18,28 @@ HERE = Path(__file__).resolve().parent
 APP, SCRATCH, WHICH = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
 sys.argv = [sys.argv[0], str(APP), str(APP), str(SCRATCH)]
 sys.path[:0] = [str(HERE), str(HERE.parent / "app")]
-import check  # noqa: E402
+import made  # noqa: E402
 import window  # noqa: E402
 
 HOME = SCRATCH / "home"
 FAKES = SCRATCH / "fakes"
 RECORDS, SHORTS = HOME / "Projects/shorts/records", HOME / "Music/fcb-rig/shorts"
-SONG = check.SONG
+SONG = "made-up-song"
+REPO = HERE.parents[2]
+STAND_INS = {
+    "pgrep": "#!/bin/sh\ntest -e \"$HOME/live\" && echo '7 rigd run config.json'\n",
+    "notify-send": "#!/bin/sh\n",
+    "systemd-run": "#!/bin/sh\nexit 1\n",  # so a worker is a plain process of its own
+    "claude": "#!/bin/sh\necho '{\"type\":\"system\",\"subtype\":\"init\"}'\nsleep 1\necho '{\"name\": \"Solo\", \"first_note\": 12.5, \"end\": 20, \"bpm\": 120}' > result.json\n",
+    "uv": """#!/bin/sh
+case "$*" in *'python -c pass') exit 0 ;; esac  # it has Demucs
+[ -e "$HOME/break" ] && { echo 'no memory left' >&2; exit 4; }
+i=0; while [ $i -lt 16 ]; do printf ' 25%%|##  | 11.7/46.8 [00:10<00:30]' >&2; sleep 0.5; i=$((i + 1)); done
+while [ "$1" != -o ]; do shift; done
+d="$2/htdemucs_6s/$(basename "$3" .flac)"; mkdir -p "$d"
+for s in drums bass other vocals guitar piano; do cp "$HOME/stem.wav" "$d/$s.wav"; done
+""",
+}
 plain_env = window.clean
 
 
@@ -34,7 +49,7 @@ def clean(**more):
 
 
 def ask(do, **more):
-    r = subprocess.run([str(APP), "songs", "one", str(check.REPO), json.dumps({"do": do, **more})], env=clean(SHORTS_NO_WORKER="1"), capture_output=True, text=True, check=True)
+    r = subprocess.run([str(APP), "songs", "one", str(REPO), json.dumps({"do": do, **more})], env=clean(SHORTS_NO_WORKER="1"), capture_output=True, text=True, check=True)
     r = json.loads(r.stdout)
     assert not r["error"], r
     return r
@@ -66,7 +81,7 @@ def main():
     window.clean = clean
     with window.Desk() as desk:
         FAKES.mkdir()
-        for name, text in check.FAKES.items():
+        for name, text in STAND_INS.items():
             (FAKES / name).write_text(text)
             (FAKES / name).chmod(0o755)
         for f, note, extra in ((HOME / "in.flac", 196, ["-metadata", "title=Made-up Song", "-metadata", "artist=Nobody"]), (HOME / "stem.wav", 220, ["-ac", "2"])):
@@ -95,22 +110,22 @@ def type_in(desk, text):
 
 def songs(desk, m):
     """A song added and played, a note corrected and put back, a tab imported."""
-    desk.click(103, 498)
+    desk.click(103, 632)
     time.sleep(0.4)
-    desk.click(400, 127)
+    desk.click(400, 146)
     type_in(desk, str(HOME / "in.flac"))
     time.sleep(0.4)
     desk.picture("2-path")
-    desk.click(1100, 127)
+    desk.click(1100, 146)
     window.ok("a pasted path adds the song", until(lambda: (RECORDS / f"{SONG}.flac").exists(), 5))
     window.ok("and its Backing is made", until(lambda: len(list((RECORDS / "backing").glob("*.flac"))) == 2, 25))
     time.sleep(2.5)
     desk.picture("3-song")
-    desk.click(531, 374)
+    desk.click(531, 393)
     window.ok("Play plays, without a sound device", until(lambda: any("mpv" in k and "--ao=null" in k for k in kids(m.p.pid)), 3), kids(m.p.pid))
     time.sleep(2)
     desk.picture("4-playing")
-    desk.click(531, 374)
+    desk.click(531, 393)
     window.ok("and stops", until(lambda: not any("mpv" in k for k in kids(m.p.pid)), 3), kids(m.p.pid))
     # the Section, and the song's notes as basic-pitch would have heard them
     ask("save", song=SONG, edit={"name": "The riff", "first_note": 2.0, "end": 14.0, "cue": 1.0, "remove": "guitar", "bpm": 120.0})
@@ -127,7 +142,7 @@ def songs(desk, m):
     time.sleep(1.5)
     desk.picture("6-notes")
     fixes = stems / "notes.corrections.json"
-    desk.click(141, 302)
+    desk.click(141, 321)
     time.sleep(0.3)
     desk.key("5")
     window.ok("a note is corrected", until(lambda: fixes.exists() and '"fret": 5' in fixes.read_text().replace('":5', '": 5'), 3))
@@ -137,13 +152,13 @@ def songs(desk, m):
     window.ok("and Ctrl+Z takes it back", until(lambda: not fixes.exists(), 3))
     desk.key("Escape")
     time.sleep(0.5)
-    desk.click(110, 498)
+    desk.click(110, 632)
     time.sleep(0.4)
-    desk.click(400, 127)
+    desk.click(400, 146)
     type_in(desk, str(HOME / "tab.gp5"))
     time.sleep(0.4)
     desk.picture("7-tab-path")
-    desk.click(1100, 127)
+    desk.click(1100, 146)
     time.sleep(2.5)
     desk.picture("8-track")
     desk.click(600, 312)
@@ -163,10 +178,10 @@ def jobs(desk, m):
     (HOME / "live").touch()
     click(103, 1369)
     time.sleep(0.4)
-    click(400, 127)
+    click(400, 146)
     type_in(desk, str(HOME / "in.flac"))
     time.sleep(0.4)
-    click(1100, 127)
+    click(1100, 146)
     window.ok("a pasted path adds the song", until(lambda: (RECORDS / f"{SONG}.flac").exists(), 5))
     window.ok("its Backing waits while the rig is live", until(lambda: queue.exists() and "waits" in queue.read_text(), 8))
     time.sleep(2.5)
@@ -186,10 +201,10 @@ def jobs(desk, m):
     window.ok("and can be tried again", until(lambda: len(list((RECORDS / "backing").glob("*.flac"))) == 2, 25))
     time.sleep(2.5)
     desk.picture("a4-song")
-    click(800, 953)
+    click(800, 972)
     type_in(desk, "the solo")
     time.sleep(0.4)
-    click(551, 989)
+    click(551, 1008)
     window.ok("Ask Claude starts its command", until(lambda: list((HOME / ".cache/guitarmood/suggest").glob("*/job.json")), 5))
     time.sleep(0.4)
     desk.picture("b1-asking")
@@ -200,11 +215,12 @@ def jobs(desk, m):
     window.ok("and opens the practice stage", m.until("at learn stage |", 3), m.at())
     time.sleep(0.5)
     desk.picture("b3-practice")
+    if not (SHORTS / "section.json").exists():  # with the rig closed the window only says "start it first" (app/learn.blood): the rest needs the Section
+        ask("practice", section=next((SHORTS / "sections").glob("*.json")).stem)
     # its beats and the song's notes, as the analysis would have found them
     sec = json.loads((SHORTS / "section.json").read_text())
     beats = [round(12.5 + 0.5 * i, 3) for i in range(16)]
-    import practice_coach
-    f = practice_coach._grid_file(sec, SHORTS / "grids")
+    f = made.grid_file(sec, SHORTS / "grids")
     f.parent.mkdir(exist_ok=True)
     f.write_text(json.dumps({"beats": beats, "downbeats": beats[::4], "first_note": 12.5, "steady": True}))
     stems = RECORDS / "stems" / SONG
@@ -227,8 +243,8 @@ def jobs(desk, m):
     desk.picture("c2-checked")
 
 
-CANCEL = MAKE = AGAIN = (575, 210)
-SAVE, BAR, CHECK = (300, 1369), (105, 170), (210, 144)
+CANCEL = MAKE = AGAIN = (575, 229)
+SAVE, BAR, CHECK = (300, 1369), (105, 204), (210, 163)
 
 
 if __name__ == "__main__":

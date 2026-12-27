@@ -109,7 +109,7 @@ pub fn fx_messages(mut j: pyjson.Json, rig: u64, state: presets.Lamps) -> Vec<pr
 }
 
 /// What makes `v` heard while a knob still turns, with nothing kept. Empty for a mix inside TONE3000, which is heard at the
-/// release. `tails` is rigd's, and empty under Qtractor.
+/// release. `tails` is rigd's.
 pub fn preview_messages(mut j: pyjson.Json, rig: u64, knob: str, v: f64, channel: u64, state: presets.Lamps, tails: Vec<Tails>) -> Vec<presets.Midi> {
     let .Some(c) = column(knob) else { return [] }
     let to = presets.clamp_knob(knob, v).f()

@@ -112,7 +112,7 @@ priv fn nav(folder: str, mut score: Score) needs { std.sys.Fs, std.sys.Stdio } f
 struct ThemeCase { file: str, want: Map<str, str> }
 
 @derive(std.Json)
-struct HyprCase { text: str, on: str, off: str }
+struct HyprCase { text: str, off: str }
 
 @derive(std.Json)
 struct OpeningCase { env: Vec<Vec<str>>, first: bool, covers: bool, want: Vec<str> }
@@ -153,10 +153,9 @@ priv fn rest(folder: str, mut score: Score) needs { std.sys.Fs, std.sys.Stdio } 
         score.check("theme names of ${t.file}", "${got.len()}", "${t.want.len()}")
     }
     for h in c.hypr {
-        score.check("hyprland with, of ${h.text}", shell.install.with_rules(h.text), h.on)
         score.check("hyprland without, of ${h.text}", shell.install.without_rules(h.text), h.off)
     }
-    score.check("launcher entry", shell.install.entry(shell.install.python_launch("/u/uv", "/p/guitarmood")), c.entry)
+    score.check("launcher entry", shell.install.entry("/u/uv run --project /p/guitarmood guitarmood"), c.entry)
     for o in c.openings {
         let env = o.env
         let s = shell.settings.read({ k => find(env, k) })

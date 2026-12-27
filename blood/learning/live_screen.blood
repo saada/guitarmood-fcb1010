@@ -42,11 +42,11 @@ pub struct Loop { key: str, bars: Option<learning.progress.LoopBars> = .None, fr
 /// Practice's player at a poll. `hearing` is a turn the owner listens to, `fixed_level` is GIG's.
 pub struct Playing { over: Loop, position: Option<f64>, speed: f64, hearing: bool = false, fixed_level: bool = false }
 
-/// What live mode says when Qtractor hosts the rig: only rigd has the ears it hears with.
+/// What live mode says when rigd's ears aren't there: it hears with nothing else.
 pub const NEEDS_RIGD: str = "live scoring needs rigd"
 
 pub enum Msg {
-    /// Which program hosts the rig, at the start and when it changes. It's rigd until this says otherwise.
+    /// Whether rigd's ears are there, at the start and when it changes. They are until this says otherwise.
     Host { rigd: bool }
     Start
     Stop

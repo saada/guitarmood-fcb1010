@@ -1,13 +1,12 @@
 /// quiet.py's rule, for every heavy command: heavy work and the owner's playing never share the machine (experiments D116).
 namespace quiet
 
-/// Is a line of `pgrep -a` a host the owner plays through? Qtractor, or `rigd run`. Not a render or a bench, a rigd that
+/// Is a line of `pgrep -a` the rig the owner plays through? `rigd run`. Not a render or a bench, a rigd that
 /// has ended, or a test copy: `rigd run ... --silent` never reaches the outputs.
 pub fn hosting(line: str) -> bool {
     let w = line.split(" ").filter { x => !x.is_empty() }
     if w.len() < 2 { return false }
     let path = w[1].split("/")
-    if path[path.len() - 1] == "qtractor" { return true }
     let runs = w.len() > 2 && w[2] == "run" || w.len() > 3 && w[3] == "run"
     runs && !w.contains("--silent")
 }
@@ -16,7 +15,7 @@ pub fn hosting(line: str) -> bool {
 pub fn live() -> bool needs { std.sys.Env, std.sys.Process } {
     if (std.sys.Env.var("RIG_BUSY_OK") ?? "") == "1" { return false }
     let c = std.sys.command("pgrep")
-    c.args = ["-ax", "qtractor|rigd"]
+    c.args = ["-ax", "rigd"]
     // with no pgrep this isn't the owner's laptop
     let out = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return false }
     for line in out.stdout.lines() { if hosting(line) { return true } }
@@ -45,7 +44,7 @@ pub fn hold(what: str) -> f64 needs { std.sys.Env, std.sys.Process, std.sys.Cloc
 }
 
 test "the owner's rig counts, and nothing else does" {
-    for l in ["12 /x/rigd run /x/config.json", "12 rigd -v run c.json", "12 qtractor rig.qtr", "12 /x/rigd run /x/--silent.json"] { assert hosting(l) }
+    for l in ["12 /x/rigd run /x/config.json", "12 rigd -v run c.json", "12 /x/rigd run /x/--silent.json"] { assert hosting(l) }
     for l in ["12 [rigd] <defunct>", "12 rigd fx bench", "", "12 /x/rigd render cfg i in.wav out.wav", "12 /x/rigd metronome a b"] { assert !hosting(l) }
     for l in ["12 /x/rigd run /x/config.json --silent", "12 rigd -v run c.json --silent", "12 rigd --silent run c.json"] { assert !hosting(l) }
 }
