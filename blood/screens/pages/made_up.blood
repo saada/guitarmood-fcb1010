@@ -114,7 +114,7 @@ pub fn made_board(which: str) -> Board {
 /// The far end of its chain. "off" is the same with everything off that a foot can switch.
 pub fn made_far_board(off: bool) -> Board {
     let b = made_board("")
-    b.along = 99.0
+    b.along = 1.0e6
     if off { for i in 1..b.snap.chain.len() { b.snap.chain[i].on = .Some(false) } }
     b
 }

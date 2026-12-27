@@ -1,6 +1,6 @@
 """A mouse for a private Wayland display, spoken to straight on its socket (zwlr_virtual_pointer_v1), so nothing needs installing.
 
-    python hands.py SOCKET WIDTH HEIGHT < lines        click X Y | drag X Y X2 Y2 | wheel X Y AMOUNT, each answered with "ok"
+    python hands.py SOCKET WIDTH HEIGHT < lines        click X Y | drag X Y X2 Y2 | wheel X Y AMOUNT | tilt X Y AMOUNT | swipe X Y DX DY, each answered with "ok"
 
 SOCKET is a whole path: it never looks at WAYLAND_DISPLAY, so it can't reach the desktop it is started from by mistake.
 """
@@ -74,11 +74,34 @@ class Mouse:
         self.send(5, 4)
 
 
+    def tilt(self, x, y, amount):
+        """A wheel pushed sideways."""
+        self.move(x, y)
+        self.send(5, 5, struct.pack("<I", 3))
+        self.send(5, 3, struct.pack("<IIi", self.now(), 1, int(amount * 256)))
+        self.send(5, 4)
+
+    def swipe(self, x, y, dx, dy):
+        """Two fingers on a touchpad, both ways in each frame, and then lifted."""
+        self.move(x, y)
+        for _ in range(10):
+            self.send(5, 5, struct.pack("<I", 1))
+            for axis, by in ((0, dy), (1, dx)):
+                if by:
+                    self.send(5, 3, struct.pack("<IIi", self.now(), axis, round(by / 10 * 256)))
+            self.send(5, 4)
+            time.sleep(0.012)
+        self.send(5, 5, struct.pack("<I", 1))
+        for axis in (0, 1):
+            self.send(5, 6, struct.pack("<II", self.now(), axis))
+        self.send(5, 4)
+
+
 def main():
     m = Mouse(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]))
     for line in sys.stdin:
         w = line.split()
-        {"click": m.click, "drag": m.drag, "wheel": m.wheel}[w[0]](*(float(x) for x in w[1:]))
+        {"click": m.click, "drag": m.drag, "wheel": m.wheel, "tilt": m.tilt, "swipe": m.swipe}[w[0]](*(float(x) for x in w[1:]))
         print("ok", flush=True)
 
 

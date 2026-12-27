@@ -578,15 +578,23 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, 
         push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
     }
 }
-// Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
+// A frame's two ways as one event, so a slanted swipe stays one. A touchpad's points are the finger's own way.
+static void push_axis(LinuxShell *s) {
+    if (s->axis_dx == 0.0 && s->axis_dy == 0.0) return;
+    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = xkb_mods(s->xkb_st) | (s->axis_fine ? UI_WHEEL_PRECISE : 0u),
+                                  .a = clamp_fp16(s->axis_dx), .b = clamp_fp16(s->axis_dy), .t_ns = mono_ns() });
+    s->axis_dx = s->axis_dy = 0.0;
+}
+// Wayland scrolls down and right by positive points; the Mac's deltas run the other way, a wheel notch at 24.
 static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
     (void)p; (void)t;
     LinuxShell *s = d;
-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
-    double dy = -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4);
-    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = xkb_mods(s->xkb_st), .b = clamp_fp16(dy), .t_ns = mono_ns() });
+    double by = -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4);
+    if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL) s->axis_dx += by;
+    else s->axis_dy += by;
+    if (s->wl_seat_ver < 5u) push_axis(s); // no frames
 }
-static void ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
+static void ptr_frame(void *d, struct wl_pointer *p) { (void)p; push_axis(d); }
 static void ptr_source(void *d, struct wl_pointer *p, uint32_t source) {
     (void)p;
     ((LinuxShell *)d)->axis_fine = source == WL_POINTER_AXIS_SOURCE_FINGER || source == WL_POINTER_AXIS_SOURCE_CONTINUOUS;

@@ -406,38 +406,119 @@ test "a knob on the board turns its effect" {
     let sh = ui.FakeShell {}
     let asked: Vec<Ask> = []
     let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
-    let id = ui.key("board").child("chain").child("in").child("gear8").child("in").child("knob0").child("in").child("turn").child("knob")
+    let id = ui.key("board").child("chain").child("in").child("row").child("in").child("slides").child("gear8").child("in").child("knob0").child("in").child("turn").child("knob")
     w.input_with(mut asked, .Focus { id: id }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     w.input_with(mut asked, .Key { key: .Home }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     assert asked.len() == 1 && asked[0] is .Turn { knob, done, .. } && knob == "delay.time" && done
     // its footswitch is SW8, and a press on the rest of it opens the gear's page
-    for x in ["stomp", "open"] { w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("gear8").child("in").child(x).child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) }
+    for x in ["stomp", "open"] { w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("row").child("in").child("slides").child("gear8").child("in").child(x).child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) }
     assert asked.len() == 3 && asked[1] == Ask.Press { sw: 8 } && asked[2] == Ask.Open { panel: "gear" }
 }
 
-test "the wheel moves a long chain and nothing else, an arrow too, and a press brings its pedal into sight" {
-    let b = made_board("")
+/// A board in a window of its own, where what it's asked slides its chain, as the app does.
+priv struct Slid { b: Board, asked: Vec<Ask> = [] }
+priv fn Slid.off(s: Slid) -> f64 { s.b.laid(look(), drawing.BoardRoom.new(1200.0, 700.0, kit.LINE).chain).row.off }
+priv fn Slid.input(mut s: Slid, mut w: ui.Scene<Ask>, mut sh: ui.FakeShell, e: ui.Input) {
+    w.input_with(mut s, e, { s, mut v => s.b.draw(look(), mut v) }, { mut s, move m, move c => {
+        if m is .Along { to } { s.b = Board { along: to, show: .None, ..s.b.clone() } }
+        s.asked.push(move m)
+        c
+    } })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.b.draw(look(), mut v) }  // on the screen, as the next hand finds it
+}
+
+test "two fingers and wheels slide a long chain either way and nothing else, over a knob too, and it stops at its ends" {
+    let s = Slid { b: made_board("") }
     let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
     let sh = ui.FakeShell {}
-    let asked: Vec<Ask> = []
-    let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.b.draw(look(), mut v) }
     let r = drawing.BoardRoom.new(1200.0, 700.0, kit.LINE)
-    for y in [r.chain.y + r.chain.h / 2.0, r.name.y + 20.0] { w.input_with(mut asked, .Wheel { x: (r.chain.x + 60.0).to_f32(), y: y.to_f32(), dy: 24.0 }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) }
-    assert asked == [Ask.Along { to: 1.0 }]
-    w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("on").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
-    assert asked.len() == 2 && asked[1] is .Along { to } && to >= 1.0
+    let x = (r.chain.x + 100.0).to_f32()
+    let y = (r.chain.y + r.chain.h / 2.0).to_f32()
+    // a finger's points are the chain's own, sideways or down
+    s.input(mut w, mut sh, .Wheel { x: x, y: y, dx: 30.0, dy: 2.0, precise: true })
+    assert (s.off() - 30.0).abs() < 0.01
+    s.input(mut w, mut sh, .Wheel { x: x, y: y, dy: 12.0, precise: true })
+    assert (s.off() - 42.0).abs() < 0.01
+    s.input(mut w, mut sh, .Wheel { x: x, y: y, dx: -42.0, dy: 0.0, precise: true })
+    assert s.off() < 0.01 && s.asked.len() == 3
+    // at the start it asks nothing more
+    s.input(mut w, mut sh, .Wheel { x: x, y: y, dx: -50.0, dy: 0.0 })
+    assert s.asked.len() == 3
+    // a wheel's notch is about a pedal, tilted or turned
+    let notch = drawing.slid(24.0, 0.0, false, drawing.gear_unit(r.chain.h))
+    s.input(mut w, mut sh, .Wheel { x: x, y: y, dx: 24.0, dy: 0.0 })
+    s.input(mut w, mut sh, .Wheel { x: x, y: y, dy: 24.0 })
+    assert (s.off() - 2.0 * notch).abs() < 0.01
+    // nothing over the sound's name
+    s.input(mut w, mut sh, .Wheel { x: x, y: (r.name.y + 20.0).to_f32(), dx: 24.0, dy: 24.0 })
+    assert s.asked.len() == 5
+    // every place in the row slides it, and no knob turns
+    for i in 0..40u64 { s.input(mut w, mut sh, .Wheel { x: (r.chain.x + 20.0 * i.to_f64()).to_f32(), y: (r.chain.y + 0.22 * r.chain.h).to_f32(), dx: if i % 2 == 0 { 5.0 } else { -5.0 }, dy: 0.0, precise: true }) }
+    assert s.asked.len() == 45 && (s.off() - 2.0 * notch).abs() < 0.01
+    for a in s.asked { assert a is .Along { .. } }
+    // and at the end it stops
+    for _ in 0..60u64 { s.input(mut w, mut sh, .Wheel { x: x, y: y, dx: 24.0, dy: 0.0 }) }
+    let row = s.b.laid(look(), r.chain).row
+    assert row.off == row.most && s.asked.len() < 100
+    let n = s.asked.len()
+    s.input(mut w, mut sh, .Wheel { x: x, y: y, dx: 24.0, dy: 0.0 })
+    assert s.asked.len() == n
+}
+
+test "a knob turns under the hand wherever the chain has slid to, and the chain stays" {
+    let s = Slid { b: made_board("") }
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.b.draw(look(), mut v) }
+    let r = drawing.BoardRoom.new(1200.0, 700.0, kit.LINE).chain
+    for _ in 0..60u64 { s.input(mut w, mut sh, .Wheel { x: (r.x + 100.0).to_f32(), y: (r.y + r.h / 2.0).to_f32(), dx: 24.0, dy: 0.0 }) }
+    let p = s.b.laid(look(), r)
+    let k = p.places[8].knobs[0]
+    let x = r.x + p.row.at[8] + k.x + k.w / 2.0
+    let y = r.y + drawing.GEAR_TOP * p.s + k.y + k.h / 2.0
+    let (n, off) = (s.asked.len(), s.off())
+    s.input(mut w, mut sh, .Down { x: x.to_f32(), y: (y - 6.0).to_f32() })
+    s.input(mut w, mut sh, .Move { x: (x + 9.0).to_f32(), y: (y - 3.0).to_f32() })
+    s.input(mut w, mut sh, .Move { x: (x + 9.0).to_f32(), y: (y + 3.0).to_f32() })
+    s.input(mut w, mut sh, .Up { x: (x + 9.0).to_f32(), y: (y + 3.0).to_f32() })
+    assert s.asked.len() > n && s.off() == off
+    for i in n..s.asked.len() { assert s.asked[i] is .Turn { knob, .. } && knob == "delay.time" }
+    assert s.asked[s.asked.len() - 1] is .Turn { done, .. } && done
+}
+
+test "a chain that fits doesn't slide" {
+    let s = Slid { b: made_board("") }
+    s.b.snap.chain = [s.b.snap.chain[0].clone(), s.b.snap.chain[1].clone(), s.b.snap.chain[2].clone()]
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.b.draw(look(), mut v) }
+    let r = drawing.BoardRoom.new(1200.0, 700.0, kit.LINE)
+    s.input(mut w, mut sh, .Wheel { x: (r.chain.x + 60.0).to_f32(), y: (r.chain.y + r.chain.h / 2.0).to_f32(), dx: 24.0, dy: 24.0 })
+    assert s.asked.is_empty()
+}
+
+test "the arrows move a long chain by pieces, it keeps its place, and a press brings its pedal into sight" {
+    let s = Slid { b: made_board("") }
+    let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { s, mut v => s.b.draw(look(), mut v) }
+    let r = drawing.BoardRoom.new(1200.0, 700.0, kit.LINE)
+    s.input(mut w, mut sh, .Activate { id: ui.key("board").child("chain").child("in").child("on").child("in").child("slides").child("press") })
+    let paged = s.off()
+    assert s.asked.len() == 1 && paged > 100.0
     // with the keyboard on it, the arrows move it
-    w.input_with(mut asked, .Focus { id: ui.key("board").child("chain").child("in") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
-    for k in [ui.KeyIn.Right, .Left] { w.input_with(mut asked, .Key { key: k }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } }) }
-    assert asked.len() == 3 && asked[2] == Ask.Along { to: 1.0 }
-    let path = b.laid(look(), r.chain)
-    assert path.row.first == 0 && path.row.n < 9
+    s.input(mut w, mut sh, .Focus { id: ui.key("board").child("chain").child("in") })
+    s.input(mut w, mut sh, .Key { key: .Left })
+    assert s.off() < paged
+    s.input(mut w, mut sh, .Key { key: .Right })
+    assert (s.off() - paged).abs() < 0.01
+    let b = made_board("")
     let next = made_board("")
     next.snap.presses = b.snap.presses + 1
     next.snap.last_sw = 8
-    let after = next.after(b)
-    let now = after.laid(look(), r.chain).row
-    assert now.first <= 8 && now.first + now.n > 8
+    let p = next.after(b).laid(look(), r.chain)
+    assert p.row.at[8] >= p.row.before - 0.01 && p.row.at[8] + p.w[8] <= r.chain.w - p.row.after + 0.01 && p.row.off > 0.0
     let other = made_board("")
     other.snap.playing = "solo"
     b.along = 3.0
@@ -499,12 +580,12 @@ test "the pedal's strip fits its room and its switches press, and the chain ends
     } } }
     assert out == none
     let b = made_board("")
-    b.along = 99.0
+    b.along = 1.0e6
     let w = ui.Scene.open<Ask>(4096, 1200.0, 700.0)
     let sh = ui.FakeShell {}
     let asked: Vec<Ask> = []
     let _ = w.step_with(asked, mut sh, ui.OutlineText {}) { _a, mut v => b.draw(look(), mut v) }
-    w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("add").child("in").child("hit").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
+    w.input_with(mut asked, .Activate { id: ui.key("board").child("chain").child("in").child("row").child("in").child("slides").child("add").child("in").child("hit").child("in").child("press") }, { _a, mut v => b.draw(look(), mut v) }, { mut a, move m, move c => { a.push(move m); move c } })
     assert asked == [Ask.AddPedal]
 }
 

@@ -193,6 +193,7 @@ typedef struct LinuxShell {
     bool                  acked_full; // the last acked configure was fullscreen
     double                ptr_x, ptr_y;
     bool                  axis_fine;
+    double                axis_dx, axis_dy; // this frame's, not pushed yet
 
     // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
     struct xkb_context   *xkb_ctx;

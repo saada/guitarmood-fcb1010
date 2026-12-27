@@ -26,6 +26,8 @@ paths, and puts the patch on. `../vendor-ui.sh check` says what differs from tha
 3. **No hitch from growing text** (`text_linux.c`, `GLYPH_SINGLE_BIN_PX`). Text over 48 dots high sits on whole dots sideways, as it does up and down;
    the original does so over 128. The numbers on the highway made four pictures of every size they grew through, filled the atlas twice a second,
    and drawing everything again took 12 ms of that frame.
+4. **Sideways scrolling** (`wayland_linux.c`, `shell_linux.h`). The original drops the wheel's sideways axis. Ours sends both ways of a pointer frame
+   as one event, and marks a touchpad's as precise, as the Mac's side does.
 
 | Package | Version | blake3 (from the lock file) |
 |---|---|---|
