@@ -92,6 +92,33 @@ pub fn made_song(t: drawing.Theme, notes: u64) -> Gig {
     g
 }
 
+/// The same song with a run on one string from its eighth second, 16 notes a second, half a second into it.
+fn made_fast(t: drawing.Theme) -> Gig {
+    let g = made_song(t, 0)
+    for _ in 0..4 { let _ = g.update(.Do(.Count)) }
+    if g.road is .Some(r) {
+        let view = r.view.clone()
+        let k: i64 = 0
+        for m in mut view.gems {
+            m.req = true
+            m.rep = false
+            if m.t < 8.0 { continue }
+            m.t = 8.0 + k.to_f64() / 16.0
+            m.d = 0.05
+            m.s = 2
+            m.f = 12 + k % 5
+            m.room = 1.0 / 16.0
+            k += 1
+        }
+        let road = screens.highway.State.new(move view, [], t.ui.w, t.ui.h)
+        road.bare = true
+        g.road = .Some(move road)
+    }
+    g.fit(t)
+    for i in 0..85u64 { let _ = g.update(.At { now: 100.0 + 0.1 * i.to_f64(), song: 0.1 * i.to_f64() }) }
+    g
+}
+
 fn made_end(t: drawing.Theme) -> Gig {
     let g = made_song(t, 70)
     let _ = g.update(.Do(.Judged { note: applogic.gig.Judged { t: 15.0, verdict: .Wrong }, now: 120.0 }))

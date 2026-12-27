@@ -375,3 +375,26 @@ test "the count never stands on a note" {
         }
     } }
 }
+
+test "in a run of 16 notes a second on one string, Gig's numbers stay 28 points tall in the owner's window with the pedal under it" {
+    for skin in [drawing.Skin.Forge, .Plain] {
+        let t = drawing.Theme.new(skin, 2376.0, 1049.0)
+        let g = made_fast(t)
+        let .Some(r) = g.road else { assert false; return }
+        let n = 0u64
+        for m in r.view.gems {
+            if m.t < r.now || m.t > r.now + 1.0 { continue }
+            let px = if skin == .Forge {
+                let f = r.forge()
+                let p = f.spot(m.t - r.now)
+                f.plate(m, p.k, f.spot(m.t - r.now + m.gap()).x - p.x).px
+            } else {
+                r.room().gem(m, .Open, 0.0, r.now, drawing.rgb(0), drawing.Palette.night()).px
+            }
+            // a digit is 0.73 of its font's size
+            assert px * 0.73 >= 28.0
+            n += 1
+        }
+        assert n >= 14
+    }
+}

@@ -26,6 +26,9 @@ def main():
         try:
             gig_world.make(c.dir, APP, REPO)
             gig_world.quiet_mpv(c.dir / "bin")
+            uv = c.dir / "bin/uv"  # else the app fetches the song tools into this empty home
+            uv.write_text("#!/bin/sh\nexit 1\n")
+            uv.chmod(0o755)
             # nobody can write gamma's tab down, and nothing is fetched to try
             (c.dir / "bin/uv").write_text("#!/bin/sh\nexit 1\n")
             (c.dir / "bin/uv").chmod(0o755)
@@ -68,10 +71,10 @@ def main():
             time.sleep(3)
             desk.picture("no-tab")
             # a real tab, by its path: the button, the box, Read it
-            desk.click(117, 438)
+            desk.click(117, 497)
             time.sleep(0.5)
             desk.picture("add-a-tab")
-            desk.click(200, 486)
+            desk.click(200, 545)
             subprocess.run(["wtype", "-s", "60", f"{window.HERE}/files/riff.gp5", "-s", "60"], env=desk.env, check=True)
             desk.key("Return")
             time.sleep(1.5)
