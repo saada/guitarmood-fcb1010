@@ -383,7 +383,8 @@ pub fn judge(x: Look, midi: i64, e: Expect, mate: bool) -> Said {
         return Said { says: if sure { "pitch" } else { "unsure" }, fixed: FIX_PITCH && sure, by_ms: 0.0, other: .Some(v) }
     }
     if x.rank == 0 && x.fit > 0.2 && (x.here > 0.08 || x.rings == 0) || bent && x.fit > 0.2 { return Said { says: "right", fixed: false, by_ms: 0.0, other: .None } }
-    if x.rings == 0 && x.fit < 0.05 && !x.covered && !bent && !e.soft && x.voted.is_none() && x.best_fit < 0.3 { return Said { says: "gone", fixed: FIX_GONE, by_ms: 0.0, other: .None } }
+    // where a sound does start, something was played, if only a harmonic
+    if x.rings == 0 && x.fit < 0.05 && !x.covered && !bent && !e.soft && x.voted.is_none() && x.best_fit < 0.3 && (mate || x.here < 0.25) { return Said { says: "gone", fixed: FIX_GONE, by_ms: 0.0, other: .None } }
     Said { says: "unsure", fixed: false, by_ms: 0.0, other: if x.best_fit > x.fit + 0.1 && !bent { .Some(x.best) } else { .None } }
 }
 

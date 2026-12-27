@@ -46,7 +46,10 @@ priv fn lead_score(song: str) -> str needs { std.sys.Host } fails { tabs.Error, 
         let i = k ?? 0
         all[i].notes += 1
         if c.says == "right" || c.says == "dead" { all[i].right += 1 }
-        if c.fixed { all[i].changed += 1 }
+        if c.fixed {
+            all[i].changed += 1
+            std.sys.Stdio.eprintln("changed: ${x.plays} ${x.midi} by ${x.st}, ${c.says} ${c.other ?? 0} ${c.by_ms ?? 0.0} ms, ${x.mix}")
+        }
         for h in c.hints {
             if h.tech.starts_with("bend") {
                 all[i].bend += 1
