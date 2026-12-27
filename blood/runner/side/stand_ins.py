@@ -86,6 +86,8 @@ def unit():
     signal.signal(signal.SIGTERM, end)
     while going:
         child = program("rigd")
+        if not going:  # told to stop before there was a child to tell
+            child.terminate()
         code = child.wait()
         starts = starts + 1 if (DIR / "crashes").exists() else 0
         if code == 0 or not going:
