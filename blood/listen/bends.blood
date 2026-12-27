@@ -1,0 +1,171 @@
+/// Bends, vibrato and slides the tab doesn't write: how the pitch moves through a note that sounds alone, read off the stem
+/// every 10 ms from all its harmonics at once.
+namespace listen
+
+const TRACK_HOP: f64 = 0.01
+const TRACK_WINDOW: u64 = 2048
+/// The sound within this much of a moment decides its pitch.
+const TRACK_EDGE: f64 = 0.046
+
+/// How far (semitones) the sound is from `midi` between two record times, looked for from `low` to `high`.
+pub fn Ear.track(e: Ear, midi: i64, from: f64, to: f64, low: f64, high: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let window = hann(TRACK_WINDOW)
+    let hz = CHECK_SR / SIZE.to_f64()
+    let step = 0.1
+    let n = ((high - low) / step).to_u64() + 1
+    let f0 = 440.0 * 2.0f64.pow((midi - 69).to_f64() / 12.0 + e.tune / 12.0)
+    let t = from
+    while t <= to {
+        let re = Vec.filled<f64>(SIZE, 0.0)
+        let im = Vec.filled<f64>(SIZE, 0.0)
+        let first = ((t + e.lag) * CHECK_SR).round().to_i64() - (TRACK_WINDOW / 2).to_i64()
+        for i in 0..TRACK_WINDOW {
+            let p = first + i.to_i64()
+            if p >= 0 && p < e.y.len().to_i64() { re[i] = e.y[p.to_u64()] * window[i] }
+        }
+        e.plan.run(mut re, mut im)
+        let m: Vec<f64> = []
+        for k in 0..2000 { m.push((re[k] * re[k] + im[k] * im[k]).sqrt().sqrt()) }
+        let sums: Vec<f64> = []
+        let best: u64 = 0
+        for c in 0..n {
+            let f = f0 * 2.0f64.pow((low + step * c.to_f64()) / 12.0)
+            let sum = 0.0
+            for h in 1..=12 {
+                let at = h.to_f64() * f / hz
+                let k = at.to_u64()
+                if k + 1 >= m.len() { break }
+                sum += (m[k] + (m[k + 1] - m[k]) * (at - k.to_f64()))
+            }
+            sums.push(sum)
+            if sum > sums[best] { best = c }
+        }
+        let x = best.to_f64()
+        if best > 0 && best + 1 < n {
+            let bend = sums[best - 1] + sums[best + 1] - 2.0 * sums[best]
+            if bend < 0.0 { x += 0.5 * (sums[best - 1] - sums[best + 1]) / bend }
+        }
+        out.push(low + step * x)
+        t += TRACK_HOP
+    }
+    out
+}
+
+priv fn mid(xs: [f64]) -> f64 { tabs.median(xs.to_vec()) }
+
+/// A bend in a track: from about the written pitch up through what lies between, and held; or bent already and let down.
+pub fn bend_in(c: Vec<f64>) -> Option<tabs.Hint> {
+    if c.len() < 12 { return .None }
+    let start = mid(c[0..4])
+    let top = -9.0
+    let at: u64 = 0
+    for i in 0..c.len() - 6 {
+        let v = mid(c[i..i + 7])
+        if v > top {
+            top = v
+            at = i
+        }
+    }
+    let held: u64 = 0
+    let between: u64 = 0
+    for x in c { if (x - top).abs() < 0.3 { held += 1 } }
+    let last = mid(c[c.len() - 4..c.len()])
+    if start.abs() < 0.45 && top > 0.7 && held >= 7 {
+        let from: u64 = 0
+        for i in 0..at + 7 {
+            if c[i] > 0.2 * top && c[i] < 0.8 * top { between += 1 }
+            if between == 0 { from = i }
+        }
+        if between < 3 { return .None } // it jumps: another note, not a bend
+        return .Some(tabs.Hint { tech: if last < 0.5 * top { "bend r" } else { "bend" }, at: from.to_f64() * TRACK_HOP + TRACK_EDGE, st: (2.0 * top).round() / 2.0 })
+    }
+    if start > 0.7 && last.abs() < 0.45 {
+        for x in c { if x > 0.2 * start && x < 0.8 * start { between += 1 } }
+        if between >= 3 { return .Some(tabs.Hint { tech: "bend pb", at: 0.0, st: (2.0 * start).round() / 2.0 }) }
+    }
+    .None
+}
+
+/// Vibrato: a steady wave of 4 to 8 Hz on what's left once the slow part is taken away.
+pub fn vibrato_in(c: Vec<f64>) -> Option<tabs.Hint> {
+    if c.len() < 34 { return .None }
+    let rest: Vec<f64> = []
+    for i in 11..c.len() - 11 { rest.push(c[i] - mean(c[i - 11..i + 12])) }
+    let from: u64 = 0
+    let best = 0.0
+    let depth = 0.0
+    let where_from: u64 = 0
+    let long = std.num.min(rest.len(), 40)
+    if long < 12 { return .None }
+    while from + long <= rest.len() {
+        let all = 0.0
+        for x in rest[from..from + long] { all += x * x }
+        for k in 0..17 {
+            let w = std.f64.TAU * (4.0 + 0.25 * k.to_f64()) * TRACK_HOP
+            let s = 0.0
+            let co = 0.0
+            for i in 0..long {
+                s += rest[from + i] * (w * i.to_f64()).sin()
+                co += rest[from + i] * (w * i.to_f64()).cos()
+            }
+            let power = 2.0 * (s * s + co * co) / long.to_f64()
+            if all > 0.0 && power / all > best {
+                best = power / all
+                depth = 2.0 * (s * s + co * co).sqrt() / long.to_f64()
+                where_from = from
+            }
+        }
+        from += 10
+    }
+    if best < 0.6 || depth < 0.1 { return .None }
+    .Some(tabs.Hint { tech: "~", at: where_from.to_f64() * TRACK_HOP + TRACK_EDGE, st: tabs.round_to(depth, 2) })
+}
+
+/// A slide from one note into the next `by` semitones away: the pitch passes through what lies between.
+pub fn slides(c: Vec<f64>, by: i64) -> bool {
+    let between: u64 = 0
+    for x in c { if x / by.to_f64() > 0.25 && x / by.to_f64() < 0.75 { between += 1 } }
+    between >= 3
+}
+
+/// The techniques the record has and the tab doesn't, for each note that sounds by itself. A track can't be read from two
+/// notes at once, so chords and let-ring notes get none.
+pub fn Ear.hints(e: Ear, notes: Vec<tabs.Sounded>) -> Vec<Vec<tabs.Hint>> {
+    let out: Vec<Vec<tabs.Hint>> = []
+    for i in 0..notes.len() {
+        let x = notes[i]
+        let mine: Vec<tabs.Hint> = []
+        let end = x.t + x.d
+        let alone = !x.dead() && x.string > 0
+        let next: Option<u64> = .None
+        for j in (if i > 16 { i - 16 } else { 0 })..std.num.min(notes.len(), i + 16) {
+            let y = notes[j]
+            if j == i || y.dead() { continue }
+            if y.t <= x.t { alone = alone && y.t < x.t - TOGETHER && y.t + y.d < x.t + 0.05 } else {
+                end = std.f64.min(end, y.t)
+                if next.is_none() { next = .Some(j) }
+            }
+        }
+        if alone && end - x.t >= 0.2 {
+            let bent = x.height != 0.0
+            for h in x.held { bent = bent || h.height != 0.0 }
+            let c = e.track(x.midi, x.t + TRACK_EDGE, end - TRACK_EDGE, -1.5, 4.5)
+            if !bent { if bend_in(c) is .Some(h) { mine.push(h.clone()) } }
+            let still = x.techs.contains("~")
+            for h in x.held { still = still || h.techs.contains("~") }
+            // a bend let down looks like a slow wave
+            if !still && !bent && mine.is_empty() { if vibrato_in(c) is .Some(h) { mine.push(h.clone()) } }
+        }
+        if next is .Some(j) && alone && end - x.t >= 0.12 && notes[j].string == x.string && notes[j].t - (x.t + x.d) < 0.06 && !(j + 1 < notes.len() && notes[j + 1].t - notes[j].t <= TOGETHER) {
+            let by = notes[j].midi - x.midi
+            let plain = !x.techs.contains("/") && !x.techs.contains("\\") && x.height == 0.0
+            if plain && by.abs() >= 2 && by.abs() <= 9 && mine.is_empty() {
+                let c = e.track(x.midi, notes[j].t - 0.12, notes[j].t + 0.03, (if by < 0 { by } else { 0i64 }).to_f64() - 1.0, (if by > 0 { by } else { 0i64 }).to_f64() + 1.0)
+                if slides(c, by) { mine.push(tabs.Hint { tech: if by > 0 { "/" } else { "\\" }, at: end - x.t, st: by.to_f64() }) }
+            }
+        }
+        out.push(mine)
+    }
+    out
+}

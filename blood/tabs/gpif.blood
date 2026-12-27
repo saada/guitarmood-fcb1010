@@ -50,11 +50,19 @@ priv fn gpif_note(t: xml.Tree, at: u64, strings: i64) -> Option<GpifNote> fails 
         }
     }
     let bend = 0.0
+    let curve: Option<Vec<Vec<f64>>> = .None
     if props.contains("Bended") {
         let from = bend_value(t, props, "BendOriginValue")?
         let to = bend_value(t, props, "BendDestinationValue")?
         let mid = if props.contains("BendMiddleValue") { bend_value(t, props, "BendMiddleValue")? } else { std.f64.max(from, to) }
         bend = std.f64.max(std.f64.max(from, to), mid) / 50.0 // 100 is a whole tone
+        let drawn: Vec<Vec<f64>> = []
+        for x in [("Origin", "Origin"), ("Middle", "Middle1"), ("Middle", "Middle2"), ("Destination", "Destination")] {
+            if !props.contains("Bend${x.0}Value") || !props.contains("Bend${x.1}Offset") { continue }
+            let at = std.f64.min(1.0, std.f64.max(0.0, bend_value(t, props, "Bend${x.1}Offset")? / 100.0))
+            drawn.push([round_to(at, 4), round_to(bend_value(t, props, "Bend${x.0}Value")? / 50.0, 3)])
+        }
+        if drawn.len() > 1 { curve = .Some(drawn) }
         if from > 0.0 { techs.push("pb") }
         if to < std.f64.max(from, mid) { techs.push("r") }
     }
@@ -69,7 +77,7 @@ priv fn gpif_note(t: xml.Tree, at: u64, strings: i64) -> Option<GpifNote> fails 
     if t.has(at, "Accent") { techs.push("acc") }
     if t.has(at, "Trill") { techs.push("tr") }
     let tie = if t.first(at, "Tie") is .Some(e) { t.attr(e, "destination") == .Some("true") } else { false }
-    let note = Note { s: strings - int(t.text(string, "String"))?, f: int(t.text(fret, "Fret"))?, tie, techs, bend }
+    let note = Note { s: strings - int(t.text(string, "String"))?, f: int(t.text(fret, "Fret"))?, tie, techs, bend, curve }
     .Some(GpifNote { note, tapped: props.contains("Tapped") || props.contains("LeftHandTapped") })
 }
 

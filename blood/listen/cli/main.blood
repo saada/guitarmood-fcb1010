@@ -9,6 +9,10 @@ const USAGE: str = "  listen score DI SECTION.json SPEED [--notes] [--stem FILE]
   listen song-grid ID                JSON: the whole song's beats and likely bar lines
   listen metronome OUT.wav [BPM]     two bars of each of the metronome's sounds
   listen transcribe ID [--again]     the guitar stem's notes (basic-pitch)
+  listen tab-check ID [--voice FILE] [--part FROM TO] [--plant SEED]
+                                     the song's tab against its stem, note by note, kept as tab.checked.json beside it;
+                                     --voice: another transcription (MIDI, or JSON like notes.json); --part: counts a
+                                     stretch by itself; --plant: how it does with mistakes put in the tab
   listen separate ID WORK_FOLDER     the song's six stems (Demucs), paused while the rig is live
 "
 
@@ -188,6 +192,26 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Host } fails { tabs.Error, std
     if verb == "transcribe" && n >= 2 {
         let count = listen.transcribe(args[1], n > 2 && args[2] == "--again")?
         std.sys.Stdio.write_out("$count notes -> ${tabs.stems_dir(args[1])}/notes.json\n")?
+        return 0
+    }
+    if verb == "tab-check" && n >= 2 {
+        let files: Vec<str> = []
+        let spans: Vec<(f64, f64)> = []
+        let seed: Option<u64> = .None
+        let i: u64 = 2
+        while i < n {
+            if args[i] == "--voice" && i + 1 < n {
+                files.push(args[i + 1].clone())
+                i += 2
+            } else if args[i] == "--part" && i + 2 < n {
+                spans.push((seconds(args[i + 1])?, seconds(args[i + 2])?))
+                i += 3
+            } else if args[i] == "--plant" && i + 1 < n {
+                seed = .Some(number(args[i + 1])?.to_u64())
+                i += 2
+            } else { fail tabs.Error.NotATab("tab-check doesn't know '${args[i]}'") }
+        }
+        std.sys.Stdio.write_out(listen.tab_check(args[1], files, spans, seed)?)?
         return 0
     }
     if verb == "separate" && n >= 3 {

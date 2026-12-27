@@ -243,9 +243,14 @@ priv fn Notes.staff(s: Notes, t: drawing.Theme, l: Line, mut v: ui.View<NotesMsg
                 let size = s.digit_px(z, beat)
                 let wide = kit.ink_width(label, size)
                 let on = s.over(n, beat)
-                let hue = if !m.chord && m.look is .Some(q) { mark_look(q, c).0 } else { c.bright }
+                let hue = if !m.chord && m.look is .Some(q) { mark_look(q, c).0 } else if n.doubt == .Some(true) { c.quiet } else { c.bright }
                 kit.text(mut v, label, kit.at(x - wide / 2.0 - 1.0, z.string(k) - z.gap / 2.0, wide + 2.0, z.gap), kit.Ink { px: size, color: hue, bold: true, align: .Center })
                 if m.letter != "" && n.s == m.top { kit.text(mut v, m.letter, kit.at(x + m.half(z) + 1.0, z.string(k) - z.gap * 0.75, z.small, z.gap), kit.Ink { px: drawing.MIN_FONT, color: if m.look is .Some(q) { mark_look(q, c).0 } else { c.bright }, bold: true }) }
+                // changed by the check against the record: a small dot under the number
+                if n.mended.is_some() && !on.edited {
+                    let r = std.f64.max(2.0, z.line * 2.0)
+                    kit.fill(mut v, kit.at(x - r, z.string(k) + z.fret * 0.5, 2.0 * r, 2.0 * r), c.light, r)
+                }
                 if on.edited || on.added { kit.text(mut v, "‾", kit.at(x - wide / 2.0, z.string(k) + z.fret * 0.45, wide, z.fret), kit.Ink { px: size, color: c.accent, align: .Center }) }
             }
         }

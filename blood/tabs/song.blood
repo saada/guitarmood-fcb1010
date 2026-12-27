@@ -119,8 +119,13 @@ pub fn save_settings(song: str, s: Settings) needs { std.sys.Env, std.sys.Fs } f
 
 /// The stem's transcription, if it was made.
 pub fn heard_notes(song: str) -> Vec<Heard> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(text) = text_at("${stems_dir(song)}/notes.json") else { return [] }
+    heard_in(text)
+}
+
+/// The notes in a transcription's JSON: `notes`, each its start (s, on the record), length, pitch and level.
+pub fn heard_in(text: str) -> Vec<Heard> {
     let out: Vec<Heard> = []
-    let .Some(text) = text_at("${stems_dir(song)}/notes.json") else { return out }
     let .Some(f) = (try std.json.decode<HeardFile>(text)).ok() else { return out }
     for n in f.notes { if n.len() >= 4 { out.push(Heard { t: n[0], d: n[1], midi: n[2].to_i64(), amp: n[3] }) } }
     out
@@ -308,8 +313,10 @@ pub fn nudge(song: str, ds: f64) -> Settings needs { std.sys.Env, std.sys.Fs } f
     save_settings(song, st)?
     if load(song) is .Some(x) && x.align is .Some(al) {
         let out = x.clone()
+        let check = current(song)
         out.align = .Some(shift_alignment(al, ds))
         save(song, out)?
+        if check is .Some(c) { moved_with(song, c, ds)? }
     }
     st
 }

@@ -382,7 +382,7 @@ priv fn Reader.mix_table(mut r: Reader, d: [u8]) -> i64 fails { Error } {
     std.num.max(0, tempo)
 }
 
-priv struct Bend { most: f64, kind: i64, falls: bool }
+priv struct Bend { most: f64, kind: i64, falls: bool, curve: Vec<Vec<f64>> }
 
 priv fn Reader.bend(mut r: Reader, d: [u8]) -> Option<Bend> fails { Error } {
     let kind = r.i8(d)?
@@ -391,14 +391,17 @@ priv fn Reader.bend(mut r: Reader, d: [u8]) -> Option<Bend> fails { Error } {
     let most = std.f64.NEG_INFINITY
     let v = 0.0
     let points = r.i32(d)?
+    let curve: Vec<Vec<f64>> = []
     for _ in 0..points {
-        r.skip(d, 4)?
-        v = std.f64.round_ties_even(r.i32(d)?.to_f64() / BEND_SEMITONE)
+        let at = r.i32(d)?.to_f64() / 60.0
+        let raw = r.i32(d)?.to_f64()
+        v = std.f64.round_ties_even(raw / BEND_SEMITONE)
+        curve.push([round_to(at, 4), round_to(raw / BEND_SEMITONE / 2.0, 3)])
         most = std.f64.max(most, v)
         r.skip(d, 1)?
     }
     if points <= 0 { return .None }
-    .Some(Bend { most, kind, falls: v < most })
+    .Some(Bend { most, kind, falls: v < most, curve })
 }
 
 priv fn Reader.note(mut r: Reader, d: [u8], s: i64, shared: Shared, mut b: RawBeat, line: Line) fails { Error } {
@@ -473,5 +476,5 @@ priv fn Reader.note(mut r: Reader, d: [u8], s: i64, shared: Shared, mut b: RawBe
     if bit(two, 4) { techs.push("tp") }
     if grace is .Some(g) { techs.push("g$g") }
     if kind == 3 { techs.push("x") }
-    b.notes.push(Note { s, f, tie: kind == 2, techs, bend })
+    b.notes.push(Note { s, f, tie: kind == 2, techs, bend, curve: if bent is .Some(x) { .Some(x.curve.clone()) } else { .None } })
 }

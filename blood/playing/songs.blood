@@ -192,7 +192,7 @@ pub fn load(p: Place, song: str, shift: Option<i64>, lead: bool = false) -> Pack
     if tab is .Some(t) {
         if t.align is .Some(al) {
             let nudge = settings.nudge ?? 0.0
-            how = .Some(tabs.tab_notes(t.tab, if nudge == 0.0 { al.clone() } else { tabs.shift_alignment(al, nudge) }, 0.0, to, fixes, (settings.mode ?? "") == "mine", tuning, plan))
+            how = .Some(tabs.tab_notes(t.tab, if nudge == 0.0 { al.clone() } else { tabs.shift_alignment(al, nudge) }, 0.0, to, fixes, (settings.mode ?? "") == "mine", tuning, plan, tabs.mended(song)))
         }
     } else if learning.files.is_file("${tabs.stems_dir(song)}/notes.json") {
         // a guessed tab's frets fit the rig's pitch (D115), over NOTES' own choice

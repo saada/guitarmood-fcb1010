@@ -99,6 +99,11 @@ pub fn fingering(notes: Vec<Heard>, high_first: Vec<i64>, prefer: Vec<u64>) -> V
 
 /// `fingering` around the notes the owner placed by hand, which stay where `pins` has them.
 pub fn pinned_fingering(notes: Vec<Heard>, pins: Vec<Option<Fingered>>, high_first: Vec<i64>, prefer: Vec<u64>) -> Vec<Option<Fingered>> {
+    path_of(notes, pins, high_first, prefer, CHORD_MAX)
+}
+
+/// The hand's cheapest path, with at most `most` notes to an attack.
+priv fn path_of(notes: Vec<Heard>, pins: Vec<Option<Fingered>>, high_first: Vec<i64>, prefer: Vec<u64>, most: u64) -> Vec<Option<Fingered>> {
     let out = Vec.filled<Option<Fingered>>(notes.len(), .None)
     if notes.is_empty() { return out }
     let tuning = high_first.clone()
@@ -111,7 +116,7 @@ pub fn pinned_fingering(notes: Vec<Heard>, pins: Vec<Option<Fingered>>, high_fir
         let rank: Map<u64, u64> = Map.new()
         for i in 0..g.len() { rank.insert(g[i], i) }
         loud.sort_by { a, b => if pins[a].is_some() != pins[b].is_some() { if pins[a].is_some() { .Less } else { .Greater } } else if notes[a].amp != notes[b].amp { by_value(notes[b].amp, notes[a].amp) } else { (rank.lookup(a) ?? 0).cmp(rank.lookup(b) ?? 0) } }
-        if loud.len() > CHORD_MAX { loud.truncate(CHORD_MAX) }
+        if loud.len() > most { loud.truncate(most) }
         let ids: Vec<i64> = []
         for i in loud { ids.push(i.to_i64()) }
         let set = python_set(ids)

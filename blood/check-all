@@ -48,7 +48,7 @@ dsp|the pitch shift in rigd itself: rigd/check
 rigd|a week of evenings in minutes, clicks, xruns and memory, on an audio server of its own: rigd/check
 learning|its player with mpv itself, on a graph of its own: learning/play/check.sh; and learning/bench
 screens|pictures: tools/compare in its own folder
-app|the real window on a display of its own, needs sway, wtype and grim: golden/app/window.py; the pedal's side without the window, SW10's tuner and Practice: golden/app/helper.py; a fresh laptop set up by bootstrap.sh, stand-ins only: golden/app/bootstrap.py
+app|the real window on a display of its own, needs sway, wtype and grim: golden/app/window.py; the pedal's side without the window, SW10's tuner and Practice: golden/app/helper.py; a fresh laptop set up by bootstrap.sh, stand-ins only: golden/app/bootstrap.py; a song whose tab was checked, without the window: golden/app/checked.py
 playing|a whole song and the mini-games in the real window: golden/app/gig.py and golden/app/games.py; its road and judge are applogics and learnings, checked there
 practice|a Section played, scored and changed in the real window: golden/app/learn.py; its player and plan are learnings, checked there
 songwork|the library, tabs and Studio in the real window: golden/songwork/see.py

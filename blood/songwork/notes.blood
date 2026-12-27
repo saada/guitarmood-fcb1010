@@ -70,7 +70,15 @@ pub fn Place.notes_now(p: Place, part: str) -> Vec<filming.py.Pair> needs { std.
     let heard = tabs.heard_notes(song)
     let notes: Option<tabs.SectionNotes> = .None
     if tab is .Some(t) {
-        if t.align is .Some(al) { notes = .Some(tabs.tab_notes(t.tab, al, from, s.end, c, mode == "mine", tuning, plan)) }
+        if t.align is .Some(al) {
+            let laid = tabs.tab_notes(t.tab, al, from, s.end, c, mode == "mine", tuning, plan, tabs.mended(song))
+            if laid.bars is .Some(bars) {
+                let seen = bars.clone()
+                tabs.doubted(song, mut seen)
+                laid.bars = .Some(seen)
+            }
+            notes = .Some(laid)
+        }
     } else if !heard.is_empty() {
         let top = (if part == "" { learning.notes_screen.default_part(s.name) } else { part }) == "top"
         notes = .Some(tabs.auto_notes(heard, from, s.end, c, top, mode, tuning, plan))

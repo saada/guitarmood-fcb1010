@@ -1,0 +1,599 @@
+/// A tab, or what a listener heard, as a standard MIDI file (format 1) on the record's clock, and back. Track 0 has the
+/// tempo map, the time signatures and the sections; then each string has a track and a channel of its own, so its bends,
+/// slides and vibrato are its own pitch bend. The string and the fret stay the tab's: a MIDI file only sounds.
+namespace tabs
+
+const TICKS: f64 = 960.0
+/// How far a pitch bend reaches, in semitones either way.
+const BEND_RANGE: f64 = 24.0
+const VIBRATO_HZ: f64 = 5.5
+const VIBRATO_ST: f64 = 0.3
+
+/// A note that sounds, or a dead one (`x`), with everything the tab says of it. Seconds on the record; `string` 1 is the high one,
+/// 0 none. `midi` is the fretted pitch, also for a harmonic, which sounds higher. `height` is its bend in semitones and `bend`
+/// how the pitch moves from its start (`q` seconds after it, `bpm` semitones). `held` is what the tab says where the note is
+/// tied on.
+@derive(std.Json)
+pub struct Sounded {
+    t: f64
+    d: f64
+    midi: i64
+    string: i64
+    level: f64
+    bend: Vec<Tempo> = []
+    id: str = ""
+    fret: i64 = -1
+    techs: Vec<str> = []
+    height: f64 = 0.0
+    held: Vec<Held> = []
+}
+
+/// A tied note: when, what the tab says of it, and its bend.
+@derive(std.Json)
+pub struct Held { t: f64, techs: Vec<str>, height: f64, d: f64 = 0.0, curve: Vec<Vec<f64>> = [] }
+
+pub fn Sounded.dead(x: Sounded) -> bool { x.techs.contains("x") }
+
+/// A stretch at one tempo: `ticks` long, from `t0` to `t1` s.
+@derive(Copy)
+priv struct Stretch { from: u64, ticks: u64, t0: f64, t1: f64 }
+
+priv struct Mark { tick: u64, rank: u64, bytes: Vec<u8> }
+
+/// Every note of the tab on the record, ties in their first note and dead notes 50 ms long.
+pub fn sounded(tab: Tab, al: Alignment) -> Vec<Sounded> {
+    let sc = section_score(-1e9, 1e9, tab, al, false, owner())
+    let long: Map<str, f64> = Map.new()
+    for x in sc.notes { long.insert(x.id.clone(), x.d) }
+    let tl = timeline(tab)
+    let out: Vec<Sounded> = []
+    let open: Map<i64, u64> = Map.new() // string -> its last note
+    let last: Map<i64, u64> = Map.new()
+    let next: Vec<Option<i64>> = [] // the note after each on its string, which a slide goes to
+    let curves: Vec<Option<Vec<Vec<f64>>>> = []
+    for p in 0..std.num.min(tl.len(), al.bars.len()) {
+        let beats = tab.bars[tl[p].bar].beats
+        for i in 0..beats.len() { for n in beats[i].notes {
+            let .Some(midi) = n.midi else { continue }
+            let t = round_to(place(tl[p], al.bars[p].t0, al.bars[p].t1, beats[i].q), 4)
+            let techs = n.techs.clone()
+            for x in beats[i].techs { techs.push(x.clone()) }
+            if n.tie && open.lookup(n.s) is .Some(k) {
+                if !techs.is_empty() || n.bend != 0.0 { out[k].held.push(Held { t, techs, height: n.bend, d: round_to(place(tl[p], al.bars[p].t0, al.bars[p].t1, beats[i].q + beats[i].dur) - t, 4), curve: n.curve.clone() ?? [] }) }
+                continue
+            }
+            let dead = techs.contains("x")
+            let id = "f$p.$i.${n.s}"
+            if last.lookup(n.s) is .Some(k) { next[k] = if dead { .None } else { .Some(midi) } }
+            last.insert(n.s, out.len())
+            if dead { let _ = open.remove(n.s) } else { open.insert(n.s, out.len()) }
+            next.push(.None)
+            curves.push(n.curve.clone())
+            out.push(Sounded { t, d: if dead { 0.05 } else { long.lookup(id) ?? 0.05 }, midi, string: n.s, level: if dead { 0.2 } else if techs.contains("pm") { 0.6 } else { 0.8 },
+                id, fret: n.f, techs, height: n.bend })
+        } }
+    }
+    for k in 0..out.len() { if !out[k].dead() { out[k].bend = moves(out[k], curves[k], next[k]) } }
+    out
+}
+
+/// How the pitch moves through a note, from what the tab says. A bend without a drawn shape goes up in the note's first
+/// part, or starts bent (`pb`), and comes back in its last if it's let down (`r`).
+pub fn moves(x: Sounded, curve: Option<Vec<Vec<f64>>>, next: Option<i64>) -> Vec<Tempo> {
+    let out: Vec<Tempo> = []
+    let d = x.d
+    let shape: Vec<Vec<f64>> = curve ?? []
+    if shape.is_empty() && x.height != 0.0 {
+        let rise = std.f64.min(0.25, 0.4 * d) / std.f64.max(d, 0.001)
+        shape = if x.techs.contains("pb") { [[0.0, x.height]] } else { [[0.0, 0.0], [rise, x.height]] }
+        if x.techs.contains("r") { 
+            shape.push([0.6, x.height])
+            shape.push([0.8, 0.0])
+        }
+    }
+    let top = 0.0
+    if !shape.is_empty() {
+        let t: f64 = 0.0
+        while t < d {
+            out.push(Tempo { q: t, bpm: round_to(along(shape, t / d), 3) })
+            t += 0.012
+        }
+        top = shape[shape.len() - 1][1]
+    }
+    // the tied parts of the note may bend further
+    for h in x.held { if h.height != 0.0 {
+        let from = h.t - x.t
+        if !h.curve.is_empty() {
+            let t: f64 = 0.0
+            while t < h.d && from + t < d {
+                out.push(Tempo { q: from + t, bpm: round_to(along(h.curve, t / h.d), 3) })
+                t += 0.012
+            }
+            top = h.curve[h.curve.len() - 1][1]
+            continue
+        }
+        for k in 0..=8 { if from + 0.03 * k.to_f64() < d { out.push(Tempo { q: from + 0.03 * k.to_f64(), bpm: top + (h.height - top) * k.to_f64() / 8.0 }) } }
+        top = h.height
+    } }
+    let glide: f64 = if x.techs.contains("\\o") { -5.0 } else if x.techs.contains("/o") { 5.0 }
+        else if (x.techs.contains("/") || x.techs.contains("\\")) && next is .Some(m) { (m - x.midi).to_f64() }
+        else { 0.0 }
+    let still = x.techs.contains("~")
+    for h in x.held { still = still || h.techs.contains("~") }
+    let end = if glide == 0.0 { d } else { d - std.f64.min(0.08, 0.5 * d) }
+    if still && x.height == 0.0 {
+        let t: f64 = 0.12
+        while t < end {
+            out.push(Tempo { q: t, bpm: round_to(top + VIBRATO_ST * (std.f64.TAU * VIBRATO_HZ * (t - 0.12)).sin(), 3) })
+            t += 0.02
+        }
+    }
+    if glide != 0.0 && glide.abs() <= BEND_RANGE - 3.0 { for k in 1..=8 { out.push(Tempo { q: end + (d - end) * k.to_f64() / 9.0, bpm: top + glide * k.to_f64() / 8.0 }) } }
+    // a slide in, from below or above
+    if (x.techs.contains("s/") || x.techs.contains("s\\")) && out.is_empty() {
+        let from: f64 = if x.techs.contains("s/") { -2.0 } else { 2.0 }
+        let long = std.f64.min(0.08, 0.5 * d)
+        for k in 0..=8 { out.push(Tempo { q: long * k.to_f64() / 8.0, bpm: from * (1.0 - k.to_f64() / 8.0) }) }
+    }
+    out
+}
+
+/// A drawn shape's height `at` of the way through.
+priv fn along(shape: Vec<Vec<f64>>, at: f64) -> f64 {
+    if at <= shape[0][0] { return shape[0][1] }
+    for i in 1..shape.len() { if at < shape[i][0] {
+        let a = shape[i - 1]
+        let b = shape[i]
+        return a[1] + (b[1] - a[1]) * (at - a[0]) / (b[0] - a[0])
+    } }
+    shape[shape.len() - 1][1]
+}
+
+/// What MIDI has no event for, as text at the note's start: "fret=12 techs=pm,~ bend=2 id=f0.1.2".
+priv fn said_of(x: Sounded) -> str {
+    let out = "fret=${x.fret}"
+    if !x.techs.is_empty() { out.push(" techs=${std.text.join(x.techs, ",")}") }
+    if x.height != 0.0 { out.push(" bend=${x.height}") }
+    if !x.id.is_empty() { out.push(" id=${x.id}") }
+    out
+}
+
+priv fn hear_text(text: str, mut x: Sounded) {
+    for w in words(text) {
+        let parts = w.split("=")
+        if parts.len() != 2 { continue }
+        match parts[0] {
+            "fret" => { x.fret = std.num.parse_i64(parts[1]) ?? -1 },
+            "techs" => { x.techs = parts[1].split(",") },
+            "bend" => { x.height = std.num.parse_f64(parts[1]) ?? 0.0 },
+            "id" => { x.id = parts[1].clone() },
+            _ => {},
+        }
+    }
+}
+
+priv fn big(mut out: std.bytes.Bytes, v: u64, bytes: u64) {
+    for i in 0..bytes {
+        let unit: u64 = 1
+        for _ in 0..bytes - 1 - i { unit *= 256 }
+        out.push_byte((v / unit % 256).to_u8())
+    }
+}
+
+priv fn varied(mut out: std.bytes.Bytes, v: u64) {
+    let unit: u64 = 128 * 128 * 128
+    while unit > 0 {
+        if v >= unit || unit == 1 { out.push_byte((v / unit % 128).to_u8() | (if unit > 1 { 128u8 } else { 0u8 })) }
+        unit /= 128
+    }
+}
+
+priv fn meta(kind: u8, text: str) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(0xFF)
+    b.push_byte(kind)
+    varied(mut b, text.len())
+    b.push_str(text)
+    b.into_vec()
+}
+
+priv fn chunk(mut out: std.bytes.Bytes, marks: Vec<Mark>, end: u64) {
+    let order: Vec<u64> = []
+    for i in 0..marks.len() { order.push(i) }
+    order.sort_by { a, b =>
+        if marks[a].tick != marks[b].tick { marks[a].tick.cmp(marks[b].tick) }
+        else if marks[a].rank != marks[b].rank { marks[a].rank.cmp(marks[b].rank) } else { a.cmp(b) }
+    }
+    let body = std.bytes.Bytes.new()
+    let at: u64 = 0
+    for i in order {
+        varied(mut body, marks[i].tick - at)
+        at = marks[i].tick
+        for b in marks[i].bytes { body.push_byte(b) }
+    }
+    varied(mut body, if end > at { end - at } else { 0 })
+    for b in [0xFFu8, 0x2F, 0] { body.push_byte(b) }
+    out.push_str("MTrk")
+    big(mut out, body.len(), 4)
+    for b in body.into_vec() { out.push_byte(b) }
+}
+
+/// The record's time as ticks: a stretch per tempo, the first from 0 s.
+priv fn stretches(tab: Tab, al: Alignment) -> (Vec<Stretch>, Vec<(u64, u64)>) {
+    let tl = timeline(tab)
+    let out: Vec<Stretch> = []
+    let starts: Vec<(u64, u64)> = [] // each played bar's first tick
+    let tick: u64 = 0
+    for p in 0..std.num.min(tl.len(), al.bars.len()) {
+        let tb = tl[p]
+        let a = al.bars[p]
+        if p == 0 && a.t0 > 0.0 {
+            // the wait before the tab: whole quarters near its first tempo
+            let quarters = std.f64.max(1.0, (a.t0 * tb.tempo / 60.0).round()).to_u64()
+            out.push(Stretch { from: 0, ticks: quarters * TICKS.to_u64(), t0: 0.0, t1: a.t0 })
+            tick = quarters * TICKS.to_u64()
+        }
+        if a.t0 >= 0.0 { starts.push((p, tick)) }
+        for j in 0..tb.pts.len() {
+            let q1 = if j + 1 < tb.pts.len() { tb.pts[j + 1].q } else { tb.len }
+            let t0 = place(tb, a.t0, a.t1, tb.pts[j].q)
+            let t1 = place(tb, a.t0, a.t1, q1)
+            let ticks = ((q1 - tb.pts[j].q) * TICKS).round()
+            if t1 <= 0.0 || ticks < 1.0 || t1 <= t0 { continue }
+            if t0 < 0.0 {
+                // the record starts inside it
+                ticks = std.f64.max(1.0, (ticks * t1 / (t1 - t0)).round())
+                t0 = 0.0
+            }
+            out.push(Stretch { from: tick, ticks: ticks.to_u64(), t0, t1 })
+            tick += ticks.to_u64()
+        }
+    }
+    (out, starts)
+}
+
+priv fn tick_at(map: Vec<Stretch>, t: f64) -> u64 {
+    let s = map[map.len() - 1]
+    for x in map { if t < x.t1 {
+        s = x
+        break
+    } }
+    std.f64.max(0.0, s.from.to_f64() + (t - s.t0) / (s.t1 - s.t0) * s.ticks.to_f64()).round().to_u64()
+}
+
+/// Notes as a MIDI file. With the tab and where it lies, its bars and tempos are the file's; without, one tempo is.
+/// Notes before the record starts are left out.
+pub fn midi_file(notes: Vec<Sounded>, on: Option<(Tab, Alignment)>, name: str) -> Vec<u8> {
+    let first: Vec<Mark> = [Mark { tick: 0, rank: 0, bytes: meta(3, name) }]
+    let map: Vec<Stretch> = [Stretch { from: 0, ticks: 960_000, t0: 0.0, t1: 500.0 }]
+    if on is .Some(x) {
+        let (tab, al) = x
+        let (laid, starts) = stretches(tab, al)
+        if !laid.is_empty() {
+            map = laid
+            let tl = timeline(tab)
+            let ts: Vec<i64> = []
+            for s in starts {
+                let bar = tab.bars[tl[s.0].bar]
+                if bar.ts != ts {
+                    ts = bar.ts.clone()
+                    first.push(Mark { tick: s.1, rank: 1, bytes: [0xFF, 0x58, 4, ts[0].to_u8(), ts[1].to_f64().log2().round().to_u8(), 24, 8] })
+                }
+                if !bar.marker.is_empty() { first.push(Mark { tick: s.1, rank: 2, bytes: meta(6, bar.marker) }) }
+            }
+        }
+    }
+    // each tempo is a whole number of microseconds, so each makes up for what the ones before it lost
+    let clock: f64 = 0.0
+    for s in map {
+        let quarters = s.ticks.to_f64() / TICKS
+        let us = std.f64.min(16_777_215.0, std.f64.max(1.0, ((s.t1 - clock) * 1e6 / quarters).round()))
+        clock += us * quarters / 1e6
+        let v = us.to_u64()
+        first.push(Mark { tick: s.from, rank: 0, bytes: [0xFF, 0x51, 3, (v / 65536).to_u8(), (v / 256 % 256).to_u8(), (v % 256).to_u8()] })
+    }
+    let out = std.bytes.Bytes.new()
+    let strings: Vec<i64> = []
+    let end = map[map.len() - 1].from + (if on.is_some() { map[map.len() - 1].ticks } else { 0 })
+    for x in notes {
+        if x.t >= 0.0 && !strings.contains(x.string) { strings.push(x.string) }
+        end = std.num.max(end, tick_at(map, x.t + x.d) + 1)
+    }
+    strings.sort()
+    out.push_str("MThd")
+    big(mut out, 6, 4)
+    big(mut out, 1, 2)
+    big(mut out, 1 + strings.len(), 2)
+    big(mut out, TICKS.to_u64(), 2)
+    chunk(mut out, first, end)
+    for s in strings { chunk(mut out, string_track(notes, s, map), end) }
+    out.into_vec()
+}
+
+priv fn string_track(notes: Vec<Sounded>, string: i64, map: Vec<Stretch>) -> Vec<Mark> {
+    let ch = std.num.clamp(if string == 0 { 7i64 } else { string - 1 }, 0, 8).to_u8()
+    let marks: Vec<Mark> = [Mark { tick: 0, rank: 0, bytes: meta(3, if string == 0 { "Guitar" } else { "String $string" }) }]
+    for v in [(101u8, 0u8), (100, 0), (6, BEND_RANGE.to_u8()), (38, 0), (101, 127), (100, 127)] { marks.push(Mark { tick: 0, rank: 1, bytes: [0xB0 | ch, v.0, v.1] }) }
+    marks.push(Mark { tick: 0, rank: 1, bytes: [0xC0 | ch, 29] }) // overdriven guitar
+    let mine: Vec<Sounded> = []
+    for x in notes { if x.string == string && x.t >= 0.0 { mine.push(x.clone()) } }
+    mine.sort_by { a, b => by_value(a.t, b.t) }
+    let bent = false
+    for i in 0..mine.len() {
+        let x = mine[i]
+        let on = tick_at(map, x.t)
+        let off = std.num.max(on + 1, tick_at(map, x.t + x.d))
+        // a string plays one note at a time; a listener's notes have no string and may overlap
+        if i + 1 < mine.len() && string != 0 { off = std.num.max(on + 1, std.num.min(off, tick_at(map, mine[i + 1].t))) }
+        if string == 0 {
+            for j in i + 1..mine.len() { if mine[j].midi == x.midi {
+                off = std.num.max(on + 1, std.num.min(off, tick_at(map, mine[j].t)))
+                break
+            } }
+        }
+        let note = std.num.clamp(x.midi, 0, 127).to_u8()
+        if bent { marks.push(Mark { tick: on, rank: 1, bytes: bend_bytes(ch, 0.0) }) }
+        bent = !x.bend.is_empty()
+        if x.fret >= 0 { marks.push(Mark { tick: on, rank: 1, bytes: meta(1, said_of(x)) }) }
+        for h in x.held { marks.push(Mark { tick: std.num.max(on, tick_at(map, h.t)), rank: 4, bytes: meta(1, "held ${said_of(Sounded { t: h.t, d: 0.0, midi: 0, string: 0, level: 0.0, techs: h.techs.clone(), height: h.height })}") }) }
+        marks.push(Mark { tick: on, rank: 2, bytes: [0x90 | ch, note, std.f64.min(127.0, std.f64.max(1.0, (x.level * 127.0).round())).to_u8()] })
+        for b in x.bend {
+            let at = tick_at(map, x.t + b.q)
+            if at < off { marks.push(Mark { tick: at, rank: 3, bytes: bend_bytes(ch, b.bpm) }) }
+        }
+        marks.push(Mark { tick: off, rank: 0, bytes: [0x80 | ch, note, 0] })
+    }
+    marks
+}
+
+priv fn bend_bytes(ch: u8, st: f64) -> Vec<u8> {
+    let v = std.f64.min(16383.0, std.f64.max(0.0, 8192.0 + st / BEND_RANGE * 8192.0)).round().to_u64()
+    [0xE0 | ch, (v % 128).to_u8(), (v / 128).to_u8()]
+}
+
+// ---- back
+
+priv struct Reading { d: Vec<u8>, at: u64 }
+
+priv fn Reading.byte(mut r: Reading) -> u64 fails { Error } {
+    if r.at >= r.d.len() { fail .NotATab("the MIDI file stops early") }
+    r.at += 1
+    r.d[r.at - 1].to_u64()
+}
+priv fn Reading.big(mut r: Reading, bytes: u64) -> u64 fails { Error } {
+    let v: u64 = 0
+    for _ in 0..bytes { v = v * 256 + r.byte()? }
+    v
+}
+priv fn Reading.varied(mut r: Reading) -> u64 fails { Error } {
+    let v: u64 = 0
+    for _ in 0..4 {
+        let b = r.byte()?
+        v = v * 128 + b % 128
+        if b < 128 { return v }
+    }
+    fail .NotATab("a MIDI file with a broken length")
+}
+
+priv struct Event { tick: u64, kind: u8, ch: u64, a: u64, b: u64, text: str = "" }
+
+priv fn seconds_at(tempos: Vec<(u64, u64)>, division: u64, tick: u64) -> f64 {
+    let s: f64 = 0.0
+    let from: u64 = 0
+    let us: u64 = 500_000
+    for x in tempos {
+        if x.0 >= tick { break }
+        s += (x.0 - from).to_f64() * us.to_f64() / division.to_f64() / 1e6
+        from = x.0
+        us = x.1
+    }
+    s + (tick - from).to_f64() * us.to_f64() / division.to_f64() / 1e6
+}
+
+/// A MIDI file's notes in seconds, in time order. A channel from 0 to 6 is a string, like in the files made here.
+pub fn read_midi(d: Vec<u8>) -> Vec<Sounded> fails { Error } {
+    let r = Reading { d: d.clone(), at: 0 }
+    if r.big(4)? != 0x4D546864 { fail .NotATab("not a MIDI file") }
+    let head = r.big(4)?
+    let _ = r.big(2)?
+    let tracks = r.big(2)?
+    let division = r.big(2)?
+    if division == 0 || division >= 32768 { fail .NotATab("a MIDI file that counts in film frames") }
+    r.at = 8 + head
+    let tempos: Vec<(u64, u64)> = []
+    let all: Vec<Vec<Event>> = []
+    for _ in 0..tracks {
+        let mark = r.big(4)?
+        let size = r.big(4)?
+        let end = r.at + size
+        if mark != 0x4D54726B {
+            r.at = end
+            continue
+        }
+        let events: Vec<Event> = []
+        let tick: u64 = 0
+        let status: u64 = 0
+        while r.at < end {
+            tick += r.varied()?
+            let b = r.byte()?
+            if b == 0xFF {
+                let kind = r.byte()?
+                let n = r.varied()?
+                if kind == 1 && r.at + n <= r.d.len() { events.push(Event { tick, kind: 0, ch: 0, a: 0, b: 0, text: std.text.from_utf8_slice(r.d[r.at..r.at + n]) ?? "" }) }
+                if kind == 0x51 && n == 3 { tempos.push((tick, r.big(3)?)) } else { r.at += n }
+                continue
+            }
+            if b == 0xF0 || b == 0xF7 {
+                let n = r.varied()?
+                r.at += n
+                continue
+            }
+            let a = b
+            if b >= 128 {
+                status = b
+                a = r.byte()?
+            }
+            if status < 128 { fail .NotATab("a MIDI file with a broken event") }
+            let kind = status / 16
+            let two = if kind == 12 || kind == 13 { 0u64 } else { r.byte()? }
+            events.push(Event { tick, kind: kind.to_u8(), ch: status % 16, a, b: two })
+        }
+        r.at = end
+        all.push(events)
+    }
+    tempos.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<Sounded> = []
+    for events in all {
+        let reach = Vec.filled<f64>(16, 2.0)
+        let rpn = Vec.filled<u64>(16, 16383)
+        let open: Vec<(u64, u64)> = [] // channel and pitch, and the note's place in `out`
+        let text = ""
+        for e in events {
+            if e.kind == 0 {
+                if e.text.starts_with("held ") && !out.is_empty() {
+                    let h = Sounded { t: seconds_at(tempos, division, e.tick), d: 0.0, midi: 0, string: 0, level: 0.0 }
+                    hear_text(e.text, mut h)
+                    let k = out.len() - 1
+                    out[k].held.push(Held { t: h.t, techs: h.techs.clone(), height: h.height })
+                } else { text = e.text.clone() }
+            } else if e.kind == 9 && e.b > 0 {
+                open.push((e.ch * 128 + e.a, out.len()))
+                let x = Sounded { t: seconds_at(tempos, division, e.tick), d: 0.0, midi: e.a.to_i64(), string: if e.ch < 7 { e.ch.to_i64() + 1 } else { 0 }, level: e.b.to_f64() / 127.0 }
+                hear_text(std.mem.take(mut text), mut x)
+                out.push(x)
+            } else if e.kind == 8 || e.kind == 9 {
+                let rest: Vec<(u64, u64)> = []
+                let done = false
+                for o in open { if !done && o.0 == e.ch * 128 + e.a {
+                    done = true
+                    out[o.1].d = seconds_at(tempos, division, e.tick) - out[o.1].t
+                } else { rest.push(o) } }
+                open = rest
+            } else if e.kind == 11 {
+                if e.a == 101 { rpn[e.ch] = rpn[e.ch] % 128 + e.b * 128 }
+                if e.a == 100 { rpn[e.ch] = rpn[e.ch] / 128 * 128 + e.b }
+                if e.a == 6 && rpn[e.ch] == 0 { reach[e.ch] = e.b.to_f64() }
+            } else if e.kind == 14 {
+                let st = ((e.a + 128 * e.b).to_f64() - 8192.0) / 8192.0 * reach[e.ch]
+                for o in open { if o.0 / 128 == e.ch { out[o.1].bend.push(Tempo { q: seconds_at(tempos, division, e.tick) - out[o.1].t, bpm: st }) } }
+            }
+        }
+    }
+    out.sort_by { a, b => if a.t != b.t { by_value(a.t, b.t) } else { a.midi.cmp(b.midi) } }
+    out
+}
+
+/// How well a MIDI file kept these notes: how many come back with their pitch, string and fret, the worst start (ms), and how
+/// many of each technique there were and are.
+@derive(std.Json)
+pub struct Kept { notes: u64, before: u64, back: u64, worst_ms: f64, techs: Vec<TechKept> }
+
+@derive(std.Json)
+pub struct TechKept { tech: str, tab: u64, back: u64 }
+
+/// How many notes have each technique, tied notes for themselves. A grace note's fret isn't part of its name.
+pub fn techniques_in(notes: Vec<Sounded>) -> Vec<(str, u64)> {
+    let n: Map<str, u64> = Map.new()
+    for x in notes {
+        let all: Vec<str> = []
+        for y in x.techs { all.push(y.clone()) }
+        if x.height != 0.0 { all.push("bend") }
+        for h in x.held {
+            for y in h.techs { all.push(y.clone()) }
+            if h.height != 0.0 { all.push("bend") }
+        }
+        for y in all {
+            let name = if y.len() > 1 && y.starts_with("g") { "grace" } else { y }
+            n.insert(name.clone(), (n.lookup(name) ?? 0) + 1)
+        }
+    }
+    let names: Vec<str> = []
+    for k in n.keys() { names.push(k.clone()) }
+    names.sort()
+    let out: Vec<(str, u64)> = []
+    for k in names { out.push((k.clone(), n.lookup(k) ?? 0)) }
+    out
+}
+
+/// Each technique's count in one list of notes and in the other.
+pub fn compared(a: Vec<Sounded>, b: Vec<Sounded>) -> Vec<TechKept> {
+    let out: Vec<TechKept> = []
+    for x in techniques_in(a) { out.push(TechKept { tech: x.0.clone(), tab: x.1, back: 0 }) }
+    for y in techniques_in(b) {
+        let had = false
+        for z in mut out { if z.tech == y.0 {
+            z.back = y.1
+            had = true
+        } }
+        if !had { out.push(TechKept { tech: y.0.clone(), tab: 0, back: y.1 }) }
+    }
+    out
+}
+
+pub fn kept_by(file: Vec<u8>, notes: Vec<Sounded>) -> Kept fails { Error } {
+    let got = read_midi(file)?
+    let used = Vec.filled<bool>(got.len(), false)
+    let all: Vec<Sounded> = []
+    for x in notes { if x.t >= 0.0 { all.push(x.clone()) } }
+    let k = Kept { notes: all.len(), before: notes.len() - all.len(), back: 0, worst_ms: 0.0, techs: compared(all, got) }
+    for x in all {
+        let best: Option<u64> = .None
+        for j in 0..got.len() { if !used[j] && got[j].midi == x.midi && got[j].string == x.string && got[j].fret == x.fret && got[j].techs == x.techs && (got[j].t - x.t).abs() < 0.005 {
+            if best is .Some(b) && (got[b].t - x.t).abs() <= (got[j].t - x.t).abs() { continue }
+            best = .Some(j)
+        } }
+        if best is .Some(j) {
+            used[j] = true
+            k.back += 1
+            k.worst_ms = std.f64.max(k.worst_ms, round_to((got[j].t - x.t).abs() * 1000.0, 3))
+        }
+    }
+    k
+}
+
+fn made_beat(q: f64, dur: f64, s: i64, f: i64, techs: Vec<str>, bend: f64) -> Beat {
+    let note = Note { s, f, tie: false, techs: techs.clone(), bend, midi: .Some(standard()[(s - 1).to_u64()] + f) }
+    Beat { q, dur, value: 8, dots: 0, rest: false, grace: false, techs: [], notes: [note] }
+}
+
+test "a tab goes to MIDI and comes back with the same pitches, strings and times" {
+    let bars: Vec<Bar> = []
+    for k in 0..40 {
+        let beats: Vec<Beat> = []
+        for j in 0..6 { beats.push(made_beat(j.to_f64() / 3.0, 1.0 / 3.0, 6 - (j % 3).to_i64(), ((k + j) % 9).to_i64(), if j == 2 { ["s/"] } else { [] }, 0.0)) }
+        beats.push(made_beat(2.0, 1.0, 2, 12, ["~"], 2.0))
+        beats.push(made_beat(3.0, 0.5, 1, 3, [], 0.0))
+        bars.push(Bar { ts: if k % 5 == 4 { [7, 8] } else { [4, 4] }, open: false, close: 0, alt: [], marker: if k == 3 { "Riff" } else { "" }, beats,
+            tempos: if k == 7 { [Tempo { q: 1.0, bpm: 171.3 }] } else { [] } })
+    }
+    let tab = Tab { version: 1, source: "", file: "", title: "", artist: "", tempo: 133.0, tracks: [], track: 0, track_name: "", filled: [], tuning: standard(), capo: 0, bars }
+    for from in [-3.1f64, 0.0, 4.37] {
+        let laid: Vec<Laid> = []
+        let t: f64 = from
+        for p in 0..40 {
+            let long = 1.7 + 0.013 * (p % 4).to_f64()
+            laid.push(Laid { p, t0: t, t1: t + long, n: 0 })
+            t += long
+        }
+        let al = Alignment { offset: from, scale: 1.0, bars: laid, method: "" }
+        let all = sounded(tab, al)
+        let want: Vec<Sounded> = []
+        for x in all { if x.t >= 0.0 { want.push(x.clone()) } }
+        want.sort_by { a, b => if a.t != b.t { by_value(a.t, b.t) } else { a.midi.cmp(b.midi) } }
+        let file = midi_file(all, .Some((tab.clone(), al)), "made up")
+        let got = try read_midi(file)
+        assert got.is_ok()
+        let back = got.ok() ?? []
+        for x in compared(want, back) { assert x.tab == x.back }
+        assert back.len() == want.len() && back.len() > 250
+        for i in 0..want.len() {
+            assert back[i].midi == want[i].midi && back[i].string == want[i].string && back[i].fret == want[i].fret && back[i].techs == want[i].techs
+            assert (back[i].t - want[i].t).abs() < 0.001 && (back[i].t + back[i].d - want[i].t - want[i].d).abs() < 0.0015
+            let a: f64 = 0.0
+            let b: f64 = 0.0
+            for x in want[i].bend { a = std.f64.max(a, x.bpm.abs()) }
+            for x in back[i].bend { b = std.f64.max(b, x.bpm.abs()) }
+            assert (a - b).abs() < 0.01
+        }
+    }
+}
