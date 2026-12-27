@@ -126,7 +126,7 @@ priv fn built(s: Shapes, on: Vec<f64>, with: Vec<u64>) -> f64 {
 }
 
 /// The stem, ready to be asked: `lag` is how late it runs against the record.
-pub struct Ear { y: Vec<f64>, lag: f64, sets: Vec<Shapes>, plan: tabs.Fft, starts: Vec<f64> }
+pub struct Ear { y: Vec<f64>, lag: f64, tune: f64, sets: Vec<Shapes>, plan: tabs.Fft, starts: Vec<f64> }
 
 const START_HOP: u64 = 128
 
@@ -134,7 +134,7 @@ pub fn Ear.new(y: Vec<f64>, lag: f64) -> Ear {
     let tune = tuning_of(y, CHECK_SR, 12)
     let sets: Vec<Shapes> = []
     for n in LENGTHS { sets.push(shapes(n, tune)) }
-    Ear { y: y.clone(), lag, sets, plan: tabs.Fft.new(SIZE), starts: onset_strength(y, CHECK_SR, 1024, START_HOP, 8000.0) }
+    Ear { y: y.clone(), lag, tune, sets, plan: tabs.Fft.new(SIZE), starts: onset_strength(y, CHECK_SR, 1024, START_HOP, 8000.0) }
 }
 
 /// The strongest start of a sound between two record times, and when.
@@ -374,10 +374,12 @@ pub fn judge(x: Look, midi: i64, e: Expect, mate: bool) -> Said {
     if e.dead { return Said { says: "dead", fixed: false, by_ms: 0.0, other: .None } }
     if x.heard > 0 { return Said { says: "right", fixed: false, by_ms: 0.0, other: .None } }
     if !e.soft && x.late_ms is .Some(ms) && ms.abs() >= LATE_MS && x.there > 1.5 * x.here { return Said { says: "moved", fixed: FIX_MOVED, by_ms: ms, other: .None } }
+    // the written fret's harmonic, or the same string's note higher up: by ear or eye only
+    if x.heard == 0 && x.fit < 0.1 && !mate && harmonic(x.best - midi) && x.best_fit > 0.3 { return Said { says: "unsure", fixed: false, by_ms: 0.0, other: .Some(x.best) } }
     if x.voted is .Some(v) && !bent && x.rings == 0 && (v - midi).abs() <= REACH && x.voted_fit > x.fit + 0.1 && x.voted_fit > 0.15 && x.voted_fit >= 0.8 * x.best_fit {
-        // gain makes octaves and fifths out of nothing where notes sound together, a delay brings back what was played, and
-        // an octave down is there in any low harmonic
-        let sure = x.here >= (if e.soft { 0.0 } else if x.again { 0.45 } else { 0.2 }) && !(mate && (v - midi).abs() > 3) && !(midi - v == 12 && x.fit > 0.05)
+        // gain makes octaves and fifths out of nothing where notes sound together, a delay brings back what was played,
+        // an octave down is there in any low harmonic, and an octave up may be the written fret's harmonic
+        let sure = x.here >= (if e.soft { 0.0 } else if x.again { 0.45 } else { 0.2 }) && !(mate && (v - midi).abs() > 3) && !(midi - v == 12 && x.fit > 0.05) && !harmonic(v - midi)
         return Said { says: if sure { "pitch" } else { "unsure" }, fixed: FIX_PITCH && sure, by_ms: 0.0, other: .Some(v) }
     }
     if x.rank == 0 && x.fit > 0.2 && (x.here > 0.08 || x.rings == 0) || bent && x.fit > 0.2 { return Said { says: "right", fixed: false, by_ms: 0.0, other: .None } }
@@ -390,6 +392,9 @@ const FIX_PITCH: bool = true
 const FIX_MOVED: bool = true
 const FIX_GONE: bool = true
 const FIX_ADDED: bool = false
+const FIX_BEND: bool = true
+const FIX_VIBRATO: bool = true
+const FIX_SLIDE: bool = false
 
 /// Notes voices start that nobody wrote, sure in the sound too. `taken` are the starts already used for a written note.
 pub fn Ear.unwritten(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>, taken: Vec<(f64, i64)>) -> Vec<tabs.Heard> {
@@ -486,6 +491,38 @@ priv fn together(notes: Vec<tabs.Sounded>, mut said: Vec<Said>) {
     }
 }
 
+/// Writes a technique into the note if its kind is one the check may write, and says so.
+priv fn played_with(mut x: tabs.Sounded, h: tabs.Hint) -> tabs.Hint {
+    let out = h.clone()
+    if h.tech.starts_with("bend") {
+        out.fixed = FIX_BEND
+        if !out.fixed { return out }
+        let d = std.f64.max(x.d, 0.05)
+        x.height = h.st
+        let curve: Vec<Vec<f64>> = [[0.0, 0.0], [std.f64.min(0.9, h.at / d), 0.0], [std.f64.min(1.0, (h.at + 0.1) / d), h.st]]
+        if h.tech.ends_with("pb") {
+            x.techs.push("pb")
+            curve = [[0.0, h.st], [0.5, h.st], [0.7, 0.0]]
+        }
+        if h.tech.ends_with(" r") {
+            x.techs.push("r")
+            curve.push([0.6, h.st])
+            curve.push([0.8, 0.0])
+        }
+        x.bend = tabs.moves(x, .Some(curve), .None)
+    } else if h.tech == "~" {
+        out.fixed = FIX_VIBRATO
+        if out.fixed {
+            x.techs.push("~")
+            if x.bend.is_empty() { x.bend = tabs.moves(x, .None, .None) }
+        }
+    } else if FIX_SLIDE {
+        out.fixed = true
+        x.techs.push(h.tech.clone())
+    }
+    out
+}
+
 /// The whole check: every written note with what the record says of it, and the notes nobody wrote. A change whose note has
 /// no place a hand can play is taken back.
 pub fn check(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>, tuning: Vec<i64>) -> Vec<tabs.CheckedNote> {
@@ -508,6 +545,7 @@ pub fn check(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>, tuning: Vec<i
     let good = tabs.placed(mut now, free, notes, tuning)
     let out: Vec<tabs.CheckedNote> = []
     let taken: Vec<(f64, i64)> = []
+    let more = e.hints(notes)
     for i in 0..notes.len() {
         let s = said[i]
         let c = tabs.CheckedNote { note: now[i].clone(), says: s.says.clone(), fixed: s.fixed && (!free[i] || good[i]), other: s.other }
@@ -516,7 +554,11 @@ pub fn check(e: Ear, notes: Vec<tabs.Sounded>, voices: Vec<Voice>, tuning: Vec<i
             c.by_ms = .Some(s.by_ms)
             if s.fixed { c.note.t = tabs.round_to(notes[i].t + s.by_ms / 1000.0, 4) }
         }
-        if s.other is .Some(v) { taken.push((notes[i].t, v)) }
+        if s.other is .Some(v) {
+            taken.push((notes[i].t, v))
+            if s.says == "unsure" && harmonic(v - notes[i].midi) && looks[i].fit < 0.1 { c.hints.push(tabs.Hint { tech: "harmonic or octave", at: 0.0, st: (v - notes[i].midi).to_f64() }) }
+        }
+        if s.says == "right" { for h in more[i] { c.hints.push(played_with(mut c.note, h)) } }
         out.push(c)
     }
     for y in e.unwritten(notes, voices, taken) {

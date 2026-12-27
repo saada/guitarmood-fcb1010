@@ -8576,3 +8576,8 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   - A kind of change (another pitch, another time, taken out, added; and each technique) is made by itself only if it's wrong on under 1 % of the right notes, and right at least 9 times in 10 that it's made. Else it's a mark.
   - Aim: at least 80 % of wrong pitches and late notes get any mark but "right", at most 10 % of right notes are "can't tell".
   - For the songs: the corrected tab, played by plucked strings, must be nearer the stem in its twelve notes' levels than the tab as it was, over the changed notes. Agreement with basic-pitch alone proves nothing: it voted.
+- **First test, seeds 11 to 13: one limit missed.** Of 4,536 right notes 8 were changed (0.18 %), but of 91 changed pitches only 67 were right (74 %): a note nobody plays, or a double's fifth in a power chord, was given the
+  pitch of an echo. So a new pitch now needs a sound that starts there, a stronger one if that pitch was written just before, and in a chord it goes at most 3 semitones. Those seeds are used up; the test below is 21, 22 and 23.
+  Taking out a note nobody plays counts as right there, also where another pitch was played.
+- **Techniques.** A bent note may be heard at any pitch up to its bend, a harmonic at its harmonics, a note hammered, pulled, tapped or slid to needs no attack, and a dead note isn't asked. For what the tab leaves out, the pitch
+  is followed every 10 ms through each note that sounds alone. Rules set on lead lines of seeds 1 and 2, tested on 21 to 23, with bends, let-down bends, vibrato, slides, harmonics and dead notes, half of them not in the tab.
