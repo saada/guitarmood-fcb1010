@@ -1,0 +1,133 @@
+/// A solo's numbers read from a guitar's distance: at the owner's window, in both looks, by the plates and gems as they're drawn.
+namespace screens.highway
+
+/// Eighths, then `n` notes a second over the strings `on` in turn with two-digit frets for 8 s, then eighths again.
+priv fn solo(skin: drawing.Skin, n: f64, on: Vec<i64>) -> State {
+    let gems: Vec<drawing.Gem> = []
+    let ids: Vec<str> = []
+    let techs: Vec<str> = []
+    let t: f64 = 1.0
+    while t < 40.0 {
+        let fast = t >= 14.0 && t < 22.0
+        let i = gems.len()
+        gems.push(drawing.Gem { t, d: 0.05, s: on[i % on.len()], f: 12 + (i % 5).to_i64(), req: true, rep: false, room: 9.0, tech: i % 3 == 1 })
+        ids.push("n$i")
+        techs.push(if i % 3 == 1 { "h" } else { "" })
+        t += if fast { 1.0 / n } else { 0.25 }
+    }
+    for i in 0..gems.len() {
+        let k = i + 1
+        while k < gems.len() && gems[k].s != gems[i].s { k += 1 }
+        if k < gems.len() { gems[i].room = gems[k].t - gems[i].t }
+    }
+    let count = gems.len().to_i64()
+    let view = drawing.View {
+        song: drawing.Song { from: 0.0, strings: 7, bar_s: 2.0, dense: 1.0 / n }, to: 42.0, gems: move gems, ids: move ids, techs: move techs, brackets: [], chords: [], hands: []
+        bars: [], beats: [], names: ["e", "B", "G", "D", "A", "E", "B"], guessed: false, level: 5, required: count, ghosts: 0
+    }
+    let s = State.new(move view, [], 2376.0, 1296.0)
+    s.skin = skin
+    s
+}
+
+/// The number's size in points, and where its box is, for a note still to come.
+priv fn seen(s: State, i: u64) -> (f64, f64, f64) {
+    let g = s.view.gems[i]
+    if s.skin == .Forge {
+        let f = s.forge()
+        let p = f.spot(g.t - s.now)
+        let b = f.plate(g, p.k, f.spot(g.t - s.now + g.gap()).x - p.x)
+        return (b.px, p.x - b.w / 2.0, p.x + b.w / 2.0)
+    }
+    let r = s.room()
+    let q = r.gem(g, .Open, s.next, s.now, drawing.rgb(0), drawing.Palette.night())
+    let x = r.x(g.t, s.now)
+    (q.px, x - q.w / 2.0, x + q.w / 2.0)
+}
+
+/// A digit is 0.73 of its size tall, in the font of the highway.
+priv const TALL: f64 = 0.73
+
+test "every number in a fast run is at least 28 points tall, and neighbors on a string stay apart" {
+    let runs: [(f64, Vec<i64>); 4] = [(10.0, [2, 2, 2, 1, 1, 1]), (16.0, [2]), (16.0, [5, 4, 3, 2, 1, 2, 3, 4]), (12.0, [3, 3])]
+    for skin in [drawing.Skin.Plain, .Forge] { for run in runs {
+        let s = solo(skin, run.0, run.1)
+        for k in 0..250u64 {
+            s.update(.SongAt { t: 8.0 + 0.1 * k.to_f64() })
+            let ends: Map<i64, f64> = Map.new()
+            for i in drawing.first_from(s.view.gems, s.now)..s.view.gems.len() {
+                if s.view.gems[i].t > s.now + s.bars() * 2.0 - 0.02 { break }
+                let (px, from, to) = seen(s, i)
+                assert px * TALL >= 28.0
+                if ends.lookup(s.view.gems[i].s) is .Some(was) { assert from >= was - 2.0 }
+                ends.insert(s.view.gems[i].s, to)
+            }
+        }
+    } }
+}
+
+test "at the line, 16 notes a second read like the small boxes of a slow part" {
+    for skin in [drawing.Skin.Plain, .Forge] {
+        let s = solo(skin, 16.0, [2])
+        s.update(.SongAt { t: 17.0 })
+        let slow = solo(skin, 4.0, [2])
+        slow.update(.SongAt { t: 17.0 })
+        let i = drawing.first_from(s.view.gems, 17.0)
+        slow.view.gems[drawing.first_from(slow.view.gems, 17.0)].req = false
+        assert seen(s, i).0 >= 0.9 * seen(slow, drawing.first_from(slow.view.gems, 17.0)).0
+    }
+}
+
+test "the road changes ahead of a run and holds still in it, and no note ever goes back" {
+    for skin in [drawing.Skin.Plain, .Forge] {
+        let s = solo(skin, 16.0, [2])
+        s.update(.SongAt { t: 0.0 })
+        assert s.bars() == 2.0
+        let was = s.bars()
+        let far: Vec<f64> = Vec.filled(s.view.gems.len(), 1.0e9)
+        for k in 1..4000u64 {
+            s.update(.SongAt { t: 0.01 * k.to_f64() })
+            assert (s.bars() - was).abs() <= 0.0024
+            was = s.bars()
+            if s.now > 13.0 && s.now < 22.0 { assert s.bars() * 2.0 < 2.4 }
+            if s.now > 14.0 && s.now < 22.0 { assert (s.bars() * 2.0 - drawing.SOONEST).abs() < 0.3 }
+            for i in 0..s.view.gems.len() {
+                let ahead = s.view.gems[i].t - s.now
+                if ahead < 0.0 || ahead > s.bars() * 2.0 { continue }
+                let x = if s.skin == .Forge { s.forge().spot(ahead).x } else { s.room().x(s.view.gems[i].t, s.now) }
+                assert x < far[i]
+                far[i] = x
+            }
+        }
+        // the same place shows the same road, whichever way the song got there
+        s.update(.SongAt { t: 17.0 })
+        let once = s.bars()
+        s.update(.SongAt { t: 2.0 })
+        s.update(.SongAt { t: 17.0 })
+        assert s.bars() == once
+    }
+}
+
+test "a note is on the line exactly when it sounds, however much of the song shows" {
+    let s = solo(.Forge, 16.0, [2])
+    for i in 0..s.view.gems.len() {
+        s.update(.SongAt { t: s.view.gems[i].t })
+        assert s.forge().spot(0.0).x == s.forge().hit_x && s.room().x(s.now, s.now) == s.room().hit_x
+    }
+}
+
+test "the owner's own zoom stands, and past its ends it's the song's again" {
+    let s = solo(.Forge, 16.0, [2])
+    s.update(.SongAt { t: 17.0 })
+    assert s.bars() < 1.2
+    s.update(.Zoom { by: 1 })
+    assert s.zoom == 3.0 && s.bars() == 3.0
+    s.update(.SongAt { t: 5.0 })
+    assert s.bars() == 3.0
+    for _ in 0..4 { s.update(.Zoom { by: 1 }) }
+    assert s.zoom == 0.0
+    for _ in 0..3 { s.update(.Zoom { by: -1 }) }
+    assert s.zoom == 0.5
+    s.update(.Zoom { by: -1 })
+    assert s.zoom == 0.0
+}

@@ -6,9 +6,9 @@ priv struct Stage { f: drawing.Forge, look: drawing.Theme, heat: f64, glow: bool
 
 priv fn Stage.steel(g: Stage, a: f64) -> drawing.Rgba { g.look.c.light.alpha(a).on(g.look.c.background) }
 
-/// Seconds from now to the next note on the same string, as pixels at this one.
+/// How near the next note on the same string is, or the one before, as pixels at this one.
 priv fn gap_px(g: Stage, s: State, i: u64, k: f64) -> f64 {
-    let room = s.view.gems[i].room
+    let room = s.view.gems[i].gap()
     let ahead = std.f64.max(0.0, s.view.gems[i].t - s.now)
     std.f64.abs(g.f.spot(ahead + room).x - g.f.spot(ahead).x)
 }
@@ -277,7 +277,7 @@ priv fn sparks(s: State, g: Stage, mut c: ui.canvas.Ctx) {
 pub fn draw_forge(s: State, mut v: ui.View<Msg>, glow: bool) {
     let look = s.theme()
     let heat = s.heat()
-    let g = Stage { f: drawing.Forge.new(s.w, s.h, s.view.song, s.zoom), look: look, heat: heat, glow: glow, warm: look.c.hot(0.25 + 0.75 * heat) }
+    let g = Stage { f: s.forge(), look: look, heat: heat, glow: glow, warm: look.c.hot(0.25 + 0.75 * heat) }
     let first = drawing.first_from(s.view.gems, s.now - g.f.hit_x / 330.0 - 0.3)
     let end = drawing.first_from(s.view.gems, s.now + g.f.ahead)
     let all = ui.Size { w: s.w.to_f32(), h: s.h.to_f32() }
@@ -295,13 +295,12 @@ pub fn draw_forge(s: State, mut v: ui.View<Msg>, glow: bool) {
         if s.bare { return }
         kit.place(mut v, "hud", whole_, false) { mut v => hud(s, g, mut v) }
         kit.place(mut v, "tools", kit.at(0.0, g.f.tools_y, s.w, look.ui.touch), false) { mut v =>
-            let bars = g.f.ahead / s.view.song.bar_s
-            chips(s, look, mut v, look.ui.gap_l, look.ui.touch / 2.0, s.w - steppers_width(s, look, bars) - kit.button_width(look, "Tab") - 3.0 * look.ui.gap_l)
+            chips(s, look, mut v, look.ui.gap_l, look.ui.touch / 2.0, s.w - steppers_width(s, look) - kit.button_width(look, "Tab") - 3.0 * look.ui.gap_l)
             v.row("row", ui.Box { w: .Fill, h: .Fill, gap: look.ui.gap_l.to_f32(), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: look.ui.gap_l.to_f32(), bottom: 0.0 } }) { mut v =>
-                steppers(s, look, mut v, bars)
+                steppers(s, look, mut v)
                 kit.button(mut v, look, "tab", "Tab", kit.Btn {}, .Tab)
             }
         }
-        opened(s, look, mut v, g.f.ahead / s.view.song.bar_s, s.w, g.f.tools_y)
+        opened(s, look, mut v, s.w, g.f.tools_y)
     }
 }

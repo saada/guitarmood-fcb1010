@@ -1,0 +1,89 @@
+/// How much of the song the road shows. It's two bars, and less where the notes are close: a number is never squeezed to fit between its
+/// neighbors, the road is spread out until it fits. The change comes ahead of the fast part and slowly, so nothing jumps while it's played.
+namespace drawing
+
+/// The smallest number that reads from a guitar's distance: its digits are 28 points tall in a window 1440 points at its `scale` 1.44.
+pub fn Tokens.read(t: Tokens) -> f64 { t.dp(27.0) }
+
+/// Never less than this many seconds: the hand needs to see what comes.
+pub const SOONEST: f64 = 1.4
+/// Seconds of road given up or got back for each second of the song. Under 1, so a note never moves away from the line.
+priv const TAKEN: f64 = 0.45
+priv const GIVEN: f64 = 0.35
+/// It's still spread out this long after the last fast note, and is worked out this often.
+priv const HOLD: f64 = 1.5
+priv const STEP: f64 = 0.1
+/// Its corners are rounded over this many steps on either side.
+priv const ROUND: u64 = 5
+/// This many close notes within a second are a run, and get numbers as big as a slow part's. Fewer are an ornament, and get ones that read.
+priv const RUN: u64 = 4
+
+pub struct Pace { from: f64, calm: f64, ahead: Vec<f64> }
+
+/// How far apart two notes on a string must be drawn for a number of `n` digits at `px`: today's plates and the forge's.
+priv fn room_of(n: f64, px: f64, pad: f64) -> f64 { (n * 0.62 * px + pad) / 0.94 }
+
+/// `calm` is what a slow part shows. `most(room, digits, run)` is how many seconds may show for a note `room` seconds from its neighbors on the string.
+priv fn Pace.of(gems: Vec<Gem>, from: f64, to: f64, calm: f64, most: (f64, f64, bool) -> f64) -> Pace {
+    let n = (max(0.0, to - from) / STEP).to_u64() + 2
+    let ahead = Vec.filled<f64>(n, calm)
+    let close: Vec<u64> = []
+    for i in 0..gems.len() { if most(gems[i].gap(), digits(gems[i].f), true) < calm { close.push(i) } }
+    let a: u64 = 0
+    let b: u64 = 0
+    for i in close {
+        let t = gems[i].t
+        while gems[close[a]].t < t - 0.5 { a += 1 }
+        while b < close.len() && gems[close[b]].t <= t + 0.5 { b += 1 }
+        let s = max(min(SOONEST, calm), most(gems[i].gap(), digits(gems[i].f), b - a >= RUN))
+        if s >= calm { continue }
+        let edge = ROUND.to_f64() * STEP
+        let first = clamp((t - s - edge - from) / STEP, 0.0, (n - 1).to_f64()).to_u64()
+        let last = clamp((t + HOLD + edge - from) / STEP, 0.0, (n - 1).to_f64()).to_u64()
+        for k in first..last + 1 { ahead[k] = min(ahead[k], s) }
+    }
+    for i in 1..n { ahead[i] = min(ahead[i], ahead[i - 1] + GIVEN * STEP) }
+    let i = n - 1
+    while i > 0 {
+        i -= 1
+        ahead[i] = min(ahead[i], ahead[i + 1] + TAKEN * STEP)
+    }
+    let out: Vec<f64> = []
+    for i in 0..n {
+        let sum: f64 = 0.0
+        for k in 0..2 * ROUND + 1 { sum += ahead[clamp(i.to_f64() + k.to_f64() - ROUND.to_f64(), 0.0, (n - 1).to_f64()).to_u64()] }
+        out.push(sum / (2 * ROUND + 1).to_f64())
+    }
+    Pace { from: from, calm: calm, ahead: out }
+}
+
+/// The seconds of the song from the line to the road's end, when the song is at `now`.
+pub fn Pace.at(p: Pace, now: f64) -> f64 {
+    let x = clamp((now - p.from) / STEP, 0.0, (p.ahead.len() - 1).to_f64())
+    let i = x.to_u64()
+    if i + 1 >= p.ahead.len() { return p.ahead[i] }
+    p.ahead[i] + (p.ahead[i + 1] - p.ahead[i]) * (x - i.to_f64())
+}
+
+/// The forge's: its road gets smaller with distance, so both of its ends are asked.
+pub fn Forge.pace(f: Forge, gems: Vec<Gem>, song: Song, to: f64) -> Pace {
+    let road = f.right - f.hit_x
+    let calm = 2.0 * song.bar_s
+    let big = f.lane_h * 0.92 * 0.76 * 0.74
+    let read = min(big, f.ui.read())
+    Pace.of(gems, song.from, to, calm) { room, n, run =>
+        // at the line a second is road * (1 / ahead + SHRINK) wide, and at the far end road / (ahead * (1 + SHRINK * ahead))
+        let near = room_of(n, if run { big } else { read }, TIGHT) / (room * road)
+        let s = if near <= SHRINK { calm } else { 1.0 / (near - SHRINK) }
+        let far = room * road / room_of(n, read, TIGHT)
+        min(s, (std.f64.sqrt(1.0 + 4.0 * SHRINK * far) - 1.0) / (2.0 * SHRINK))
+    }
+}
+
+/// Today's look: a second is as wide everywhere.
+pub fn Room.pace(r: Room, gems: Vec<Gem>, song: Song, to: f64) -> Pace {
+    let road = r.lanes.w - r.hit_x
+    let big = r.gem_h * 0.74 * 0.74
+    let read = min(big, r.ui.read())
+    Pace.of(gems, song.from, to, 2.0 * song.bar_s) { room, n, run => room * road / room_of(n, if run { big } else { read }, TIGHT) }
+}

@@ -281,14 +281,14 @@ fn chips(s: State, look: drawing.Theme, mut v: ui.View<Msg>, x: f64, y: f64, to:
 }
 
 /// Speed and Show, then More. In a narrow window only More, and `opened` has the rest.
-fn steppers(s: State, look: drawing.Theme, mut v: ui.View<Msg>, bars: f64) {
-    if !s.tight() { both(s, look, mut v, bars) }
+fn steppers(s: State, look: drawing.Theme, mut v: ui.View<Msg>) {
+    if !s.tight() { both(s, look, mut v) }
     kit.button(mut v, look, "more", "More", kit.Btn { on: s.tight() && s.more }, .More)
 }
 
-priv fn both(s: State, look: drawing.Theme, mut v: ui.View<Msg>, bars: f64) {
+priv fn both(s: State, look: drawing.Theme, mut v: ui.View<Msg>) {
     stepper(look, mut v, "speed", "Speed", speed_word(s), .Speed { by: -1 }, .Speed { by: 1 })
-    stepper(look, mut v, "zoom", "Show", bars_word(bars), .Zoom { by: -1 }, .Zoom { by: 1 })
+    stepper(look, mut v, "zoom", "Show", bars_word(s.zoom), .Zoom { by: -1 }, .Zoom { by: 1 })
 }
 
 priv fn speed_word(s: State) -> str { "${whole(s.speed * 100.0)} %" }
@@ -299,19 +299,19 @@ priv fn stepper_width(look: drawing.Theme, label: str, value: str) -> f64 {
 }
 
 /// How wide `steppers` is.
-fn steppers_width(s: State, look: drawing.Theme, bars: f64) -> f64 {
+fn steppers_width(s: State, look: drawing.Theme) -> f64 {
     let more = kit.button_width(look, "More")
-    if s.tight() { more } else { more + stepper_width(look, "Speed", speed_word(s)) + stepper_width(look, "Show", bars_word(bars)) + 2.0 * look.ui.gap_l }
+    if s.tight() { more } else { more + stepper_width(look, "Speed", speed_word(s)) + stepper_width(look, "Show", bars_word(s.zoom)) + 2.0 * look.ui.gap_l }
 }
 
 /// What More opens in a narrow window: Speed over Show, on a face of their own that ends at `foot`. It stands at the right,
 /// where the notes are still coming: the ones at the line stay in sight.
-fn opened(s: State, look: drawing.Theme, mut v: ui.View<Msg>, bars: f64, wide: f64, foot: f64) {
+fn opened(s: State, look: drawing.Theme, mut v: ui.View<Msg>, wide: f64, foot: f64) {
     if !s.tight() || !s.more { return }
     let u = look.ui
     let w = std.f64.min(wide, std.f64.max(stepper_width(look, "Speed", "100 %"), stepper_width(look, "Show", "1½ bars")) + 2.0 * u.gap_l + 4.0)
     let h = 2.0 * u.touch + u.gap_s + 2.0 * u.gap_m
-    kit.place(mut v, "opened", kit.at(std.f64.max(0.0, wide - w - u.gap_s), foot - u.gap_s - h, w, h), false) { mut v => kit.panel(mut v, look, "panel", "", .None) { mut v => both(s, look, mut v, bars) } }
+    kit.place(mut v, "opened", kit.at(std.f64.max(0.0, wide - w - u.gap_s), foot - u.gap_s - h, w, h), false) { mut v => kit.panel(mut v, look, "panel", "", .None) { mut v => both(s, look, mut v) } }
 }
 
 /// − value +
@@ -349,15 +349,17 @@ pub fn draw_today(s: State, mut v: ui.View<Msg>) {
             kit.place(mut v, "tab", kit.at(s.wide() - tab, r.chips_y - 1.0, tab, drawing.MIN_TOUCH), false) { mut v => kit.button(mut v, look, "tab", "Tab", kit.Btn { small: true }, .Tab) }
             kit.place(mut v, "tools", kit.at(0.0, r.tools_y, s.wide(), look.ui.touch), false) { mut v =>
                 v.row("row", ui.Box { w: .Fill, h: .Fill, gap: look.ui.gap_l.to_f32(), align: .Center, justify: .Center }) { mut v =>
-                    steppers(s, look, mut v, r.bars)
+                    steppers(s, look, mut v)
                 }
             }
-            opened(s, look, mut v, r.bars, s.wide(), r.tools_y)
+            opened(s, look, mut v, s.wide(), r.tools_y)
         }
     }
 }
 
+/// Bars asked for by hand, or as many as read.
 priv fn bars_word(n: f64) -> str {
+    if n <= 0.0 { return "Auto" }
     let k = if n == 0.5 { "½" } else if n == 1.5 { "1½" } else { "${n.to_i64()}" }
     if n > 1.0 { "$k bars" } else { "$k bar" }
 }

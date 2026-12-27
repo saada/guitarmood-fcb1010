@@ -605,6 +605,13 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
             let to = std.f64.max(r.shown_at, r.at(here.now))
             if r.live is .Some(s) && s.song_time(here.now) is .Some(x) && r.rolls { to = std.f64.max(r.shown_at, x) }
             r.shown_at = to
+            if here.theme is .Some(t) {
+                let held = std.mem.replace(mut r.page, .None)
+                if move held is .Some(g) {
+                    g.fit(t)
+                    r.page = .Some(move g)
+                }
+            }
             r.tell(.At { now: here.now, song: to }, here)
         }
         .Text { key: "records", text, .. } => {

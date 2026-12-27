@@ -156,6 +156,23 @@ priv fn apart(st: i64) -> str {
     "$n semitone${if n == 1 { "" } else { "s" }} ${if st < 0 { "down" } else { "up" }}"
 }
 
+/// The road is as wide and looks like the window it's in, whatever it was made for.
+priv fn sized(mut r: screens.highway.State, t: drawing.Theme) {
+    r.w = t.ui.w
+    r.h = t.ui.h
+    r.skin = t.skin
+    r.still = !t.m.on
+    r.set_pace()
+}
+/// Before each picture, so what reads in this window is worked out once and not for every one.
+pub fn Gig.fit(mut g: Gig, t: drawing.Theme) {
+    let held = std.mem.replace(mut g.road, .None)
+    if move held is .Some(r) {
+        sized(mut r, t)
+        g.road = .Some(move r)
+    }
+}
+
 pub fn Gig.draw(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
     if g.s.running() || g.saving { g.song(t, mut v) } else if g.s.phase is .Done && g.s.result is .Some(r) { g.end(r, t, mut v) } else { g.list(t, mut v) }
 }
@@ -301,16 +318,12 @@ priv fn Gig.song(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
     let c = t.c
     let s = g.s
     let whole = kit.at(0.0, 0.0, u.w, u.h)
-    let hud_h = if g.road is .Some(r) && t.skin == .Forge { drawing.Forge.new(u.w, u.h, r.view.song, r.zoom).hud_h } else { drawing.Room.new(u.w, u.h, drawing.Song { from: 0.0, bar_s: 2.0 }, 0.0).hud_h }
+    let hud_h = if g.road is .Some(r) && t.skin == .Forge { r.forge().hud_h } else { drawing.Room.new(u.w, u.h, drawing.Song { from: 0.0, bar_s: 2.0 }, 0.0).hud_h }
     let back = v.style(ui.Style { bg: if g.road.is_some() { .None } else { .Some(kit.color(c.background)) } })  // the road paints its own
     v.stack("song", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
         if g.road is .Some(r) {
-            // the road is as wide and looks like the window it's in, whatever it was made for
             let r = r.clone()
-            r.w = u.w
-            r.h = u.h
-            r.skin = t.skin
-            r.still = !t.m.on
+            sized(mut r, t)
             r.lights = g.lights
             kit.place(mut v, "road", whole, true) { mut v =>
                 v.scope("notes", { move m: screens.highway.Msg => GigMsg.Road(m) }) { mut v => if t.skin == .Forge { screens.highway.draw_forge(r, mut v, true) } else { screens.highway.draw_today(r, mut v) } }
@@ -363,7 +376,7 @@ priv fn Gig.gap_x(g: Gig, t: drawing.Theme) -> f64 {
     for i in 0..r.view.gems.len() { if first == r.view.gems.len() && r.view.gems[i].t >= r.now { first = i } }
     let ahead = if first < r.view.gems.len() { r.view.gems[first].t - r.now } else { 9.0 }
     if t.skin == .Forge {
-        let f = drawing.Forge.new(w, t.ui.h, r.view.song, r.zoom)
+        let f = drawing.Forge.new(w, t.ui.h, r.view.song, r.bars())
         return (f.hit_x + std.f64.min(w, f.spot(std.f64.min(ahead, f.ahead)).x)) / 2.0
     }
     let room = r.room()
