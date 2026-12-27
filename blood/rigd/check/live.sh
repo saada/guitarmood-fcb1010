@@ -24,6 +24,7 @@ exec 3>"$dir/go"
 until grep -q ready "$out/guitar"; do sleep 0.05; done
 env STALL=${STALL-} LD_PRELOAD=${PRELOAD-} HEAP_LOG="$out/heap" ${HELD:+HEAP_HELD="$out/held"} taskset -c "${CPUS:-0-$(($(nproc --all) - 1))}" "$rigd" run "$out/rigd/config.json" ${ARGS-} >"$out/run" 2>"$out/err" & rig=$!; pids="$pids $rig"
 for _ in $(seq 300); do grep -q 'Ctrl+C stops' "$out/run" && break; kill -0 $rig || break; sleep 0.1; done
+[ -z "${HOOK-}" ] || . "$HOOK" # a look at it, or a try-out, once it's up: $rig is its number
 sleep "${SETTLE:-3}" # TONE3000 loads its preset
 ( last=; while sleep 0.02; do now=$(cat "$out/rigd/state.json" 2>/dev/null) || continue
     [ "$now" = "$last" ] || { echo "$now"; last=$now; }; done ) >"$out/states" & pids="$pids $!"

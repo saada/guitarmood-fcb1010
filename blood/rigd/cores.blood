@@ -1,0 +1,85 @@
+/// Where the audio threads run, and how fast an idle core wakes for them (experiments D156). A cycle ends when its slowest amp does, and the
+/// three have to be woken one after the other: the front, the amps, the bus. On a processor with fast and slow cores the kernel may put any
+/// thread on any core, and a core that sleeps deep needs up to a millisecond to wake.
+namespace rigd
+
+/// Longest wake-up the cores may take while the rig plays, in us: only the lightest sleep.
+priv const WAKE_US: u8 = 1
+
+/// Asks the kernel for that for as long as this program holds the file open. Only who is in the group `realtime` may; without it the rig
+/// plays as before.
+priv fn awake() -> Option<std.os.Fd> needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let fd = std.sys.Fs.open("/dev/cpu_dma_latency", .WriteOnly)?
+        errdefer std.sys.Fs.close(move fd) ?? ()
+        std.sys.Fs.write_all(fd, [WAKE_US, 0, 0, 0])?
+        .Some(fd)
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("rigd: the cores may sleep deep between cycles (no access to /dev/cpu_dma_latency: is this user in the group realtime?)")
+            .None
+        }
+    }
+}
+
+priv fn sleep_again(move held: Option<std.os.Fd>) needs { std.sys.Fs } { if move held is .Some(fd) { std.sys.Fs.close(move fd) ?? () } }
+
+/// The processors for each part of the chain, a bit each. 0: wherever the kernel likes.
+@derive(Copy)
+struct Places { heavy: u64 = 0, clean: u64 = 0, rest: u64 = 0 }
+
+/// "0-3,6" as bits, up to processor 63.
+priv fn bits(list: str) -> u64 {
+    let out: u64 = 0
+    for part in list.trim().split(",") {
+        let ends = part.split("-")
+        let from = (try std.num.parse_u64(ends[0])).ok() ?? 64
+        let to = if ends.len() > 1 { (try std.num.parse_u64(ends[1])).ok() ?? 0 } else { from }
+        for k in from..std.num.min(to + 1, 64) { out = out | 1u64 << k.to_u32() }
+    }
+    out
+}
+
+/// `fast` and `slow`: the two kinds of processors. `cores`: each fast processor's own core, whose threads share it. The two big amps get a
+/// fast core each, never two threads of one, and may leave it for a slow one but not for the other's. An audio thread that is kept to
+/// a core or two waits up to four times as long for a lock whose holder it pushed aside there. What runs before and after the amps
+/// goes with the clean one, whose core is awake and has the guitar in its cache. The harmony is the lightest and has the slow cores.
+priv fn places(fast: u64, slow: u64, cores: Vec<u64>) -> Places {
+    let own: Vec<u64> = []
+    for c in cores { if c != 0 && c & fast == c && !own.contains(c) { own.push(c) } }
+    if own.len() < 2 || slow == 0 { return Places {} }
+    Places { heavy: own[0], clean: own[1], rest: slow }
+}
+
+test "two amps never share a core, and one kind of core is left to the kernel" {
+    assert bits("0-3") == 15 && bits("4-11\n") == 4080 && bits("0,2") == 5 && bits("") == 0
+    let p = places(15, 4080, [3, 3, 12, 12])
+    assert p.heavy == 3 && p.clean == 12 && p.rest == 4080
+    assert places(0, 0, []).heavy == 0 && places(3, 4080, [3, 3]).clean == 0 && places(15, 0, [3, 3, 12, 12]).rest == 0
+}
+
+priv fn here() -> Places needs { std.sys.Fs } {
+    let fast = bits(proc_text("/sys/devices/cpu_core/cpus"))
+    let cores: Vec<u64> = []
+    for k in 0..64u64 { if fast >> k.to_u32() & 1 == 1 { cores.push(bits(proc_text("/sys/devices/system/cpu/cpu$k/topology/thread_siblings_list"))) } }
+    places(fast, bits(proc_text("/sys/devices/cpu_atom/cpus")), cores)
+}
+
+/// This thread, from now on, only on these. Core scheduling (PR_SCHED_CORE), which would keep everything else off the other half of its core,
+/// must stay off: a thread of the plugin's that holds a lock can be the one kept off, and the amp that waits for it stood still for
+/// half a second.
+priv fn stay_on(places: u64) needs { Sys } {
+    if places == 0 { return }
+    let mask: [u64; 1] = [places]
+    let _ = Sys.affinity(0, 8, mask)
+}
+
+/// Back to its own core, after a cycle that ended elsewhere: the kernel leaves a thread where it last ran, and an amp that began on a slow
+/// core stayed there for good. Only between two cycles, and free to leave again at once.
+priv fn go_home(home: u64, places: u64) needs { Sys } {
+    if home == 0 || home == places { return }
+    let at = Sys.processor()
+    if at < 0 || at > 63 || home >> at.to_u32() & 1 == 1 { return }
+    stay_on(home)
+    stay_on(places)
+}
