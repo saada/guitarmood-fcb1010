@@ -64,7 +64,6 @@ Gathered on 26 December 2026. "Shows" is what the owner would notice.
 - A mistake in an audio block (a trap) makes the rest of that block silent. Shows: one click or a short hole.
 - A Take's beginning can make one cycle late: seen twice in the benches (D146, D147), cause unknown. Shows: a click just as a Take starts.
 - Knobs turned on a preset other than the one playing reach the rig at its next start, when the rig came back by itself. Shows: after a crash, a turned sound is back as it was.
-- With the rig closed, Studio's "Save and practice" opens an empty practice stage (`golden/songwork/see.py … jobs`). Shows: the Section is saved, but has to be picked again.
 - `ui` can't take a file dropped on the window. Shows: a tab or a song has to be pasted as a path or picked with the button.
 - `ui` has no input methods on Wayland. Shows: accents and other scripts typed through one don't arrive.
 - The phone page is plain HTTP. Shows: nothing, and that's the risk: on a venue's Wi-Fi someone listening can press switches. Turn it off there.
