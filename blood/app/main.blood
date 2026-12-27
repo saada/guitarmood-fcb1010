@@ -3,7 +3,7 @@
 namespace app
 
 const USAGE: str = """
-    guitarmood rig show|verify REPO        the pedalboard, and its SysEx checks
+    guitarmood rig show|verify [REPO]      the pedalboard, and its SysEx checks; in the repo, or name its folder
     guitarmood rig layout [--songs]        what every switch sends, for the FCB router; --songs: and what each song needs after its preset
     guitarmood rig build|up|down|host|router|status|map|record|stop     the rig itself: the live session, and what runs
     guitarmood rig helper                  the pedal's side of a rig without GuitarMood, as `up` starts it
