@@ -8607,5 +8607,11 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
 - **A second listener? The rule, written before its first run.** Harmonica's notes of both songs (through `--voice`) are tried beside basic-pitch, each song with and without it, with planted mistakes of seeds 1 and 2. Alone it hears
   fewer of the tab's notes (43 and 53 %, basic-pitch 70 and 77 %), so its silence never counts against a note. Its vote stays only if all of this holds: "can't tell" falls by at least a fifth in each song; over both seeds no more planted
   mistakes are mended wrongly, and no fewer are marked, in each song; and each song's changes are as near the stem as without it, or there are none in both.
+- **It isn't worth it** (`d155/voice.csv`). "Can't tell" falls from 707 to 662 notes in As I Am (6 %) and from 1,035 to 881 in the other (15 %), under the fifth asked for. Nothing was mended wrongly either way, but with Harmonica 11 of 159 planted
+  wrong pitches passed as right, and without it 3 of 139: one more voice is one more that can hear a wrong note as there. The planted places differ, because they're picked among the notes called right. As I Am's changes end
+  at 0.792 with it (18 notes) and 0.798 without (26). basic-pitch stays the only voice; `--voice` stays for trying another.
+- **In the app.** `tabs.tab_notes` puts the check's changes under the owner's edits, and Notes, Learn, Gig and their scores all read it. A changed note has a small dot under its number, and picked it says what the tab has. An edit of the
+  note's place gives the written note back, at its written time. A check of another tab.json changes nothing; moving the whole tab takes the check along. "Can't tell" isn't dimmed any more: only a note the record speaks against is, 97 of
+  As I Am's 1,794 notes (804 before) and 142 of In the Name of God's 3,335 (1,177 before). `golden/app/checked.py`, on a made-up song without a window: 16 checks, 0 wrong.
 - **Not measured.** What the notes really are: nobody has checked either song by ear. The likeness comes from the same stem the check listened to. basic-pitch votes on every pitch change, so what it can't hear is never mended.
   Made-up strings are cleaner than a record, and "can't tell" is 7 % there and 31 to 39 % in the songs.
