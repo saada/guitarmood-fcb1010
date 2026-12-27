@@ -40,8 +40,9 @@ _Static_assert(SHAPE_CACHE_MAX_GLYPHS <= SHAPE_INIT_CAP, "SHAPE_CACHE_MAX_GLYPHS
 // Largest glyph that fits an empty atlas with its 1 px border under `shelf + dim + 1 < UI_ATLAS_DIM`,
 // so an oversized glyph is cached empty instead of triggering an atlas_full reset every frame.
 #define GLYPH_MAX_PX        (UI_ATLAS_DIM - 3u)
-// Above 128 px, keep one raster per glyph instead of four subpixel bins (matches metal_mac.m).
-#define GLYPH_SINGLE_BIN_PX 128u
+// Above this, keep one raster per glyph instead of four subpixel bins. The original has 128, as metal_mac.m: text that
+// grows as it moves then filled the atlas twice a second, and drawing it all again took 12 ms of one frame.
+#define GLYPH_SINGLE_BIN_PX 48u
 // The fallback face takes the slot after the last registrable one.
 #define FALLBACK_SLOT UI_FACE_SLOTS
 
