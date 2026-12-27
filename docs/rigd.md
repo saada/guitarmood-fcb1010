@@ -109,6 +109,11 @@ and saturates; a BBD is darker still. A low cut of 20 Hz or a high cut of 20 kHz
 **Offline.** `rigd render` runs the section. `rigd fx render CONFIG AMP.wav OUT.wav [--key DI.wav] [MIDI...]` runs it
 alone on an amp's sound, without the volume pedal and limiter. Both take `C0:22`, `7.5@C0:21` (at 7.5 s) and `delay.db=-9`.
 
+## Cores
+On a processor with fast and slow cores each big amp has a fast core of its own, the front and the bus go with the clean amp, and the harmony has the slow ones (`blood/rigd/cores.blood`, D156). An amp may leave its core for a slow one and is sent back between two cycles. Don't keep
+it there for good and don't use core scheduling: an amp that waits for one of TONE3000's locks then stands still for up to half a second. While it plays, rigd holds `/dev/cpu_dma_latency` so cores wake fast; that needs the group `realtime`.
+`blood/rigd/check/worst.sh` measures the worst cycle.
+
 ## Layout
 - `blood/rigd/`: the JACK clients (`rigd-front`, one per instance, `rigd-bus`), the sequencer port, the state file, the ears' socket, the metronome, and
   `rigd play`, which plays one preset offline for `guitarmood rigsim`.

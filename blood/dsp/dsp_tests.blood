@@ -71,6 +71,41 @@ test "four semitones down is the Rust shifter's sound, to the bit" {
     }
 }
 
+test "a guessed likeness is the measured one, to a tenth of what the splice allows for" {
+    provide { M } {
+        let s = no_shift()
+        shift_init(mut s)
+        let x = notes()
+        let far = 0.0
+        for at in [7000u64, 20000, 31000, 45000, 59000] {
+            for i in 0..RING * 2 { s.control[i] = 0.0 }
+            for i in 0..at {
+                s.control[i % RING] = x[i]
+                s.control[i % RING + RING] = x[i]
+            }
+            let a = stop(at.to_i64() - 2100) - SPAN
+            let xx: f64 = 0.0
+            for i in 0..SPAN { xx += s.control[a + i].to_f64() * s.control[a + i].to_f64() }
+            let b = stop(at.to_i64() - 4) - SPAN
+            let got: [f64; 544] = [0.0; 544]
+            guesses(s.control, a, b, xx, 516, mut got)
+            for k in 0..516u64 { far = most(far, (got[k] - alike(s.control, a, b - COARSE * k, xx)).abs()) }
+        }
+        assert far > 0.0 && far < UNSURE / 10.0
+    }
+}
+
+test "every shift is what measuring every jump gives, to the bit, at any block size" {
+    provide { M } {
+        // the hashes are of the shifter before the guesses (commit 14c8078)
+        for w in [(-1i32, 512u64, 6039222711803691138u64), (-2, 256, 14039213130442148227), (-5, 512, 9840839718448603212), (-7, 1024, 7947184247231537854), (-12, 128, 10689922108324192666)] {
+            let hash: u64 = 0xcbf29ce484222325
+            for v in shifted(notes(), w.0, w.1) { hash = (hash ^ v.to_bits().to_u64()).wrapping_mul(0x100000001b3) }
+            assert hash == w.2
+        }
+    }
+}
+
 test "no shift is the guitar itself" {
     provide { M } {
         let x = notes()
