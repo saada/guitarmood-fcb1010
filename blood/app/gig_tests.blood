@@ -358,3 +358,42 @@ test "a repeated section of a made-up song goes round, slower too, and leaves no
     let .Some(b) = g.s.before else { assert false; return }
     assert b.total == 18
 }
+
+test "the record's guitar turns in small steps while the song plays, is written with the seek, and is kept beside the other settings" {
+    let (r, o, h) = started(true)
+    o.add(r.hear(.Text { key: "records", text: "", error: "" }, h))
+    o.add(r.on(.Do(.Start), h))
+    let p = std.json.decode<playing.Packet>(pitched_song())?
+    p.guitar = "/stems/guitar.flac"
+    p.loaded.guitar = true
+    p.gain_db = -3.0
+    p.record_db = -6.0
+    o.add(r.hear(.Line { key: r.load_key(), text: std.json.encode(p) }, h))
+    // nobody touched it: it's there, and silent
+    let begun = ""
+    for a in o.all { if a is .Keep { key, argv, .. } && key.starts_with("player") { begun = std.text.join(argv, " ") } }
+    assert begun.contains("/stems/guitar.flac") && begun.contains("volume@guitar=0.0000")
+    o.add(r.hear(.Fired { key: "connect" }, h))
+    o.add(r.hear(.Line { key: r.wire(), text: "{\"data\": 0.0, \"error\": \"success\"}" }, h))
+    let from = o.all.len()
+    o.add(r.on(.Do(.NudgeGuitar(3)), h))
+    assert o.wrote[o.wrote.len() - 1].contains("\"guitar\": 30") && o.wrote[o.wrote.len() - 1].contains("\"mine\": 4")
+    for _ in 0..60u64 { o.add(r.hear(.Fired { key: "guitar" }, h)) }
+    let turns = 0u64
+    let last = 0.0
+    for w in player_got(o, r, from) {
+        if !w.contains("volume@guitar") { continue }
+        turns += 1
+        let to = std.num.parse_f64(w.split("\"")[9])?
+        assert to > last && to - last < 0.0101
+        last = to
+    }
+    assert turns == 30 && last == 0.3
+    // the speed keeps it
+    o.add(r.on(.Do(.NudgeSpeed(-1)), h))
+    assert o.wrote[o.wrote.len() - 1].contains("\"guitar\": 30") && o.wrote[o.wrote.len() - 1].contains("\"speed\": 95")
+    let at = o.all.len()
+    o.add(r.on(.Do(.JumpTo(0.0)), h))
+    let words = player_got(o, r, at)
+    assert words[0].contains("volume@guitar=0.3000") && words[1].contains("\"seek\"")
+}

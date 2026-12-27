@@ -16,7 +16,10 @@ priv fn run(p: Place, args: Vec<str>) -> Option<str> needs { std.sys.Env, std.sy
     if n == 1 && args[0] == "songs" { return .Some(std.json.encode(songs(p))) }
     if (n == 2 || n == 3) && args[0] == "song" {
         let x = load(p, args[1], if n == 3 { .Some(std.num.parse_i64(args[2])?) } else { .None })?
-        if x.loaded.tab { x.gain_db = gain(p, x.file, x.view.to)? }
+        if x.loaded.tab {
+            x.gain_db = gain(p, x.file, x.view.to)?
+            if x.guitar != "" { x.record_db = gain(p, tabs.record_path(args[1])?, x.view.to)? }
+        }
         x.zone_s = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
         return .Some(std.json.encode(x))
     }

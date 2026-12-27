@@ -36,6 +36,8 @@ pub struct Loaded {
     parts: Vec<applogic.gig.Part> = []
     /// How long the record is, in seconds: a tab may go on after it. 0 when nobody knows.
     seconds: f64 = 0.0
+    /// The record's guitar is there by itself, so it can go under the Backing.
+    guitar: bool = false
 }
 /// The last second that plays.
 priv fn Loaded.reach(v: Loaded) -> f64 { if v.seconds > 0.0 { std.f64.min(v.end, v.seconds) } else { v.end } }
@@ -62,6 +64,8 @@ pub enum Msg {
     Level(i64)
     Speed(i64)
     NudgeSpeed(i64)
+    /// The record's guitar, this many steps louder.
+    NudgeGuitar(i64)
     CycleSpeed
     /// A job by name, "gig:" in front or not: the pedal's or the foot strip's.
     Job(str)
@@ -115,6 +119,8 @@ pub enum Effect {
     /// Answer with Songs or SongsFailed.
     ReadSongs { speed: i64 }
     SavePrefs { level: i64, speed: i64 }
+    /// How much of the record's guitar plays with the Backing, percent: kept for every song, and heard at once.
+    SetGuitar(i64)
     SaveRecords
     /// LEARN's loop stops: one record at a time.
     StopLearn
@@ -161,6 +167,7 @@ const SPEED_MIN: i64 = 50
 const SPEED_TOP: i64 = 120
 const SPEED_STEP: i64 = 5
 const COUNT_IN: i64 = 4
+const GUITAR_STEP: i64 = 10
 /// How long a part has been on when "back" means its own start.
 const BACK_S: f64 = 2.0
 /// The last place to jump to is this long before the end.
@@ -195,6 +202,8 @@ pub struct State {
     beat: f64 = 0.5
     /// The beat of the count-in: the song's, or that of the place jumped to.
     pulse: f64 = 0.5
+    /// How much of the record's guitar plays with the Backing, percent. None of it unless the owner wants some.
+    pub guitar: i64 = 0
     /// Where the song is, as the player last said it, and the place last jumped to. It lands a beat before that one, and until the
     /// record is past it, that's where it is for the next jump.
     now: f64 = 0.0
@@ -315,6 +324,15 @@ pub fn on(mut s: State, move m: Msg) -> Vec<Effect> {
         .NudgeSpeed(steps) => {
             let to = s.speed + steps * SPEED_STEP
             set_speed(mut s, to)
+        },
+        .NudgeGuitar(steps) => {
+            if s.view is .Some(v) && v.guitar && s.running() {
+                let to = std.num.clamp(s.guitar + steps * GUITAR_STEP, 0, 100)
+                if to == s.guitar { return [] }
+                s.guitar = to
+                return [.SetGuitar(to)]
+            }
+            []
         },
         .CycleSpeed => {
             let to = applogic.gig.next_speed(s.speed)

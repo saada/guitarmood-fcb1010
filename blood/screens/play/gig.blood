@@ -400,6 +400,9 @@ priv fn Gig.song(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
         // comma and full stop, as on the highway
         v.key(.Char { ch: 44 }, ui.Mods {}, .Do(.NudgeSpeed(-1)))
         v.key(.Char { ch: 46 }, ui.Mods {}, .Do(.NudgeSpeed(1)))
+        v.key(.Char { ch: 45 }, ui.Mods {}, .Do(.NudgeGuitar(-1)))
+        v.key(.Char { ch: 61 }, ui.Mods {}, .Do(.NudgeGuitar(1)))
+        v.key(.Char { ch: 43 }, ui.Mods { shift: true }, .Do(.NudgeGuitar(1)))
         v.key(.Left, ui.Mods {}, .Do(.Step(-1)))
         v.key(.Right, ui.Mods {}, .Do(.Step(1)))
         v.key(.Left, ui.Mods { shift: true }, .Do(.Part(-1)))
@@ -547,10 +550,26 @@ priv fn Gig.foot(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
     let left = room - used - u.gap_m
     v.stack("row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if left >= at_w { kit.text(mut v, at, kit.at(u.gap_l, 0.0, at_w, u.touch), kit.Ink { px: u.body_large, color: c.light, bold: true }) }
-        let leveled = left >= at_w + level_w
+        // the record's guitar, right before the buttons
+        let said = if s.view is .Some(l) && l.guitar { "" } else { "Guitar: make a Backing in the Studio first" }
+        let (name_w, pct_w, press) = (kit.ink_width("Guitar", u.label) + u.gap_s, kit.ink_width("100 %", u.body) + u.gap_s, kit.button_width(t, "+"))
+        let guitar_w = if said == "" { name_w + pct_w + 2.0 * press } else { kit.ink_width(said, u.label) + 4.0 }
+        let mixed = left >= at_w + guitar_w + u.gap_m
+        let from = u.w - u.gap_l - used - u.gap_l - guitar_w
+        if mixed && said != "" { kit.text(mut v, said, kit.at(from, 0.0, guitar_w, u.touch), kit.Ink { px: u.label, color: c.quiet }) }
+        if mixed && said == "" {
+            kit.text(mut v, "Guitar", kit.at(from, 0.0, name_w, u.touch), kit.Ink { px: u.label, color: c.light })
+            kit.text(mut v, "${s.guitar} %", kit.at(from + name_w + press, 0.0, pct_w, u.touch), kit.Ink { px: u.body, color: c.bright, bold: true, align: .Center })
+        }
+        let rest = left - at_w - (if mixed { guitar_w + u.gap_l } else { 0.0 })
+        let leveled = rest >= level_w
         if leveled { kit.text(mut v, level, kit.at(u.gap_l + at_w, 0.0, level_w, u.touch), kit.Ink { px: u.label, color: c.quiet }) }
-        let named = left - at_w - level_w - u.gap_m
+        let named = rest - level_w - u.gap_m
         if leveled && s.card() is .Some(x) && named >= kit.ink_width(x.title, u.label) { kit.text(mut v, x.title, kit.at(u.gap_l + at_w + level_w + u.gap_m, 0.0, named, u.touch), kit.Ink { px: u.label, color: c.quiet }) }
+        if mixed && said == "" {
+            kit.place(mut v, "less", kit.at(from + name_w, 0.0, press, u.touch), false) { mut v => kit.button(mut v, t, "guitar-less", "−", kit.Btn { off: s.guitar <= 0 }, .Do(.NudgeGuitar(-1))) }
+            kit.place(mut v, "more", kit.at(from + name_w + press + pct_w, 0.0, press, u.touch), false) { mut v => kit.button(mut v, t, "guitar-more", "+", kit.Btn { off: s.guitar >= 100 }, .Do(.NudgeGuitar(1))) }
+        }
         kit.place(mut v, "do", kit.at(u.w - u.gap_l - used, 0.0, used, u.touch), false) { mut v =>
             v.row("all", ui.Box { w: .Fill, h: .Fill, gap: u.gap_s.to_f32(), align: .Center, justify: .End }) { mut v =>
                 for b in all { if b.4 || parts { kit.button(mut v, t, b.0, b.1, b.2, b.3.clone()) } }

@@ -174,11 +174,11 @@ pub fn Phone.draw(s: Phone, t: drawing.Theme, mut v: ui.View<SheetMsg>) {
 
 // ---- the keys
 
-const KEYS: [(str, str); 28] = [
+const KEYS: [(str, str); 29] = [
     ("1 to 0", "switches"), ("↑ ↓", "look at a bank"), ("Ctrl+1 to 5", "modes"), ("Esc", "back"), ("/", "find"), ("T", "tuner"), ("S", "practice options"), ("N", "tab"),
     ("G", "guitars"), ("[ ]", "pitch shift"), ("V", "tone"), ("L", "setlist"), ("P", "progress"), ("I", "songs"), ("Shift+S", "studio"), ("D", "doctor"), ("H", "history"),
     ("Ctrl+Z", "undo"), ("F", "pedal setup"), ("?", "get started"), ("Ctrl+,", "setup"), ("Close", "stops the rig"),
-    ("←  →", "Gig: 5 s back, ahead"), ("Shift+←  →", "Gig: section"), ("R", "Gig: repeat section"), ("A  B", "Gig: repeat from, to"), (",  .", "Gig: slower, faster"), ("Space", "Gig: pause"),
+    ("←  →", "Gig: 5 s back, ahead"), ("Shift+←  →", "Gig: section"), ("R", "Gig: repeat section"), ("A  B", "Gig: repeat from, to"), (",  .", "Gig: slower, faster"), ("-  =", "Gig: record's guitar"), ("Space", "Gig: pause"),
 ]
 pub fn draw_keys(t: drawing.Theme, mut v: ui.View<SheetMsg>) {
     let u = t.ui

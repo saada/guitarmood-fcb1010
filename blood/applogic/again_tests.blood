@@ -205,3 +205,18 @@ test "the pedal's two free switches go back and repeat, playing and paused" {
     let _ = on(mut s, .Job(q.job))
     assert q.said == "GIG: REPEAT" && s.again.is_some()
 }
+
+test "the record's guitar goes by tens from 0 to 100, for a song that has it by itself" {
+    let s = playing()
+    assert s.guitar == 0 && on(mut s, .NudgeGuitar(1)).is_empty()
+    let .Some(v) = s.view.clone() else { assert false; return }
+    v.guitar = true
+    s.view = .Some(v)
+    assert on(mut s, .NudgeGuitar(-1)).is_empty()
+    for i in 1..=10i64 { assert on(mut s, .NudgeGuitar(1))[0] is .SetGuitar(n) && n == 10 * i }
+    assert on(mut s, .NudgeGuitar(1)).is_empty() && s.guitar == 100
+    let _ = on(mut s, .NudgeGuitar(-3))
+    // it's a setting: another song and a restart keep it
+    let _ = on(mut s, .Restart)
+    assert s.guitar == 70
+}
