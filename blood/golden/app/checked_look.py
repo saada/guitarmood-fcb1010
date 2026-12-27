@@ -25,6 +25,9 @@ def main():
         window.plug(c)
         try:
             learn.world(c.dir)
+            uv = c.dir / "bin/uv"  # else the app fetches the song tools into this empty home
+            uv.write_text("#!/bin/sh\nexit 1\n")
+            uv.chmod(0o755)
             stems = c.dir / "Projects/shorts/records/stems/made-alpha"
             r = subprocess.run([str(window.APP), "songs", "one", str(learn.REPO), json.dumps({"do": "notes", "song": "made-alpha"})], env=c.env, capture_output=True, text=True, check=True)
             checked.check_file(stems, json.loads(r.stdout)["notes"]["notes"])
@@ -32,7 +35,7 @@ def main():
             ok("Notes opens", m.until("/notes |", 15), m.at())
             time.sleep(2.5)
             desk.picture("notes")
-            desk.key("Right")
+            desk.click(752 * 1200 / 2376, 485 * 700 / 1296)  # the mended note: hands.py counts on a 1200x700 display
             time.sleep(0.8)
             desk.picture("notes-picked")
             m.p.terminate()
