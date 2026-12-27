@@ -123,7 +123,7 @@ class Ears:
         if not first.startswith("judge"):
             return c.close()
         c.settimeout(0.001)
-        player, left, swept, k = None, list(self.notes), time.monotonic(), 0
+        player, left, swept, k, was = None, list(self.notes), time.monotonic(), 0, 0.0
         while self.on:
             now = time.monotonic()
             try:
@@ -141,6 +141,9 @@ class Ears:
             try:
                 player = player or Mpv(self.find())
                 pos, paused, speed = player.get("time-pos"), player.get("pause"), player.get("speed")
+                if pos is not None and abs(pos - was) > 0.5:  # it was sent elsewhere: they play from there
+                    left = [x for x in self.notes if x[0] > pos]
+                was = pos or 0.0
                 if pos is not None and not paused:
                     onsets = []
                     while left and left[0][0] - self.LEAD * speed <= pos:

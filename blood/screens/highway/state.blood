@@ -136,6 +136,17 @@ pub fn State.update(mut s: State, m: Msg) {
     }
 }
 
+/// The song goes on from `to`, and its next note asked for is at `from`: what was played before that keeps its mark, what comes is open again.
+pub fn State.jump(mut s: State, to: f64, from: f64) {
+    s.played.retain { p => p.t < from - 0.001 }
+    s.now = to + 1.0  // so the song goes back, and the marks are laid afresh
+    s.update(.SongAt { t: to })
+    s.streak = 0
+    s.broke = 0
+    s.broke_at = -1.0e9
+    s.hit_at = -1.0e9
+}
+
 pub fn State.accuracy(s: State) -> f64 { if s.seen == 0 { -1.0 } else { 100.0 * s.hits.to_f64() / s.seen.to_f64() } }
 
 /// Whether a note of the chord was judged already. Its bar goes then: a note can be struck a little early, and the bar would cross it.

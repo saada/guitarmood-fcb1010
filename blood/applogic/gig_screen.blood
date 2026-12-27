@@ -32,7 +32,13 @@ pub struct Loaded {
     required: i64 = 0
     sound: str = ""
     pitch_st: Option<i64> = .None
+    /// The tab's section names or the owner's Sections, where they start on the record. Once it's Ready, the song's parts.
+    parts: Vec<applogic.gig.Part> = []
+    /// How long the record is, in seconds: a tab may go on after it. 0 when nobody knows.
+    seconds: f64 = 0.0
 }
+/// The last second that plays.
+priv fn Loaded.reach(v: Loaded) -> f64 { if v.seconds > 0.0 { std.f64.min(v.end, v.seconds) } else { v.end } }
 
 @derive(Eq, std.Json)
 pub struct Track { index: i64, name: str = "", notes: i64 = 0 }
@@ -75,6 +81,20 @@ pub enum Msg {
     Pause
     Resume
     TogglePause
+    /// The player says where the song is.
+    Now(f64)
+    /// Back about five seconds (-1), or ahead (1).
+    Step(i64)
+    /// To the next part of the song (1), or back (-1): to this one's start, or the one before when this one has only begun.
+    Part(i64)
+    /// To this second of the record.
+    JumpTo(f64)
+    /// Plays the part that's on again and again, or stops doing so.
+    Repeat
+    /// What repeats starts at this bar, or ends with it.
+    RepeatFrom
+    RepeatTo
+    RepeatOver { from: f64, to: f64 }
     Restart
     Quit
     Back
@@ -106,6 +126,9 @@ pub enum Effect {
     Play
     PausePlayer
     SetSpeed(f64)
+    /// The record goes on from `to`, and the player, the highway and the judge with it. It stands still when this comes. The first note
+    /// asked for is at `from`: those before it are neither hit nor missed.
+    Seek { to: f64, from: f64 }
     /// The song's preset. Its pitch is only said: the rig's is the owner's (experiments D124, D138).
     Sound { sound: str }
     /// The judge and GIG's highway take this run, and LEARN's highway lets go of the judge.
@@ -138,6 +161,15 @@ const SPEED_MIN: i64 = 50
 const SPEED_TOP: i64 = 120
 const SPEED_STEP: i64 = 5
 const COUNT_IN: i64 = 4
+/// How long a part has been on when "back" means its own start.
+const BACK_S: f64 = 2.0
+/// The last place to jump to is this long before the end.
+const LAST_S: f64 = 1.5
+/// A round goes on this long after its end, so its last note is judged, and turns this long before the record's.
+const ROUND_TAIL_S: f64 = 0.35
+const ROUND_LAST_S: f64 = 0.4
+/// The least that repeats.
+const ROUND_LEAST_S: f64 = 0.5
 
 pub struct State {
     phase: Phase = .List
@@ -161,6 +193,25 @@ pub struct State {
     records: applogic.gig.Records
     count: i64 = 0
     beat: f64 = 0.5
+    /// The beat of the count-in: the song's, or that of the place jumped to.
+    pulse: f64 = 0.5
+    /// Where the song is, as the player last said it, and the place last jumped to. It lands a beat before that one, and until the
+    /// record is past it, that's where it is for the next jump.
+    now: f64 = 0.0
+    point: f64 = 0.0
+    /// The record starts with the count's last beat, so the note comes where a fifth would.
+    lead: bool = false
+    /// Some of the song was jumped over or played again: this run is no record.
+    skipped: bool = false
+    /// The times of the notes that counted before the last jump, in ms: each counts once.
+    counted: Set<i64> = Set.new()
+    /// What repeats, how many rounds are over, this one, and the one before.
+    again: Option<applogic.gig.Again> = .None
+    rounds: i64 = 0
+    round: applogic.gig.Round = applogic.gig.Round {}
+    before: Option<applogic.gig.Round> = .None
+    /// The owner has marked where the repeat starts, and not yet where it ends.
+    marked: Option<f64> = .None
     ending: bool = false
     watching: bool = false
     run: u64 = 0
@@ -278,6 +329,7 @@ pub fn on(mut s: State, move m: Msg) -> Vec<Effect> {
                 s.status = if v.status == "" { "No tab for this song yet" } else { v.status }
                 return []
             }
+            v.parts = applogic.gig.parts(v.parts, v.bars, v.end)
             s.view = .Some(v)
             [.OpenPlayer { speed: s.rate() }]
         },
@@ -287,6 +339,18 @@ pub fn on(mut s: State, move m: Msg) -> Vec<Effect> {
         .Count => count(mut s),
         .Judged { note, now } => {
             if !s.running() { return [] }
+            if s.again is .Some(a) {
+                // what the round's end lets through is of the next part, and nobody plays it
+                if note.t >= a.to - 0.001 { return [] }
+                if note.t >= a.from - 0.001 {
+                    s.round.total += 1
+                    if note.verdict.right() { s.round.right += 1 }
+                }
+            }
+            if s.counted.contains(ms(note.t)) {
+                s.tally.again(note.verdict)
+                return []
+            }
             let got = s.tally.add(note)
             if got.stepped { s.step = .Some(Step { mult: got.mult, at: applogic.num.round_to(now, 3), streak: got.streak }) }
             if got.milestone.is_some() { [.Cue("gig-streak")] } else { [] }
@@ -304,6 +368,71 @@ pub fn on(mut s: State, move m: Msg) -> Vec<Effect> {
         .Pause => pause(mut s),
         .Resume => if s.phase is .Paused { count_in(mut s) } else { [] },
         .TogglePause => if s.phase is .Paused { count_in(mut s) } else { pause(mut s) },
+        .Now(t) => {
+            s.now = t
+            let .Some(a) = s.again else { return [] }
+            let .Some(v) = s.view else { return [] }
+            if !(s.phase is .Playing) || s.ending || t < std.f64.min(a.to + ROUND_TAIL_S, v.reach() - ROUND_LAST_S) { return [] }
+            if s.round.total > 0 { s.before = .Some(s.round) }
+            s.rounds += 1
+            jump(mut s, a.from)
+        },
+        .Step(by) => {
+            let .Some(v) = s.view else { return [] }
+            let to = applogic.gig.a_bit(v.bars, s.here(), by)
+            if s.again is .Some(a) && by < 0 && s.here() >= a.from { to = std.f64.max(to, a.from) }
+            go(mut s, to)
+        },
+        .Part(by) => {
+            let .Some(v) = s.view else { return [] }
+            let starts = [p.t for p in v.parts]
+            let to = applogic.gig.beside(starts, s.here(), by, BACK_S) ?? return []
+            go(mut s, to)
+        },
+        .JumpTo(t) => {
+            let .Some(v) = s.view else { return [] }
+            go(mut s, applogic.gig.at_bar(v.bars, t, v.end))
+        },
+        .Repeat => {
+            if !s.running() || s.ending { return [] }
+            if s.again.is_some() {
+                s.stop_repeat()
+            } else { s.start_repeat(s.part_of(s.here())) }
+            []
+        },
+        .RepeatFrom => {
+            let .Some(v) = s.view else { return [] }
+            if !s.running() || s.ending { return [] }
+            let from = applogic.gig.at_bar(v.bars, s.here(), v.end)
+            if s.again is .Some(a) {
+                if a.to - from < ROUND_LEAST_S { return [] }
+                s.start_repeat(applogic.gig.Again { from, to: a.to, own: true })
+            } else { s.marked = .Some(from) }
+            []
+        },
+        .RepeatTo => {
+            let .Some(v) = s.view else { return [] }
+            if !s.running() || s.ending { return [] }
+            let from = s.marked ?? (if s.again is .Some(a) { a.from } else { s.part_of(s.here()).from })
+            let to = applogic.gig.at_bar(v.bars, s.here(), v.end)
+            if to - from < ROUND_LEAST_S {
+                // the bar that's on, all of it
+                to = v.end
+                for b in v.bars { if b > from + ROUND_LEAST_S { to = std.f64.min(to, b) } }
+                if from > s.here() || to - from < ROUND_LEAST_S { return [] }
+            }
+            s.start_repeat(applogic.gig.Again { from, to, own: true })
+            []
+        },
+        .RepeatOver { from, to } => {
+            let .Some(v) = s.view else { return [] }
+            if !s.running() || s.ending { return [] }
+            let a = applogic.gig.at_bar(v.bars, std.f64.min(from, to), v.end)
+            let b = applogic.gig.at_bar(v.bars, std.f64.max(from, to), v.end)
+            if b - a < ROUND_LEAST_S { return [] }
+            s.start_repeat(applogic.gig.Again { from: a, to: b, own: true })
+            if s.here() < a - 0.05 || s.here() >= b { jump(mut s, a) } else { [] }
+        },
         .Restart => {
             if !s.running() { return [] }
             let out = tear_down(mut s)
@@ -353,6 +482,71 @@ pub fn on(mut s: State, move m: Msg) -> Vec<Effect> {
             []
         },
     }
+}
+
+priv fn ms(t: f64) -> i64 { applogic.num.whole(1000.0 * t) }
+
+/// Where the song is for whoever looks at its line: at the place jumped to, from the moment of the jump.
+pub fn State.here(s: State) -> f64 { std.f64.max(s.now, s.point) }
+
+/// Whether the song has a part after this one.
+pub fn State.more(s: State) -> bool { if s.view is .Some(v) && !v.parts.is_empty() { applogic.gig.part_at(v.parts, s.here()) + 1 < v.parts.len() } else { false } }
+
+/// The part that's on at `t`, as something to repeat.
+priv fn State.part_of(s: State, t: f64) -> applogic.gig.Again {
+    let .Some(v) = s.view else { return applogic.gig.Again { from: 0.0, to: 0.0 } }
+    let k = applogic.gig.part_at(v.parts, t)
+    applogic.gig.Again { from: v.parts[k].t, to: if k + 1 < v.parts.len() { v.parts[k + 1].t } else { v.end }, name: v.parts[k].name.clone() }
+}
+
+priv fn State.start_repeat(mut s: State, a: applogic.gig.Again) {
+    s.again = .Some(a.clone())
+    s.marked = .None
+    s.rounds = 0
+    s.round = applogic.gig.Round {}
+    s.before = .None
+}
+
+priv fn State.stop_repeat(mut s: State) {
+    s.again = .None
+    s.marked = .None
+}
+
+/// The owner goes to `to`. What repeats goes along to the part that's there, and stops when it was the owner's own.
+priv fn go(mut s: State, to: f64) -> Vec<Effect> {
+    if !s.running() || s.ending { return [] }
+    if s.again is .Some(a) {
+        if to < a.from - 0.05 || to >= a.to - 0.05 { if a.own { s.stop_repeat() } else { s.start_repeat(s.part_of(to)) } }
+    }
+    jump(mut s, to)
+}
+
+/// The song goes on from `to`: a beat before it, after the count-in, or once a paused song is resumed. Back at the very start it's a new run.
+priv fn jump(mut s: State, to: f64) -> Vec<Effect> {
+    if !s.running() || s.ending { return [] }
+    let .Some(v) = s.view else { return [] }
+    let point = std.f64.max(0.0, std.f64.min(to, v.reach() - LAST_S))
+    if point < 0.05 { point = 0.0 }
+    s.pulse = if point == 0.0 { s.beat } else { applogic.gig.beat_period(v.beats, point) }
+    s.lead = point > s.pulse
+    s.now = if s.lead { applogic.num.round_to(point - s.pulse, 3) } else { 0.0 }
+    s.point = point
+    s.step = .None
+    s.round = applogic.gig.Round {}
+    if point == 0.0 {
+        s.tally = applogic.gig.Tally {}
+        s.counted = Set.new()
+        s.slowest = s.speed
+        s.skipped = false
+    } else {
+        for e in s.tally.events { let _ = s.counted.insert(ms(e.t)) }
+        s.tally.jumped()
+        s.skipped = true
+    }
+    let out: Vec<Effect> = match s.phase { .Playing => [.PausePlayer, .Hold(true)], .CountIn => [.StopCount], _ => [] }
+    out.push(.Seek { to: s.now, from: point })
+    if !(s.phase is .Paused) { out.append_move(count_in(mut s)) }
+    out
 }
 
 priv fn State.rate(s: State) -> f64 { s.speed.to_f64() / 100.0 }
@@ -409,7 +603,7 @@ priv fn job(mut s: State, name: str) -> Vec<Effect> {
     let key = if name.starts_with("gig:") { name[4..] } else { name[..] }
     let msg: Msg = match key {
         "start" => .Start, "again" => .Start, "easier" => .Level(s.level - 1), "harder" => .Level(s.level + 1),
-        "speed" => .CycleSpeed, "next-song" => .NextSong, "pause" => .Pause, "resume" => .Resume, "restart" => .Restart,
+        "rewind" => .Step(-1), "repeat" => .Repeat, "speed" => .CycleSpeed, "next-song" => .NextSong, "pause" => .Pause, "resume" => .Resume, "restart" => .Restart,
         "quit" => .Quit, "practise" => .Practice,
         _ => return [],
     }
@@ -425,6 +619,12 @@ priv fn start(mut s: State) -> Vec<Effect> {
     s.stats = applogic.gig.PassStats {}
     s.step = .None
     s.slowest = s.speed
+    s.now = 0.0
+    s.point = 0.0
+    s.lead = false
+    s.skipped = false
+    s.counted = Set.new()
+    s.stop_repeat()
     [.StopLearn, .Load { song: s.song.clone(), speed: s.rate(), level: s.level }]
 }
 
@@ -447,6 +647,7 @@ priv fn begin(mut s: State) -> Vec<Effect> {
         if note != "" { s.status = if s.status == "" { note } else { "${s.status}. $note" } }
     }
     s.beat = applogic.gig.beat_period(v.beats, v.first_note)
+    s.pulse = s.beat
     s.run += 1
     s.asked = v.required
     out.push(.Attach { level: s.level })
@@ -458,14 +659,15 @@ priv fn begin(mut s: State) -> Vec<Effect> {
 priv fn count_in(mut s: State) -> Vec<Effect> {
     s.count = COUNT_IN
     s.phase = .CountIn
-    let ms = std.num.max(150, applogic.num.whole(1000.0 * s.beat / s.rate()))
-    [.CountSound { period: s.beat / s.rate() }, .StartCount { ms }]
+    let ms = std.num.max(150, applogic.num.whole(1000.0 * s.pulse / s.rate()))
+    [.CountSound { period: s.pulse / s.rate() }, .StartCount { ms }]
 }
 
 priv fn count(mut s: State) -> Vec<Effect> {
     if !(s.phase is .CountIn) { return [.StopCount] }
     s.count -= 1
-    if s.count > 0 { return [] }
+    if s.count > (if s.lead { 1 } else { 0 }) { return [] }
+    s.lead = false
     s.phase = .Playing
     let out: Vec<Effect> = [.StopCount, .Play, .Hold(false)]
     if !s.watching {
@@ -499,9 +701,11 @@ priv fn finish(mut s: State, stamp: str) -> Vec<Effect> {
     let played = applogic.gig.Played {
         song: s.song.clone(), title: if card is .Some(c) { c.title.clone() } else { v.title.clone() },
         artist: if card is .Some(c) { c.artist.clone() } else { v.artist.clone() }, level: s.level, speed: s.slowest, source,
-        notes: if s.asked == 0 { .None } else { .Some(s.asked) },
+        notes: if s.asked == 0 || s.skipped { .None } else { .Some(s.asked) }, partial: s.skipped,
     }
-    let result = applogic.gig.end_result(s.tally, s.stats, before, played, v.bars, v.to)
+    // the judge counts from the last jump on, the tally all that was played
+    let stats = if s.skipped { applogic.gig.PassStats {} } else { s.stats.clone() }
+    let result = applogic.gig.end_result(s.tally, stats, before, played, v.bars, v.to)
     let _ = s.records.offer(result, stamp)
     out.push(.SaveRecords)
     if result.new_record { out.push(.Cue("gig-record")) }

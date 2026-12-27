@@ -6,6 +6,9 @@ namespace app
 
 const GIG_OPENS_S: f64 = 5.0
 const GIG_WATCH_S: f64 = 0.25
+/// A player that was sent somewhere is there when it says so to this many seconds, or after that long.
+const GIG_THERE_S: f64 = 0.25
+const GIG_SEEKS_S: f64 = 2.0
 /// The pass closes this long before the record's end: every note's window has shut by then.
 const GIG_EARLY_S: f64 = 0.3
 
@@ -43,6 +46,10 @@ pub struct GigRoom {
     made_to: f64 = 0.0
     end: f64 = 0.0, watch: bool = false, watched: f64 = 0.0, polls: bool = false
     count_ms: u64 = 0
+    /// Which count's clicks are asked for or sounding.
+    clicks: u64 = 0
+    /// The place the player was sent to, and when: what it says before it's there is of where it was.
+    sought: Option<(f64, f64)> = .None
     /// The Section being made is opened with LEARN once LEARN has it.
     section: str = ""
 }
@@ -53,6 +60,7 @@ priv fn marker_path(here: Here) -> str { "${here.config}/gig/playing.txt" }
 priv fn shorts(here: Here, name: str) -> str { "${here.home}/Music/fcb-rig/shorts/$name" }
 fn GigRoom.wire(r: GigRoom) -> str { "mpv${r.wires}" }
 priv fn GigRoom.ear(r: GigRoom) -> str { "ears${r.hears}" }
+priv fn GigRoom.click_key(r: GigRoom) -> str { "count sound${r.clicks}" }
 /// "PC BANK SW PITCH NAME" with "-" for PITCH, whatever it said.
 fn preset_only(sound: str) -> str {
     let out: Vec<str> = []
@@ -195,7 +203,11 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
             out
         }
         .Hold(on) => r.judge(.Hold(on), here),
-        .CountSound { period } => if here.rig && r.cues { [.Run { key: "count sound", argv: play_part(here, ["count", "${(period * 1000.0).round().to_i64()}"]), folder: "", limit_ms: 5000 }] } else { [] },
+        .Seek { to, from } => r.seek(to, from, here),
+        .CountSound { period } => if here.rig && r.cues {
+            r.clicks += 1
+            [.Run { key: r.click_key(), argv: play_part(here, ["count", "${(period * 1000.0).round().to_i64()}"]), folder: "", limit_ms: 5000 }]
+        } else { [] },
         .StartCount { ms } => {
             r.count_ms = ms.to_u64()
             let out: Vec<Act> = [.Forget { key: "count" }, .After { key: "count", ms: r.count_ms }]
@@ -205,7 +217,13 @@ priv fn GigRoom.effect(mut r: GigRoom, e: applogic.gig_screen.Effect, here: Here
         }
         .StopCount => {
             r.count_ms = 0
-            [.Forget { key: "count" }]
+            let out: Vec<Act> = [.Forget { key: "count" }]
+            // once the count is over, its last click is still in the air
+            if r.clicks > 0 && !(r.page is .Some(g) && g.s.phase is .Playing) {
+                out.push(.End { key: "clicks${r.clicks}" })
+                r.clicks += 1
+            }
+            out
         }
         .Watch { end } => {
             r.end = end
@@ -259,6 +277,7 @@ priv fn GigRoom.open(mut r: GigRoom, speed: f64, here: Here) -> Vec<Act> {
     r.pos_at = here.now
     r.rolls = false
     r.asks = []
+    r.sought = .None
     r.shown_at = 0.0
     r.opened = here.now
     let out: Vec<Act> = []
@@ -318,6 +337,26 @@ priv fn GigRoom.close(mut r: GigRoom, here: Here) -> Vec<Act> {
     out
 }
 
+/// The record, the road and the judge go to another place in the song, together.
+priv fn GigRoom.seek(mut r: GigRoom, to: f64, from: f64, here: Here) -> Vec<Act> {
+    r.pos = to
+    r.pos_at = here.now
+    r.shown_at = to
+    r.made_to = std.f64.max(to, from - 0.001)
+    r.watched = here.now
+    // the answers on their way are of the place it was
+    for i in 0..r.asks.len() { r.asks[i] = .None }
+    r.sought = if r.player is .Mpv { .Some((to, here.now)) } else { .None }
+    let held = std.mem.replace(mut r.page, .None)
+    if move held is .Some(g) {
+        g.jumped(to, from)
+        r.page = .Some(move g)
+    }
+    let out = r.order(.Seek(to))
+    for a in r.judge(.Jump { to, from }, here) { out.push(a.clone()) }
+    out
+}
+
 /// Where the song is, from the player's last word.
 priv fn GigRoom.at(r: GigRoom, now: f64) -> f64 { if r.rolls { std.f64.min(r.pos + (now - r.pos_at) * r.speed, if r.end > 0.0 { r.end } else { 1.0e9 }) } else { r.pos } }
 
@@ -335,17 +374,23 @@ priv fn GigRoom.poll(mut r: GigRoom, here: Here) -> Vec<Act> {
 
 /// The player was at `pos` at `asked`.
 priv fn GigRoom.place(mut r: GigRoom, pos: f64, asked: f64, here: Here) -> Vec<Act> {
+    if r.sought is .Some(s) {
+        if (pos - s.0).abs() > GIG_THERE_S && here.now - s.1 < GIG_SEEKS_S { return [] }
+        r.sought = .None
+    }
     let since = r.made_to
-    r.made_to = pos
+    r.made_to = std.f64.max(since, pos)
     r.pos = pos
     r.pos_at = asked
     let .Some(p) = r.packet else { return [] }
     let over = p.over()
     let out = if r.listens { r.judge_at(.Tick(.Some(learning.live_screen.Playing { over: over.clone(), position: .Some(pos), speed: r.speed, fixed_level: true })), asked, here) } else { [] }
     if !r.read && r.rolls { for n in made_judged(p, since, pos) { for a in r.judged(n, here) { out.push(a.clone()) } } }
+    // the end of a round goes back before the song's end is looked for
+    for a in r.say_to(.Now(pos), here) { out.push(a.clone()) }
     if r.watch && here.now - r.watched >= GIG_WATCH_S {
         r.watched = here.now
-        if pos >= r.end - GIG_EARLY_S { for a in r.ended(here) { out.push(a.clone()) } }
+        if r.pos >= r.end - GIG_EARLY_S { for a in r.ended(here) { out.push(a.clone()) } }
     }
     out
 }
@@ -659,7 +704,11 @@ pub fn GigRoom.hear(mut r: GigRoom, h: Heard, here: Here) -> Vec<Act> {
         .Line { key, text } if key == r.load_key() => r.loaded(text, here),
         .Line { key, text } if key == r.wire() => r.mpv_said(text, here),
         .Line { key, text } if key == r.ear() => if learning.ears.heard(text) is .Some(x) { r.judge(.Ears(x), here) } else { [] },
-        .Line { key: "count sound", text } => if r.page is .Some(g) && g.s.phase is .CountIn { [one_sound(text)] } else { [] },
+        // the sound of a count that was cut short is not played over the next one's
+        .Line { key, text } if key == r.click_key() => if r.page is .Some(g) && g.s.phase is .CountIn {
+            let one = one_sound(text)
+            if one is .Run { argv, .. } { [.Keep { key: "clicks${r.clicks}", argv: argv.clone(), how: runner.How {} }] } else { [] }
+        } else { [] },
         .Line { key: "section", text } => {
             r.section = text.clone()
             r.say_to(.SectionReady(text.clone()), here)
@@ -733,7 +782,10 @@ priv fn GigRoom.player_gone(mut r: GigRoom, code: i64, err: str, here: Here) -> 
     r.rolls = false
     r.asks = []
     // the record is over, or its player died: what was heard counts
-    if !r.watch { return [] }
+    if !r.watch {
+        // it stands still, and nothing would play once it goes on
+        return if r.page is .Some(g) && g.s.phase is .CountIn | .Paused { [.After { key: "cut off", ms: 700 }] } else { [] }
+    }
     // a tab may go on after its record does, and a level leaves notes out, so only notes asked for that never came count as cut off
     let early = false
     if r.page is .Some(g) && g.road is .Some(road) { for n in road.view.gems { if n.req && n.t > r.pos + 0.3 { early = true } } }

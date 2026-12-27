@@ -2,8 +2,8 @@
 /// neighbors, the road is spread out until it fits. The change comes ahead of the fast part and slowly, so nothing jumps while it's played.
 namespace drawing
 
-/// The smallest number that reads from a guitar's distance: its digits are 28 points tall in a window 1440 points at its `scale` 1.44.
-pub fn Tokens.read(t: Tokens) -> f64 { t.dp(27.0) }
+/// The smallest number that reads from a guitar's distance: its digits are 28 points tall in the owner's window, 2376 by 1296.
+pub fn Tokens.read(t: Tokens) -> f64 { t.dp(28.5) }
 
 /// Never less than this many seconds: the hand needs to see what comes.
 pub const SOONEST: f64 = 1.4

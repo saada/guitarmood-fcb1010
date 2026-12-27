@@ -13,6 +13,11 @@ pub enum GigMsg {
     /// The host's clock, and where the song is.
     At { now: f64, song: f64 }
     Road(screens.highway.Msg)
+    /// The pointer on the song's line, at a second of the song: down, along, and up. `near` seconds are still a click.
+    Touch { t: f64 }
+    Drag { t: f64 }
+    Drop { t: f64, near: f64 }
+    LetGo
     /// Opens or closes the box for a tab's path, what's in it, and reading it.
     AddTab
     Path { s: str }
@@ -45,6 +50,8 @@ pub struct Gig {
     saving: bool = false
     adding: bool = false, path: str = ""
     now: f64 = 0.0
+    /// What the pointer has marked on the song's line so far.
+    drag: Option<(f64, f64)> = .None
     /// What the combo just did, in words, and when.
     shout: str = "", shout_at: f64 = -1.0e9
     lights: kit.Lights = kit.Lights {}
@@ -97,6 +104,23 @@ pub fn Gig.update(mut g: Gig, move m: GigMsg) -> Vec<GigDo> {
             []
         },
         .Road(_) => [],
+        .Touch { t } => {
+            g.drag = .Some((t, t))
+            []
+        },
+        .Drag { t } => {
+            if g.drag is .Some(d) { g.drag = .Some((d.0, t)) }
+            []
+        },
+        .Drop { t, near } => {
+            let .Some(d) = g.drag.take() else { return [] }
+            // a click goes there, and a stretch is played again and again
+            if (t - d.0).abs() <= near { g.tell(.JumpTo(d.0)) } else { g.tell(.RepeatOver { from: d.0, to: t }) }
+        },
+        .LetGo => {
+            g.drag = .None
+            []
+        },
         .AddTab => {
             g.adding = !g.adding
             []
@@ -115,6 +139,17 @@ pub fn Gig.update(mut g: Gig, move m: GigMsg) -> Vec<GigDo> {
         .Game(x) => [.OpenGame(x)],
         .Studio => [.OpenStudio],
         .Leave => [.Leave],
+    }
+}
+
+/// The song goes on from `to`, and the next note asked for is at `from`.
+pub fn Gig.jumped(mut g: Gig, to: f64, from: f64) {
+    g.shout_at = -1.0e9
+    g.mult_at = -1.0e9
+    let held = std.mem.replace(mut g.road, .None)
+    if move held is .Some(r) {
+        r.jump(to, from)
+        g.road = .Some(move r)
     }
 }
 
@@ -159,7 +194,7 @@ priv fn apart(st: i64) -> str {
 /// The road is as wide and looks like the window it's in, whatever it was made for.
 priv fn sized(mut r: screens.highway.State, t: drawing.Theme) {
     r.w = t.ui.w
-    r.h = t.ui.h
+    r.h = t.ui.h - line_high(t)
     r.skin = t.skin
     r.still = !t.m.on
     r.set_pace()
@@ -337,50 +372,78 @@ priv fn Gig.song(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
         kit.place(mut v, "numbers", kit.at(u.gap_l, 0.0, u.w - 2.0 * u.gap_l, hud_h), false) { mut v => g.numbers(t, mut v, u.w - 2.0 * u.gap_l, hud_h) }
         let _ = kit.sparks(mut v, t, "sparks", u.w, hud_h * 1.6, [kit.Burst { n: 500 + g.miles, x: u.w * 0.5, y: hud_h, age: g.now - g.mile_at, count: 24, reach: hud_h * 3.0, hue: c.yellow }])
         let low = u.touch + u.gap_s
+        let line = line_high(t)
+        kit.place(mut v, "line", kit.at(u.gap_l, u.h - low - line, u.w - 2.0 * u.gap_l, line), false) { mut v => g.line(t, mut v, u.w - 2.0 * u.gap_l, line) }
         kit.place(mut v, "foot", kit.at(0.0, u.h - low, u.w, low), false) { mut v => g.foot(t, mut v) }
         if s.phase is .CountIn {
-            let side = u.hero * 1.6
+            let (mid, side) = g.gap(t, u.hero * 1.6)
             let pop = 1.0 + drawing.spring(g.now - g.since, if t.m.on { 0.18 } else { 0.0 })
-            let at = kit.at(drawing.clamp(g.gap_x(t) - side / 2.0, u.gap_l, u.w - side - u.gap_l), (u.h - side) / 2.0, side, side)
+            let at = kit.at(std.f64.max(0.0, std.f64.min(mid - side / 2.0, u.w - side - u.gap_l)), (u.h - side) / 2.0, side, side)
             kit.place(mut v, "count", at, false) { mut v =>
                 kit.framed(mut v, kit.at(0.0, 0.0, side, side), c.darker, u.radius_l, 2.0, c.quiet)
-                kit.text(mut v, "${s.count}", kit.at(0.0, 0.0, side, side), kit.Ink { px: u.hero, color: if s.count == 1 { c.accent } else { c.bright }, bold: true, align: .Center, scale: pop })
+                kit.text(mut v, "${s.count}", kit.at(0.0, 0.0, side, side), kit.Ink { px: side / 1.6, color: if s.count == 1 { c.accent } else { c.bright }, bold: true, align: .Center, scale: pop })
             }
         }
         if s.phase is .Paused {
-            kit.dialog(mut v, t, "paused", "Paused", 460.0, .Do(.Resume)) { mut v =>
-                v.key(.Space, ui.Mods {}, .Do(.Resume))
-                v.key(.Enter, ui.Mods {}, .Do(.Resume))
+            kit.place(mut v, "paused", kit.at(0.0, 0.0, u.w, u.h - low - line), false) { mut v => waits(mut v, t) { mut v =>
                 if s.status != "" { kit.say(mut v, t, "why", s.status, .Body, c.yellow) }
                 let all: Vec<kit.Choice<GigMsg>> = []
                 all.push(kit.Choice { label: "Resume", look: kit.Btn { primary: true }, msg: GigMsg.Do(.Resume) })
                 all.push(kit.Choice { label: "Restart", look: kit.Btn {}, msg: GigMsg.Do(.Restart) })
                 all.push(kit.Choice { label: "Quit", look: kit.Btn {}, msg: GigMsg.Do(.Quit) })
                 kit.buttons(mut v, t, "what", all, std.f64.min(460.0, u.w - 2.0 * u.gap_l) - 2.0 * u.gap_xl)
+            } }
+            v.key(.Enter, ui.Mods {}, .Do(.Resume))
+        }
+        v.key(.Space, ui.Mods {}, .Do(.TogglePause))
+        v.key(.Escape, ui.Mods {}, .Do(.TogglePause))
+        // comma and full stop, as on the highway
+        v.key(.Char { ch: 44 }, ui.Mods {}, .Do(.NudgeSpeed(-1)))
+        v.key(.Char { ch: 46 }, ui.Mods {}, .Do(.NudgeSpeed(1)))
+        v.key(.Left, ui.Mods {}, .Do(.Step(-1)))
+        v.key(.Right, ui.Mods {}, .Do(.Step(1)))
+        v.key(.Left, ui.Mods { shift: true }, .Do(.Part(-1)))
+        v.key(.Right, ui.Mods { shift: true }, .Do(.Part(1)))
+        v.key(.Char { ch: 114 }, ui.Mods {}, .Do(.Repeat))
+        v.key(.Char { ch: 97 }, ui.Mods {}, .Do(.RepeatFrom))
+        v.key(.Char { ch: 98 }, ui.Mods {}, .Do(.RepeatTo))
+    }
+}
+
+/// The road is dark while the song waits, and the line under it still works: the owner picks where to go on.
+priv fn waits(mut v: ui.View<GigMsg>, t: drawing.Theme, body: (mut ui.View<GigMsg>) -> ()) {
+    let u = t.ui
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(kit.color(t.c.darker.alpha(0.6))) })
+    let card = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(kit.color(t.c.lighter)), border_w: 1.5, border: .Some(kit.color(t.c.quiet)), radius: u.radius_l.to_f32(), pad: kit.pad(u.gap_xl, u.gap_l) })
+    v.stack("shade", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("card", ui.Box { w: kit.pt(std.f64.min(460.0, u.w - 2.0 * u.gap_l)), h: .Hug, gap: u.gap_m.to_f32(), style: card }) { mut v =>
+                kit.say(mut v, t, "title", "Paused", .Title, t.c.bright, true)
+                body(mut v)
             }
-        } else {
-            v.key(.Space, ui.Mods {}, .Do(.TogglePause))
-            v.key(.Escape, ui.Mods {}, .Do(.TogglePause))
-            // comma and full stop, as on the highway
-            v.key(.Char { ch: 44 }, ui.Mods {}, .Do(.NudgeSpeed(-1)))
-            v.key(.Char { ch: 46 }, ui.Mods {}, .Do(.NudgeSpeed(1)))
         }
     }
 }
 
-/// The middle of the empty road between the line and the first note, where the count hides nothing.
-priv fn Gig.gap_x(g: Gig, t: drawing.Theme) -> f64 {
+/// Where the count stands, its middle and its size: on the empty road between the line and the first note, or over the strings' names when a
+/// note comes sooner. It never hides one.
+fn Gig.gap(g: Gig, t: drawing.Theme, most: f64) -> (f64, f64) {
     let w = t.ui.w
-    let .Some(r) = g.road else { return w / 2.0 }
-    let first = r.view.gems.len()
-    for i in 0..r.view.gems.len() { if first == r.view.gems.len() && r.view.gems[i].t >= r.now { first = i } }
+    let .Some(r) = g.road else { return (w / 2.0, most) }
+    let first = drawing.first_from(r.view.gems, r.now)
     let ahead = if first < r.view.gems.len() { r.view.gems[first].t - r.now } else { 9.0 }
-    if t.skin == .Forge {
-        let f = drawing.Forge.new(w, t.ui.h, r.view.song, r.bars())
-        return (f.hit_x + std.f64.min(w, f.spot(std.f64.min(ahead, f.ahead)).x)) / 2.0
+    let (line, note) = if t.skin == .Forge {
+        let f = r.forge()
+        (f.hit_x, f.spot(std.f64.min(ahead, f.ahead)).x - f.lane_h * 0.5)
+    } else {
+        let room = r.room()
+        (room.hit_x, room.x(r.now + ahead, r.now) - room.gem_w * 0.5)
     }
-    let room = r.room()
-    (room.hit_x + std.f64.min(w, room.x(r.now + ahead, r.now))) / 2.0
+    if note - line >= most + 2.0 * t.ui.gap_m { return ((line + std.f64.min(w, note)) / 2.0, most) }
+    // clear of a note on the line too
+    let half = if t.skin == .Forge { r.forge().lane_h * 0.6 } else { r.room().gem_w * 0.6 }
+    let side = std.f64.min(most, line - std.f64.max(half, t.ui.gap_m))
+    (side / 2.0, side)
 }
 
 /// Over the notes, and quieter than them: the multiplier with what comes next, and the score.
@@ -394,26 +457,105 @@ priv fn Gig.numbers(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64, h:
     let mult = "×${live.mult}"
     kit.text(mut v, mult, kit.at(0.0, 0.0, u.dp(90.0), h), kit.Ink { px, color: if live.mult > 1 { c.accent } else { c.quiet }, bold: true, scale: 1.0 + drawing.spring(g.now - g.mult_at, if t.m.on { 0.25 } else { 0.0 }) })
     let from = kit.ink_width(mult, px) + u.gap_m
-    let loud = g.now - g.shout_at < SHOUT_S
-    let words = if loud { g.shout.clone() } else if live.next_at > 0 { "×${live.next_mult} in ${live.to_next}" } else { "${live.streak} in a row" }
-    kit.text(mut v, words, kit.at(from, 0.0, w - score - from, h), kit.Ink { px: drawing.fit_px(kit.chars(words), w - score - from - u.gap_m, h, if loud { u.title } else { u.body_large }, u.caption, kit.ADVANCE, kit.LINE), color: if loud { c.bright } else { c.quiet }, bold: true })
+    let again = g.s.again.is_some()
+    let loud = !again && g.now - g.shout_at < SHOUT_S
+    let words = if again { rounds(g.s) } else if loud { g.shout.clone() } else if live.next_at > 0 { "×${live.next_mult} in ${live.to_next}" } else { "${live.streak} in a row" }
+    kit.text(mut v, words, kit.at(from, 0.0, w - score - from, h), kit.Ink { px: drawing.fit_px(kit.chars(words), w - score - from - u.gap_m, h, if loud || again { u.title } else { u.body_large }, u.caption, kit.ADVANCE, kit.LINE), color: if loud || again { c.bright } else { c.quiet }, bold: true })
 }
 
-/// Under the notes: the song, how far into it, and Pause.
+/// What repeats, and how it goes: this round's own hits, and the last one's.
+priv fn rounds(s: applogic.gig_screen.State) -> str {
+    let out = "Round ${s.rounds + 1}: ${s.round.right} of ${s.round.total} right"
+    if s.before is .Some(b) { "$out. Last round: ${b.right} of ${b.total}" } else { out }
+}
+
+/// How much of the window the song's line takes: a row of names, and the line.
+priv fn line_high(t: drawing.Theme) -> f64 { drawing.round(t.ui.label * 1.5) + t.ui.dp(14.0) + t.ui.gap_s }
+
+/// The whole song as a line: its parts by name, how far it is, and what repeats. A click goes there, and a drag is what to repeat.
+priv fn Gig.line(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64, h: f64) {
+    let u = t.ui
+    let c = t.c
+    let s = g.s
+    let .Some(l) = s.view else { return }
+    let end = std.f64.max(1.0, l.end)
+    let top = drawing.round(u.label * 1.5)
+    let high = u.dp(14.0)
+    let here = std.f64.max(s.point, if g.road is .Some(r) { r.now } else { 0.0 })
+    let on = if l.parts.is_empty() { 0u64 } else { applogic.gig.part_at(l.parts, here) }
+    let over: Option<(f64, f64)> = if g.drag is .Some(d) && (d.0 - d.1).abs() / end * w > CLICK { .Some((std.f64.min(d.0, d.1), std.f64.max(d.0, d.1))) } else if s.again is .Some(a) { .Some((a.from, a.to)) } else { .None }
+    for i in 0..l.parts.len() {
+        let a = x_of(l.parts[i].t, end, w)
+        let b = if i + 1 < l.parts.len() { x_of(l.parts[i + 1].t, end, w) } else { w }
+        if b - a < 1.0 { continue }
+        let face = std.f64.max(1.0, b - a - 2.0)
+        kit.fill(mut v, kit.at(a, top, face, high), if i == on { c.foreground.alpha(0.34).on(c.background) } else { c.foreground.alpha(0.2).on(c.background) }, 2.0)
+        let done = std.f64.min(face, x_of(here, end, w) - a)
+        if done > 0.0 { kit.fill(mut v, kit.at(a, top, done, high), c.cyan.alpha(0.6).on(c.background), 2.0) }
+        let name = l.parts[i].name
+        let ink = kit.ink_width(name, u.label)
+        if name != "" && ink + u.gap_s <= b - a { kit.text(mut v, name, kit.at(a, 0.0, ink + 2.0, top), kit.Ink { px: u.label, color: if i == on { c.bright } else { c.light }, bold: true }) }
+    }
+    if over is .Some(o) {
+        kit.framed(mut v, kit.at(x_of(o.0, end, w), top - 3.0, std.f64.max(4.0, x_of(o.1, end, w) - x_of(o.0, end, w)), high + 6.0), c.yellow.alpha(0.35).on(c.background), 3.0, 3.0, c.yellow)
+        let done = x_of(here, end, w) - x_of(o.0, end, w) - 3.0
+        if g.drag.is_none() && done > 0.0 { kit.fill(mut v, kit.at(x_of(o.0, end, w) + 3.0, top, std.f64.min(done, x_of(o.1, end, w) - x_of(o.0, end, w) - 6.0), high), c.cyan.alpha(0.6).on(c.background)) }
+    }
+    if s.marked is .Some(m) { kit.fill(mut v, kit.at(std.f64.min(w - 4.0, x_of(m, end, w)), top - 6.0, 4.0, high + 10.0), c.yellow) }
+    kit.fill(mut v, kit.at(drawing.clamp(x_of(here, end, w) - 2.0, 0.0, w - 4.0), top - 4.0, 4.0, high + 8.0), c.bright)
+    v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.describe(0u8, "The song: click to go there, drag to repeat a stretch")
+        v.on_drag { ev =>
+            let at = drawing.clamp((ev.x - ev.rect.x).to_f64() / w, 0.0, 1.0) * end
+            .Some(match ev.kind { .Start => GigMsg.Touch { t: at }, .Move => .Drag { t: at }, .End => .Drop { t: at, near: CLICK / w * end }, .Cancel => .LetGo })
+        }
+    }
+}
+/// Where `t` is on a line `w` wide that ends at `end`.
+priv fn x_of(t: f64, end: f64, w: f64) -> f64 { drawing.clamp(t / end, 0.0, 1.0) * w }
+
+/// This many points along the line are still a click.
+priv const CLICK: f64 = 8.0
+
+/// Under the line: where the song is, and its buttons. Back comes first and is the one that's filled. What doesn't fit has its key.
 priv fn Gig.foot(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
     let u = t.ui
+    let c = t.c
     let s = g.s
-    let part = if s.view is .Some(l) && g.road is .Some(r) { r.now / std.f64.max(1.0, l.to ?? l.end) } else { 0.0 }
-    let name = if s.card() is .Some(x) { x.title } else { "" }
-    let words = if s.slowest < s.speed { "Level ${s.level}, scored at ${s.slowest} %" } else { "Level ${s.level}, ${s.speed} %" }
-    let long = u.w * (if kit.narrow(t) { 0.16 } else { 0.30 })
-    v.row("row", ui.Box { w: .Fill, h: .Fill, gap: u.gap_m.to_f32(), align: .Center, pad: ui.Insets { left: u.gap_l.to_f32(), top: 0.0, right: u.gap_l.to_f32(), bottom: u.gap_s.to_f32() } }) { mut v =>
-        if !kit.narrow(t) { kit.say(mut v, t, "name", name, .Label, t.c.quiet) }
-        kit.progress(mut v, t, "far", part, long, .Info)
-        kit.say(mut v, t, "level", words, .Label, t.c.quiet)
-        kit.button(mut v, t, "slower", if kit.narrow(t) { "−" } else { "Slower" }, kit.Btn { off: s.speed <= 50 }, .Do(.NudgeSpeed(-1)))
-        kit.button(mut v, t, "faster", if kit.narrow(t) { "+" } else { "Faster" }, kit.Btn { off: s.speed >= 120 }, .Do(.NudgeSpeed(1)))
-        kit.button(mut v, t, "pause", "Pause", kit.Btn { off: s.phase is .Paused }, .Do(.TogglePause))
+    let tight = kit.narrow(t)
+    let last = !s.more()
+    let all: Vec<(str, str, kit.Btn, GigMsg, bool)> = [
+        ("back", if tight { "−5 s" } else { "Back 5 s" }, kit.Btn { primary: true }, .Do(.Step(-1)), true),
+        ("repeat", "Repeat", kit.Btn { on: s.again.is_some(), tone: if s.again.is_some() { .Warn } else { .Calm } }, .Do(.Repeat), true),
+        ("previous", "Previous", kit.Btn {}, .Do(.Part(-1)), false), ("next", "Next", kit.Btn { off: last }, .Do(.Part(1)), false),
+        ("slower", if tight { "−" } else { "Slower" }, kit.Btn { off: s.speed <= 50 }, .Do(.NudgeSpeed(-1)), true),
+        ("faster", if tight { "+" } else { "Faster" }, kit.Btn { off: s.speed >= 120 }, .Do(.NudgeSpeed(1)), true),
+        ("pause", "Pause", kit.Btn { off: s.phase is .Paused }, .Do(.TogglePause), true),
+    ]
+    let room = u.w - 2.0 * u.gap_l
+    let level = if s.slowest < s.speed { "Level ${s.level}, scored at ${s.slowest} %" } else { "Level ${s.level}, ${s.speed} %" }
+    let level_w = kit.ink_width("Level ${s.level}, scored at 100 %", u.label) + 4.0
+    let must: f64 = 0.0
+    let more: f64 = 0.0
+    for b in all { if b.4 { must += kit.button_width(t, b.1) + u.gap_s } else { more += kit.button_width(t, b.1) + u.gap_s } }
+    let parts = must + more <= room
+    let used = if parts { must + more } else { must }
+    let here = std.f64.max(s.point, if g.road is .Some(r) { r.now } else { 0.0 })
+    let end = if s.view is .Some(l) { l.end } else { 0.0 }
+    let at = "${clock(here)} / ${clock(end)}"
+    let at_w = kit.ink_width("00:00 / 00:00", u.body_large) + u.gap_m
+    let left = room - used - u.gap_m
+    v.stack("row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if left >= at_w { kit.text(mut v, at, kit.at(u.gap_l, 0.0, at_w, u.touch), kit.Ink { px: u.body_large, color: c.light, bold: true }) }
+        let leveled = left >= at_w + level_w
+        if leveled { kit.text(mut v, level, kit.at(u.gap_l + at_w, 0.0, level_w, u.touch), kit.Ink { px: u.label, color: c.quiet }) }
+        let named = left - at_w - level_w - u.gap_m
+        if leveled && s.card() is .Some(x) && named >= kit.ink_width(x.title, u.label) { kit.text(mut v, x.title, kit.at(u.gap_l + at_w + level_w + u.gap_m, 0.0, named, u.touch), kit.Ink { px: u.label, color: c.quiet }) }
+        kit.place(mut v, "do", kit.at(u.w - u.gap_l - used, 0.0, used, u.touch), false) { mut v =>
+            v.row("all", ui.Box { w: .Fill, h: .Fill, gap: u.gap_s.to_f32(), align: .Center, justify: .End }) { mut v =>
+                for b in all { if b.4 || parts { kit.button(mut v, t, b.0, b.1, b.2, b.3.clone()) } }
+            }
+        }
     }
 }
 
@@ -440,6 +582,7 @@ priv fn Gig.end(g: Gig, r: applogic.gig.EndResult, t: drawing.Theme, mut v: ui.V
         }
         let record = if r.new_record { "New record! It was ${r.record_before_text}" } else if r.first_record { "First record" } else if r.record_before.is_some() { "Your record: ${r.record_before_text}" } else { "" }
         kit.say(mut v, t, "record", record, .Title, if r.new_record || r.first_record { c.yellow } else { c.light }, true)
+        if r.partial { kit.say(mut v, t, "partial", "You skipped or repeated parts of this song, so it can't be a record. Each note counts once.", .Body, c.light) }
         let n = r.counts
         let facts: Vec<(str, str)> = [("${r.accuracy} %", "right"), ("${r.best_streak}", "longest run")]
         if n.early > 0 { facts.push(("${n.early}", "early")) }

@@ -72,7 +72,7 @@ fn made_dense(t: drawing.Theme) -> Gig {
 pub fn made_song(t: drawing.Theme, notes: u64) -> Gig {
     let g = made_gig()
     let _ = g.update(.Do(.Start))
-    let _ = g.update(.Do(.Ready(applogic.gig_screen.Loaded { song: "alpha", title: "Alpha Song", artist: "The Makers", source: "file", beats: [0.5 * i.to_f64() for i in 0..40u64], bars: [2.0 * i.to_f64() for i in 0..10u64], first_note: 2.0, end: 20.0, to: .Some(20.0), required: 60 })))
+    let _ = g.update(.Do(.Ready(applogic.gig_screen.Loaded { song: "alpha", title: "Alpha Song", artist: "The Makers", source: "file", beats: [0.5 * i.to_f64() for i in 0..40u64], bars: [2.0 * i.to_f64() for i in 0..10u64], first_note: 2.0, end: 20.0, to: .Some(20.0), required: 60, parts: [applogic.gig.Part { name: "Intro", t: 0.0 }, applogic.gig.Part { name: "Verse", t: 4.0 }, applogic.gig.Part { name: "Chorus", t: 8.0 }, applogic.gig.Part { name: "Solo", t: 14.0 }] })))
     let _ = g.update(.Do(.PlayerReady))
     g.road = .Some(made_road(t))
     if notes == 0 { return g }
@@ -88,6 +88,7 @@ pub fn made_song(t: drawing.Theme, notes: u64) -> Gig {
         let _ = g.update(.Heard { gem: i, dt: 8.0, note: applogic.gig.Judged { t: q.t, verdict: if bad { .Late } else { .Hit } }, now: 100.0 + q.t })
     }
     let _ = g.update(.At { now: 100.0 + at + 3.0, song: at + 0.05 })
+    let _ = g.update(.Do(.Now(at + 0.05)))
     g
 }
 

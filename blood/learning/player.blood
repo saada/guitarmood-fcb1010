@@ -98,11 +98,12 @@ pub fn Playback.set_guide(mut p: Playback, level: f64) -> bool {
 
 // ---- what's said over mpv's socket
 
-pub enum Ask { Position, Speed(f64), Pause(bool), Mix(str), Quit }
+pub enum Ask { Position, Seek(f64), Speed(f64), Pause(bool), Mix(str), Quit }
 
 pub fn line(ask: Ask) -> str {
     let words: Vec<learning.json.Value> = match ask {
         .Position => [.Str("get_property"), .Str("time-pos")],
+        .Seek(t) => [.Str("seek"), .Float(t), .Str("absolute+exact")],
         .Speed(x) => [.Str("set_property"), .Str("speed"), .Float(x)],
         .Pause(on) => [.Str("set_property"), .Str("pause"), .Bool(on)],
         .Mix(graph) => [.Str("set_property"), .Str("lavfi-complex"), .Str(graph.clone())],

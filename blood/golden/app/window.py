@@ -103,6 +103,11 @@ class Desk:
         self.mouse.stdin.flush()
         self.mouse.stdout.readline()
 
+    def drag(self, x, y, x2, y2):
+        self.mouse.stdin.write(f"drag {x} {y} {x2} {y2}\n")
+        self.mouse.stdin.flush()
+        self.mouse.stdout.readline()
+
     def key(self, *keys):
         """"ctrl", "z" is Ctrl+Z. wtype makes a new keyboard each time, and a key within its first moment is lost 5 times in 30: not with 60 ms before it."""
         args = ["-s", "60"] + [x for m in keys[:-1] for x in ("-M", m)] + ["-k", keys[-1]] + [x for m in keys[:-1] for x in ("-m", m)] + ["-s", "30"]
