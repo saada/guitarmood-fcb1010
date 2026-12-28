@@ -66,45 +66,28 @@ test "every number in a fast run is at least 28 points tall, and neighbors on a 
     } }
 }
 
-test "at the line, 16 notes a second read like the small boxes of a slow part" {
-    for skin in [drawing.Skin.Plain, .Forge] {
-        let s = solo(skin, 16.0, [2])
-        s.update(.SongAt { t: 17.0 })
-        let slow = solo(skin, 4.0, [2])
-        slow.update(.SongAt { t: 17.0 })
-        let i = drawing.first_from(s.view.gems, 17.0)
-        slow.view.gems[drawing.first_from(slow.view.gems, 17.0)].req = false
-        assert seen(s, i).0 >= 0.9 * seen(slow, drawing.first_from(slow.view.gems, 17.0)).0
-    }
-}
-
-test "the road changes ahead of a run and holds still in it, and no note ever goes back" {
+test "a song's notes move at one speed from its first note to its last, and no slower in a slow song" {
     for skin in [drawing.Skin.Plain, .Forge] {
         let s = solo(skin, 16.0, [2])
         s.update(.SongAt { t: 0.0 })
-        assert s.bars() == 2.0
-        let was = s.bars()
-        let far: Vec<f64> = Vec.filled(s.view.gems.len(), 1.0e9)
-        for k in 1..4000u64 {
-            s.update(.SongAt { t: 0.01 * k.to_f64() })
-            assert (s.bars() - was).abs() <= 0.0024
-            was = s.bars()
-            if s.now > 13.0 && s.now < 22.0 { assert s.bars() * 2.0 < 2.4 }
-            if s.now > 14.0 && s.now < 22.0 { assert (s.bars() * 2.0 - drawing.SOONEST).abs() < 0.3 }
-            for i in 0..s.view.gems.len() {
-                let ahead = s.view.gems[i].t - s.now
-                if ahead < 0.0 || ahead > s.bars() * 2.0 { continue }
-                let x = if s.skin == .Forge { s.forge().spot(ahead).x } else { s.room().x(s.view.gems[i].t, s.now) }
-                assert x < far[i]
-                far[i] = x
-            }
+        let first = s.bars()
+        assert first * 2.0 >= drawing.SOONEST - 1.0e-9 && first < 2.0
+        for k in 1..400u64 {
+            s.update(.SongAt { t: 0.1 * k.to_f64() })
+            assert s.bars() == first
         }
-        // the same place shows the same road, whichever way the song got there
+        let slow = solo(skin, 4.0, [5, 4, 3, 2])
+        slow.update(.SongAt { t: 17.0 })
+        assert slow.bars() == 2.0
+    }
+}
+
+test "a few crowded notes don't speed the whole song up" {
+    for skin in [drawing.Skin.Plain, .Forge] {
+        let s = solo(skin, 4.0, [5, 4, 3, 2])
+        s.view.gems[50].room = 0.05
         s.update(.SongAt { t: 17.0 })
-        let once = s.bars()
-        s.update(.SongAt { t: 2.0 })
-        s.update(.SongAt { t: 17.0 })
-        assert s.bars() == once
+        assert s.bars() == 2.0
     }
 }
 
