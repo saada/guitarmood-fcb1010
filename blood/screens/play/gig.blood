@@ -280,6 +280,7 @@ priv fn Gig.chosen(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>, w: f64) {
     kit.say(mut v, t, "speed", "Speed ${s.speed} %", .Large, c.bright, true)
     let speeds: Vec<kit.Choice<GigMsg>> = []
     speeds.push(kit.Choice { label: "Slower", look: kit.Btn { off: s.speed <= 50 }, msg: GigMsg.Do(.NudgeSpeed(-1)) })
+    speeds.push(kit.Choice { label: "Normal speed", look: kit.Btn { on: s.speed == 100 }, msg: GigMsg.Do(.Speed(100)) })
     speeds.push(kit.Choice { label: "Faster", look: kit.Btn { off: s.speed >= 120 }, msg: GigMsg.Do(.NudgeSpeed(1)) })
     kit.buttons(mut v, t, "speeds", speeds, w)
 
@@ -400,6 +401,7 @@ priv fn Gig.song(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
         // comma and full stop, as on the highway
         v.key(.Char { ch: 44 }, ui.Mods {}, .Do(.NudgeSpeed(-1)))
         v.key(.Char { ch: 46 }, ui.Mods {}, .Do(.NudgeSpeed(1)))
+        v.key(.Char { ch: 110 }, ui.Mods {}, .Do(.Speed(100)))
         v.key(.Char { ch: 45 }, ui.Mods {}, .Do(.NudgeGuitar(-1)))
         v.key(.Char { ch: 61 }, ui.Mods {}, .Do(.NudgeGuitar(1)))
         v.key(.Char { ch: 43 }, ui.Mods { shift: true }, .Do(.NudgeGuitar(1)))
@@ -532,11 +534,15 @@ priv fn Gig.foot(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
         ("repeat", "Repeat", kit.Btn { on: s.again.is_some(), tone: if s.again.is_some() { .Warn } else { .Calm } }, .Do(.Repeat), true),
         ("previous", "Previous", kit.Btn {}, .Do(.Part(-1)), false), ("next", "Next", kit.Btn { off: last }, .Do(.Part(1)), false),
         ("slower", if tight { "−" } else { "Slower" }, kit.Btn { off: s.speed <= 50 }, .Do(.NudgeSpeed(-1)), true),
+        ("normal", "Normal speed", kit.Btn { on: s.speed == 100 }, .Do(.Speed(100)), !tight),
         ("faster", if tight { "+" } else { "Faster" }, kit.Btn { off: s.speed >= 120 }, .Do(.NudgeSpeed(1)), true),
         ("pause", "Pause", kit.Btn { off: s.phase is .Paused }, .Do(.TogglePause), true),
     ]
     let room = u.w - 2.0 * u.gap_l
-    let level = if s.slowest < s.speed { "Level ${s.level}, scored at ${s.slowest} %" } else { "Level ${s.level}, ${s.speed} %" }
+    let level = if s.slowest < s.speed { "Level ${s.level}, scored at ${s.slowest} %" } else { "Level ${s.level}" }
+    // it stands out only when the record isn't at its own speed
+    let speed = "Speed ${s.speed} %"
+    let speed_w = kit.ink_width("Speed 100 %", u.body) + u.gap_m
     let level_w = kit.ink_width("Level ${s.level}, scored at 100 %", u.label) + 4.0
     let must: f64 = 0.0
     let more: f64 = 0.0
@@ -562,6 +568,9 @@ priv fn Gig.foot(g: Gig, t: drawing.Theme, mut v: ui.View<GigMsg>) {
             kit.text(mut v, "${s.guitar} %", kit.at(from + name_w + press, 0.0, pct_w, u.touch), kit.Ink { px: u.body, color: c.bright, bold: true, align: .Center })
         }
         let rest = left - at_w - (if mixed { guitar_w + u.gap_l } else { 0.0 })
+        if rest >= speed_w { kit.text(mut v, speed, kit.at(u.gap_l + at_w, 0.0, speed_w, u.touch), kit.Ink { px: u.body, color: if s.speed == 100 { c.light } else { c.yellow }, bold: true }) }
+        let at_w = at_w + speed_w
+        let rest = rest - speed_w
         let leveled = rest >= level_w
         if leveled { kit.text(mut v, level, kit.at(u.gap_l + at_w, 0.0, level_w, u.touch), kit.Ink { px: u.label, color: c.quiet }) }
         let named = rest - level_w - u.gap_m

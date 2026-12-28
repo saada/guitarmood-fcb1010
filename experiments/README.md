@@ -8652,3 +8652,15 @@ beside TONE3000. The ERB bank is our reading of the thesis for ratios it wasn't 
   - **A seek makes mpv's filters anew, and the turned level is gone** (-40.6 dB: no guitar). Written into `af` again right before the seek, it stays (0.0 dB).
 - **Conclusion.** Gig starts every song that has a Backing and a guitar stem this way, the guitar silent until the owner turns it. The live judge can't hear it: rigd's ears take rigd-front's guitar input (`blood/rigd/player.blood`), and mpv plays into the outputs.
 - **Not measured.** A real song: a stem and a Backing from Demucs add up to the record only as well as Demucs splits it. How it sounds on the rig, and mpv into JACK while it turns.
+
+## D158 — Gig looks faster than the record
+
+- **Question.** The owner: "i seem to go faster than the real track", and they can't tell when a song is at its normal speed. Does the record play fast, does the tab run ahead of it, or does it only look so?
+- **Hypothesis.** The road. Since #174 it was spread out before a fast part and closed again after it, so the notes changed speed while the music didn't.
+- **Method.** `d158/sync.sh`: mpv with Gig's own arguments into JACK at 512 frames, on an audio server of its own, playing a click every second. A JACK client notes when each click comes out, and the place mpv says (what the road is drawn from) is compared. From the start, after a jump back, at 90 % and at 100 % again, with one file and with the guitar's stem under it. `d158/road.py` works out the seconds of road in the owner's window from the two real tabs.
+- **Result.** The record isn't fast and the tab isn't ahead (`d158/sync.csv`).
+  - 1.0000 s between clicks at 100 %, and 1.1107 s at 90 %. The owner's saved speed was 100 %.
+  - The road is 11 to 21 ms behind the sound at 100 %, and 1 to 30 ms behind at 90 %. A jump and the guitar's filters (D157) don't change it.
+  - The road of As I Am showed 4.9 s in calm parts and could go down to 1.4 s in fast ones: the notes moved up to 3.5 times as fast. In the Name of God: 4.5 and 1.4 s, 3.2 times.
+- **Conclusion.** The road has one length for the whole song now, the longest at which all but 1 % of its notes have room for a 29-point number: 2.2 s for As I Am, 1.5 s for In the Name of God. Calm parts move faster than they did, and nothing changes speed. Show still sets it by hand. While a song plays the foot says its speed, in yellow when it isn't 100 %, and Normal speed (N) goes back.
+- **Not measured.** Whether this is what the owner felt: it's the only thing found that changes speed. The interface's own delay after JACK, which is the same for every player, and the tab's own timing errors, note by note.

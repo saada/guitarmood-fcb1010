@@ -14,7 +14,8 @@ pub struct State {
     /// Bars wanted, 0 for as much as reads: two, and less where the notes are close.
     zoom: f64 = 0.0
     /// What reads, all through the song, and what it was worked out for.
-    pace: Option<drawing.Pace> = .None
+    /// Seconds the road shows, the same all through the song.
+    ahead: Option<f64> = .None
     paced: Option<(f64, f64, drawing.Skin, u64)> = .None
     /// The colors stay and the motion goes.
     still: bool = false
@@ -63,7 +64,7 @@ priv const ZOOMS: [f64; 8] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]
 /// Bars from the line to the road's end.
 pub fn State.bars(s: State) -> f64 {
     if s.zoom > 0.0 { return s.zoom }
-    if s.pace is .Some(p) { p.at(s.now) / s.view.song.bar_s } else { 2.0 }
+    if s.ahead is .Some(a) { a / s.view.song.bar_s } else { 2.0 }
 }
 
 pub fn State.room(s: State) -> drawing.Room { s.room_for(s.bars()) }
@@ -80,7 +81,7 @@ pub fn State.set_pace(mut s: State) {
     let of = (s.w, s.h, s.skin, s.view.gems.len())
     if s.paced is .Some(was) { if was == of { return } }
     s.paced = .Some(of)
-    s.pace = .Some(if s.skin == .Forge { s.forge().pace(s.view.gems, s.view.song, s.view.to) } else { s.room_for(2.0).pace(s.view.gems, s.view.song, s.view.to) })
+    s.ahead = .Some(if s.skin == .Forge { s.forge().ahead(s.view.gems, s.view.song) } else { s.room_for(2.0).ahead(s.view.gems, s.view.song) })
 }
 
 /// The band the notes ride through, for `kit.faults`: the lanes, and the names and bar numbers that go with them.

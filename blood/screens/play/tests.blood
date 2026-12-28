@@ -84,8 +84,9 @@ test "level, speed, pitch and tab buttons" {
     let row = body().child("sides").child("chosen")
     assert gig(made_gig(), [.Activate { id: tab(row.child("levels"), 4) }]).s.s.level == 5
     let slow = gig(made_gig(), [.Activate { id: spot(row.child("speeds"), 0) }]).s.s.speed
-    let fast = gig(made_gig(), [.Activate { id: spot(row.child("speeds"), 1) }]).s.s.speed
+    let fast = gig(made_gig(), [.Activate { id: spot(row.child("speeds"), 2) }]).s.s.speed
     assert slow < 100 && fast > 100
+    assert gig(made_gig(), [.Activate { id: spot(row.child("speeds"), 0) }, .Activate { id: spot(row.child("speeds"), 1) }]).s.s.speed == 100
     // Alpha's record is tuned as the rig is: nothing about the pitch, so no button
     assert made_gig().wants_pitch().is_none() && gig(made_gig(), [.Activate { id: spot(row.child("tools"), 0) }]).did.is_empty()
     // Beta's record is tuned a semitone down, and its tab is guessed. The pitch is the whole rig's, so its note only opens Pitch shift.
@@ -289,6 +290,17 @@ test "slower and faster, and comma and full stop, change the speed while the son
     let slow = gig(made_song(look(), 60), [.Key { key: .Char { ch: 44 } }])
     let told = false
     for d in slow.did { if d is .Host(e) && e is .SetSpeed(_) { told = true } }
+    assert told
+}
+
+test "N goes back to the record's own speed while the song plays" {
+    let g = made_song(look(), 60)
+    let _ = applogic.gig_screen.on(mut g.s, .Speed(80))
+    assert g.s.speed == 80
+    let back = gig(move g, [.Key { key: .Char { ch: 110 } }])
+    assert back.s.s.speed == 100
+    let told = false
+    for d in back.did { if d is .Host(e) && e is .SetSpeed(_) { told = true } }
     assert told
 }
 
